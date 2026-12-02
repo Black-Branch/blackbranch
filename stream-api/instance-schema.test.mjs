@@ -88,8 +88,10 @@ test("schema entries are well-formed (vacuity floor on the key count)", () => {
     assert.ok(e.env.every((n) => /^[A-Z][A-Z0-9_]*$/.test(n)), `${e.key}: env names`);
     // Only the structured AI kinds go without an env name (JSON is not an env setting), and a
     // key with a declared writer must never be overridable from env.
+    // (A process's own credential — push.vapidKey, made by stream-api — is such a writer key.)
     const structured = ["aiRoute", "aiTasks", "aiConnections", "memoryState", "setupState"].includes(e.kind);
-    assert.ok(structured ? e.env.length === 0 : e.env.length >= 1, `${e.key}: env names (${structured ? "none for a structured kind" : "at least one"})`);
+    const none = structured || !!e.writer;
+    assert.ok(none ? e.env.length === 0 : e.env.length >= 1, `${e.key}: env names (${none ? "none for a structured or writer-only kind" : "at least one"})`);
     if (e.writer) assert.equal(e.env.length, 0, `${e.key}: a writer-only key cannot have an env override`);
     assert.ok(e.packages.length >= 1 && e.packages.every((p) => ["web", "stream-api", "stream-ingest"].includes(p)), `${e.key}: packages`);
     assert.ok(e.label && e.description, `${e.key}: label/description`);
@@ -103,7 +105,14 @@ test("schema entries are well-formed (vacuity floor on the key count)", () => {
       // as such, plain letters and spaces only — an owner's name, domain or id cannot pass it.
       (e.kind === "string" && e.productDefault === true && typeof e.default === "string" && /^[A-Za-z][A-Za-z ]{0,30}$/.test(e.default)) ||
       // A product user name (the community service account's): lower-case letters only.
-      (e.kind === "localpart" && e.productDefault === true && typeof e.default === "string" && /^[a-z]{1,30}$/.test(e.default));
+      (e.kind === "localpart" && e.productDefault === true && typeof e.default === "string" && /^[a-z]{1,30}$/.test(e.default)) ||
+      // A product module's switch, ON on a fresh install because its manifest says so (push: nobody
+      // receives anything until they press its button) — the manifest's word, never an owner's.
+      (e.kind === "bool" && e.default === true && e.key.startsWith("modules.") &&
+        MODULES.some((m) => `modules.${m.id}` === e.key && m.kind === "module" && m.defaultOn === true)) ||
+      // A product feature's own switch ON by default, declared as such (push.ownAddress): a bool
+      // carries no owner value, and an unset key must mean the product's choice, not "off".
+      (e.kind === "bool" && e.default === true && e.productDefault === true);
     assert.ok(neutral, `${e.key}: non-neutral default`);
     if (e.required) assert.equal(e.tier, "install", `${e.key}: only install-tier keys are required at boot`);
     // One env name, one key — otherwise two keys would fight over one variable.
@@ -241,6 +250,7 @@ test("value kinds: bool, number (nullable), and the structured AI values are bou
 });
 
 // ── The setup lists (config/modules.mjs `setup`, config/setup-core.mjs) ─────────────────────────
+const GADGET = { id: "gadget", label: "Gadget", kind: "owner", defaultOn: false, packages: ["stream-api"], description: "A made-up owner module.", api: { files: [] }, settings: [], doneTest: [] };
 test("the setup lists are well-formed, and a bad shape fails check:instance-schema in every package", () => {
   assert.deepEqual(setupProblems({ modules: MODULES, core: SETUP_CORE, keys: INSTANCE_KEYS }), []);
   assert.ok(MODULES.some((m) => Array.isArray(m.setup) && m.setup.length), "vacuity: no manifest carries a setup list");
@@ -261,8 +271,10 @@ test("the setup lists are well-formed, and a bad shape fails check:instance-sche
       "a step with nothing to do": withStep({ links: [], paste: [], fields: [], test: null }),
       "a duplicate step id": MODULES.map((m) => (m.id === "obs" ? { ...m, setup: [step0, step0] } : m)),
       "an empty list": MODULES.map((m) => (m.id === "obs" ? { ...m, setup: [] } : m)),
-      "setup on a site-plugin module": MODULES.map((m) => (m.id === "radio" ? { ...m, setup: obs.setup } : m)),
+      // The product ships no owner module now (ADR 0147); a made-up one stands in.
+      "setup on a site-plugin module": [...MODULES, { ...GADGET, setup: obs.setup }],
     };
+    assert.deepEqual(setupProblems({ modules: [...MODULES, GADGET], core: SETUP_CORE, keys: INSTANCE_KEYS }), [], "vacuity: the made-up owner module alone is fine");
     for (const [what, modules] of Object.entries(broken)) {
       assert.ok(setupProblems({ modules, core: SETUP_CORE, keys: INSTANCE_KEYS }).length > 0, `${what}: no problem reported`);
       assert.equal(main(["--check", "web"], { modules }), 1, `${what}: the gate passed`);

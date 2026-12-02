@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeHome } from "./scratch-home.mjs";
+import { fakeHome, ended } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bb = readFileSync(path.join(here, "blackbranch"), "utf8");
@@ -87,11 +87,9 @@ async function runReload(status, keys) {
     const js = bb.match(/\nCONFIG_RELOAD_JS='([^'\n]+)'\n/)?.[1];
     assert.ok(js, "CONFIG_RELOAD_JS found");
     assert.ok(js.includes("http://127.0.0.1:3001/config/reload"), "it asks stream-api's own port, on the loopback");
-    const code = await new Promise((resolve) => {
-      const p = spawn(process.execPath, ["-e", js.replace("127.0.0.1:3001", `127.0.0.1:${srv.address().port}`), ...keys],
-        { env: { PATH: process.env.PATH, STREAM_API_SECRET: "s3cret-for-test" }, stdio: "ignore" });
-      p.on("close", resolve);
-    });
+    const p = spawn(process.execPath, ["-e", js.replace("127.0.0.1:3001", `127.0.0.1:${srv.address().port}`), ...keys],
+      { env: { PATH: process.env.PATH, STREAM_API_SECRET: "s3cret-for-test" }, stdio: "ignore" });
+    const code = await ended(p, "the config-reload script", 30_000);
     return { code, got };
   } finally { srv.close(); }
 }

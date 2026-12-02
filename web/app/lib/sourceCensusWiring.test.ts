@@ -131,7 +131,7 @@ test("StreamView writes sourceRef from folded/currentSource in an effect, and pa
   );
   assert.match(
     src,
-    /useStreamStatusPoll\([^)]*sourceRef, offlineTab\)/,
+    /useStreamStatusPoll\([^)]*sourceRef, offlineTab, initialPlayer\)/,
     "sourceRef must be passed into useStreamStatusPoll — the poll hook has no other way to see what this tab is watching",
   );
 });

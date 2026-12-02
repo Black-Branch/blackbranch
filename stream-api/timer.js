@@ -6,11 +6,25 @@
 //   - money -> time: addMoney() converts take-home $ to seconds at usd_per_hour.
 //   - commands: adjust, set, control, reset and setConfig, called by the
 //     /timer/* HTTP endpoints in money.js (the website's mod tools).
-//   - scene pause: pauses on the pause scene (timer.pauseScene), plays otherwise.
+//   - scene pause: the marathon pauses on the pause scene (timer.pauseScene), plays otherwise;
+//     a night ignores the scene (applyScene).
 //
 // Persistence: while running, live remaining = remaining_sec - (now -
-// updated_at); every mutation re-anchors both. On startup the anchor is reset
-// to now, so downtime is never counted against the clock.
+// updated_at); every mutation re-anchors both, and the row carries the anchor
+// the numbers are true at (updated_at, this process's clock). On startup:
+//   - a RUNNING NIGHT keeps its stored anchor, so the time the process was down
+//     counts as streamed time (task 110 fix round, the owner: "if I say I want
+//     the stream to end at 2am then the dot on the bar reaches the end and the
+//     timer hits 0 (if completely paid) at 2am"). Time the stream was off the
+//     air during it is night-liveness.js's to give back, by its own rule, once;
+//     `running_since` is saved so that refund can reach back across a restart.
+//   - a paused night and the plain countdown re-anchor to now: nothing ran.
+// stop() saves the clock as the process stops (index.js shutdown), so a deploy
+// restart loses nothing; a crash falls back to the last 15 s heartbeat save.
+//
+// Who paused the clock (`paused_by`: hand · liveness · scene) is saved with it,
+// so after a restart the liveness watchdog still knows a pause is its own and
+// resumes it when the stream is back, and never resumes one pressed by hand.
 //
 // ── Fund the Night ─────────────────────────────────────────────────────────
 // A night is a fixed stretch of streamed time that donations pay for block by
@@ -37,6 +51,8 @@ const {
 // Two free hours open every night unless the start call says otherwise. A
 // constant, not the persisted per-night seed (see startNight).
 const NIGHT_SEED_DEFAULT_SEC = 7200;
+// Who may hold the clock paused (stream.timer_state.paused_by, v195).
+const PAUSE_OWNERS = new Set(['hand', 'liveness', 'scene']);
 
 const { instanceConfig } = require('./instance-config');
 // Instance key timer.pauseScene (env TIMER_PAUSE_SCENE), read per scene change. Unset = scene
@@ -186,18 +202,54 @@ function nightDurationSec(endLocal, tz, nowMs) {
 // The bar total rides the timerState snapshot because `updateSupportBar` fires
 // only on a contribution; the 15s timerState heartbeat lets a viewer who loads
 // mid-stream see the bar without waiting for the next donation.
-function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 0 }) {
+// Every save. A static literal on purpose (sql-parse.test.js parses it against the real schema); the
+// start-up schema proof (init) reads its column list from this same text, so the proof cannot drift
+// from what is written.
+const SAVE_SQL = `UPDATE stream.timer_state
+         SET running=$1, remaining_sec=$2, cap_enabled=$3, cap_sec=$4,
+             usd_per_hour=$5, fill_usd=$6, base_sec=$7,
+             lock_at_zero=$8, low_pulse_enabled=$9, low_threshold_sec=$10,
+             low_ramp_rate=$11, low_glow_max=$12,
+             night_active=$13, night_duration_sec=$14, night_elapsed_sec=$15,
+             night_seed_sec=$16, night_price_cents=$17, night_blocks=$18,
+             night_overflow_cents=$19, night_started_at=$20,
+             paused_by=$21, running_since=$22, updated_at=$23
+       WHERE id=1`;
+/** The one timer row, put back at start-up when it is missing (migrations/baseline/seed.sql's own). */
+const TIMER_ROW_SQL = 'INSERT INTO stream.timer_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING';
+const SAVED_COLUMNS = [...SAVE_SQL.matchAll(/(\w+)=\$\d+/g)].map((m) => m[1]);
+// The newest migration a saved column comes from: what the start-up refusal names.
+const TIMER_MIGRATION = 'migrations/migrate-v195.sql';
+// How long a load that counted time down holds the timer's outputs (frames, webhook edges) for the
+// start-up check against the proof of life (night-liveness.js settleDowntime). The check is one
+// query; 10 s is two of the pool's 5 s connection waits. Past it the clock goes out as loaded and
+// the watchdog keeps trying on its polls.
+const OUTPUT_HOLD_MS = 10_000;
+
+function createTimer({
+  broadcast, obs, pool, outputs = null, getBarTotal = () => 0,
+  // The start-up refusal's exit (index.js: the process's) and the money-failure alert (notify.js),
+  // injectable for the tests.
+  exit = (code) => process.exit(code),
+  notify = (...a) => require('./notify.js').notify(...a),
+}) {
   // In-memory authoritative state, loaded from the DB by init(). These defaults
   // apply to a fresh database.
   const st = {
     running: false,
     remainingSec: 10800,      // 3h base
     updatedAt: Date.now(),    // ms anchor for remainingSec
-    // In memory only: when the current unbroken running stretch began (null
-    // while paused). A restart is a new stretch by definition, so init() sets it
-    // rather than loading it. `updatedAt` cannot stand in: every mutation
-    // re-anchors mid-stretch. Read by pauseRetroactive() alone.
+    // When the current unbroken running stretch began (null while paused).
+    // Saved (`running_since`): a running night's stretch continues across a
+    // restart, because the time the process was down is counted (init). Read by
+    // pauseRetroactive() alone, as the bound on what an outage can give back.
+    // `updatedAt` cannot stand in: every mutation re-anchors mid-stretch.
     runningSinceMs: null,
+    // Who paused the clock, while it is paused: 'hand' (the Mod Panel, the
+    // `/timer` command, a reset), 'liveness' (night-liveness.js, the stream off
+    // the air) or 'scene' (the marathon's pause scene). null while running.
+    // Saved, because night-liveness.js resumes only a pause that is its own.
+    pausedBy: null,
     capEnabled: true,
     capSec: 28800,            // 8h ceiling
     usdPerHour: 40,
@@ -242,17 +294,32 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   // deficit dies with the night) and startNight() (input hygiene on seedSec).
   // The night's own floor is `nightFloor()`, which is not zero and may sit
   // deeply negative.
-  function liveGap() {
+  //
+  // ONE reading of the clock per calculation (task 113b): every function below takes `now`, the
+  // reading its caller took once at the top, and none reads Date.now() itself. Two readings in one
+  // calculation (the ember at one moment, the gap at the next; a clamp's ceiling read after the
+  // anchor the gap counts from) moved the funded frontier by the tick between them, with nothing
+  // paid for it. With a clock that does not tick every result is what it was before.
+  // A calculation that forgot its reading must fail where it forgot it, never leave NaN in the clock
+  // (NaN would stick: frames would carry null and every save would fail until a restart). Every call
+  // site passes one (timer-clock.test.js scans them); this is the backstop for a future one.
+  function reading(now) {
+    if (!Number.isFinite(now)) throw new TypeError('[timer] a clock calculation was called without its reading of the clock');
+    return now;
+  }
+  function liveGap(now) {
+    reading(now);
     if (!st.running) return st.remainingSec;
-    return st.remainingSec - (Date.now() - st.updatedAt) / 1000;
+    return st.remainingSec - (now - st.updatedAt) / 1000;
   }
   // The ember: streamed seconds into the night. It advances only while a night
   // is running and is otherwise frozen, never zeroed: `reanchor()` and
   // `persist()` both write what this returns, so a `return 0` on an inactive
   // night would erase the night's record of how long it ran.
-  function liveElapsed() {
+  function liveElapsed(now) {
+    reading(now);
     if (!st.night.active || !st.running) return st.night.elapsedSec;
-    return st.night.elapsedSec + (Date.now() - st.updatedAt) / 1000;
+    return st.night.elapsedSec + (now - st.updatedAt) / 1000;
   }
   /**
    * The single definition of the frontier: how far into the night is funded.
@@ -263,17 +330,17 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * outside one the wire floor keeps the snapshot's night block consistent with
    * the `remainingSec` on the same frame.
    */
-  function frontierSec() { return liveElapsed() + wireRemaining(); }
+  function frontierSec(now) { return liveElapsed(now) + wireRemaining(now); }
   // `remainingSec` as the wire and the DB row mean it. Outside a night it is
   // floored at zero, because the consumers of this number render a negative as
   // garbage and none of them clamp.
-  function wireRemaining() { return st.night.active ? liveGap() : Math.max(0, liveGap()); }
+  function wireRemaining(now) { return st.night.active ? liveGap(now) : Math.max(0, liveGap(now)); }
 
   // The ceiling on the gap. During a night it is the unsold territory: the
   // frontier may reach the end of the night and no further (an encore grows
   // `durationSec` instead). Outside one it is the marathon cap.
-  const ceiling = () => (st.night.active
-    ? st.night.durationSec - liveElapsed()
+  const ceiling = (now) => (st.night.active
+    ? st.night.durationSec - liveElapsed(now)
     : (st.capEnabled ? st.capSec : Infinity));
   // The night's own floor: a frontier of exactly `seedSec`. The seed is free
   // territory nobody bought, so a mod subtraction may not pull the frontier
@@ -282,21 +349,22 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   //
   // This goes negative once the ember passes the seed, which is correct: the
   // deficit below it is allowed.
-  const nightFloor = () => st.night.seedSec - liveElapsed();
+  const nightFloor = (now) => st.night.seedSec - liveElapsed(now);
   // During a night zero is a crossing, not a boundary; the bounds are the sold
   // territory, frontier in [seedSec, durationSec], stated as a gap. Ceiling
   // last, so a night whose seed covers the whole clock cannot overhang its end.
-  const clampRemaining = (sec) => (st.night.active
-    ? Math.min(Math.max(sec, nightFloor()), ceiling())
-    : Math.max(0, Math.min(sec, ceiling())));
+  const clampRemaining = (sec, now) => (st.night.active
+    ? Math.min(Math.max(sec, nightFloor(now)), ceiling(now))
+    : Math.max(0, Math.min(sec, ceiling(now))));
   // Bank both accumulators into the anchor (call before toggling running or
   // mutating either, so elapsed real time isn't lost/double-counted).
-  function reanchor() {
-    const gap = liveGap();
-    const elapsed = liveElapsed();
+  function reanchor(now) {
+    reading(now);
+    const gap = liveGap(now);
+    const elapsed = liveElapsed(now);
     st.remainingSec = st.night.active ? gap : Math.max(0, gap); // marathon keeps its floor
     st.night.elapsedSec = elapsed;
-    st.updatedAt = Date.now();
+    st.updatedAt = now;
   }
 
   // Two independent locks, both meaning "time can no longer increase":
@@ -319,13 +387,13 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   //
   // Neither lock refuses MONEY: money is never refused, only time. `addMoney`
   // at a funded night banks to overflow.
-  function atCeiling() {
+  function atCeiling(now) {
     return st.night.active
-      ? frontierSec() >= st.night.durationSec
-      : (st.capEnabled && liveGap() >= st.capSec);
+      ? frontierSec(now) >= st.night.durationSec
+      : (st.capEnabled && liveGap(now) >= st.capSec);
   }
-  function atFloor()   { return !st.night.active && st.lockAtZero && liveGap() <= 0; }
-  function isLocked()  { return atCeiling() || atFloor(); }
+  function atFloor(now)  { return !st.night.active && st.lockAtZero && liveGap(now) <= 0; }
+  function isLocked(now) { return atCeiling(now) || atFloor(now); }
 
   /**
    * The frontier as night-math must receive it: `frontierSec()` with one
@@ -342,8 +410,8 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * timer.test.js pins the boundary from each side.
    */
   const DUST_SEC = 0.05;
-  function conversionFrontier() {
-    const f = frontierSec();
+  function conversionFrontier(now) {
+    const f = frontierSec(now);
     const blocks = st.night.blocks;
     if (!blocks || !blocks.length) return f;
     const first = blocks[0].startSec;
@@ -355,9 +423,10 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     // (via frontierSec(), so the frontier has one definition). With no night the
     // wire floor keeps the block consistent: a countdown 90s past zero must not
     // ship `deficitSec: 90` on a frame whose `remainingSec` says 0.
-    const gap = wireRemaining();
-    const elapsed = liveElapsed();
-    const frontier = frontierSec();
+    const now = Date.now();
+    const gap = wireRemaining(now);
+    const elapsed = liveElapsed(now);
+    const frontier = frontierSec(now);
     // The frontier ships rounded, so every verdict drawn from it uses the
     // rounded number too. The raw float can land a hair under the end of the
     // night, which would ship the full `frontierSec` alongside `funded: false`
@@ -385,7 +454,7 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
       // Derived: cap ceiling OR zero floor, and night-exempt. The site renders
       // `locked` as a marathon padlock; a fully funded night still accepts money
       // (it banks for an encore), so it signals through `night.funded` instead.
-      locked: isLocked() && !st.night.active,
+      locked: isLocked(now) && !st.night.active,
       // The night, for the fuse overlay and the site. Additive: an overlay that
       // knows nothing of nights keeps rendering the fields above.
       night: {
@@ -421,37 +490,144 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
 
   // True only while init() is retrying a read that FAILED — see init().
   let loadRetrying = false;
+  // True once init() has read the row (or found none). Until then the state is
+  // the coded defaults, and nothing may write them over a night: not stop(), not
+  // persist() (task 117: index.js starts the scene sync and the heartbeat beside
+  // init(), so a first read that answers slowly let them save the defaults over
+  // the row, and the load then read those back). A timer with no database has no
+  // row to load: its coded defaults are its state from the start.
+  let loaded = !pool;
+  // The last scene OBS reported before the load: applied to the LOADED clock (the
+  // marathon follows it), never to the defaults the load replaces.
+  let sceneBeforeLoad = null;
+  // stop() ran: the next process owns the row now, and any write from this one
+  // would land after the final save and roll the clock back.
+  let stopped = false;
+  // Saves leave ONE AT A TIME (task 117). Two UPDATEs on two pool connections can commit in either
+  // order and the statement has no ordering guard, so with saves overlapping an older state could
+  // land last; on a paused night the heartbeat then sees an unchanged frame and never saves again,
+  // and a restart would load a row missing a payment's seconds. `saving` is the save in flight (it
+  // never rejects: a failure is reported by saveFailed); `saveAgain` says a save was asked for
+  // meanwhile, and it is written when the one in flight has ended, from the state AT THAT MOMENT
+  // (write() reads the state when it is called), so it carries every change made before it left.
+  // A failed save does not hold up the next. A hung one is bounded by the pool (db-pool.js: 5 s to
+  // get a connection, 60 s per statement on the server, 65 s client side), and the save behind it
+  // carries the newer state anyway.
+  let saving = null;
+  let saveAgain = false;
 
-  async function persist() {
-    if (!pool) return;
+  /**
+   * The row as it must be written NOW: the numbers and the anchor they are
+   * true at, from one reading of the clock.
+   *
+   * The ember and the gap go into integer columns. For a running night the
+   * anchor is moved back by the ember's sub-second remainder (floored, so the
+   * anchor is never later than now, which the load would refuse), so both whole
+   * numbers are exact at the stored anchor (the gap moves by the same amount the
+   * other way, and the frontier is whole) and a restart does not shave up to
+   * half a second off the ember each time.
+   */
+  function rowValues() {
+    const at = Date.now();
+    const elapsed = liveElapsed(at);
+    const gap = wireRemaining(at);
+    const runningNight = st.night.active && st.running;
+    const frac = runningNight ? elapsed - Math.floor(elapsed) : 0;
+    return {
+      remaining: Math.round(gap + frac),
+      elapsed: runningNight ? Math.floor(elapsed) : Math.round(elapsed),
+      anchor: new Date(at - frac * 1000),
+    };
+  }
+
+  async function write() {
+    const v = rowValues();
+    const r = await pool.query(
+      SAVE_SQL,
+      [st.running, v.remaining, st.capEnabled, st.capSec,
+       st.usdPerHour, st.fillUsd, st.baseSec,
+       st.lockAtZero, st.lowPulseEnabled, st.lowThresholdSec,
+       st.lowRampRate, st.lowGlowMax,
+       st.night.active, Math.round(st.night.durationSec), v.elapsed,
+       Math.round(st.night.seedSec), Math.round(st.night.priceCents),
+       // JSON.stringify, not the array itself: node-pg serializes a JS
+       // ARRAY as a Postgres array literal (`{...}`), which jsonb rejects.
+       st.night.blocks ? JSON.stringify(st.night.blocks) : null,
+       Math.round(st.night.overflowCents), st.night.startedAt,
+       st.running ? null : st.pausedBy,
+       st.running && st.runningSinceMs != null ? new Date(st.runningSinceMs) : null,
+       v.anchor]
+    );
+    // A save that matched no row (an emptied table) saved nothing: as loud as one that failed. A
+    // result without a count (a stand-in) is not read as one.
+    if (r && r.rowCount === 0) throw new Error('no row (id 1) in stream.timer_state to save into');
+  }
+
+  function persist() {
+    if (!pool || stopped) return;
+    // Before the load the state is the coded defaults (no night): never a row. The
+    // load's own emit() is the first save.
+    if (!loaded) return;
     // While the load is retrying the in-memory state is the coded defaults, and
     // writing them would overwrite the row the retry is trying to read. The
     // heartbeat runs on its own clock, so its first tick after the database
     // returns could land before the read does.
+    // Kept as it is (task 117 re-review): unreachable since the `loaded` check above, harmless.
     if (loadRetrying) return;
+    if (saving) { saveAgain = true; return; }
+    saving = (async () => {
+      try {
+        do {
+          saveAgain = false;
+          // A failed save forgets the heartbeat's last-seen frame: on a paused clock nothing else
+          // changes, so without this the row would stay behind memory until the next change or a
+          // clean stop. The next tick (15 s) saves again, and each one after until a save lands.
+          await write().catch((e) => { hbKey = null; saveFailed('save', e); });
+          // Once stopped, stop() writes the final state itself, after this one: nothing more here.
+        } while (saveAgain && !stopped);
+      } finally { saving = null; } // never left set: a stuck flag would hold every later save
+    })();
+  }
+
+  /**
+   * The process is stopping (index.js shutdown, after the HTTP drain and before
+   * the pool ends): save the clock as it stands, as the last write this process
+   * makes. The next process counts from this anchor, so a deploy restart moves
+   * a running night's end by nothing.
+   */
+  async function stop() {
+    if (stopped) return;
+    stopped = true;
+    // `loadRetrying` kept as it is (task 117 re-review): unreachable since `loaded`, harmless.
+    if (!pool || !loaded || loadRetrying) return;
+    // The save in flight lands (or fails) first; one asked for behind it is not written (`stopped`):
+    // the final save below reads the state after this wait, so it carries that one's changes too.
+    // The wait is bounded by the pool's timeouts (above). A save hung longer than what is left of
+    // index.js's drain grace (30 s for the whole drain) ends in that drain's forced exit, and the row
+    // keeps the last save that landed, as after a crash; writing on past a hung save instead could
+    // let it land after the final one.
+    if (saving) await saving;
     try {
-      await pool.query(
-        `UPDATE stream.timer_state
-           SET running=$1, remaining_sec=$2, cap_enabled=$3, cap_sec=$4,
-               usd_per_hour=$5, fill_usd=$6, base_sec=$7,
-               lock_at_zero=$8, low_pulse_enabled=$9, low_threshold_sec=$10,
-               low_ramp_rate=$11, low_glow_max=$12,
-               night_active=$13, night_duration_sec=$14, night_elapsed_sec=$15,
-               night_seed_sec=$16, night_price_cents=$17, night_blocks=$18,
-               night_overflow_cents=$19, night_started_at=$20, updated_at=now()
-         WHERE id=1`,
-        [st.running, Math.round(wireRemaining()), st.capEnabled, st.capSec,
-         st.usdPerHour, st.fillUsd, st.baseSec,
-         st.lockAtZero, st.lowPulseEnabled, st.lowThresholdSec,
-         st.lowRampRate, st.lowGlowMax,
-         st.night.active, Math.round(st.night.durationSec), Math.round(liveElapsed()),
-         Math.round(st.night.seedSec), Math.round(st.night.priceCents),
-         // JSON.stringify, not the array itself: node-pg serializes a JS
-         // ARRAY as a Postgres array literal (`{...}`), which jsonb rejects.
-         st.night.blocks ? JSON.stringify(st.night.blocks) : null,
-         Math.round(st.night.overflowCents), st.night.startedAt]
-      );
-    } catch (e) { console.warn('[timer] persist failed:', e.message); }
+      await write();
+      const now = Date.now();
+      console.log(`[timer] saved at stop: running=${st.running} remaining=${Math.round(wireRemaining(now))}s` +
+        (st.night.active ? ` night elapsed=${Math.round(liveElapsed(now))}s` : ''));
+    } catch (e) { saveFailed('save at stop', e); }
+  }
+
+  /**
+   * A save that did not land: the clock in memory (a payment's seconds, a night's start) is not in
+   * the row, and a restart would load the row. Loud, on the path money failures take: an error line
+   * and a critical alert (notify.js rate-limits it per key). The reason is the database's error
+   * text, which names a column or a connection, never a payer or an amount.
+   */
+  function saveFailed(what, e) {
+    const why = String(e && e.message ? e.message : e).slice(0, 200);
+    console.error(`[timer] ${what} FAILED — stream.timer_state was not updated (the clock lives only in memory until a save lands): ${why}`);
+    try {
+      notify('timer.save-failed', 'Timer save failed',
+        `stream.timer_state was not updated (${what}): ${why}`, { critical: true });
+    } catch { /* the alert is best-effort; the error line above is already written */ }
   }
   // Heartbeat change-detection: the serialized last-known
   // state, always keyed with deltaSec 0 — the popup is a one-shot property of
@@ -460,11 +636,44 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   let hbSkipped = 0;
   const HB_RESYNC_EVERY = 4; // paused: still broadcast every 4th tick (60s at 15s ticks)
 
+  // ── The output hold (round 2 of task 110b, item 4a) ───────────────────────
+  // A load that counted time down (anchorAfterLoad) holds every output — the frames, a connecting
+  // overlay's frame and the webhook edges — until the start-up check has settled that time
+  // (settleDowntime) or OUTPUT_HOLD_MS has passed, whichever is first: the unsettled clock may be
+  // the one about to be corrected, and an overlay or a room light must not see it. The save is not
+  // held (a payment's seconds must reach the row). Nothing is held when nothing was counted.
+  // Known and accepted (task 113b): the "+N" pop-ups of the hold are ONE sum, so two payments inside
+  // it show as one combined "+N"; a payment and a moderator's subtraction inside it can add up to
+  // zero and show no pop-up at all; and a stop during the hold loses the pop-up (every total is
+  // already saved). The hold lasts seconds and only follows a restart.
+  let holdOutputsUntil = 0;
+  let holdTimer = null;
+  // The seconds frames carried while held (a payment's "+N"): the frame that releases the hold
+  // carries them, so the pop-up is delayed, never dropped (task 113).
+  let heldDelta = 0;
+  const takeHeldDelta = () => { const d = heldDelta; heldDelta = 0; return d; };
+  const outputsHeld = () => downtimeRecord() != null && Date.now() < holdOutputsUntil;
+  function holdOutputs(ms) {
+    holdOutputsUntil = Date.now() + ms;
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      if (!downtimeRecord()) return; // settled, ended or replaced: already sent by that path
+      console.warn(`[timer] the start-up check has not settled the time down within ${ms} ms: sending the clock as loaded (the watchdog keeps trying)`);
+      broadcast(snapshot(takeHeldDelta()));
+    }, ms);
+    if (holdTimer.unref) holdTimer.unref();
+  }
+  /** The frame for a (re)connecting client (ws-hub connectFrames); null while the outputs are held. */
+  const connectFrame = () => (outputsHeld() ? null : snapshot());
+
   function emit(deltaSec = 0) {
-    const frame = snapshot(deltaSec);
-    broadcast(frame);
+    const held = outputsHeld();
+    if (held) heldDelta += deltaSec;
+    const frame = snapshot(held ? deltaSec : deltaSec + takeHeldDelta());
+    if (!held) broadcast(frame);
     persist();
-    hbKey = JSON.stringify(deltaSec === 0 ? frame : { ...frame, deltaSec: 0 });
+    hbKey = JSON.stringify(frame.deltaSec === 0 ? frame : { ...frame, deltaSec: 0 });
     hbSkipped = 0;
   }
 
@@ -475,6 +684,7 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   // bounds its wait, while a paused overnight timer stops writing the DB
   // ~5,760 times a day to re-state itself.
   function heartbeatTick() {
+    if (outputsHeld()) return; // the save waits too: emit() already saved the load
     const frame = snapshot();
     const key = JSON.stringify(frame);
     if (key !== hbKey) {
@@ -541,11 +751,19 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     st.night.blocks        = parseBlocks(row.night_blocks);
     st.night.overflowCents = num(row.night_overflow_cents, 0);
     st.night.startedAt     = parseTs(row.night_started_at);
+    // Before v195 neither column exists: an unknown owner (nobody resumes it but
+    // a hand Play, as before), and an unknown stretch start (the stored anchor
+    // stands in; see init).
+    st.pausedBy = st.running ? null : (PAUSE_OWNERS.has(row.paused_by) ? row.paused_by : null);
+    const since = parseTs(row.running_since);
+    st.runningSinceMs = st.running && since ? since.getTime() : null;
   }
 
   const LOAD_RETRY_MS = 5000;
+  // Two of the pool's 5 s connection waits, as the output hold's bound (OUTPUT_HOLD_MS).
+  const SLOW_LOAD_WARN_MS = 10_000;
 
-  async function init({ retryMs = LOAD_RETRY_MS } = {}) {
+  async function init({ retryMs = LOAD_RETRY_MS, outputHoldMs = OUTPUT_HOLD_MS, slowLoadWarnMs = SLOW_LOAD_WARN_MS } = {}) {
     if (pool) {
       // A failed read is not an empty one. Until this query returns we cannot
       // know whether a night is in progress, and carrying on with the defaults
@@ -553,33 +771,136 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
       // and overflow fund gone, made permanent by the first persist. So a throw
       // retries forever. A successful read with no row still takes the
       // defaults: an empty table is an answer, the one a fresh database gives.
-      for (;;) {
-        try {
-          const r = await pool.query(`SELECT * FROM stream.timer_state WHERE id=1`);
-          if (r.rows[0]) applyRow(r.rows[0]);
-          break;
-        } catch (e) {
-          loadRetrying = true;
-          console.warn(`[timer] load failed (retry in ${retryMs}ms, NOT defaulting):`, e.message);
-          await new Promise((resolve) => setTimeout(resolve, retryMs));
+      let row = null;
+      // A first read that is slow without failing would otherwise leave no trace while the port
+      // stays closed (it opens after this load, index.js): one line, once.
+      const slowLoad = setTimeout(() => console.warn(
+        `[timer] the start-up load has not finished after ${Math.round(slowLoadWarnMs / 1000)} s: ` +
+        'nothing is saved and the port stays closed until it has'), slowLoadWarnMs);
+      if (slowLoad.unref) slowLoad.unref();
+      try {
+        for (;;) {
+          try {
+            const r = await pool.query(`SELECT * FROM stream.timer_state WHERE id=1`);
+            // The schema proof (round 2 of task 110b): every column a save writes must be in the
+            // table, or every save would fail and the clock would live only in memory. The SELECT's
+            // own column list is the proof (node-pg returns it as `fields`, row or none), so a correct
+            // or newer schema cannot trip it, and a failed read is never taken for a missing column
+            // (it throws, and retries below). No `fields` (a test double) proves nothing either way.
+            const have = Array.isArray(r.fields) ? new Set(r.fields.map((f) => f && f.name)) : null;
+            const missing = have ? SAVED_COLUMNS.filter((c) => !have.has(c)) : [];
+            if (missing.length) {
+              stopped = true; // nothing is saved against a schema this process refuses
+              console.error(`[FATAL] [timer] stream.timer_state has no column ${missing.join(', ')}: ` +
+                `apply ${TIMER_MIGRATION} (and every migration before it), then start stream-api again`);
+              exit(1);
+              return;
+            }
+            row = r.rows[0] || null;
+            if (row) applyRow(row);
+            // No row: put it back (the seed's own statement), so the saves have one to land in. The
+            // clock then starts from the defaults, as an empty table always has (task 113).
+            else await pool.query(TIMER_ROW_SQL).catch((e) => saveFailed('restore of the missing row', e));
+            break;
+          } catch (e) {
+            loadRetrying = true;
+            console.warn(`[timer] load failed (retry in ${retryMs}ms, NOT defaulting):`, e.message);
+            await new Promise((resolve) => setTimeout(resolve, retryMs));
+          }
         }
-      }
+      } finally { clearTimeout(slowLoad); }
       loadRetrying = false;
+      // Memory IS the row from here (or the defaults over an empty table): saving is on before
+      // anything else runs, so nothing that could throw below can leave the clock not saving
+      // (task 117 re-review). No save can leave in between: the rest of init() is synchronous.
+      loaded = true;
+      anchorAfterLoad(row);
+    } else {
+      anchorAfterLoad(null);
     }
-    st.updatedAt = Date.now(); // don't count downtime across a restart
-    // A restart is a NEW running stretch by definition — the process was not
-    // running the clock while it was down, and the line above says exactly that
-    // about the anchor. Set here rather than in applyRow() because the row
-    // cannot know it: `running` survives, the stretch does not.
-    st.runningSinceMs = st.running ? Date.now() : null;
+    if (downtime) holdOutputs(outputHoldMs);
     const n = st.night;
+    const now = Date.now();
     const nightDesc = n.active
-      ? `on ${Math.round(n.durationSec)}s elapsed=${Math.round(n.elapsedSec)}s ` +
+      ? `on ${Math.round(n.durationSec)}s elapsed=${Math.round(liveElapsed(now))}s ` +
         `seed=${Math.round(n.seedSec)}s blocks=${n.blocks ? n.blocks.length : 0} ` +
         `price=${Math.round(n.priceCents)}c overflow=${Math.round(n.overflowCents)}c`
       : 'off';
-    console.log(`[timer] loaded running=${st.running} remaining=${Math.round(st.remainingSec)}s cap=${st.capEnabled ? st.capSec + 's' : 'off'} $${st.usdPerHour}/hr fill=$${st.fillUsd} night=${nightDesc}`);
+    const downSec = Math.round((now - st.updatedAt) / 1000);
+    const downDesc = downSec > 0 ? ` (counted ${downSec}s while stream-api was down: a running night keeps time)` : '';
+    console.log(`[timer] loaded running=${st.running} remaining=${Math.round(wireRemaining(now))}s cap=${st.capEnabled ? st.capSec + 's' : 'off'} $${st.usdPerHour}/hr fill=$${st.fillUsd} night=${nightDesc}${downDesc}`);
+    // OBS is still on the scene it reported before the load: the loaded marathon follows it (a
+    // night ignores it, as ever). Then the load's own frame and save.
+    const scene = sceneBeforeLoad;
+    sceneBeforeLoad = null;
+    if (scene != null) applyScene(scene);
     emit();
+  }
+
+  /**
+   * Where the clock stands after a load. A RUNNING NIGHT keeps the anchor its
+   * numbers were saved at, so the time the process was down counts: the stream
+   * goes on without stream-api, and the night ends at the clock time the owner
+   * set. The part of that time the stream was off the air is the liveness
+   * watchdog's to give back (night-liveness.js, after its debounce): its refund
+   * is bounded by `runningSinceMs`, which is therefore the saved stretch start
+   * (or the stored anchor, for a row from before it was saved), never later
+   * than the anchor, so the refund can reach back across the restart exactly as
+   * far as the clock ran, and no further.
+   *
+   * Everything else re-anchors to now, as before: a paused clock ran nothing,
+   * and the plain countdown keeps its downtime-not-counted rule. An anchor in
+   * the future (a clock stepped back) counts nothing.
+   */
+  function anchorAfterLoad(row) {
+    const now = Date.now();
+    const saved = row ? parseTs(row.updated_at) : null;
+    downtime = null;
+    if (st.running && st.night.active && saved) {
+      st.updatedAt = Math.min(now, saved.getTime());
+      st.runningSinceMs = Math.min(st.runningSinceMs ?? st.updatedAt, st.updatedAt);
+      if (now > st.updatedAt) {
+        downtime = { fromMs: st.updatedAt, toMs: now, runningSinceMs: st.runningSinceMs };
+      }
+      return;
+    }
+    st.updatedAt = now;
+    st.runningSinceMs = st.running ? now : null;
+  }
+
+  // The time a running night counted while stream-api was down, until the liveness watchdog has
+  // checked it against the proof the stream was on the air (night-liveness.js settleDowntime):
+  // { fromMs: the saved anchor, toMs: the load, runningSinceMs: the stretch start at the load }.
+  // null when nothing was counted, once settled, and once the night has ended or been replaced.
+  let downtime = null;
+  const downtimeRecord = () => (downtime && st.night.active ? { ...downtime } : null);
+
+  /**
+   * Settle the counted downtime, once. `proofMs` null: it stands (the last proof of life this
+   * service took is within 10 minutes of the load, or there is none inside the night). Otherwise
+   * `proofMs` is that last proof, and everything the clock counted after it is given back,
+   * the way pauseRetroactive gives back a dropped stream: the ember moves back and the gap forward
+   * by the same amount, so the frontier (what money bought) does not move. Bounded by the stretch
+   * the clock ran (a Play pressed after a pause starts a new one) and by the ember. The clock keeps
+   * running: whether the stream is live NOW is the watchdog's next read. The stretch is restarted at
+   * the load, so a later pauseRetroactive against the same proof cannot give the same time back.
+   */
+  function settleDowntime(proofMs) {
+    const d = downtimeRecord();
+    downtime = null; // this also releases the output hold: the emit below is the first frame out
+    if (!d) return snapshot();
+    const now = Date.now();
+    const refund = proofMs == null || !Number.isFinite(Number(proofMs)) ? 0 : Math.max(0, Math.min(
+      (d.toMs - Math.max(Number(proofMs), d.runningSinceMs ?? d.fromMs)) / 1000,
+      liveElapsed(now)));
+    if (refund > 0) {
+      reanchor(now);
+      st.night.elapsedSec -= refund;
+      st.remainingSec = clampRemaining(st.remainingSec + refund, now);
+      if (st.running && st.runningSinceMs != null) st.runningSinceMs = Math.max(st.runningSinceMs, d.toMs);
+    }
+    emit();
+    return snapshot();
   }
 
   // ── mutations ─────────────────────────────────────────────────────────────
@@ -589,10 +910,11 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     if (seconds <= 0) return 0;
     // Floor lock: at zero the marathon is over — added time is refused, but
     // subtraction still works (a mod can always take time away).
-    if (sign > 0 && atFloor()) return 0;
-    reanchor();
+    const now = Date.now();
+    if (sign > 0 && atFloor(now)) return 0;
+    reanchor(now);
     const before = st.remainingSec;
-    st.remainingSec = clampRemaining(st.remainingSec + seconds * (sign < 0 ? -1 : 1));
+    st.remainingSec = clampRemaining(st.remainingSec + seconds * (sign < 0 ? -1 : 1), now);
     const applied = st.remainingSec - before;
     emit(applied);
     return Math.round(applied);
@@ -601,13 +923,16 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   function set(rawInput) {
     const seconds = parseDuration(rawInput);
     if (seconds <= 0) return 0;
-    reanchor();
-    st.remainingSec = clampRemaining(seconds);
+    const now = Date.now();
+    reanchor(now);
+    st.remainingSec = clampRemaining(seconds, now);
     emit();
     return Math.round(st.remainingSec);
   }
-  // !start / !pause (or scene-driven).
-  function control(action) {
+  // !start / !pause (or scene-driven). `by` names who paused: the route passes
+  // nothing, so a press from the Mod Panel or the `/timer` command is 'hand';
+  // applyScene passes 'scene'.
+  function control(action, by = 'hand') {
     if (action !== 'play' && action !== 'pause') return false;
     // Both branches re-anchor: on a paused clock that is a no-op on the values
     // and a reset of `updatedAt`, which is exactly what un-pausing needs (the
@@ -617,13 +942,22 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     // stretch, which is what makes "how long has it been running" answerable
     // at all (applyScene fires on every scene change, not just the two that
     // matter).
+    const now = Date.now();
     if (action === 'pause' && st.running) {
-      reanchor(); st.running = false; st.runningSinceMs = null; emit();
+      reanchor(now); st.running = false; st.runningSinceMs = null; st.pausedBy = by; emit();
+    } else if (action === 'pause' && by === 'hand' && st.night.active && st.pausedBy !== 'hand') {
+      // A hand pause on a night something else is holding (the liveness
+      // watchdog, the stream off the air) takes the pause over: the owner said
+      // "keep it paused", so the stream coming back must not resume it.
+      st.pausedBy = 'hand'; emit();
     } else if (action === 'play' && !st.running) {
-      reanchor(); st.running = true; st.runningSinceMs = Date.now(); emit();
+      reanchor(now); st.running = true; st.runningSinceMs = now; st.pausedBy = null; emit();
     }
     return true;
   }
+  // Who holds the clock paused ('hand' | 'liveness' | 'scene'), null while it
+  // runs. Not on the frame: night-liveness.js is its one reader.
+  const pauseOwner = () => (st.running ? null : st.pausedBy);
   // Take-home $ → seconds. During a night that is the CURVE (night-math), not
   // the flat rate; with no night it is the flat marathon conversion. Returns
   // seconds actually added (capped).
@@ -639,10 +973,11 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     // ALREADY bumped and broadcast the bar total before reaching this point —
     // never turn this into an early return that skips the bank.
     // See timer-lock-policy.test.js.
-    if (atFloor()) return 0;
-    reanchor();
+    const now = Date.now();
+    if (atFloor(now)) return 0;
+    reanchor(now);
     const before = st.remainingSec;
-    st.remainingSec = clampRemaining(st.remainingSec + (usd / st.usdPerHour) * 3600);
+    st.remainingSec = clampRemaining(st.remainingSec + (usd / st.usdPerHour) * 3600, now);
     const applied = st.remainingSec - before;
     emit(applied);
     return Math.round(applied);
@@ -667,13 +1002,14 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * that comes back is a statement about TIME, not about the money.
    */
   function addMoneyNight(usd) {
-    reanchor();
+    const now = Date.now();
+    reanchor(now);
     const n = st.night;
     const r = convertCents(
-      Math.round(usd * 100), conversionFrontier(), n.blocks || [], n.durationSec);
+      Math.round(usd * 100), conversionFrontier(now), n.blocks || [], n.durationSec);
     n.overflowCents += r.overflowCents;
     const applied = Math.round(r.seconds);
-    st.remainingSec = clampRemaining(st.remainingSec + r.seconds);
+    st.remainingSec = clampRemaining(st.remainingSec + r.seconds, now);
     emit(applied);
     return applied;
   }
@@ -709,7 +1045,7 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     const blocks = st.night.blocks;
     if (!blocks || !blocks.length) return 0;
     const r = convertCents(
-      Math.round(usd * 100), conversionFrontier(), blocks, st.night.durationSec);
+      Math.round(usd * 100), conversionFrontier(Date.now()), blocks, st.night.durationSec);
     const last = blocks[blocks.length - 1];
     const finalRate = last.cents / last.lenSec; // cents per second
     const encore = finalRate > 0 ? Math.round(r.overflowCents / finalRate) : 0;
@@ -725,22 +1061,25 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
   // night-math refuses to price it — and it must re-anchor FIRST, or every
   // streamed second since the last anchor is dropped from the ember.
   function reset() {
+    const now = Date.now();
     if (st.night.active) {
-      reanchor();
-      st.remainingSec = clampRemaining(st.baseSec);
+      reanchor(now);
+      st.remainingSec = clampRemaining(st.baseSec, now);
     } else {
       st.remainingSec = st.baseSec;
     }
     st.running = false;
     st.runningSinceMs = null;
-    st.updatedAt = Date.now();
+    st.pausedBy = 'hand'; // a mod's command
+    st.updatedAt = now;
     emit();
   }
   // !cap / !hr / !fill. `cap` accepts 'on' | 'off' | a duration string (e.g. '8h').
   function setConfig({ cap, hr, fill, baseSec, lockAtZero, lowPulseEnabled,
                        lowThresholdSec, lowRampRate, lowGlowMax } = {}) {
     const refused = [];
-    reanchor(); // bank remaining before a cap change can re-clamp it
+    const now = Date.now();
+    reanchor(now); // bank remaining before a cap change can re-clamp it
     if (typeof cap === 'string') {
       const c = cap.trim().toLowerCase();
       if (c === 'off') st.capEnabled = false;
@@ -769,7 +1108,7 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     if (Number.isFinite(lowGlowMax) && lowGlowMax >= 0 && lowGlowMax <= 1) {
       st.lowGlowMax = lowGlowMax;
     }
-    st.remainingSec = clampRemaining(st.remainingSec); // enabling/lowering the cap can shorten it
+    st.remainingSec = clampRemaining(st.remainingSec, now); // enabling/lowering the cap can shorten it
     emit();
     // `refused` rides only when non-empty so the shape every existing consumer
     // reads is unchanged; money.js turns it into a 400 the panel can show.
@@ -803,8 +1142,8 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * @param {string} [o.tz] IANA zone; the system zone when omitted. The env
    *   (`TIMER_TZ`) is the CALLER's business — this takes the value, not the env,
    *   which is what makes the duration math testable.
-   * @param {number} [o.requiredCentsPerDay] today's ask from the meter; the
-   *   price is the larger of it and the $24/h floor over the WHOLE clock
+   * @param {number} [o.requiredCentsPerDay] a daily need to price against
+   *   (the route passes none); the price is the larger of it and the $24/h floor over the WHOLE clock
    * @param {number} [o.seedSec] free pre-funded territory at the top of the night
    * @param {number} [o.priceCents] explicit override of the computed price
    * @param {number} [o.now] injected wall clock (ms), for the end-time math and
@@ -814,7 +1153,11 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * @throws {NightConfigError} on an end time it cannot read
    */
   function startNight({ endLocal, tz, requiredCentsPerDay = 0, seedSec, priceCents,
-                        now = Date.now() } = {}) {
+                        now: injected } = {}) {
+    // One reading (task 113b): the anchor, the stretch start and, unless a test injects its own
+    // wall clock, the end-time math and `startedAt`.
+    const at = Date.now();
+    const now = injected ?? at;
     const durationSec = nightDurationSec(endLocal, tz, now); // throws before anything moves
     // `seedSec == null` and `''` explicitly, not `num()`: a JSON `null` and an
     // empty form field both reach Number() as 0, which is finite, so an omitted
@@ -846,7 +1189,13 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     });
     st.remainingSec = seed;   // the gap opens at the seed: frontier = seedSec
     st.lockAtZero = false;
-    st.updatedAt = Date.now(); // a fresh anchor; `running` follows the scene, as ever
+    st.updatedAt = at; // a fresh anchor
+    // A night runs from its start: it ends at the clock time the owner set, so nothing (the scene
+    // included, see applyScene) waits to start it. A hand pause after this point stays.
+    st.running = true;
+    st.runningSinceMs = at;
+    st.pausedBy = null;
+    downtime = null; // the last night's downtime is not this night's
     emit();
     return snapshot();
   }
@@ -878,25 +1227,26 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
         'extendNight: this night has no priced blocks to extend from', 'NO_BLOCKS');
     }
 
-    reanchor();
+    const now = Date.now();
+    reanchor(now);
     n.blocks = extendBlocks(n.blocks, addSec);
     n.durationSec += addSec;
 
     let drained = 0;
     if (n.overflowCents > 0) {
-      const r = drainOverflow(n.overflowCents, conversionFrontier(), n.blocks, n.durationSec);
+      const r = drainOverflow(n.overflowCents, conversionFrontier(now), n.blocks, n.durationSec);
       drained = r.seconds;
       // `r.overflowCents` is what did NOT convert, not what was spent. Adding
       // it back would double the fund on every extension.
       n.overflowCents = r.overflowCents;
-      st.remainingSec = clampRemaining(st.remainingSec + drained);
+      st.remainingSec = clampRemaining(st.remainingSec + drained, now);
     }
     emit(Math.round(drained)); // a real deltaSec: the overlay pops the encore surge
     return snapshot();
   }
 
   /**
-   * Re-price a RUNNING night: when the meter's required-$/day is wrong, the
+   * Re-price a RUNNING night: when the computed price is wrong, the
    * night's target income is settable directly, mid-flight. The whole current duration — encore blocks
    * included — is re-laid with the standard curve at the new price, which is
    * the ask: same U shape, different total. (An encore's flat pricing is
@@ -932,7 +1282,7 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
       throw new NightConfigError(
         'repriceNight: target must be a positive dollar amount', 'BAD_TARGET');
     }
-    reanchor();
+    reanchor(Date.now());
     const n = st.night;
     n.priceCents = price;
     n.blocks = layoutBlocks(n.durationSec, n.seedSec, price);
@@ -965,14 +1315,16 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    */
   function endNight() {
     if (!st.night.active) return snapshot();
-    reanchor();
-    st.night.active = false;
+    const now = Date.now();
+    reanchor(now);
+    st.night.active = false; // the counted downtime goes with it (downtimeRecord reads `active`)
     // `active` is already false, so `clampRemaining` takes its legacy branch
     // (floor 0, ceiling `capSec`). The inner `Math.max(0, …)` is redundant and
     // kept deliberately, so "the deficit dies with the night" is legible at the
     // line where the night dies.
-    st.remainingSec = clampRemaining(Math.max(0, st.remainingSec));
+    st.remainingSec = clampRemaining(Math.max(0, st.remainingSec), now);
     emit();
+    syncScene(); // the marathon follows the pause scene again, from the scene showing now
     return snapshot();
   }
 
@@ -1012,10 +1364,10 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
    * @returns {object} the timerState snapshot, like every sibling mutator
    */
   function pauseRetroactive(sinceMs) {
-    if (!st.night.active) { control('pause'); return snapshot(); }
+    if (!st.night.active) { control('pause', 'liveness'); return snapshot(); }
     if (!st.running) return snapshot(); // already frozen — nothing accrued, nothing to refund
-    reanchor();
     const now = Date.now();
+    reanchor(now);
     const dt = Math.max(0, (now - sinceMs) / 1000); // clamp: a future/bad anchor refunds nothing, never negative
     // The clock can only give back what it actually counted: the running
     // stretch since `sinceMs` is `now − max(sinceMs, runningSinceMs)`.
@@ -1028,16 +1380,34 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     st.night.elapsedSec = Math.max(0, st.night.elapsedSec - refund); // belt: refund <= elapsedSec already guarantees >= 0
     st.running = false;
     st.runningSinceMs = null;
-    st.remainingSec = clampRemaining(st.remainingSec + refund);
+    st.pausedBy = 'liveness'; // saved: after a restart the watchdog still knows this pause is its own
+    st.remainingSec = clampRemaining(st.remainingSec + refund, now);
     emit();
     return snapshot();
   }
 
-  // Auto pause on the pause scene (a break / outro scene), play otherwise.
+  // The MARATHON timer pauses on the pause scene (a break / outro scene) and plays otherwise.
+  //
+  // A night does not follow the scene at all, in either direction (owner, 2026-11-24): "if I say I
+  // want the stream to end at 2am then the dot on the bar reaches the end and the timer hits 0 (if
+  // completely paid) at 2am". A scene pause moved the real end later by however long the scene was
+  // up. During a night only a hand pause (control) and the liveness watchdog stop the clock, and a
+  // scene change never resumes a hand pause either. The minutes a night spends on the pause scene are
+  // streamed minutes: they burn the seed first, and the frontier (what money bought) never moves.
   function applyScene(sceneName) {
+    if (!loaded) { sceneBeforeLoad = sceneName; return; } // init() applies it to the loaded clock
+    if (st.night.active) return;
     const pause = pauseScene();
     if (!pause) return;
-    control(sceneName === pause ? 'pause' : 'play');
+    control(sceneName === pause ? 'pause' : 'play', 'scene');
+  }
+  // Re-read the current scene once, for the marathon (endNight hands the clock back to it).
+  function syncScene() {
+    if (!obs) return;
+    Promise.resolve()
+      .then(() => obs.getCurrentScene())
+      .then((scene) => { if (scene) applyScene(scene); })
+      .catch((e) => console.warn('[timer] scene sync:', e.message));
   }
   function wireScenePause() {
     if (!obs) return;
@@ -1057,139 +1427,69 @@ function createTimer({ broadcast, obs, pool, lights = null, getBarTotal = () => 
     return t;
   }
 
-  // ── Room lights on a low timer ──────────────────────────────
+  // ── The timer's edges, for the webhook output ───────────────
   //
-  // Red flashes while the marathon is inside its low window, speeding up as it
-  // counts down — the room mirroring the accelerating pulse the site and the OBS
-  // overlay already show. At zero the lights go OUT.
-  //
-  // Built entirely on lights.flash(). flash() already serializes against
-  // alerts, drops rather than queues when one is in flight, and restores the
-  // previous state in a `finally`, which is what stops a crash mid-window from
-  // leaving the room red. A separate "hold red" state would give that up.
-  //
-  // Cadence is floored at LOW_FAST_MS: it is a room someone sits in for hours,
-  // not a klaxon.
-  //
-  // The ramp is keyed to absolute time, not to a fraction of the threshold.
-  // Interpolating over the mod-configurable `lowThresholdSec` would make the
-  // last minute's intensity depend on that number; "frantic by the last minute"
-  // is a statement about the clock, so it is measured against the clock.
-  const LOW_CALM_SEC = 300;      // 5 min — the slow end
-  const LOW_FRANTIC_SEC = 60;    // 1 min — full panic, and everything below it
-  const LOW_SLOW_MS = 45_000;    // cadence at 5 min
-  const LOW_FAST_MS = 2_500;     // cadence in the last minute — the floor
-  // Urgency is mostly delivered by the cadence, not by stacking pulses into
-  // each burst. Each extra pulse costs two more commands per bulb, and smart
-  // bulbs' latency degrades sharply under back-to-back traffic, so a
-  // burst-heavy ending congests the mesh and drops bulbs to `unavailable`.
-  const LOW_PULSES_CALM = 1, LOW_PULSES_FRANTIC = 2;
-  const LOW_HOLD_CALM = 700, LOW_HOLD_FRANTIC = 220;
-  const LOW_RED = [255, 30, 30];
-  let lastLowFlash = 0;
-  let firedZeroOff = false;
-  // Has this clock been seen above zero? The blackout is a transition — "the
-  // marathon just ran out" — not a state. A restart while the timer sits at 0
-  // from the previous stream must not turn the room's lights off.
+  // Three moments an outside tool (room lights, an alert box) can act on, each sent ONCE per
+  // crossing, never per tick (webhook-out.js EVENTS):
+  //   timer.low        a RUNNING clock with its low effects on entered the low window;
+  //   timer.recovered  it left that window before zero: time was added, it was paused, or the low
+  //                    effects were switched off;
+  //   timer.zero       a clock watched running reaches zero — even paused or with the low effects
+  //                    off: zero is the ending, not a warning about one. During a night this fires
+  //                    mid-stream by design ("the fire went out — still live, now unpaid").
+  // A restart while the timer sits at 0 from the previous stream sends nothing: zero needs a clock
+  // seen above it (`sawPositive`), and the low state starts unknown, so a clock already low at boot
+  // sends timer.low once on the first tick that sees it.
+  let lowSent = false;
+  let firedZero = false;
   let sawPositive = false;
 
-  /** 0 at five minutes and above, 1 at one minute and below. */
-  function lowIntensity(remaining) {
-    if (!(remaining > 0)) return 1;
-    if (remaining >= LOW_CALM_SEC) return 0;
-    if (remaining <= LOW_FRANTIC_SEC) return 1;
-    return (LOW_CALM_SEC - remaining) / (LOW_CALM_SEC - LOW_FRANTIC_SEC);
+  function edgeData(remaining) {
+    return { remainingSec: Math.max(0, Math.round(remaining)), lowThresholdSec: st.lowThresholdSec, night: !!st.night.active };
   }
 
-  /**
-   * The whole shape of the warning at a given remaining time: how often it
-   * fires, how many pulses, and how long each one holds.
-   *
-   * The hold SHRINKS as the cadence tightens, and it has to. A flash that
-   * outlasts its own cadence is dropped by lights.flash()'s in-flight guard, so
-   * a ramp that only sped up the cadence would make the room go QUIETER exactly
-   * as the marathon got most urgent. timerLights.test.js pins that invariant
-   * across the whole ramp.
-   */
-  function lowShape(remaining) {
-    const k = lowIntensity(remaining);
-    const lerp = (a, b) => a + (b - a) * k;
-    return {
-      cadenceMs: Math.round(lerp(LOW_SLOW_MS, LOW_FAST_MS)),
-      pulses: Math.round(lerp(LOW_PULSES_CALM, LOW_PULSES_FRANTIC)),
-      holdMs: Math.round(lerp(LOW_HOLD_CALM, LOW_HOLD_FRANTIC)),
-    };
-  }
-
-  /** Exposed for tests: the flash gap at a given remaining time. */
-  function lowCadenceMs(remaining) { return lowShape(remaining).cadenceMs; }
-
-  function lowLightsTick(now = Date.now()) {
-    if (!lights || !lights.enabled()) return;
-    // The raw gap, deliberately. Every decision below turns on `> 0` or `<= 0`,
-    // and a night's negative gap answers those the same way a clamped 0 would:
-    // the blackout is the zero crossing, and a cold night has already crossed.
-    const remaining = liveGap();
-
-    // Back above zero → re-arm, so a marathon revived by a donation can go dark
-    // again if it runs out a second time. Also the only place `sawPositive` is
-    // set: the blackout needs to have watched the clock RUN OUT, not merely
-    // found it at zero.
-    if (remaining > 0) { firedZeroOff = false; sawPositive = true; }
-
-    // Zero fires EVEN IF the low effects are switched off or the clock is
-    // paused. `low_pulse_enabled` governs the warning treatment; the room going
-    // dark at zero is the ending, not a warning about one. Guarded by
-    // firedZeroOff so it is one call, not one every tick forever.
-    //
-    // During a night this fires mid-stream, by design: the marathon meaning is
-    // "it is over", the night's is "the fire went out — still live, now unpaid",
-    // and the room mirrors that. The re-arm above relights on revival, so a
-    // donation that pays off the deficit takes the room back with it.
+  function edgeTick() {
+    // Not before the load: the coded defaults (3 h) would count as a clock seen above zero, and a
+    // restart onto a clock already at zero would then send timer.zero.
+    if (!outputs || !loaded || outputsHeld()) return;
+    // The raw gap, deliberately: a night's negative gap answers `<= 0` the way a clamped 0 would.
+    const remaining = liveGap(Date.now());
+    if (remaining > 0) { firedZero = false; sawPositive = true; }
     if (remaining <= 0) {
-      if (!firedZeroOff) {
-        firedZeroOff = true;
-        lastLowFlash = 0;
-        // Only on a clock watched running out. Finding it already at zero (the
-        // state after every finished marathon, so at every restart) arms the
-        // guard silently.
-        if (sawPositive) {
-          Promise.resolve(lights.off()).catch((e) => console.warn('[timer] lights off:', e.message));
-        }
+      if (!firedZero) {
+        firedZero = true;
+        lowSent = false;
+        if (sawPositive) outputs.emit('timer.zero', edgeData(0));
       }
       return;
     }
-
-    // Warning flashes, unlike the blackout, only run on a RUNNING clock inside
-    // the window with effects enabled — a paused timer is not counting down, so
-    // flashing about it would be describing nothing.
-    if (!st.running || !st.lowPulseEnabled) return;
-    if (remaining > st.lowThresholdSec) return;
-
-    const shape = lowShape(remaining);
-    if (now - lastLowFlash < shape.cadenceMs) return;
-    lastLowFlash = now;
-    // Fire-and-forget, exactly like alert.js's use of it. A dropped flash (one
-    // already running) is fine and deliberate — see flash()'s own note.
-    Promise.resolve(lights.flash('timer_low', {
-      rgb: LOW_RED, pulses: shape.pulses, holdMs: shape.holdMs,
-    })).catch((e) => console.warn('[timer] lights:', e.message));
+    const low = st.running && st.lowPulseEnabled && remaining <= st.lowThresholdSec;
+    if (low && !lowSent) { lowSent = true; outputs.emit('timer.low', edgeData(remaining)); }
+    else if (!low && lowSent) { lowSent = false; outputs.emit('timer.recovered', edgeData(remaining)); }
   }
 
-  function startLowLights(ms = 5000) {
-    const t = setInterval(() => lowLightsTick(), ms);
+  function startEdges(ms = 5000) {
+    const t = setInterval(() => { try { edgeTick(); } catch (e) { console.warn('[timer] edges:', e.message); } }, ms);
     if (t.unref) t.unref();
     return t;
   }
 
   return {
-    init, adjust, set, control, addMoney, reset, setConfig, wireScenePause,
-    startHeartbeat, startLowLights, snapshot, config, parseDuration,
+    init, stop, adjust, set, control, pauseOwner, downtime: downtimeRecord, settleDowntime, addMoney, reset, setConfig, wireScenePause,
+    startHeartbeat, startEdges, snapshot, connectFrame, config, parseDuration,
     startNight, extendNight, endNight, repriceNight, convertNotional, pauseRetroactive,
     __test: {
-      lowCadenceMs, lowShape, lowIntensity, lowLightsTick, heartbeatTick,
-      LOW_SLOW_MS, LOW_FAST_MS, LOW_CALM_SEC, LOW_FRANTIC_SEC, st,
-      frontierSec, conversionFrontier,
+      edgeTick, heartbeatTick,
+      st,
+      // Settles once no save is in flight or asked for: the row holds what memory held when it did.
+      saved: () => saving || Promise.resolve(),
+      // The ONE seam past the start-up load (task 117): the timer counts as loaded over an empty
+      // table, as init() would leave it, without init()'s reads of the wall clock. Only for a
+      // harness whose stepped clock cannot take those reads (timer-clock.test.js jumpingNight).
+      // Kept as it is (task 117 re-review): no production caller; production never calls __test.
+      assumeLoaded: () => { loaded = true; },
+      // One reading each, as a caller takes it.
+      frontierSec: () => frontierSec(Date.now()), conversionFrontier: () => conversionFrontier(Date.now()),
     },
   };
 }

@@ -45,7 +45,10 @@ const read = (...p: string[]) => stripComments(readFileSync(join(process.cwd(), 
 const CSS = stripCssComments(readFileSync(join(process.cwd(), "app", "globals.css"), "utf8"));
 
 const CHAT = ["app", "features", "chat", "ChatMessage.tsx"] as const;
-const MATRIX = ["app", "components", "MatrixMessageRow.tsx"] as const;
+// The Community row's toolbar, menus and long press live in the shared parts (messageRowParts.tsx);
+// the row itself (MatrixMessageRow.tsx) spreads them on its root.
+const MATRIX = ["app", "components", "messageRowParts.tsx"] as const;
+const MATRIX_ROW = ["app", "components", "MatrixMessageRow.tsx"] as const;
 const ROWS = [CHAT, MATRIX];
 
 /**
@@ -358,8 +361,13 @@ test("CHROME: the long press suppresses its own contextmenu, coarse only", () =>
 
   // It rides with the gesture, so both rows get it from the spread rather than
   // each remembering to wire it.
-  for (const p of ROWS) assert.match(read(...p), /\{\.\.\.longPress\}/,
-    `${p.join("/")} no longer spreads the long-press handlers — it would miss onContextMenu`);
+  assert.match(read(...CHAT), /\{\.\.\.longPress\}/,
+    `${CHAT.join("/")} no longer spreads the long-press handlers — it would miss onContextMenu`);
+  // The Community row gets them through the shared parts' rowProps.
+  assert.match(read(...MATRIX), /rowProps: \{ \.\.\.longPress, onTouchStart: onRowTouchStart \}/,
+    `${MATRIX.join("/")}'s rowProps no longer carry the long-press handlers — the row would miss onContextMenu`);
+  assert.match(read(...MATRIX_ROW), /\{\.\.\.rowProps\}/,
+    `${MATRIX_ROW.join("/")} no longer spreads the shared parts' row handlers`);
 });
 
 test("the downvote fade dims the message, NOT the toolbar", () => {
@@ -433,13 +441,13 @@ test("a vote leaves the menu open; a one-shot action closes it", () => {
   const mx = read(...MATRIX);
   assert.doesNotMatch(mx, /toggleReaction\(k\); saveRecentReaction\(k\); closeBar/,
     "reacting closes the Matrix menu — reactions are toggles, same as votes");
-  for (const re of [/onReply\(ev\); closeBar\(\)/, /onOpenThread\?\.\(ev\); closeBar\(\)/])
+  for (const re of [/onReply\(\); closeBar\(\)/, /onThread\(\); closeBar\(\)/])
     assert.match(mx, re, `a one-shot Matrix action no longer dismisses the menu: ${re}`);
 });
 
 test("and neither does tapping the message body itself", () => {
   // Coarse-only, or desktop drag-selection dies with it (keepFocus.ts).
-  for (const p of ROWS) {
+  for (const p of [CHAT, MATRIX_ROW]) {
     assert.match(read(...p), /onMouseDown=\{keepFocusCoarse\}/,
       `${p.join("/")}'s row does not hold focus on tap — the biggest target on screen drops the keyboard`);
   }

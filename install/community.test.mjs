@@ -12,7 +12,7 @@ import { spawn, spawnSync, execFile } from "node:child_process";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeHome } from "./scratch-home.mjs";
+import { fakeHome, standIn, ended } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -29,11 +29,11 @@ function home(extra = "") {
   const envVal = (k) => h.env().match(new RegExp(`^${k}=(.*)$`, "m"))?.[1]?.replace(/^"(.*)"$/, "$1");
   /** The command started in the background (a run that is kept busy). */
   const start = (...args) => {
-    const p = spawn("bash", [path.join(here, "blackbranch"), ...args], {
+    const p = standIn(spawn("bash", [path.join(here, "blackbranch"), ...args], {
       env: { ...process.env, BB_HOME: h.home, FAKE: h.fake, PATH: `${path.join(h.fake, "bin")}:/usr/bin:/bin` }, detached: true,
-    });
+    }));
     let err = ""; p.stderr.on("data", (c) => (err += c));
-    const done = new Promise((r) => p.on("close", (code) => r({ code, err })));
+    const done = ended(p, `blackbranch ${args.join(" ")}`).then((code) => ({ code, err }));
     return { p, done };
   };
   const ask = (verb = "community-reconcile") => {
@@ -199,20 +199,21 @@ test("a run during an update exits 75 with the try-again words and starts nothin
 
 // ── What a run's outcome does to the unit and the operator ──────────────────────────────────────
 /** The command, asynchronously (a stand-in ntfy in this process answers while it runs). */
-const runAsync = (h, extra, ...args) => new Promise((resolve) => {
+const runAsync = async (h, extra, ...args) => {
   const p = spawn("bash", [path.join(here, "blackbranch"), ...args], {
     env: { ...process.env, BB_HOME: h.home, FAKE: h.fake, PATH: `${path.join(h.fake, "bin")}:/usr/bin:/bin`, ...extra } });
   let stdout = "", stderr = "";
   p.stdout.on("data", (c) => (stdout += c)); p.stderr.on("data", (c) => (stderr += c));
-  p.on("close", (status) => resolve({ status, stdout, stderr }));
-});
+  const status = await ended(p, `blackbranch ${args.join(" ")}`);
+  return { status, stdout, stderr };
+};
 async function ntfy() {
   const got = [];
-  const srv = createServer(async (req, res) => {
+  const srv = standIn(createServer(async (req, res) => {
     let body = ""; for await (const c of req) body += c;
     got.push({ title: req.headers.title, priority: req.headers.priority, body });
     res.writeHead(200); res.end("{}");
-  });
+  }));
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   return { got, url: `http://127.0.0.1:${srv.address().port}/bb-community-alerts`, close: () => srv.close() };
 }

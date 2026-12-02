@@ -35,6 +35,9 @@ import {
 // ForumPostView) so the Forums tab renders the same thing from the server
 // reader. This file is the CLIENT adapter: live MatrixEvents → views.
 
+
+/** The forum header collapses under 560 px of its own pane (0 = not measured yet). */
+const forumPaneTight = (w: number) => w > 0 && w < 560;
 export function ForumView({
   room,
   myUserId,
@@ -89,8 +92,8 @@ export function ForumView({
   // The header collapses to icons based on the forum pane's OWN width, not the
   // global panel mode — in 2/3-panel layouts the pane can be narrow while the
   // panel is wide, which would overflow the New Post button into the thread.
-  const [paneRef, paneWidth] = useContainerWidth();
-  const tight = compact || (paneWidth > 0 && paneWidth < 560);
+  const [paneRef, paneTight] = useContainerWidth(forumPaneTight);
+  const tight = compact || paneTight;
 
   useEffect(() => {
     const refresh = () => setPosts(listPosts(room));
@@ -188,7 +191,7 @@ export function ForumView({
       tags: p.tags,
       thumbnail: p.thumbnail && client ? client.mxcUrlToHttp(p.thumbnail, 256, 256, "crop") ?? null : null,
       replyCount: p.replyCount, lastTs: p.lastTs, postedTs: p.postedTs,
-      score: scores.get(id) ?? 0, myVote: myVotes.get(id) ?? null, pinned: pins.has(id),
+      score: scores.get(id) ?? 0, myVote: myVotes.get(id) ?? null, pinned: pins.has(id), removed: false,
     };
   });
   const sortedViews = sortPostViews(views, sort);

@@ -16,11 +16,16 @@ import { streamApiFetch } from "../streamApi";
 import { decToken } from "../tokenCrypto";
 import { hostRequestsAvailable } from "../hostRequests";
 import { keyInstalled, ownerPluginInstalled } from "../plugins/installed";
-import { communityRunFacts, type RunFact } from "../community/runFacts";
+import { communityRunFacts, type OutsideFacts, type RunFact } from "../community/runFacts";
 import { withStripePortal } from "./stripePortalFact";
 import { retentionCapDays } from "../community/communityAdminServer";
 import { PENDING_MATRIX_ERASE_COUNT_SQL } from "../matrixEraseRetry";
 import { openSkips, skipPages } from "./doctorSkipped";
+import { webhookDoctorFacts } from "../webhooks/webhooksAdmin";
+import { announceFacts } from "../announce/announceServer";
+import { pushFacts } from "../push/pushServer";
+import { bridgeNames, type BridgeNames } from "../bridgeNamespace";
+import { forumJanitorFact, type ForumJanitorFact } from "../forumMirror/janitorFact";
 
 type Snapshot = {
   features?: string[];
@@ -47,6 +52,12 @@ export type SiteFacts = {
    *  /stream/current), measured from here — null when it did not answer. The media check's front door
    *  on an install that is not a bundle. */
   door: { apiCloudflare: boolean | null };
+  /** Whether the Discord bridge's account names are reserved for it (bridgeNamespace.ts): the forum's signed-out
+   *  Discord pictures rest on it. "none": no bridge. */
+  bridgeNames: BridgeNames;
+  /** The Discord bridge's media janitor, as the forum mirror's door reports it (janitorState.ts):
+   *  whether the mirror is on, and the verdict the Forum card shows. */
+  forumJanitor: ForumJanitorFact;
   skipped: string[];
   heldOn: string[];
   /** giftRefunds.partial: partial community-gift refunds (90 days) whose money covered part of a
@@ -63,13 +74,21 @@ export type SiteFacts = {
   };
   /** How many operator alert topics the chat service holds (0, 1 or 2); null when it did not answer. */
   alerts: { topics: number } | null;
+  /** The webhook output: whether its module runs and, per endpoint, its NAME (never its address), its
+   *  switch and how many minutes it has been failing (null = not failing); null when the chat service
+   *  did not answer. */
+  webhooks: { on: boolean; endpoints: { name: string; enabled: boolean; failingMinutes: number | null }[] } | null;
+  /** The go-live announcements (announceServer.ts announceFacts): never the token. */
+  announce: Record<string, unknown> | null;
+  /** Notifications on devices (push/pushServer.ts pushFacts): never the key, never an endpoint. */
+  push: Record<string, unknown> | null;
   /** site.legacyId: the install value's state (never the word itself), and whether any account here is
    *  older than the platform-key rename (v145) — null when that could not be read. */
   platform: { legacyId: "unset" | "set" | "ignored"; olderAccounts: boolean | null };
   /** The community's rooms kept as the Community page sets them: the switch, the retention cap the
    *  homeserver should render, and the newest run and newest finished run (null runs = the log could
    *  not be read). Counts and times only. */
-  community: { reconciler: boolean; retentionCapDays: number; latest: RunFact | null; lastFinished: RunFact | null } | null;
+  community: { reconciler: boolean; retentionCapDays: number; latest: RunFact | null; lastFinished: RunFact | null; outside: OutsideFacts | null } | null;
   /** Deleted accounts whose Matrix account the site has not deactivated yet, and the distinct fixed
    *  codes of the last answers (null count: the table could not be read). Never an account id. */
   deletions: { matrixPending: number | null; codes: string[] };
@@ -78,10 +97,27 @@ type ProviderFact = { on: boolean; test: { ok: boolean | null; code: string; det
 
 const TIMEOUT_MS = 8_000;
 
+/** The front door's key, when the host's update check asked (`blackbranch health`): while an update
+ *  runs, the box's router answers every request "Updating" (503), and only a request carrying this
+ *  key reaches the services behind it. Sent only to this install's OWN public origins — never to
+ *  another host the settings name (a federation server, a provider). */
+const DOOR_KEY_RE = /^[0-9a-f]{64}$/;
+type Door = (url: string) => Record<string, string>;
+const NO_DOOR: Door = () => ({});
+/** The header for a URL: the key only when the URL's origin is one of `ownOrigins`.
+ *  @test-only exported for doctorDoor.test.ts; gatherSiteFacts is its caller here. */
+export function doorFor(key: string | null | undefined, ownOrigins: string[]): Door {
+  if (!key || !DOOR_KEY_RE.test(key)) return NO_DOOR;
+  const own = new Set(ownOrigins.flatMap((o) => { try { return [new URL(o).origin]; } catch { return []; } }));
+  return (url): Record<string, string> => {
+    try { return own.has(new URL(url).origin) ? { "X-Blackbranch-Door": key } : {}; } catch { return {}; }
+  };
+}
+
 /** GET → the status (0 = no answer) and the JSON body when there is one. Never throws. */
-async function probe(url: string): Promise<{ status: number; json: Record<string, unknown> | null }> {
+async function probe(url: string, door: Door = NO_DOOR): Promise<{ status: number; json: Record<string, unknown> | null }> {
   try {
-    const res = await fetch(url, { cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(url, { cache: "no-store", redirect: "manual", headers: door(url), signal: AbortSignal.timeout(TIMEOUT_MS) });
     const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     return { status: res.status, json: json && typeof json === "object" ? json : null };
   } catch {
@@ -103,24 +139,24 @@ async function dbFacts(): Promise<SiteFacts["db"]> {
   }
 }
 
-async function matrixFacts(): Promise<SiteFacts["matrix"]> {
+async function matrixFacts(door: Door): Promise<SiteFacts["matrix"]> {
   const base = noSlash(matrixBaseUrl());
   const issuer = matrixOAuthIssuer();
   const origin = noSlash(installValue("site.origin"));
   const fedServer = matrixFederationServer();
   const issuerBase = issuer.endsWith("/") ? issuer : `${issuer}/`;
   const [versions, health, meta, wkClient, wkServer, fed] = await Promise.all([
-    probe(`${base}/_matrix/client/versions`),
-    probe(`${issuerBase}health`),
-    probe(`${base}/_matrix/client/v1/auth_metadata`),
-    probe(`${origin}/.well-known/matrix/client`),
-    probe(`${origin}/.well-known/matrix/server`),
-    fedServer ? probe(`https://${fedServer}/_matrix/federation/v1/version`) : Promise.resolve({ status: 0, json: null }),
+    probe(`${base}/_matrix/client/versions`, door),
+    probe(`${issuerBase}health`, door),
+    probe(`${base}/_matrix/client/v1/auth_metadata`, door),
+    probe(`${origin}/.well-known/matrix/client`, door),
+    probe(`${origin}/.well-known/matrix/server`, door),
+    fedServer ? probe(`https://${fedServer}/_matrix/federation/v1/version`, door) : Promise.resolve({ status: 0, json: null }),
   ]);
   // MAS answers /health on the listener the bundle exposes; an install whose sign-in service keeps
   // /health private still answers its discovery document.
   let mas = health.status;
-  if (mas === 404) mas = (await probe(`${issuerBase}.well-known/openid-configuration`)).status;
+  if (mas === 404) mas = (await probe(`${issuerBase}.well-known/openid-configuration`, door)).status;
   const client = wkClient.json;
   const hs = client?.["m.homeserver"] as { base_url?: unknown } | undefined;
   const auth = client?.["m.authentication"] as { issuer?: unknown } | undefined;
@@ -299,11 +335,11 @@ async function moduleFacts(snap: Snapshot | null): Promise<SiteFacts["modules"]>
   }));
 }
 
-async function doorFacts(): Promise<SiteFacts["door"]> {
+async function doorFacts(door: Door): Promise<SiteFacts["door"]> {
   const api = noSlash(installValue("site.apiOrigin"));
   if (!api) return { apiCloudflare: null };
   try {
-    const res = await fetch(`${api}/stream/current`, { cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(`${api}/stream/current`, { cache: "no-store", redirect: "manual", headers: door(`${api}/stream/current`), signal: AbortSignal.timeout(TIMEOUT_MS) });
     await res.body?.cancel().catch(() => {});
     return { apiCloudflare: res.headers.has("cf-ray") };
   } catch {
@@ -340,10 +376,13 @@ async function deletionFacts(): Promise<SiteFacts["deletions"]> {
   }
 }
 
-export async function gatherSiteFacts(): Promise<SiteFacts> {
+/** `doorKey`: the front door's key the host handed over (GET /api/doctor/facts, X-Blackbranch-Door). */
+export async function gatherSiteFacts({ doorKey = null }: { doorKey?: string | null } = {}): Promise<SiteFacts> {
+  const passDoor = doorFor(doorKey, [installValue("site.origin"), installValue("site.apiOrigin"), matrixBaseUrl(), matrixOAuthIssuer()].map((v) => (typeof v === "string" ? v : "")));
   const snap = await readSnapshot();
   const setUp = platformsSetUp();
-  const [db, matrix, token, modules, payments, platforms, platform, door, services, community, deletions] = await Promise.all([dbFacts(), matrixFacts(), tokenFact(), moduleFacts(snap), paymentFacts(), platformFacts(setUp), platformKeyFacts(), doorFacts(), serviceFacts(snap, setUp), communityFacts(), deletionFacts()]);
+  const [db, matrix, token, modules, payments, platforms, platform, door, names, services, community, deletions, webhooks, announce, push] = await Promise.all([dbFacts(), matrixFacts(passDoor), tokenFact(), moduleFacts(snap), paymentFacts(), platformFacts(setUp), platformKeyFacts(), doorFacts(passDoor), bridgeNames().catch((): BridgeNames => "unknown"), serviceFacts(snap, setUp), communityFacts(), deletionFacts(), webhookDoctorFacts().catch(() => null), announceFacts().catch(() => null), pushFacts().catch(() => null)]);
+  const forumJanitor = await forumJanitorFact().catch((): ForumJanitorFact => ({ enabled: false, janitor: { state: "none" } }));
   const secrets = snap?.secrets ? Object.values(snap.secrets) : null;
   const state = instanceResolve("setup.state").value as { skipped?: unknown } | null;
   return {
@@ -359,12 +398,17 @@ export async function gatherSiteFacts(): Promise<SiteFacts> {
     },
     modules,
     door,
+    bridgeNames: names,
+    forumJanitor,
     heldOn: instanceHeldOn(),
     payments,
     platforms,
     platform,
     services,
     alerts: alertFacts(snap),
+    webhooks,
+    announce,
+    push,
     community,
     deletions,
     // Judged as read: a step set since in the Admin Panel, or one with nothing to set, is not open.

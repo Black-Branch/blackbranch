@@ -1,5 +1,5 @@
 'use strict';
-// Fund-the-Night: the sponsor credit pool + clock badges. A leaf like meter.js:
+// Fund-the-Night: the sponsor credit pool + clock badges. A leaf:
 // reads stream.support_events + stream.timer_state, folds in the live timer
 // through an injected `timer`, and broadcasts a `sponsorState` frame. One HTTP
 // route: GET /sponsors/clock (registerSponsorRoutes).
@@ -274,8 +274,8 @@ function createSponsors({ pool, broadcast, timer, getStreamId, excludeEventTypes
     });
   }
 
-  // Heartbeat change-detection (same shape as timer.js's heartbeatTick and
-  // meter.js's heartbeatTick): unchanged state -> skip the broadcast, EXCEPT
+  // Heartbeat change-detection (same shape as timer.js's
+  // heartbeatTick): unchanged state -> skip the broadcast, EXCEPT
   // every HB_RESYNC_EVERY-th tick fires regardless of change.
   //
   // sponsorState is never bufferPush'd, so it is not in ws-hub's `history`
@@ -393,7 +393,7 @@ function createSponsors({ pool, broadcast, timer, getStreamId, excludeEventTypes
   // The current night's structural state, read from the persisted row rather
   // than `timer.snapshot()`: the snapshot does not carry `night.blocks` or
   // `night.priceCents` (pricing internals), and the replay needs them to walk
-  // the curve. Read-only here, as in supportbar.js and meter.js; timer.js owns
+  // the curve. Read-only here, as in supportbar.js; timer.js owns
   // the writes.
   async function loadNightRow() {
     const r = await pool.query(

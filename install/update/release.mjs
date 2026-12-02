@@ -24,6 +24,18 @@ export const CHANNELS = ["stable", "beta"];
  *  used by compose.yaml or install/Dockerfile) and pulls them all. A name this list drops is one an
  *  older box still requires: tools/release.mjs keeps writing it (LEGACY_IMAGE_NAMES). */
 export const IMAGE_NAMES = ["postgres", "synapse", "mas", "caddy", "cloudflared", "restic", "node", "dockerfile", "web"];
+/** The images the project builds itself, from the release's own source (install/Dockerfile's targets
+ *  and install/ooye). In a checkout compose.yaml names each `blackbranch/<name>:${BB_RELEASE:-local}`
+ *  beside a `build:` line, and the box builds it; in a release each is named by digest in place of
+ *  both lines (tools/release.mjs cut, pinAppImages), so the box pulls exactly what was tested and
+ *  never builds. Only `web` is required in a manifest: a release from before the others were
+ *  published names the site's alone and builds the rest on the box, which this box still runs. `cut`
+ *  refuses a release that lacks any of them. */
+export const APP_IMAGE_NAMES = ["web", "stream-api", "stream-ingest", "backup", "ooye"];
+/** Names a release pins that a released box never fetches: what install/Dockerfile builds FROM (and
+ *  the bridge's old name, which carries the node image). Every other image needs a recorded size for
+ *  the box to trust its own disk arithmetic (`check` prints IMAGE_SIZES_COMPLETE). */
+export const BUILD_ONLY_IMAGE_NAMES = ["restic", "node", "dockerfile", "mautrix-discord"];
 const MAX_FEED_BYTES = 262_144;
 const MAX_SOURCE_BYTES = 1_073_741_824;
 
@@ -125,8 +137,42 @@ export function manifestProblems(m) {
     for (const k of keys) if (!/^[a-z0-9-]{1,40}$/.test(k) || typeof im[k] !== "string" || !IMAGE_RE.test(im[k])) p.push(`images.${k}`);
     if (typeof im.postgres === "string" && !im.postgres.includes(`:pg${m.postgresMajor}@`)) p.push("images.postgres: not the release's Postgres major");
   }
+  // Optional: what each image takes on a box's disk (bytes, as Docker counts it), so an update's
+  // pre-flight knows the room its pulls need (blackbranch update_need). Named images only.
+  const sz = m.imageSizes;
+  if (sz !== undefined) {
+    if (!sz || typeof sz !== "object" || Array.isArray(sz) || Object.keys(sz).length > 40) p.push("imageSizes");
+    else for (const [k, v] of Object.entries(sz)) if (!(im && typeof im === "object" && k in im) || !Number.isInteger(v) || v < 1 || v > 1_099_511_627_776) p.push(`imageSizes.${k}`);
+  }
   if (m.upstream !== undefined && (!Array.isArray(m.upstream) || m.upstream.length > 20 || m.upstream.some((x) => typeof x !== "string" || x.length > 300))) p.push("upstream");
   if (m.ownerPlaybook !== undefined && (typeof m.ownerPlaybook !== "string" || !/^[0-9a-f]{7,40}$/.test(m.ownerPlaybook))) p.push("ownerPlaybook");
+  return p;
+}
+
+/** A feed signed again for the same release (tools/release.mjs resign, and the site's publish of it):
+ *  every field but `published` and `expires` exactly the earlier feed's — a field added, removed or
+ *  changed at any depth is named — and both dates later than its. → the problems (empty = the same
+ *  release). A box needs no rule of its own for it: the same version is "same", never an update. */
+export function resignProblems(prev, next) {
+  const p = [];
+  const canon = (v) => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x)
+    ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const keys = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+  for (const k of keys(prev, next)) {
+    if (k === "published" || k === "expires") continue;
+    if (!(k in next)) { p.push(`${k} (removed)`); continue; }
+    if (!(k in prev)) { p.push(`${k} (added)`); continue; }
+    if (canon(prev[k]) === canon(next[k])) continue;
+    if (!isObj(prev[k]) || !isObj(next[k])) { p.push(k); continue; }
+    for (const s of keys(prev[k], next[k])) {
+      if (!(s in next[k])) p.push(`${k}.${s} (removed)`);
+      else if (!(s in prev[k])) p.push(`${k}.${s} (added)`);
+      else if (canon(prev[k][s]) !== canon(next[k][s])) p.push(`${k}.${s}`);
+    }
+  }
+  if (!(Date.parse(next.published) > Date.parse(prev.published))) p.push("published (not later than the feed it replaces)");
+  if (!(Date.parse(next.expires) > Date.parse(prev.expires))) p.push("expires (not later than the feed it replaces)");
   return p;
 }
 
@@ -159,22 +205,41 @@ export function decide(m, { current, channel, postgresMajor, now = new Date() })
   if (Date.parse(m.expires) <= now.getTime()) return { decision: "refused", unread: true, refuse: "the feed has expired (its publisher has not signed it again)" };
   const c = compareVersions(m.version, current);
   if (c <= 0) return { decision: c === 0 ? "same" : "older" };
+  // A Postgres major upgrade is its own step; when it is written, it ends with
+  // REINDEX INDEX stream.idx_chat_log_name_fold (its keys follow the server's Unicode tables, and
+  // pg_upgrade keeps the old ones: migrations/migrate-v196.sql).
   if (postgresMajor !== null && postgresMajor !== undefined && m.postgresMajor !== postgresMajor) {
     return { decision: "refused", refuse: `${m.version} runs Postgres ${m.postgresMajor} and this box runs Postgres ${postgresMajor}: a Postgres major upgrade is never part of a normal update — it is its own announced step` };
   }
   return { decision: "newer" };
 }
 
-/** Every image reference a release's Compose file and Dockerfile name, against the manifest's
- *  pins: everything third-party pinned by digest, and exactly the manifest's set. */
-/** A release's compose.yaml: the site's service names its prebuilt image (`ref`, by digest) in place
- *  of the checkout's `image` + `build` lines — so the box pulls it and never builds the site. null
- *  when the file does not have web's service in the checkout's shape. */
-export function pinWebImage(composeText, ref) {
-  const re = /(\n {2}web:\n(?: {4}(?:#[^\n]*|<<: \*app)\n)*) {4}image: blackbranch\/web:\$\{BB_RELEASE:-local\}\n {4}build: \{[^\n]*\btarget: web \}\n/;
-  return re.test(composeText) ? composeText.replace(re, `$1    image: ${ref}\n`) : null;
+/** A release's compose.yaml: every image the project builds itself (APP_IMAGE_NAMES) named by its
+ *  digest — `images[name]` — in place of the checkout's `image: blackbranch/<name>:${BB_RELEASE:-local}`
+ *  and that service's `build:` line, in every service that runs it (the bridge's janitor runs the
+ *  bridge's image, the backup's verify and restore the backup's). → { text, missing }: `missing` = the
+ *  names `images` gives that no service runs, and the names no service could be given (the file is
+ *  not in the shape the release pins). */
+export function pinAppImages(composeText, images) {
+  const lines = composeText.split("\n"), pinned = new Set(), out = [];
+  let service = null, pinnedHere = false, inServices = false;
+  for (const line of lines) {
+    if (/^[a-z]/.test(line)) { inServices = /^services:\s*$/.test(line); service = null; }
+    const svc = inServices ? /^ {2}([a-z0-9][a-z0-9-]*):\s*$/.exec(line) : null;
+    if (svc) { service = svc[1]; pinnedHere = false; out.push(line); continue; }
+    const img = service ? /^ {4}image: blackbranch\/([a-z0-9-]+):\$\{BB_RELEASE:-local\}$/.exec(line) : null;
+    if (img && APP_IMAGE_NAMES.includes(img[1]) && images[img[1]]) {
+      out.push(`    image: ${images[img[1]]}`); pinned.add(img[1]); pinnedHere = true; continue;
+    }
+    if (pinnedHere && /^ {4}build:/.test(line)) continue;
+    out.push(line);
+  }
+  const missing = APP_IMAGE_NAMES.filter((n) => !pinned.has(n));
+  return { text: out.join("\n"), missing };
 }
 
+/** Every image reference a release's Compose file and Dockerfile name, against the manifest's
+ *  pins: everything third-party pinned by digest, and exactly the manifest's set. */
 export function pinProblems(composeText, dockerfileText, images) {
   const refs = new Set();
   // An image built on the box carries the release's tag variable (blackbranch/<app>:${BB_RELEASE…});
@@ -233,6 +298,10 @@ function cli() {
     if (!/^https?:\/\/[A-Za-z0-9._~:/?#[\]@!&'()*+,;=%-]+$/.test(src.href)) { out("REASON", "the release's source address is not usable"); return 3; }
     out("SRC_URL", src.href);
     out("IMAGES", Object.keys(m.images).sort().map((k) => m.images[k]).join(" "));
+    // "<ref>=<bytes>" for each image whose size the release recorded (none from an older release).
+    out("IMAGE_SIZES", Object.keys(m.imageSizes ?? {}).sort().map((k) => `${m.images[k]}=${m.imageSizes[k]}`).join(" "));
+    // true only when every image a box may fetch has a size: one without is room nobody counted.
+    out("IMAGE_SIZES_COMPLETE", Object.keys(m.images).every((k) => BUILD_ONLY_IMAGE_NAMES.includes(k) || (m.imageSizes ?? {})[k] !== undefined) ? "true" : "false");
     out("NOTES", oneLine(m.notes, 300));
     out("DECISION", d.decision);
     if (d.refuse) out("REASON", oneLine(d.refuse, 300));

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PlayerDebugLog, readPlayerDebugSwitch, remountCause } from "./playerDebug.ts";
+import { PlayerDebugLog, readPlayerDebugSwitch, remountCause, mediaDebugKind, visibilityDetail } from "./playerDebug.ts";
 import { stripComments } from "./testSource.ts";
 
 test("the switch: the URL turns it on or off and is remembered; otherwise the stored value", () => {
@@ -18,6 +18,20 @@ test("only pauses, mutes, media resets, reloads and remounts send a report; the 
   const l = new PlayerDebugLog(40, () => now);
   for (const k of ["mount", "play", "playing", "waiting", "resize", "unmuted", "volume"]) assert.equal(l.push(k), null, k);
   for (const k of ["pause", "muted", "emptied", "iframe-reload", "remount"]) { now += 31_000; assert.ok(l.push(k), k); }
+});
+
+test("the page put away names its own cause (ticket #265): a background pause and Picture in Picture are reported, apart from a self-pause", () => {
+  assert.equal(mediaDebugKind("pause", false), "pause", "a pause on a visible page: the self-pause hunt's row, as before");
+  assert.equal(mediaDebugKind("pause", true), "hidden-pause", "a pause while the page is away is the browser's rule, not a self-pause");
+  assert.equal(mediaDebugKind("enterpictureinpicture", false), "pip-enter");
+  assert.equal(mediaDebugKind("leavepictureinpicture", true), "pip-leave");
+  assert.equal(mediaDebugKind("playing", true), "playing");
+  let now = 0;
+  const l = new PlayerDebugLog(40, () => now);
+  for (const k of ["hidden-pause", "pip-enter", "pip-leave"]) { now += 31_000; assert.ok(l.push(k), `${k} is reported`); }
+  assert.equal(visibilityDetail("hidden", true), "hidden (playing)", "the trail says the player was still going when the page went away");
+  assert.equal(visibilityDetail("hidden", false), "hidden");
+  assert.equal(visibilityDetail("visible", true), "visible");
 });
 
 test("a report says how long since the last tap — the line between 'I paused it' and 'it paused itself'", () => {

@@ -12,6 +12,12 @@ const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 const { createInstanceConfig } = require('./instance-config');
 
+/** stream-ingest's report that none of its values come from its environment: without one, a key it
+ *  reads is refused with "try again" (instance-config.js lockRefusal fails closed, task 101). */
+const ingestReportsNoEnv = (cfg) => cfg.report({ package: 'stream-ingest', state: { loaded: true },
+  keys: Object.fromEntries(require('./instanceSchema.generated.js').INSTANCE_KEYS.filter((e) => e.packages.includes('stream-ingest'))
+    .map((e) => [e.key, { source: 'unset', envName: null, display: null, error: null }])) });
+
 const URL = process.env.SQL_PARSE_DATABASE_URL || '';
 const MK = 'ab'.repeat(32);
 const FAKE_SECRET = 'sk-test-THIS-MUST-NEVER-APPEAR-9f3c';
@@ -36,6 +42,7 @@ test('instance-config against real Postgres', { skip: !URL && 'SQL_PARSE_DATABAS
   const frames = [];
   const cfg = createInstanceConfig({ env: { INSTANCE_MASTER_KEY: MK }, log: quiet, exit: () => assert.fail('must not exit') });
   assert.equal(await cfg.init({ pool, sendInternal: (f) => { frames.push(f); return 1; } }), true, 'first load against an empty layer');
+  await ingestReportsNoEnv(cfg);
 
   await t.test('a plain value: set, overwrite, history, broadcast, resolve', async () => {
     let r = await cfg.write('bot.matrixId', '@bot:example.tv', 'test:admin');
@@ -132,6 +139,8 @@ test('instance-config against real Postgres', { skip: !URL && 'SQL_PARSE_DATABAS
   });
 
   await t.test('ONE unreadable stored credential is an error, an alert and a flag — never a quiet default', async () => {
+    // The test above replaced stream-ingest's report with a sanitising probe: report it as it runs again.
+    await ingestReportsNoEnv(cfg);
     await cfg.write('elevenlabs.apiKey', 'el-good-value-000000000001', 'test:admin');
     await cfg.write('youtube.apiKey', 'yt-good-value-000000000002', 'test:admin');
     // Corrupt one row the way a wrong-key restore or a hand edit would.

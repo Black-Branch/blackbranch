@@ -1,13 +1,16 @@
-// The Discord page's routes, wired to this process: the pool, the host's drop box (every call to the
-// bridge is the host's: the bridge's token never reaches the site), the doctor's Discord bridge row.
-// SERVER ONLY. The handlers are discordAdmin.ts.
+// The Discord page's routes, wired to this process: the pool, and ONE way to the bridge: the host's
+// drop box on the bundle (every call is the host's: the bridge's token never reaches the site, and
+// the doctor's Discord bridge row says its state), or, when its address is set, the door of a bridge
+// on another machine (discordDoor.ts). SERVER ONLY. The handlers are discordAdmin.ts.
 import pool from "@/lib/db";
 import { answers, hostRequestsAvailable, hostResult, requestHost } from "../hostRequests";
 import { instanceBool, instanceString } from "../instanceConfigServer";
 import { doctorView } from "../doctor/doctorServer";
 import { bridgeStateFrom, type DiscordDeps, type BridgeState } from "./discordAdmin";
 import type { BridgeAnswer, BridgeCall } from "./discordLink";
-import { readBridgeLinks } from "./desiredServer";
+import { doorConfigNow, readBridgeLinks, feedEnv } from "./desiredServer";
+import { doorDeps } from "./discordDoor";
+import { askRun } from "./reconcileRun";
 
 /** How long a call waits for the host's answer (the bridge's own call takes seconds; linking a room
  *  syncs it first), and how often it looks. */
@@ -55,6 +58,13 @@ async function runFinishedSince(iso: string): Promise<boolean> {
 }
 
 export function discordDeps(admin?: string): DiscordDeps {
+  const reconcile = instanceBool("community.reconciler") ? () => askRun("apply") : null;
+  if (doorConfigNow() !== null) {
+    return {
+      pool, admin, hubRoomId, reconcile, runFinishedSince,
+      ...doorDeps({ config: doorConfigNow, pool, hubRoomId, serviceUserId: () => feedEnv().serviceUserId }),
+    };
+  }
   return {
     pool, admin,
     call,
@@ -63,7 +73,7 @@ export function discordDeps(admin?: string): DiscordDeps {
     links: readBridgeLinks,
     askHost: (verb) => requestHost(verb),
     hostAnswer: () => hostResult("discord-links"),
-    reconcile: instanceBool("community.reconciler") ? () => requestHost("community-reconcile") : null,
+    reconcile,
     runFinishedSince,
     bridgeState,
   };

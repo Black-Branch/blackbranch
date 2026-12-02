@@ -141,7 +141,7 @@ test("the glass fill keeps its solid phone default while transparency is untouch
   assert.ok(body, "glassAlpha not found");
   assert.match(body, /if \(deviceClass\(\) === "mobile" && settingGet\("theme_transparencyOn"\) === null\) return 1;/);
   assert.match(body, /return alphaOf\(ctx, ctx\.get\("glassOpacity"\)\);/);
-  assert.match(REG, /function applyGlassBg\(ctx: ApplyCtx\)\{ setProp\("--glass-bg", hexToRgba\(ctx\.get\("glassColor"\), glassAlpha\(ctx\)\)\); \}/);
+  assert.match(REG, /function applyGlassBg\(ctx: ApplyCtx\)\{ setProp\("--glass-bg", hexToRgba\(ctx\.get\("glassColor"\), glassAlpha\(ctx\)\)\); applyInk\(ctx\); \}/);
   // The panel tint must NOT inherit the phone arm — it stays alphaOf-only.
   const panel = /function applyPanel\(ctx: ApplyCtx\)\s*\{([\s\S]*?)\n\}/.exec(REG)?.[1] ?? "";
   assert.ok(panel, "applyPanel not found");

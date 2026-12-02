@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 import { siteName } from "@/app/lib/siteName";
 import { getStripe, stripeConfigured, publicOrigin } from "@/app/lib/stripe";
 import { resolveTipDisplayName } from "@/app/lib/tipDisplayNameServer";
+import { hideStylingRequested } from "@/app/lib/tipCardIdentity";
 import { supportBranding, SAVED_PM_OPTIONS, CUSTOMER_UPDATE } from "@/app/lib/billingServer";
 import { ensureStripeCustomerOrBusy } from "@/app/lib/stripeCustomer";
 import type Stripe from "stripe";
@@ -39,6 +40,9 @@ export async function POST(req: NextRequest) {
   const session = await auth();
   const matrixId = session?.user?.id ?? null;
   const anonymous = body?.anonymous === true;
+  // "Hide my username styling" (ADR 0150): the card plain even under the account's own name.
+  // Presentation only — stamped on the metadata for the webhook's card, never on an amount.
+  const hideStyling = hideStylingRequested(body?.hideStyling, { matrixId, anonymous });
 
   // Optional donor-supplied label/message. Both land on the on-stream overlay,
   // so they get the SAME invisible/bidi-control stripping every other display
@@ -124,6 +128,7 @@ export async function POST(req: NextRequest) {
       display_name: displayName,
       message: rawMsg,
       anonymous: anonymous ? "1" : "0",
+      hide_styling: hideStyling ? "1" : "0",
       amount_cents: String(cents),
     },
     payment_intent_data: {

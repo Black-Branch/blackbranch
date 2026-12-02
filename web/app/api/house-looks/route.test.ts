@@ -17,7 +17,7 @@ const fn = (name: string) => {
 test("GET is public and every blob is stripped of personal keys on the way OUT", () => {
   const get = fn("GET");
   assert.doesNotMatch(get, /requireUser|requireAdmin|auth\(\)/, "signed-out viewers get house looks too");
-  assert.match(get, /houseBlob\(migrateSettingsBlob\(/, "the read path does not strip — a seeded house look carries a name colour");
+  assert.match(get, /lookOnly\(migrateSettingsBlob\(/, "the read path does not strip — a seeded house look carries a name colour");
   assert.match(get, /FROM site\.house_looks/);
 });
 
@@ -38,7 +38,8 @@ test("PUT and DELETE refuse anyone but an admin BEFORE touching the table", () =
 
 test("PUT whitelists, strips and caps the blob, and records who published it", () => {
   const put = fn("PUT");
-  assert.match(put, /houseBlob\(sanitizeSettingsBlob\(/);
+  assert.match(put, /sanitizeLookBlob\(incoming as Record<string, unknown>\)/);
+  assert.doesNotMatch(put, /sanitizeSettingsBlob/, "the active-settings whitelist would drop a look's phone side");
   assert.match(put, /MAX_BLOB_LEN/);
   assert.match(put, /updated_by/);
   assert.match(put, /slot < 1 \|\| slot > 4/);

@@ -1,15 +1,17 @@
 "use client";
 
 import { CHAT_FONT } from "@/app/lib/chatFont";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useId, useMemo } from "react";
+import { FoldRegion } from "@/app/components/chrome";
 import { RoomStateEvent } from "matrix-js-sdk";
 import type { Room, RoomMember } from "matrix-js-sdk";
 import { Avatar } from "@/app/components/Avatar";
 import { memberAvatar } from "@/app/lib/matrixDisplay";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
 import { PresenceDot } from "@/app/components/PresenceDot";
 import { useUserColors, useWantUserStyles } from "@/app/lib/useUserColors";
 import { usernameColor } from "@/app/lib/avatarColor";
+import { readableColor } from "@/app/lib/colors";
 import { memberContentColor } from "@/app/lib/matrixProfileColor";
 import { usePresence, presenceOf, matrixSnapshotOf } from "@/app/lib/usePresence";
 import { deriveState, presenceLine } from "@/app/lib/presenceState";
@@ -17,6 +19,10 @@ import { groupMembers, type MemberView, type Category, type MemberBadge } from "
 import { MemberCard, memberName, fromDiscord, usernameStyle } from "@/app/components/MemberCard";
 import { siteName } from "@/app/lib/siteName";
 import { useCommunityLadder } from "@/app/lib/communityAnswer";
+import { NickName } from "@/app/lib/adminNicknames";
+import { useUserLooks } from "@/app/lib/useUserLooks";
+import { lookAvatar, personIdOf } from "@/app/lib/userStyleStore";
+import { oneRowPerPerson } from "@/app/lib/puppetAlias";
 
 // The members list: Streamer > Staff > Mods > Bots > Supporters > Members >
 // Discord, from the server's role ladder (names, colours, which roles get a
@@ -41,10 +47,15 @@ function readOpen(): Record<GroupKey, boolean> {
 }
 
 // Username colour with the same precedence as the message row: explicit
-// per-user colour → the member event's username-colour field → deterministic hash.
+// per-user colour → the member event's username-colour field → deterministic hash — then lifted
+// to a readable contrast on the dark panel (readableColor, 4.5:1, hue kept), the rule the live
+// chat's names already follow (chatNameColor.ts). Task 84 (k: "inconsistent shadow being used for
+// names in the member list"): every name here carries the same shadow, but a very dark chosen
+// colour (a deep red) drowned in it and read as a dark glow while light names read clean. The
+// person's colour stays theirs; it is only lifted until it reads, as in the chat.
 function memberColor(m: RoomMember, userColors: Record<string, string>): string {
   const fromMember = memberContentColor(m.events?.member?.getContent() as Record<string, unknown> | undefined);
-  return userColors[m.userId] ?? fromMember ?? usernameColor(memberName(m));
+  return readableColor(userColors[m.userId] ?? fromMember ?? usernameColor(memberName(m)));
 }
 
 export function MemberList({ room, myUserId, onMessage, moderationScope }: {
@@ -56,6 +67,7 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
   moderationScope?: () => Room[];
 }) {
   const userColors = useUserColors();
+  const looks = useUserLooks();
   const [members, setMembers] = useState<RoomMember[]>(() => room.getJoinedMembers());
   useWantUserStyles(members.map((m) => m.userId));
   const [card, setCard] = useState<{ m: RoomMember; x: number; y: number } | null>(null);
@@ -87,7 +99,7 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
   });
 
   // The rule runs once per poll tick / membership change, not per render.
-  const { groups, inactive, badges, byId } = useMemo(() => {
+  const { groups, inactive, badges, byId, alsoDiscord } = useMemo(() => {
     const byId = new Map<string, { m: RoomMember; view: MemberView; lastActive: number | null; site: ReturnType<typeof presenceOf> }>();
     // Not just `!!dir`: a directory answer with an empty users map is
     // indistinguishable from "no answer yet" (in practice it means the route
@@ -95,11 +107,15 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
     // see loadPresenceDirectory's now-unswallowed error), so treat it the
     // same as unknown rather than as "confirmed, nobody's here".
     const known = !!dir && Object.keys(dir.users).length > 0;
-    const views: MemberView[] = members.map((m) => {
+    // One row per person (ADR 0158): a Discord puppet whose person is listed too is folded into them.
+    const one = oneRowPerPerson(members.map((m) => m.userId), looks);
+    const listed = new Set(one.ids);
+    const views: MemberView[] = members.filter((m) => listed.has(m.userId)).map((m) => {
       const site = presenceOf(dir, m.userId);
       const { state, lastActive, inactive } = deriveState(site, matrixSnapshotOf(room, m.userId), now);
       const view: MemberView = {
-        userId: m.userId, label: memberName(m), powerLevel: m.powerLevel, fromDiscord: fromDiscord(m),
+        userId: m.userId, label: looks[m.userId]?.n ?? memberName(m), powerLevel: m.powerLevel,
+        fromDiscord: fromDiscord(m),
         // Before the directory's first real answer, `known` is false and every
         // site-only member reads back with no lastActive — that's "unknown",
         // not "unseen for 14 days", so the fold waits for a real answer
@@ -110,28 +126,30 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
       byId.set(m.userId, { m, view, lastActive, site });
       return view;
     });
-    return { ...groupMembers(views, ladder), byId };
-  }, [members, dir, room, now, ladder]);
+    return { ...groupMembers(views, ladder), byId, alsoDiscord: one.alsoDiscord };
+  }, [members, dir, room, now, ladder, looks]);
 
   const rows = (list: MemberView[]) => list.map((v) => {
     const entry = byId.get(v.userId);
     if (!entry) return null;
     const { m, lastActive, site } = entry;
+    // A row that wears a person's name wears their picture (lookAvatar, task 70 round 5).
+    const picture = lookAvatar(looks, m.userId, memberAvatar(m), (id) => memberAvatar(room.getMember(id)));
     const badge = badges.get(v.userId);
     return (
       <button key={v.userId} type="button" data-member={v.userId}
         onClick={(e) => setCard({ m, x: e.currentTarget.getBoundingClientRect().left, y: e.clientY })}
         className="mx-member w-full min-h-11 px-3 py-1 flex items-center gap-2 hover:bg-surface-1 rounded-md text-left transition-colors">
         <span className="relative shrink-0">
-          <Avatar mxcUrl={memberAvatar(m)} name={v.label} size="md" />
+          <Avatar mxcUrl={picture} name={v.label} size="md" />
           <span className="absolute -bottom-0.5 -right-0.5">
             <PresenceDot state={v.state} title={presenceLine(v.state, lastActive, now)} />
           </span>
         </span>
         <span className="flex-1 min-w-0">
           <span className="block truncate text-shadow-chat" style={{ fontSize: CHAT_FONT, ...usernameStyle, color: memberColor(m, userColors) }}>
-            {v.label}
-            {v.fromDiscord && <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />}
+            <NickName name={v.label} matrixId={personIdOf(looks, v.userId)} />
+            {(v.fromDiscord || alsoDiscord.has(v.userId)) && <NameMark platform="discord" className="ml-1" />}
           </span>
           {site?.statusText && <span data-status-text className="block truncate text-3xs text-muted">{site.statusText}</span>}
         </span>
@@ -144,9 +162,11 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
   // button gave keyboard/AT users a focus stop that does nothing on
   // activation. Only the two collapsible headings (Discord, Inactive) are
   // buttons, and they carry aria-expanded so their state is announced.
+  const regionBase = useId();
+  const regionOf = (key: GroupKey) => `${regionBase}-${key}`;
   const heading = (key: GroupKey, label: string, count: number, collapsible: boolean, shown?: boolean, colour?: string | null) =>
     collapsible ? (
-      <button type="button" data-group={key} aria-expanded={!!shown} onClick={() => toggle(key)}
+      <button type="button" data-group={key} aria-expanded={!!shown} aria-controls={regionOf(key)} onClick={() => toggle(key)}
         className="w-full px-3 text-3xs uppercase tracking-wider text-muted mb-1 text-left hover:text-body">
         {label} — {count}
       </button>
@@ -172,14 +192,16 @@ export function MemberList({ room, myUserId, onMessage, moderationScope }: {
         return (
           <div key={g.key} className="mb-2">
             {heading(g.key, g.label, g.members.length, collapsible, shown, g.colour)}
-            <div data-group-rows={g.key}>{shown && rows(g.members)}</div>
+            {collapsible
+              ? <FoldRegion open={!!shown} id={regionOf(g.key)} label={g.label} lazy><div data-group-rows={g.key}>{rows(g.members)}</div></FoldRegion>
+              : <div data-group-rows={g.key}>{rows(g.members)}</div>}
           </div>
         );
       })}
       {inactive.length > 0 && (
         <div className="mb-2">
           {heading("inactive", "Inactive", inactive.length, true, open.inactive)}
-          <div data-group-rows="inactive">{open.inactive && rows(inactive)}</div>
+          <FoldRegion open={!!open.inactive} id={regionOf("inactive")} label="Inactive" lazy><div data-group-rows="inactive">{rows(inactive)}</div></FoldRegion>
         </div>
       )}
 

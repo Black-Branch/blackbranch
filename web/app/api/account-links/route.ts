@@ -1,13 +1,16 @@
 import pool from "@/lib/db";
 import { requireUser } from "@/app/lib/authGuard";
 import { isModUser } from "@/app/lib/admin";
-import { getConfiguredPlatforms, missingScopes } from "@/app/lib/platformOAuth";
-import { viewerMayLink } from "@/app/lib/viewerLinks";
+import { isStreamerAccount, missingScopes } from "@/app/lib/platformOAuth";
+import { discordJoinsReadable, linkablePlatforms } from "@/app/lib/viewerLinks";
 import { revokePlatformGrant } from "@/app/lib/platformRevoke";
 import { decToken } from "@/app/lib/tokenCrypto";
 import { createCooldown } from "@/app/lib/rateLimit";
 import { streamApiFetch } from "@/app/lib/streamApi";
-import { unlinkPlatformAccount } from "@/app/lib/platformUnlink";
+import { unlinkPlatformAccount, transactionOn } from "@/app/lib/platformUnlink";
+import { IDENTITY_ONLY_SQL } from "@/app/lib/platformAccountLink";
+import { OWN_PUPPET_KNOWN_SQL } from "@/app/lib/discordPuppets";
+import { discordGhostPattern } from "@/app/lib/discordSender";
 
 type LinkedAccount = {
   platform: string;
@@ -19,13 +22,19 @@ type LinkedAccount = {
   missingScopes: string[];
   /** The platform refused this link's refresh (v160, platformTokens.ts): it needs reconnecting. */
   expired: boolean;
+  /** Linked by a sign-in through the platform (signinPrelink.ts): the identity, no posting token —
+   *  posting is the connect flow ("Allow sending to …"). */
+  identityOnly: boolean;
 };
+
+/** A sign-in through a platform that could not link it, said once on Linked accounts. */
+type PrelinkNote = { platform: string; kind: "held_elsewhere" | "other_account_here" };
 
 export async function GET() {
   const matrixId = await requireUser();
   if (typeof matrixId !== "string") return matrixId;
 
-  const [{ rows }, isMod, showLinks] = await Promise.all([
+  const [{ rows }, isMod, showLinks, notes] = await Promise.all([
     pool.query<{
       provider: string;
       provider_account_id: string;
@@ -33,9 +42,11 @@ export async function GET() {
       linked_at: Date;
       scope: string | null;
       refresh_failed_at: Date | null;
+      identity_only: boolean;
     }>(
-      `SELECT provider, provider_account_id, account_display_name, linked_at, scope, refresh_failed_at
-       FROM site.accounts
+      `SELECT provider, provider_account_id, account_display_name, linked_at, scope, refresh_failed_at,
+              ${IDENTITY_ONLY_SQL} AS identity_only
+       FROM site.accounts a
        WHERE matrix_id = $1 AND type IN ('oauth', 'atproto')
        ORDER BY linked_at DESC`,
       [matrixId]
@@ -43,6 +54,11 @@ export async function GET() {
     isModUser(),
     pool.query<{ show_links: boolean }>(`SELECT show_links FROM site.users WHERE matrix_id = $1`, [matrixId])
       .then((r) => r.rows[0]?.show_links === true).catch(() => false),
+    pool.query<PrelinkNote>(
+      `SELECT DISTINCT platform, kind FROM site.prelink_marks
+        WHERE matrix_id = $1 AND kind IN ('held_elsewhere', 'other_account_here') ORDER BY platform, kind`,
+      [matrixId],
+    ).then((r) => r.rows).catch(() => [] as PrelinkNote[]),
   ]);
 
   const accounts: LinkedAccount[] = rows.map(r => ({
@@ -51,15 +67,22 @@ export async function GET() {
     displayName: r.account_display_name,
     linkedAt: r.linked_at.toISOString(),
     scopes: r.scope,
-    missingScopes: missingScopes(r.provider, r.scope, isMod),
+    missingScopes: missingScopes(r.provider, r.scope, isMod, isStreamerAccount(matrixId)),
     expired: r.refresh_failed_at !== null,
+    identityOnly: r.identity_only,
   }));
 
   // The env-derived platform availability, so the profile card's Linked
   // Accounts panel can render without its own server page.
-  const configured: string[] = getConfiguredPlatforms().filter((p) => viewerMayLink(p));
-  if (process.env.ATPROTO_PRIVATE_JWK) configured.push("streamplace");
-  return Response.json({ accounts, configuredPlatforms: configured, showLinks });
+  const configured = linkablePlatforms();
+  // Whether a Discord link joins anything here (the bridge's accounts are readable): only then does
+  // the panel say what it does (ADR 0158; task 70 F4).
+  // Whether the site knows the bridge's account for this person's Discord link yet: with the switch on,
+  // their Discord row says "right now" or "once you have posted" truthfully (discordLookState.ts).
+  const discordPuppetKnown = accounts.some((a) => a.platform === "discord")
+    ? await pool.query<{ known: boolean }>(OWN_PUPPET_KNOWN_SQL, [matrixId, discordGhostPattern()]).then((r) => r.rows[0]?.known === true).catch(() => false)
+    : false;
+  return Response.json({ accounts, configuredPlatforms: configured, showLinks, prelinkNotes: notes, identityJoins: discordJoinsReadable(), discordPuppetKnown });
 }
 
 // One switch per person per few seconds: each save rebuilds stream-api's sponsor pool.
@@ -100,6 +123,7 @@ export async function DELETE(req: Request) {
   // stream-api call removes nothing: 503, try again.
   const result = await unlinkPlatformAccount(matrixId, platform, {
     query: (sql, params) => pool.query(sql, params),
+    transaction: transactionOn(pool),
     streamUnlink: async (b) => (await streamApiFetch("/identity/unlink", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b),
     })).status,

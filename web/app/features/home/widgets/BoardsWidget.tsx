@@ -14,6 +14,7 @@ import { useNameInk } from "@/app/lib/nameInk";
 import { useAnimFenceRef } from "@/app/lib/animFence";
 import { avatarBg } from "@/app/lib/avatarColor";
 import { emoteCrossOrigin } from "@/app/lib/emoteRes";
+import { HomeLines } from "./HomeLines";
 
 // The Leaderboard: a list with face chips — the face name as the title, the
 // window pills beside it, a chip per face (wrapping, so every face is
@@ -28,13 +29,20 @@ const warmed = new Set<string>();
 // The AI-score faces only where the install's plugin computes those scores (boardFacesShown.ts).
 const FACES = facesShown(messageScores());
 
-export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
+export function BoardsWidget({ boards, loading, live, signedIn, hidden, count = 10, chips = true, windows = true, foldRoom = false }: {
   boards: HomeBoards | null;
   loading: boolean;
   live: boolean;
   signedIn: boolean;
   /** The boards switched off in the Admin Panel (leaderboard.hidden). */
   hidden?: readonly string[];
+  /** Rows shown (the widget's size); the You row shows when your place is below them. */
+  count?: number;
+  /** The board chips (off: the remembered board stays); the window pills (off: Stream live, Week offline). */
+  chips?: boolean;
+  windows?: boolean;
+  /** The card's fold caret sits in its top-right corner (Widget.tsx): this header leaves it room. */
+  foldRoom?: boolean;
 }) {
   const [storedFace, setStoredFace] = useLocalStorageString("home_board_face");
   const offered = useMemo(() => {
@@ -44,7 +52,8 @@ export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
   const pick = faceShown(faceOrDefault(storedFace), offered);
   // The vote score is faceShown's fallback; when that board is switched off too, the first one offered.
   const face: FaceId = offered.some((f) => f.id === pick) ? pick : offered[0]!.id;
-  const [picked, setPicked] = useState<WindowId | null>(null);
+  const [pickedWin, setPicked] = useState<WindowId | null>(null);
+  const picked = windows ? pickedWin : null;
   const wanted = picked ?? defaultWindow(live);
   // The Streams face offers no Stream window: a Stream pick carried onto it
   // falls to its first offered window (Week).
@@ -77,13 +86,13 @@ export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
       if (url && !warmed.has(url)) { warmed.add(url); new Image().src = url; }
     }
   }, [boards]);
-  const highlightKey = rank && rank.rank <= 10 ? rank.key : null;
+  const highlightKey = rank && rank.rank <= count ? rank.key : null;
 
   return (
-    <div className="flex flex-col gap-2 min-w-0">
-      <div className="flex items-center justify-between gap-2 min-w-0">
+    <div className="flex flex-col gap-2 min-w-0 flex-1 min-h-0">
+      <div className={`flex items-center justify-between gap-2 min-w-0${foldRoom ? " pr-7" : ""}`}>
         <h2 className="text-sm font-semibold text-strong truncate">{faceLabel(face)}</h2>
-        <div className="flex gap-0.5 shrink-0">
+        {windows && <div className="flex gap-0.5 shrink-0">
           {windowsFor(face).map((w) => (
             <button
               key={w}
@@ -95,9 +104,9 @@ export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
               {windowLabel(w)}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      {chips && <div className="flex flex-wrap gap-1.5">
         {offered.map((f) => (
           <button
             key={f.id}
@@ -109,16 +118,17 @@ export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
             {f.label}
           </button>
         ))}
-      </div>
+      </div>}
       {rows === null
         // A body with a null window is one still warming on the server.
         ? <p>{loading || boards ? "Loading…" : "Couldn't load right now."}</p>
         : rows.length === 0
           ? <p className="text-muted">Nothing yet</p>
           : (
-            <ul className="flex flex-col">
-              {rows.map((r) => <Row key={r.key} face={face} r={r} highlight={r.key === highlightKey} />)}
-              {rank && rank.rank > 10 && (
+            <HomeLines className="flex flex-col">
+              {/* The card's rows hold `count` lines: with the own rank under them, one fewer board row. */}
+              {rows.slice(0, rank && rank.rank > count ? Math.max(1, count - 1) : count).map((r) => <Row key={r.key} face={face} r={r} highlight={r.key === highlightKey} />)}
+              {rank && rank.rank > count && (
                 <li className="flex items-center gap-2 pt-1 mt-1 border-t border-dashed border-edge text-muted">
                   <span className="w-5 text-right tabular-nums">{rank.rank}</span>
                   <span className="w-5 h-5 rounded-full bg-surface-3 shrink-0" />
@@ -126,7 +136,7 @@ export function BoardsWidget({ boards, loading, live, signedIn, hidden }: {
                   <span className="tabular-nums">{formatValue(face, rank.value)}</span>
                 </li>
               )}
-            </ul>
+            </HomeLines>
           )}
     </div>
   );

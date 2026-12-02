@@ -260,7 +260,8 @@ test("points: an unknown purpose is refused, and an absent one still means a tip
 
 test("the pressed button (fundingSource) is read through orderFundingSource, refused when unknown, and reaches BOTH order paths", () => {
   assert.match(order, /const fundingSource = orderFundingSource\(body\?\.fundingSource\);/, "the route must read the button through the one helper");
-  assert.match(order, /if \(!fundingSource\) return new Response\("Bad funding source", \{ status: 400 \}\);/, "an unknown funding source must 400, not become a PayPal order");
+  // The block also writes the refusal's journal line first (task 89).
+  assert.match(order, /if \(!fundingSource\) \{\s*logPaypalRefusal\("order", "bad_funding_source", \{\}\);\s*return new Response\("Bad funding source", \{ status: 400 \}\);/, "an unknown funding source must 400, not become a PayPal order");
   assert.match(pointsBranch, /pointsOrders\.open\(\{ matrixId: buyer, cents, fundingSource \}\)/, "a points purchase must carry the button");
   assert.match(order, /createPaypalOrder\(\{ amountUsd: cents \/ 100, customId: externalId, fundingSource \}\)/, "a tip must carry the button");
   assert.ok(order.indexOf("orderFundingSource(") < order.indexOf("isPaypalOrderLimited("), "the refusal is an input refusal: before the throttle");

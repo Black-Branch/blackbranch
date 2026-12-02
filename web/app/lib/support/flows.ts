@@ -93,11 +93,6 @@ function allNodes(f: SupportFacts): FlowNode[] {
           action: { kind: "answer", text:
             `Hover over a message in chat (on a phone, tap it) and the ▲ ▼ buttons show at its top right. Votes add to the writer's ${scoreName()}; you can't vote on your own messages.` },
         },
-        {
-          key: "faq-radio", label: "The radio", module: "radio",
-          action: { kind: "answer", text:
-            "The Radio tab plays the station. The Library shows the whole catalogue by album: download songs or whole albums, and heart the ones you like so you can find them again (sign in to use hearts)." },
-        },
         f.subscriptions && {
           key: "faq-encrypted", label: "Redacted messages",
           action: { kind: "answer", text:
@@ -113,7 +108,7 @@ function allNodes(f: SupportFacts): FlowNode[] {
         {
           key: "howto-namestyle", label: "Change my name style",
           action: { kind: "answer", text:
-            "Open your profile card → Appearance. Colours, fonts and effects live there"
+            "Open your profile card → Appearance. Colors, fonts and effects live there"
             + (f.subscriptions ? "; some of them are Supporter perks" : "")
             + ". Changes show up in chat at once." },
         },
@@ -122,11 +117,6 @@ function allNodes(f: SupportFacts): FlowNode[] {
           action: { kind: "answer", text:
             `Tap the coin chip above the composer, pick an amount, type your message, send. It posts highlighted and spends ${currencyName()}.`
             + (f.tts ? " Big cheers are read out on stream — there's a toggle on the chip if you'd rather yours weren't." : "") },
-        },
-        {
-          key: "howto-music", label: "Download the music", module: "radio",
-          action: { kind: "answer", text:
-            "Radio tab → Library. Every song has a download button, and each album has one that zips the whole thing." },
         },
         {
           key: "howto-popout", label: "Pop out the chat",

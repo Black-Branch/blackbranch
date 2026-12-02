@@ -68,7 +68,7 @@ export function FloatingPicker<K extends string>({
   return createPortal(
     <div
       ref={menuRef}
-      className="fixed flex flex-col glass rounded-lg overflow-hidden min-w-32"
+      className="window-text-scope fixed flex flex-col glass rounded-lg overflow-hidden min-w-32"
       style={{ zIndex: "var(--z-float)", left: box?.left ?? -9999, top: box?.top ?? -9999 }}
     >
       {items.map((t) => (

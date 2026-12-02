@@ -5,6 +5,7 @@ import { Chats, Broadcast, Lock, Check } from "@phosphor-icons/react/dist/ssr";
 import { siteName } from "@/app/lib/siteName";
 import { platformLabel } from "@/app/lib/platforms";
 import { refusalState } from "@/app/lib/crossPostCopy";
+import { allowSendingLabel } from "@/app/lib/prelinkCopy";
 import { ENCRYPTED_DEST } from "@/app/lib/sendDestination";
 import { ctlBox, ctlClass } from "@/app/lib/composerControls";
 import { useOutsideClick } from "@/app/lib/useOutsideClick";
@@ -34,6 +35,10 @@ type SendToButtonProps = {
    *  to `forcedDest`, untouched underneath. `null` when no window binds the
    *  composer (the DM window is one that does). */
   binding?: { face: BindingFace; release: () => void } | null;
+  /** Platforms linked by signing in only: offered as their posting step, never as a destination. */
+  postingStep?: readonly string[];
+  /** Start the posting step (the connect flow) for one of them. */
+  onAllow?: (platform: string) => void;
 };
 
 /**
@@ -57,7 +62,7 @@ type SendToButtonProps = {
  * support conversation. It is reached by `/support`, by the greeting bubble,
  * and from the panel — never from this row.
  */
-export function SendToButton({ destCycle, forcedDest, onPick, onDisarm, onRetry, refusals, binding }: SendToButtonProps) {
+export function SendToButton({ destCycle, forcedDest, onPick, onDisarm, onRetry, refusals, binding, postingStep = [], onAllow }: SendToButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -66,7 +71,8 @@ export function SendToButton({ destCycle, forcedDest, onPick, onDisarm, onRetry,
   useOutsideClick([wrapRef, popRef], () => setOpen(false), { enabled: open, escape: true });
   // A bound window must show its face even for a user with no cross-post
   // destinations — a DM is a place a message goes whether or not Twitch is linked.
-  if (!binding && destCycle.length <= 1) return null;
+  const allowable = onAllow ? postingStep : [];
+  if (!binding && destCycle.length <= 1 && allowable.length === 0) return null;
   if (binding) {
     const { label, avatarUrl } = binding.face;
     return (
@@ -115,7 +121,8 @@ export function SendToButton({ destCycle, forcedDest, onPick, onDisarm, onRetry,
       // to live here (1.8 em of --chat-font-size, tracking the field's rendered
       // height at any chat size) is now the shared CTL_SIZE every control uses.
       // Spacing is the row's `gap`, not per-button margins.
-      className={`${ctlClass(!!forcedDest)} mx-0 chat-sendto-btn`}
+      className={`composer-hit relative ${ctlClass(!!forcedDest)} mx-0 chat-sendto-btn`}
+      data-hit-l="gap-mr1" data-hit-r="gap"
       style={{
         ...ctlBox,
         ...(encrypted
@@ -165,6 +172,21 @@ export function SendToButton({ destCycle, forcedDest, onPick, onDisarm, onRetry,
               </button>
             );
           })}
+          {allowable.map((p) => (
+            <button
+              key={`allow-${p}`}
+              type="button"
+              role="menuitem"
+              onMouseDown={keepFocus}
+              onClick={() => { setOpen(false); onAllow?.(p); }}
+              className="w-full px-3 py-2 text-left text-muted hover:bg-surface-2 flex items-center gap-2 transition-colors"
+            >
+              <span className="flex w-4 items-center justify-center" style={{ color: PLATFORM_COLORS[p] }}>
+                <PlatformIcon platform={p} size="0.9em" />
+              </span>
+              <span className="flex-1">{allowSendingLabel(destLabel(p))}…</span>
+            </button>
+          ))}
         </div>
       </ComposerPopover>
     )}

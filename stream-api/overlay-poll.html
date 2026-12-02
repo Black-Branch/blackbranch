@@ -130,7 +130,7 @@
       clockEl.textContent = fmt((state.endsAt - Date.now()) / 1000);
       document.getElementById('hint').style.display = '';
     } else {
-      clockEl.textContent = state.status === 'cancelled' ? 'Cancelled' : 'Final';
+      clockEl.textContent = state.status === 'cancelled' ? 'Canceled' : 'Final';
       document.getElementById('hint').style.display = 'none';
     }
   }

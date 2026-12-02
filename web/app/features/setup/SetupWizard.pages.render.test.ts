@@ -48,7 +48,9 @@ test("W14: every button on a setup page has an opaque background — no transluc
   for (const [step, data] of [["module:stripe", stripeData()], ["site", { fields: SITE_FIELDS, values: {}, icons: { upload: true, staged: false } }],
     ["modules", { modules: [{ id: "obs", label: "OBS control", description: "d", on: true, hasSetup: true, note: "n" }], core: [], later: [] }]] as const) {
     const m = mount(step, data as Record<string, unknown>);
-    const buttons = [...m.host.querySelectorAll("button")].filter((b) => b.getAttribute("role") !== "switch");
+    // A fold's heading (chrome Fold: a guide's "How, step by step") is words with a caret and no
+    // surface at all — nothing a see-through theme could erase; its text is the readable-text rule's.
+    const buttons = [...m.host.querySelectorAll("button")].filter((b) => b.getAttribute("role") !== "switch" && !b.classList.contains("chrome-fold-summary"));
     assert.ok(buttons.length >= 1, `vacuity anchor: ${step} drew no button`);
     // The file picker's own button is styled too (file:bg-raised).
     for (const f of m.host.querySelectorAll('input[type="file"]')) assert.match(f.className, /file:bg-raised/);

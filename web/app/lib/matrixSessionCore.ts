@@ -46,6 +46,19 @@ export class SignedOutSessionError extends Error {
   }
 }
 
+/**
+ * The 401 for a session that has ended, or null for anything else. `revoked` (confirmed: the
+ * browser wipes this device's crypto store) carries the user and device so the wipe is scoped;
+ * `signed_out` keeps the store and device id. Every route that resolves a session answers with it.
+ */
+export function endedSessionResponse(e: unknown): Response | null {
+  if (e instanceof RevokedSessionError) {
+    return Response.json({ error: "session_expired", reason: "revoked", matrixId: e.matrixId, deviceId: e.deviceId }, { status: 401 });
+  }
+  if (e instanceof SignedOutSessionError) return Response.json({ error: "session_expired", reason: "signed_out" }, { status: 401 });
+  return null;
+}
+
 /** The token endpoint itself refused the refresh grant (RFC 6749 §5.2) — a refusal, not yet a
  *  verdict: `invalid_grant` also means "issued to another client", which is our own fault.
  *  @test-only exported so the tests can make a refresh stub refuse; the product throws it only

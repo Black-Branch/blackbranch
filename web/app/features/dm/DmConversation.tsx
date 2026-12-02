@@ -38,6 +38,8 @@ import { useSetting, useMinuteTick } from "@/app/lib/useSetting";
 import type { TsFormat } from "@/app/lib/chatTime";
 import { matrixHandle } from "@/app/lib/matrixHandle";
 import { getMemberDisplayName } from "@/app/lib/matrixDisplay";
+import { setDmWindowOnScreen } from "@/app/lib/dm/bus";
+import { elementOnScreen } from "@/app/lib/onScreen";
 import { senderLabel } from "@/app/lib/discordSender";
 import { stripReplyFallback } from "@/app/lib/stripReplyFallback";
 import { useTypingSender, useTypingUsers } from "@/app/lib/useTyping";
@@ -97,6 +99,9 @@ function Conversation({ client, room, me, peerName, accepted, typed, onReply, on
   // Marked read as the Community timeline does — only an accepted conversation (an unanswered
   // request stays unread), at its newest line.
   useReadReceipts({ client, room, newestEvent: events[events.length - 1] ?? null, anchored: accepted && atBottom });
+  // On screen while its list is in front of the person: a message here then sends no notification
+  // to this device (lib/dm/bus.ts roomsOnScreen, push/pushRoomBridge.ts).
+  useEffect(() => setDmWindowOnScreen(room.roomId, () => elementOnScreen(scrollRef.current)), [room.roomId, scrollRef]);
 
   // Sending your own line takes you to it, as the Community timeline does on send (Discord too):
   // the line is typed in the chat box (DmHost), so the cue is its local echo arriving newest —
@@ -194,7 +199,7 @@ function Conversation({ client, room, me, peerName, accepted, typed, onReply, on
             count={rendered.length}
             hitStart={hitStart}
             paginating={paginating}
-            emptyText="No messages yet — type in the chat box below to say something."
+            emptyText="No messages yet"
             rows={rows}
           />
         </div>

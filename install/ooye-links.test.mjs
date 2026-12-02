@@ -26,7 +26,8 @@ CREATE TABLE "guild_space" ("guild_id" TEXT NOT NULL, "space_id" TEXT NOT NULL, 
 CREATE TABLE "channel_room" ("channel_id" TEXT NOT NULL, "room_id" TEXT NOT NULL UNIQUE, "name" TEXT NOT NULL, "nick" TEXT,
   "thread_parent" TEXT, "custom_avatar" TEXT, "last_bridged_pin_timestamp" INTEGER, "speedbump_checked" INTEGER,
   "guild_id" TEXT NOT NULL, "custom_topic" INTEGER DEFAULT 0, PRIMARY KEY("channel_id"),
-  FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;`;
+  FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;
+CREATE TABLE "sim" ("user_id" TEXT NOT NULL, "username" TEXT NOT NULL, "sim_name" TEXT NOT NULL, "mxid" TEXT NOT NULL, PRIMARY KEY("user_id")) WITHOUT ROWID;`;
 
 function ooyeDb(file, rows = (db) => {}) {
   const db = new DatabaseSync(file);
@@ -186,7 +187,7 @@ test("while an update runs, discord-links still reads; discord-guild waits", () 
 
 test("the bridge image carries the reader and the link calls; the site never gets the bridge's token or address", () => {
   const df = readFileSync(path.join(here, "ooye/Dockerfile"), "utf8");
-  assert.match(df, /^COPY entrypoint\.js init\.js links\.js link\.js discord-read\.js \/opt\/blackbranch-ooye\/$/m);
+  assert.match(df, /^COPY entrypoint\.js init\.js links\.js link\.js discord-read\.js door\.js forum\.js forum-media\.js janitor\.js janitor-check\.js NOTICE\.md \/opt\/blackbranch-ooye\/$/m);
   const compose = readFileSync(path.join(here, "compose.yaml"), "utf8");
   const web = compose.split(/\n {2}caddy:\n/)[0].split(/\n {2}web:\n/)[1];
   assert.ok(web && /\n {6}STREAM_API_URL: /.test(web), "vacuity: the web service's block was found");
@@ -270,4 +271,28 @@ test("a Discord call with ids out of shape, or a channel no linkable row is mark
     assert.match(ask(`discord-link-space-${GUILD}`).message, /no main space/);
     assert.ok(!existsSync(path.join(h.fake, "link-args")), "the bridge was never called");
   } finally { rmSync(h.home, { recursive: true, force: true }); }
+});
+
+test("sims: the bridge's Matrix account for each Discord user it has met, read only; ids out of shape never reach the database", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bb-ooye-"));
+  try {
+    const f = path.join(dir, "ooye.db");
+    const A = "300000000000000001", B = "300000000000000002", NEVER = "300000000000000009";
+    ooyeDb(f, (db) => {
+      db.prepare("INSERT INTO sim VALUES (?, 'casey', 'casey', '@_ooye_casey:example.test')").run(A);
+      db.prepare("INSERT INTO sim VALUES (?, 'gadget', 'gadget', '@_ooye_gadget:example.test')").run(B);
+    });
+    const r = links(f, "sims", A, NEVER, A);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { v: 1, sims: [{ userId: A, mxid: "@_ooye_casey:example.test" }] });
+    const tooMany = Array.from({ length: 101 }, (_, i) => `3000000000000${String(i).padStart(5, "0")}`);
+    for (const bad of [["sims"], ["sims", "12"], ["sims", `${A} OR 1=1`], ["sims", ...tooMany]]) {
+      const x = links(f, ...bad);
+      assert.equal(x.status, 1, bad.join(" "));
+      assert.match(x.stderr, /Discord user ids/);
+    }
+    const db = new DatabaseSync(f, { readOnly: true });
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sim").get().n, 2, "nothing written");
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

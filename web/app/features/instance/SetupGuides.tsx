@@ -1,41 +1,51 @@
 "use client";
 
-// The setup guides above a tab's key cards: each setup list's steps — what to do at the provider,
-// the values to paste there for THIS install — in the setup pages' own words (one list). The
-// fields themselves are the cards below; their Test buttons run the same checks.
+// The setup guides: each setup list's steps — what to do at the provider, the values to paste there
+// for THIS install — in the setup pages' own words (one list). The fields themselves are the rows
+// below; their Check buttons run the same checks.
+//
+// Rule 6 of the panels redesign (2026-11-11): the switch first, the steps second, the boxes third.
+// A guide sits inside the card that holds its switch (KeyCards places it, keyRowText's guideCard);
+// one whose switch is a card of its own follows that card (this list). Its steps are OPEN until its
+// connection's check passes (guideDone), then fold to one line that still opens them.
 
+import { Fold } from "@/app/components/chrome";
 import SetupStepGuide from "@/app/components/SetupStepGuide";
+import { StateLabel } from "@/app/components/SettingRows";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
+import { guideDone } from "./keyRowText";
 
-type Guide = NonNullable<InstanceView["guides"]>[number];
+export type Guide = NonNullable<InstanceView["guides"]>[number];
 
-export default function SetupGuides({ guides }: { guides: Guide[] }) {
+/** One guide: "How to set up X · N steps", its state as a word, and the steps. */
+export function SetupGuide({ guide, keys, inCard = false }: { guide: Guide; keys: InstanceView["keys"]; inCard?: boolean }) {
+  const page = guide.page;
+  if (!page) return null;
+  const done = guideDone(page, keys);
+  const n = page.steps.length;
   return (
-    <>
-      {guides.map((g) => {
-        if (!g.page) return null;
-        const off = g.on === false;
-        return (
-          <section key={g.list} className="rounded-xl border border-edge bg-surface-1 p-4 space-y-3" data-guide={g.list}>
-            <div className="space-y-0.5">
-              <h2 className="text-sm font-semibold text-body">How to set up {g.page.label}</h2>
-              <p className="text-xs text-secondary">{g.page.description}</p>
-              {off && <p className="text-xs text-amber-300">Switched off. Switch it on on this page to use it; the steps are below for when you do.</p>}
+    <div className={inCard ? "mt-3 border-t border-edge pt-2" : "rounded-xl border border-edge bg-surface-1 p-4"} data-guide={guide.list}>
+      {/* The one fold (components/chrome). Remounted when the check's verdict changes, so it is
+          open until the check passes and folds to its one line when it does. */}
+      <Fold key={done ? "done" : "todo"} defaultOpen={!done} size="sm"
+        summary={<span className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">How to set up {page.label} · {n} step{n === 1 ? "" : "s"}</span>
+          {done ? <StateLabel tone="good">Working</StateLabel> : guide.on === false ? <StateLabel>Off</StateLabel> : <StateLabel>Not set up</StateLabel>}
+        </span>}>
+        <div className="space-y-4 pt-2">
+          <p className="text-xs text-secondary">{page.description}</p>
+          {page.steps.map((s) => (
+            <div key={s.id} className="space-y-1 border-t border-edge pt-3">
+              <SetupStepGuide step={s} />
+              {s.fields.length > 0 && <p className="text-2xs text-muted">Fill in below: {s.fields.map((f) => f.label).join(", ")}.</p>}
             </div>
-            <details className="space-y-3">
-              <summary className="cursor-pointer text-xs text-muted">Show the {g.page.steps.length} step{g.page.steps.length === 1 ? "" : "s"}</summary>
-              <div className="space-y-4 pt-2">
-                {g.page.steps.map((s) => (
-                  <div key={s.id} className="space-y-1 border-t border-edge pt-3 first:border-t-0 first:pt-0">
-                    <SetupStepGuide step={s} />
-                    {s.fields.length > 0 && <p className="text-2xs text-muted">Fill in below: {s.fields.map((f) => f.label).join(", ")}.</p>}
-                  </div>
-                ))}
-              </div>
-            </details>
-          </section>
-        );
-      })}
-    </>
+          ))}
+        </div>
+      </Fold>
+    </div>
   );
+}
+
+export default function SetupGuides({ guides, keys }: { guides: Guide[]; keys: InstanceView["keys"] }) {
+  return <>{guides.map((g) => <SetupGuide key={g.list} guide={g} keys={keys} />)}</>;
 }

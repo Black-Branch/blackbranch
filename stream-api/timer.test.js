@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDuration, createTimer } = require('./timer');
+const { createNightLiveness } = require('./night-liveness');
 
 test('parseDuration', () => {
   assert.equal(parseDuration('1h30m'), 5400);
@@ -296,6 +297,7 @@ test('the legacy path still floors remainingSec at zero — on the wire AND in t
   assert.equal(s.night.funded, false, 'a night that does not exist is not "fully funded"');
 
   t.__test.heartbeatTick();
+  await t.__test.saved(); // saves leave one at a time (task 117): the tick's lands after set's and play's
   assert.equal(pool.row().remaining_sec, 0, 'and it must never persist one either');
 });
 
@@ -366,7 +368,8 @@ test('a frame that says the night is bought in full must also say FUNDED', () =>
     'one frame, one story: these two can never disagree');
 });
 
-test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TWICE', async () => {
+const FROZEN_MS = Date.parse('2026-08-24T09:00:00Z');
+test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TWICE', async (tt) => {
   // The cycle runs TWICE on purpose (lifecycle rule): a restart bug that
   // only bites on the SECOND cold start — state that survives one round-trip
   // and is mangled on the next — is invisible to a single-restart test.
@@ -380,12 +383,32 @@ test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TW
     night_seed_sec: 7200, night_price_cents: 22600, night_overflow_cents: 150,
     night_blocks: blocks, night_started_at: new Date('2026-08-24T02:00:00Z'),
   });
+  // The clock is the test's own, so the load counts exactly the second the row says it was down, however
+  // long the load itself takes: on the real clock a load slower than half a second counted 2 s
+  // (Math.round) and the pins below failed on a loaded runner.
+  const realNow = Date.now;
+  Date.now = () => FROZEN_MS;
+  tt.after(() => { Date.now = realNow; });
 
+  // Each restart is down one second, as a real one always is: a running night counts that second
+  // and holds its outputs (and the heartbeat with them) until the start-up check has settled it.
+  // index.js runs that check as soon as the load is done; here it is the real watchdog's, with the
+  // stream live up to the restart, so the second stands. Without the settle the heartbeat below
+  // would be held, and whether a load counted time used to depend on the millisecond clock
+  // ticking between the two passes.
   let gap = -300;
   let elapsed = 7200;
   for (const pass of [1, 2]) {
+    pool.row().updated_at = new Date(Date.now() - 1000);
+    gap -= 1;
+    elapsed += 1;
     const t = createTimer({ broadcast: () => {}, obs: null, pool });
     await quiet(() => t.init());
+    assert.ok(t.downtime(), `pass ${pass}: premise: the load counted the second it was down`);
+    const watchdog = createNightLiveness({ timer: t, getLive: async () => ({ live: true, lastLiveMs: null }),
+      lastProofBefore: async () => Date.now() - 1500 });
+    await quiet(() => watchdog.settleDowntime());
+    assert.equal(t.downtime(), null, `pass ${pass}: the start-up check did not settle`);
 
     const s = t.snapshot();
     assert.equal(s.remainingSec, gap, `pass ${pass}: the deficit came back forgiven`);
@@ -531,6 +554,7 @@ test('ending a night must not erase the night that just ran', async () => {
 
   t.adjust('5m');                           // any mutation re-anchors
   assert.equal(Math.round(t.__test.st.night.elapsedSec), 7200, 'reanchor zeroed the ember');
+  await t.__test.saved(); // saves leave one at a time (task 117)
   assert.equal(pool.row().night_elapsed_sec, 7200, 'the persisted row zeroed the ember');
 });
 
@@ -840,9 +864,14 @@ test('extendNight widens the night FIRST, then drains the overflow into the enco
   assert.equal(t.snapshot().night.funded, false, 'there is territory to sell again');
 });
 
-test('an overflow bigger than the encore drains oldest-first and banks the remainder', () => {
+test('an overflow bigger than the encore drains oldest-first and banks the remainder', (tt) => {
   // One bank, so "oldest first" IS the arithmetic: the encore hour is bought
   // whole at its own price and only what is left over stays banked.
+  // The clock is held still: this pins the drain's arithmetic (the clock's own reads: the next test).
+  const realNow = Date.now;
+  const held = realNow();
+  Date.now = () => held;
+  tt.after(() => { Date.now = realNow; });
   const { t, blocks } = startedNight();
   t.addMoney(362);                          // gold
   t.addMoney((blocks[5].cents * 2) / 100);  // two final-hours' worth of overflow
@@ -857,6 +886,23 @@ test('an overflow bigger than the encore drains oldest-first and banks the remai
   assert.equal(t.snapshot().night.funded, true, 'gold again, one hour later');
 });
 
+// One reading of the clock per calculation (task 113b, round 2; the wider set is timer-clock.test.js).
+// Each Date.now() below is one millisecond after the last, a worst case of the real clock: before
+// the fix the whole night's price left the frontier a few ms short (28799.996) and the next payment
+// spent a hundredth of a cent buying them back.
+test('a clock that ticks between its own reads moves no funded time and no banked cents', (tt) => {
+  const realNow = Date.now;
+  let at = realNow();
+  Date.now = () => (at += 1);
+  tt.after(() => { Date.now = realNow; });
+  const { t, blocks } = startedNight();
+  t.addMoney(362); // the whole night's price
+  assert.equal(t.snapshot().night.frontierSec, 28800);
+  assert.equal(t.__test.st.night.elapsedSec + t.__test.st.remainingSec, 28800, 'the frontier is exactly the end of the night');
+  t.addMoney((blocks[5].cents * 2) / 100);
+  assert.equal(t.__test.st.night.overflowCents, blocks[5].cents * 2, 'every cent of the next payment is banked');
+});
+
 test('extendNight refuses a night with nothing priced, and is inert with no night', () => {
   const t = createTimer({ broadcast: () => {}, obs: null, pool: null });
   assert.equal(t.extendNight(1).night.active, false, 'a marathon has no night to extend');
@@ -868,7 +914,7 @@ test('extendNight refuses a night with nothing priced, and is inert with no nigh
 });
 
 test('repriceNight re-lays the SAME curve at the new total; the frontier is conserved', () => {
-  // When the meter's required-$/day is wrong, the target is settable
+  // When the computed price is wrong, the target is settable
   // mid-night. The contract is exact: the new blocks are what
   // startNight would have laid for the new price — same U shape, new total —
   // and nothing about TIME moves (funded stays funded; receipts lock at
@@ -980,7 +1026,7 @@ test('a mod cannot un-sell the seed: the night clamp floors the frontier at seed
   assert.equal(t.addMoney(blocks[0].cents / 100), 3600, 'the next donation threw or bought nothing');
 });
 
-test('a frontier a FLOAT-HAIR under the seed still converts — it must not throw', () => {
+test('a frontier a FLOAT-HAIR under the seed still converts — it must not throw', (tt) => {
   // The clamp parks the frontier exactly ON seedSec, and night-math THROWS on a
   // frontier below the first sellable block (it would price the free seed).
   // Those two facts meet at a floating-point edge: the gap and the ember are
@@ -989,6 +1035,10 @@ test('a frontier a FLOAT-HAIR under the seed still converts — it must not thro
   // apart actually produce — 7199.999999999999, nine hundred femtoseconds under
   // the seed. Unsnapped, the next donation throws INSIDE the money path, which
   // is the worst place in the system for an exception to appear.
+  // The wall clock is held still: the night runs, and with 3 ms or more between its start and the
+  // first check, a third of those gaps add back up to exactly 7200 and the edge does not reproduce
+  // (1 run in 200 on a loaded machine, task 117's gates).
+  tt.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { t, blocks } = startedNight();
   Object.assign(t.__test.st, { remainingSec: 7199.996999999999 });
   t.__test.st.night.elapsedSec = 0.003;
@@ -1124,6 +1174,7 @@ test('a night STARTED through the API survives a restart and keeps converting', 
   t.startNight({ endLocal: '+8h', seedSec: 7200, priceCents: 36200 });
   const blocks = t.__test.st.night.blocks;
   t.addMoney(blocks[0].cents / 100); // one hour bought before the crash
+  await t.__test.saved(); // saves leave one at a time (task 117): the payment's lands after the start's
 
   assert.equal(pool.row().night_active, true);
   assert.equal(pool.row().night_price_cents, 36200);

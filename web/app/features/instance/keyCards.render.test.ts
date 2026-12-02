@@ -67,14 +67,15 @@ test("a choice and a text box start from what is set now; nothing to save until 
   const { el, unmount } = await mount();
   const select = rowOf(el, "auth.federatedSignin").querySelector("select")!;
   assert.equal(select.value, "allowlist", "the dropdown shows the current mode, not 'choose…'");
-  assert.equal(select.querySelector('option[value=""]'), null);
+  assert.ok((select.querySelector('option[value=""]')) === null);
   const name = rowOf(el, "streamer.displayName").querySelector("input")!;
   assert.equal(name.value, "Casey");
-  const save = rowOf(el, "streamer.displayName").querySelector('button[type="submit"]') as HTMLButtonElement;
+  // Re-pinned by task 88 (rule 3): the Save is the card's one, not the row's.
+  const save = el.querySelector('[data-card-save] button[type="submit"]') as HTMLButtonElement;
   assert.equal(save.disabled, true, "unchanged: Save is off");
   sent = [];
   await type(select, "on");
-  await submit(rowOf(el, "auth.federatedSignin").querySelector("form")!);
+  await submit(el.querySelector("form")!);
   assert.deepEqual(sent, [{ url: "/api/admin/instance/auth.federatedSignin", method: "PUT", body: { value: "on" } }]);
   await unmount();
 });
@@ -86,7 +87,8 @@ test("a list is its items: adding one saves the WHOLE list, removing one saves t
   assert.deepEqual(chips, ["one.test", "two.test"]);
   sent = [];
   await type(row.querySelector("input")!, "three.test");
-  await submit(row.querySelector("form")!);
+  // Re-pinned by task 88 (rule 3): what was typed is added by the card's Save (or Enter in the box).
+  await submit(row.closest("form")!);
   assert.deepEqual(sent.map((x) => x.body), [{ value: ["one.test", "two.test", "three.test"] }], "typing one server keeps the others");
   sent = [];
   await act(async () => { (row.querySelector('button[aria-label="Remove one.test"]') as HTMLButtonElement).click(); });
@@ -98,20 +100,21 @@ test("a restart setting that is not a switch raises the pending-restart banner w
   const { el, unmount } = await mount();
   const banner = el.querySelector("[data-pending-restart]")!;
   assert.ok(banner, "the banner is up");
-  assert.match(banner.textContent ?? "", /still runs the old value of Twitch channel/);
+  // Re-pinned by task 101: a state word and the button, no sentence.
+  assert.match(banner.textContent ?? "", /Waiting for a restart/);
   assert.match(banner.textContent ?? "", /Restart the /);
+  assert.doesNotMatch(banner.textContent ?? "", /still runs the old value/);
   assert.match(rowOf(el, "platform.twitch.channel").textContent ?? "", /Waiting for a restart/);
   await unmount();
 });
 
-test("a module the chat service runs: the website follows that service's restart, never 'at once'", async () => {
-  // modules.obs, not an owner-only module: the public cut has no site plugin, and KeyCards hides a key
-  // of an owner-only module the install does not have — so a radio row is null there.
+// Re-pinned by task 101: the per-service "When it applies" list (behind the row's "?") is gone; a
+// service still on an old value shows as the row's state word and the card's Restart button.
+test("a restart setting says nothing about when each service applies it — no list, no '?'", async () => {
   const { el, unmount } = await mount();
-  const when = rowOf(el, "modules.obs").querySelector('[aria-label="When it applies"]')!.textContent ?? "";
-  assert.match(when, /when the .+ restarts — it shows the module from that service's report/);
-  assert.doesNotMatch(when, /at once/);
-  assert.equal(rowOf(el, "modules.stripe").querySelector('[aria-label="When it applies"]'), null, "a switch only the website reads: no restart list");
+  assert.equal(el.querySelectorAll('[aria-label="When it applies"]').length, 0);
+  assert.equal(el.querySelectorAll("[data-help-button], [data-row-help]").length, 0);
+  assert.doesNotMatch(el.textContent ?? "", /at its next restart|at once \(the next page load\)/);
   await unmount();
 });
 
@@ -132,9 +135,10 @@ test("not a bundle: the host-applied switch is 'Managed outside Black Branch', r
   const fed = rowOf(el, "matrix.federation");
   assert.ok(fed.querySelector("[data-managed-outside]"));
   assert.match(fed.textContent ?? "", /Managed outside Black Branch/);
-  assert.match(fed.textContent ?? "", /set in the homeserver's own config/);
-  assert.equal(fed.querySelector('[role="switch"]'), null, "no switch that would change nothing");
-  assert.equal(fed.querySelector("[data-host-apply]"), null);
+  // Re-pinned by task 101: the state word alone, no line on where it is set.
+  assert.doesNotMatch(fed.textContent ?? "", /homeserver's own config/);
+  assert.ok((fed.querySelector('[role="switch"]')) === null, "no switch that would change nothing");
+  assert.ok((fed.querySelector("[data-host-apply]")) === null);
   // The rest of the card stays editable.
   assert.ok(rowOf(el, "auth.federatedSignin").querySelector("select"));
   await unmount();
@@ -187,9 +191,11 @@ test("the Install values card: closed, every row its value with a lock, nothing 
   for (const [k, v] of [["site.origin", "https://site.test"], ["matrix.rooms.hub", "!space:site.test"]] as const) {
     const row = rowOf(el, k);
     assert.ok(row.querySelector("[data-locked-value]")?.textContent?.includes(v), `${k} shows its value`);
-    assert.equal(row.querySelector("input, select, button[type=submit]"), null, `${k}: nothing to edit`);
+    assert.ok((row.querySelector("input, select, button[type=submit]")) === null, `${k}: nothing to edit`);
   }
-  assert.match(rowOf(el, "matrix.rooms.hub").textContent ?? "", /MATRIX_HUB_ROOM_ID on the server/, "a card without its own note: the env line");
+  // Re-pinned by task 101: every locked row wears the lock mark; no env name, no server line.
+  for (const k of ["site.origin", "matrix.rooms.hub"]) assert.ok(rowOf(el, k).querySelector("[data-locked-mark]"), `${k}: the lock mark`);
+  assert.doesNotMatch(el.textContent ?? "", /MATRIX_HUB_ROOM_ID|on the server/);
   await unmount();
 });
 
@@ -212,7 +218,7 @@ test("a sign-in provider's switch shows the redirect URL to paste at the provide
   // A row without one shows none.
   await act(async () => { root.unmount(); });
   const { el: plain, unmount } = await mount();
-  assert.equal(plain.querySelector("[data-paste]"), null);
+  assert.ok((plain.querySelector("[data-paste]")) === null);
   await unmount(); el.remove();
 });
 
@@ -234,7 +240,7 @@ test("Let people make accounts reads Yes or No, and saves the stored open or clo
   assert.deepEqual([...select.querySelectorAll("option")].map((o) => [o.value, o.textContent]), [["open", "Yes"], ["closed", "No"]]);
   sent = [];
   await type(select, "open");
-  await submit(rowOf(el, "matrix.registration").querySelector("form")!);
+  await submit(rowOf(el, "matrix.registration").closest("form")!);
   assert.deepEqual(sent, [{ url: "/api/admin/instance/matrix.registration", method: "PUT", body: { value: "open" } }]);
   await unmount();
 });
@@ -250,9 +256,9 @@ test("a platform id found from its channel is shown, not typed, with Find again;
     root.render(React.createElement(KeyCards as never, { view: view({ keys: [ch, id] }), groups: [{ section: "platforms", sub: "twitch", title: "Twitch", keys: [ch.key, id.key] }], onChanged: () => {}, note: (m: string) => notes.push(m) }));
   });
   const row = rowOf(el, "platform.twitch.broadcasterId");
-  assert.equal(row.querySelector("input, select, button[type=submit]"), null, "nothing to type");
+  assert.ok((row.querySelector("input, select, button[type=submit]")) === null, "nothing to type");
   assert.ok(row.querySelector("[data-locked-value]")?.textContent?.includes("4242"));
-  assert.ok(row.querySelector("[data-derived-from]"));
+  // Re-pinned by task 101: no "Found from the channel" sentence; Find again says it.
   sent = [];
   await act(async () => { (row.querySelector("[data-find-id]") as HTMLButtonElement).click(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -271,7 +277,7 @@ test("Player: one switch per live source (on = offered), each named in words; a 
   const g = [{ section: "platforms", sub: "player", title: "Player", keys: ["player.embedsOff"] }];
   const a = await mountGroups(g, [off(["youtube"])]);
   const row = rowOf(a.el, "player.embedsOff");
-  assert.equal(row.querySelector("input"), null, "no comma list to type");
+  assert.ok((row.querySelector("input")) === null, "no comma list to type");
   const sw = (item: string) => row.querySelector(`[data-item="${item}"] [role=switch]`) as HTMLButtonElement;
   assert.deepEqual(sources.map((i) => sw(i).getAttribute("aria-checked")), ["true", "true", "false", "true", "true"]);
   assert.deepEqual(sources.map((i) => row.querySelector(`[data-item="${i}"] span:not([class])`)?.textContent),
@@ -285,15 +291,19 @@ test("Player: one switch per live source (on = offered), each named in words; a 
   await b.unmount();
 });
 
-test("a read-only card with its own note (the community rooms): the note, never a line to set it on the server", async () => {
+test("a read-only card (the community rooms): its value with the lock mark — no note, no line to set it on the server", async () => {
   const hub = key({ key: "matrix.rooms.hub", label: "Community space room", envNames: ["MATRIX_HUB_ROOM_ID"], packages: [pkg("web", "!space:site.test")] });
-  const card = { section: "site", sub: "general", title: "Community rooms", readOnly: true, readOnlyNote: "Found by the server when it made the community.", keys: [hub.key] };
+  const card = { section: "site", sub: "general", title: "Community rooms", readOnly: true, keys: [hub.key] };
   const { el, unmount } = await mountGroups([card], [hub]);
   const row = rowOf(el, "matrix.rooms.hub");
   assert.ok(row.querySelector("[data-locked-value]")?.textContent?.includes("!space:site.test"));
-  assert.match(row.textContent ?? "", /Found by the server when it made the community\./);
-  assert.doesNotMatch(row.textContent ?? "", /on the server, then restart|MATRIX_HUB_ROOM_ID/);
-  assert.equal(row.querySelector("input, select, button[type=submit]"), null);
+  // Re-pinned by task 101: no line at all, only the lock mark (the card's note is wiki text now).
+  const list = el.querySelector("[data-locked-list]")!;
+  assert.ok(list.contains(row), "the row is in the locked list");
+  assert.ok(row.querySelector("[data-locked-mark]"));
+  assert.doesNotMatch(list.textContent ?? "", /Found by the server/);
+  assert.doesNotMatch(list.textContent ?? "", /on the server, then restart|MATRIX_HUB_ROOM_ID/);
+  assert.ok(row.querySelector("input, select, button[type=submit]") === null);
   await unmount();
 });
 
@@ -321,7 +331,8 @@ test("after a save the row keeps focus on its input; each Save/Check names its s
   input.focus();
   assert.ok(doc.activeElement === input, "focus is on the input before the save");
   await type(input, "Casey Two");
-  await submit(rowOf(el, "streamer.displayName").querySelector("form")!);
+  // Re-pinned by task 88 (rule 3): Enter submits the card's form, which saves the changed row.
+  await submit(input.closest("form")!);
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   assert.equal(rowOf(el, "streamer.displayName").querySelector("input")?.value, "Casey Two", "the reload reached the row");
   assert.ok(input.isConnected, "the row's input survived the reload");
@@ -339,14 +350,15 @@ test("after a save the row keeps focus on its input; each Save/Check names its s
 
   // Each button names the setting it acts on.
   const labels = [...el.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
-  for (const want of ["Save Streamer name", "Clear saved Streamer name", "Clear saved Card payments", "Save Stripe secret key", "Clear saved Stripe secret key", "Check Stripe secret key"]) {
+  // Re-pinned by task 88: the one Save names its card. Task 101: Clear sits in the row (no "?").
+  for (const want of ["Save Card", "Clear saved Streamer name", "Clear saved Card payments", "Clear saved Stripe secret key", "Check Stripe secret key"]) {
     assert.ok(labels.includes(want), `a button named "${want}" (have: ${labels.join(" | ")})`);
   }
   assert.ok(!labels.some((l) => l === "Save" || l === "Check" || l === "Clear saved"), "no bare Save / Check / Clear saved");
   await act(async () => { root.unmount(); el.remove(); });
 });
 
-test("a permanent install value says it never changes; only SETTABLE_KEYS rows name blackbranch set", async () => {
+test("an install value is locked, says nothing about the server; the schema's settable and permanent marks are still the host's lists", async () => {
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { INSTANCE_KEYS } = await import("../../lib/instanceSchema.generated.mjs");
@@ -363,14 +375,12 @@ test("a permanent install value says it never changes; only SETTABLE_KEYS rows n
   const rows = installWeb.map((e) => key({ key: e.key, label: e.label, tier: "install", reload: "restart", envNames: e.env,
     settable: settable.includes(e.env[0]!), permanent: permanent.includes(e.key), packages: [pkg("web", "x", "env")] }));
   const { el, unmount } = await mountGroups([{ section: "site", sub: "general", title: "Install", keys: rows.map((r) => r.key) }], rows);
+  // Re-pinned by task 101: a locked row is its value and the lock mark; no row names a server
+  // command or says it never changes (those are the wiki's: blackbranch help lists both).
   for (const e of installWeb) {
     const text = rowOf(el, e.key).textContent ?? "";
-    if (settable.includes(e.env[0]!)) assert.match(text, new RegExp(`sudo blackbranch set ${e.env[0]}`), `${e.key}: a display value names its command`);
-    else assert.doesNotMatch(text, /blackbranch set/, `${e.key}: blackbranch set refuses it, so the row never names it`);
-    if (permanent.includes(e.key)) {
-      assert.match(text, /never changes/, `${e.key}: the identity says it never changes`);
-      assert.doesNotMatch(text, /To change it/, `${e.key}: and gives no way to change it`);
-    }
+    assert.doesNotMatch(text, /blackbranch set|never changes|To change it/, e.key);
+    assert.ok(rowOf(el, e.key).querySelector("[data-locked-mark]"), `${e.key}: the lock mark`);
   }
   await unmount();
   const card = KEY_GROUPS.find((g) => g.title === "Install values")!;
@@ -380,4 +390,35 @@ test("a permanent install value says it never changes; only SETTABLE_KEYS rows n
   const schema = INSTANCE_KEYS as readonly { key: string; env: string[]; settable?: boolean; permanent?: boolean }[];
   assert.deepEqual(schema.filter((e) => e.settable).map((e) => e.env[0]).sort(), [...settable].sort(), "settable = SETTABLE_KEYS");
   assert.deepEqual(schema.filter((e) => e.permanent).map((e) => e.key).sort(), [...permanent].sort(), "permanent = the tsv's permanent rows");
+});
+
+test("the Patreon client's three inputs (task 85): no browser or password manager fills them, and each has its own name — one saved value can never land in all three", async () => {
+  const pk = [
+    key({ key: "patreon.clientId", label: "Patreon client id", module: "patreon" }),
+    key({ key: "patreon.clientSecret", label: "Patreon client secret", kind: "secret", secret: true, tier: "secret", module: "patreon" }),
+    key({ key: "patreon.creatorRefreshToken", label: "Patreon creator refresh token", kind: "secret", secret: true, tier: "secret", module: "patreon" }),
+  ];
+  const el = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(el);
+  const root = createRoot(el);
+  await act(async () => {
+    root.render(React.createElement(KeyCards as never, { view: view({ keys: pk }), groups: [{ section: "payments", sub: "connections", title: "Patreon", keys: pk.map((k) => k.key) }], onChanged: () => {}, note: () => {} }));
+  });
+  const inputs = pk.map((k) => rowOf(el, k.key).querySelector("input")!);
+  assert.equal(inputs.filter(Boolean).length, 3, "vacuity: three inputs");
+  for (const i of inputs) {
+    assert.equal(i.getAttribute("autocomplete"), i.type === "password" ? "new-password" : "off", `${i.name}: never filled from a saved password`);
+    for (const a of ["data-1p-ignore", "data-lpignore", "data-bwignore"]) assert.ok(i.hasAttribute(a), `${i.name}: ${a}`);
+    assert.equal(i.getAttribute("data-form-type"), "other");
+  }
+  assert.deepEqual(inputs.map((i) => i.name), ["setting-patreon.clientId", "setting-patreon.clientSecret", "setting-patreon.creatorRefreshToken"]);
+  await act(async () => { root.unmount(); el.remove(); });
+});
+
+// Task 101: a card's blurb is no longer drawn (no explainer text); it stays as the card's search words.
+test("the Patreon card's search words still say patrons' real names are never shown (task 85)", async () => {
+  const { KEY_GROUPS: groups } = await import("./adminLayout.ts");
+  const card = groups.find((g) => g.id === "patreon")!;
+  assert.ok(card, "vacuity: the Patreon card");
+  assert.match(card.blurb ?? "", /never shows a patron's real name/);
 });

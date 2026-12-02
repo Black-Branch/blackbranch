@@ -21,6 +21,14 @@ const { createAlert } = require('./alert');
 const { createMoney } = require('./money');
 const economics = require('./economics');
 
+// The pledge record patreon-pledges.js reads and writes (its SQL runs for real in
+// patreon-pledges.db.test.js): every pledge here was seen beginning and is not credited yet.
+const pledgePool = { query: async (sql, params = []) => (/FROM stream\.support_events/.test(sql) ? { rows: [] }
+  : /^\s*SELECT/.test(sql) ? { rows: [{ credited_charge_date: null, credited_cents: null, credited_event_id: null }] }
+  : /RETURNING credited_cents/.test(sql) ? { rows: [{ credited_cents: params[3], credited_event_id: params[4] }], rowCount: 1 } : { rows: [], rowCount: 1 }) };
+// A charge Patreon reports paid: what it paid is currently_entitled_amount_cents.
+const PAID = { last_charge_status: 'Paid', last_charge_date: '2026-11-01T10:05:00.000+00:00', pledge_relationship_start: '2026-11-01T10:00:00.000+00:00', currently_entitled_amount_cents: 500 };
+
 const quietly = async (fn) => {
   const saved = { log: console.log, warn: console.warn, error: console.error };
   console.log = () => {}; console.warn = () => {}; console.error = () => {};
@@ -29,7 +37,7 @@ const quietly = async (fn) => {
 
 function rig(dispatch) {
   const routes = {};
-  registerPaymentWebhooks({ app: { post: (p, h) => { routes[p] = h; } }, wrap: (fn) => fn, alert: { dispatch } });
+  registerPaymentWebhooks({ app: { post: (p, h) => { routes[p] = h; } }, wrap: (fn) => fn, alert: { dispatch }, pool: pledgePool, reverse: async () => ({ status: 200, body: {} }) });
   const res = () => {
     const r = { statusCode: null, sentAt: null, status(c) { this.statusCode = c; return this; },
       json(b) { if (this.statusCode == null) this.statusCode = 200; this.body = b; this.sentAt = order.length; order.push(`ack:${this.statusCode}`); return this; } };
@@ -97,7 +105,7 @@ test('a Ko-fi redelivery while the first is still in flight waits for it — nev
 test('Patreon: a throw answers 500 and the redelivery runs again', async () => {
   let calls = 0;
   const h = rig(async () => { calls++; if (calls === 1) throw new Error('db down'); });
-  const body = { data: { id: 'm1', attributes: { will_pay_amount_cents: 500, currency: 'USD' } }, included: [] };
+  const body = { data: { id: 'm1', attributes: { will_pay_amount_cents: 500, currency: 'USD', ...PAID } }, included: [] };
   assert.equal((await h.patreon(body)).statusCode, 500);
   assert.equal((await h.patreon(body)).statusCode, 200);
   assert.equal(calls, 2);
@@ -187,7 +195,7 @@ test('a Ko-fi Shop Order through the real alert path celebrates and writes no le
   const n = { show: 0, ledger: 0, bar: 0 };
   const alert = createAlert({
     broadcast: (m) => { if (m.type === 'showAlert') n.show++; }, bufferPush: () => {},
-    obs: null, tts: null, lights: null,
+    obs: null, tts: null, outputs: null,
     supportBar: { add: () => { n.bar++; return { deltaSeconds: 1 }; } },
     logSupport: async () => { n.ledger++; return { duplicate: false }; },
     logUnpriced: async () => { n.ledger++; return { duplicate: false }; },

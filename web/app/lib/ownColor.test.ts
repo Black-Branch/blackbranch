@@ -80,7 +80,7 @@ test("the way out: what waits is sent now, with keepalive; a set's promise resol
   assert.deepEqual(saved.at(-1), { hex: null, at: 5000, keepalive: false }, "null clears it (the picker's default)");
 });
 
-test("the picker goes through it (and so does an owner plugin's profile file — app/(owner)/_terminal/dm.test.ts): the local store and refresh event first, the save later", async () => {
+test("the picker goes through it: the local store and refresh event first, the save later", async () => {
   const calls: { url: string; method?: string; body?: unknown }[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {

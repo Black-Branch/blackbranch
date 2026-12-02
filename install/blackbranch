@@ -11,7 +11,9 @@
 #                                      (+ the federation switch); restarts what changed
 #   blackbranch set <KEY> <value>      change one display value; the site restarts with it
 #   blackbranch migrate                apply database migrations now (also runs on every start)
-#   blackbranch up                     bring the whole bundle to its configured state
+#   blackbranch up                     bring the whole bundle to its configured state (a box from
+#                                      before: also gives stream-api, stream-ingest and the site
+#                                      their own account, uid 60790; they restart once)
 #   blackbranch matrix bootstrap [--as <name>] [--recreate]   create the community space, #general
 #                                      and #forum as the streamer's account, record their ids (safe
 #                                      to repeat); --recreate: replace a recorded room that is gone
@@ -73,8 +75,8 @@
 #                                      sign in as one. <name>: a username here or @user:server
 #
 # Everything an install is lives in $BB_HOME (default /opt/blackbranch): .env (the one place for
-# its values and secrets, mode 600), compose.yaml, releases/<release>/ (each release's source; the
-# images but the site's are built from it) with release/ pointing at the one in use, site-files/
+# its values and secrets, mode 600), compose.yaml, releases/<release>/ (each release's source)
+# with release/ pointing at the one in use, site-files/
 # (the install's own icons, served at /site-files/), rendered/, requests/, results/, state/.
 # Secrets are never printed.
 set -euo pipefail
@@ -84,6 +86,94 @@ BB_HOME="${BB_HOME:-/opt/blackbranch}"
 ENV_FILE="${BB_DOTENV:-$BB_HOME/.env}"
 STATE="$BB_HOME/state"
 LONG_RUNNING=(postgres stream-api stream-ingest web caddy synapse mas)
+# The front door (task 72). While an update runs — from before it stops the site for its backup until
+# its last check has passed, or until the release before it is back and healthy — the router answers
+# every visitor, every route and every webhook with 503 + Retry-After and a plain "Updating" page: a
+# write it let in would be erased by a rollback (the snapshot is restored), and a payment notice
+# already answered "ok" is never sent again. 503 makes the providers send it again later. The door
+# is closed while $DOOR_DIR/closed exists: caddy checks for the file on every request (the `file`
+# matcher), so closing and opening need no reload. The update's own checks pass with
+# $DOOR_HEADER: <the key in $DOOR_KEY_FILE>, a key made new for each update when it closes the door
+# and removed when it opens it (caddy reads the file on each request: {file.…}); it is never in the
+# Caddyfile, an argument or the site's environment, caddy strips the header before any app sees it and
+# keeps it out of its own logs. door/closed, door/key and the header's name are a contract between
+# releases: the release that runs an update closes the door, and the one it starts renders the same door.
+DOOR_DIR="$BB_HOME/door"
+DOOR_KEY_FILE="$DOOR_DIR/key"
+DOOR_HEADER=X-Blackbranch-Door
+# The money journal (task 79, config/money-journal.mjs): while the door is closed, stream-api and the
+# site keep every verified money event in money-journal/<service>/ — outside every database and volume
+# a rollback restores — and apply it once the door opens. door/journal (one reads=<format> line per
+# line format this release's replay applies) tells them the release that will run after the door
+# opens, this one or the one an update goes back to, can read what they keep: without it nothing is
+# held (an updater from before this, 0.1.0-preview.5 among them, gets every webhook answered 503).
+# door/journal, money-journal/<service>/ and the line format are a contract between releases too.
+MONEY_JOURNAL_MARKER=journal
+# door/money-pass: the router lets the signed money webhooks through the closed door to their apps
+# (render_caddyfile door_money). Written only while the services are up and keeping (after the new
+# release's start and after each of its restarts), removed before anything stops them — so a webhook
+# never reaches a stopped app through the door (it gets the door's 503 + Retry-After instead).
+MONEY_PASS_FILE="money-pass"
+MONEY_JOURNAL_DIR="$BB_HOME/money-journal"
+# Each service's counts (status.json), apart from its lines: whatever reads the counts is never given lines.
+MONEY_STATUS_DIR="$BB_HOME/money-status"
+MONEY_JOURNAL_READS="1"
+MONEY_JOURNAL_SERVICES=(stream-api web)
+# Each service's journal key (money-key/<service>/key): the MAC over every line it keeps is made with a
+# key derived from it, and a line without this service's MAC is never applied. Root's file, readable
+# only through a group of its own that compose gives that one service (group_add), so a writer with
+# file access only (another tool, another service, a stray edit, a restore gone wrong) cannot seal a
+# line. It does NOT stop an account with the services' own uid (APP_UID below, which no login account
+# has; on a box still on APP_UID_LEGACY that is 1000, often the first person's) or root or the Docker
+# group: such an account can read the running service's environment — every secret it runs with —
+# and its files through /proc, and, where the kernel lets it attach, its memory. Made once, never
+# rotated (a rollback's release must check lines the newer one wrote), never in a backup (the journal
+# is not either).
+MONEY_KEY_DIR="$BB_HOME/money-key"
+# The group of each service's key, in MONEY_JOURNAL_SERVICES' order (compose.yaml group_add, the same numbers).
+MONEY_KEY_GIDS=(60791 60792)
+# The services' own account (task 97): stream-api, stream-ingest and the site run as APP_UID:APP_UID
+# (compose.yaml `user:`, from .env's BB_APP_UID; the images make the account and default to it), a uid
+# no login account has — outside the login range (1000-60000), below systemd's dynamic users, beside
+# the journal keys' groups. Before it they ran as the images' `node`, uid 1000: on most servers the
+# first person's account, which could read their environment (every secret) and walk into their files
+# through /proc/<pid>/root. A box from before keeps APP_UID_LEGACY in .env (.env migration 008) until
+# app_owner_up gives every folder they write to APP_UID; root and the Docker group still own the box.
+APP_UID=60790
+APP_UID_LEGACY=1000
+# Every folder the three write (compose.yaml: their read-write mounts; service-account.test.mjs reads
+# compose and fails on one missing here): the volumes as <service>:<path in it>, the host folders under
+# $BB_HOME. The stamp state/$APP_OWNER_STAMP says the uid they ALL have ("moving <uid>" while a move is
+# under way: unknown, so the next run gives them whole).
+APP_OWN_VOLUMES=(stream-api:/data web:/app/.next/cache)
+APP_OWN_DIRS=(money-journal/stream-api money-journal/web money-status/stream-api money-status/web requests)
+APP_OWNER_STAMP=app-owner
+# Run as root inside a one-shot of the service's own image (the uid then means the same inside the
+# container as in the services, on any Docker): sh -c "$APP_OWNER_SH" sh <uid> <whole 0|1> <path>…
+# Whole: every file of each folder; else only a folder whose top is another account's (a volume made
+# again since). -h: a link is changed itself, never what it points at. Its sh is the container's PID 1,
+# which ignores a signal it has no handler for: the chown runs as a child it waits for, and TERM/INT end
+# both (an update stopped mid-move must not leave a chown running against its way back).
+# shellcheck disable=SC2016 # the one-shot's own script: expanded by the sh it runs in, not here
+APP_OWNER_SH='u=$1; whole=$2; shift 2; c=; trap "kill \$c 2>/dev/null; exit 143" TERM INT; for p in "$@"; do [ -e "$p" ] || continue; if [ "$whole" = 1 ] || [ "$(stat -c %u:%g "$p")" != "$u:$u" ]; then chown -R -h "$u:$u" "$p" & c=$!; wait "$c" || exit 1; fi; done'
+# The one-shots carry this label (with Compose's own project / one-off / service labels), so a clean-up
+# finds exactly them (app_owner_leftovers_clear) and never another command's one-off.
+APP_OWNER_LABEL=com.blackbranch.owner-move=1
+# The move's own lock (fd 5): held by whatever decides or runs a move of the services' folders (up's move,
+# an update's give-back, a put-back's give) — the kernel drops it with the process, so it cannot go stale.
+# An updater takes it, after its own update lock, only to wait for a move already under way (owner_barrier).
+APP_OWNER_LOCK="$BB_HOME/state/app-owner.lock"
+# Held by THIS release's updater (and its reconcile) for its whole run, after the update lock: an up that is
+# not the updater's own refuses while it is held (an update of this release is running or going back). An
+# updater from before (0.1.0-preview.5) does not take it: its own up of this release carries on as it always did.
+UPDATE_OWNER_AWARE_LOCK="$BB_HOME/state/update.owner.lock"
+# What the closed page tells the operator (the window it names is the usual one, not the worst case:
+# each of the update's waits has its own deadline — update_deadline).
+DOOR_PAGE_MINUTES=30
+# How often an overlay's page tries again while the door is closed (door_overlay_page): the overlays'
+# own socket retry (stream-api/overlay-alert.html, 3 s).
+OVERLAY_DOOR_RETRY_S=3
+DOOR_RECOVER="sudo blackbranch update --reconcile"
 # What `up` was started after: "after-restore" lets its rooms check replace a recorded room that is gone.
 UP_AFTER=""
 # The display values `set` may change: the site's install values (compose.yaml x-install-values)
@@ -111,7 +201,15 @@ COMMUNITY_REGISTRATION=appservice-community.yaml
 # bot token) in rendered/ooye/, for the uid its image runs as (node). Its accounts for the site's
 # reconciler feed: results/$BRIDGE_ACCOUNTS_RESULT.
 OOYE_REGISTRATION=appservice-ooye.yaml
-OOYE_UID=1000
+# The Discord bridge's own account (task 107): not 1000 (often the first login account, which could read its bot
+# and app service tokens through /proc while it ran) and not the three's (a bridge that faces Discord must not
+# read stream-api's secrets). .env's BB_BRIDGE_UID says which it runs as: a box from before keeps 1000 (.env
+# migration 009) until the same move that gives the three their account (app_owner_up) gives the bridge its own.
+BRIDGE_UID=60793
+BRIDGE_OWNER_STAMP="bridge-owner"
+# The media janitor (install/ooye/janitor.js): its own uid, and its own folder rendered/ooye-janitor/
+# (its accounts.json, and the homeserver admin token when one is put there: media-admin.token).
+JANITOR_UID=1001
 # Where the bridge's first process says what it is doing, inside its container (install/ooye/entrypoint.js).
 OOYE_STATE_FILE=/tmp/bridge-state
 BRIDGE_ACCOUNTS_RESULT=discord-bridge.json
@@ -194,6 +292,9 @@ env_set() { # env_set KEY VALUE — atomic, keeps mode 600; a failed write leave
 }
 
 compose() {
+  # A one-off that an up starts (BB_UP_RUN: that up's pid) carries its label: a killed compose client leaves its
+  # container running, and an update that stops its own up removes them before it goes back (up_leftovers_clear).
+  if [ -n "${BB_UP_RUN:-}" ] && [ "${1:-}" = run ]; then shift; set -- run --label "com.blackbranch.up-run=$BB_UP_RUN" "$@"; fi
   if [ -n "${BB_DOTENV:-}" ]; then (cd "$BB_HOME" && docker compose --env-file "$BB_DOTENV" "$@")
   else (cd "$BB_HOME" && docker compose "$@"); fi
 }
@@ -222,19 +323,31 @@ rstamp_get() {
 }
 rstamp_set() { stamp_set "$1.$(release_tag)" "$2"; }
 
-# The images built here, from the release's source. The site's is one of them only in a checkout:
-# a published release names it by digest (tools/release.mjs), and the box pulls it.
-APP_IMAGES=(stream-api stream-ingest web backup)
-web_from_source() { # web_from_source [compose.yaml] — does this release build the site here (a checkout)?
-  awk '/^  web:[[:space:]]*$/ { w = 1; next } w && /^  [^ #]/ { exit } w && /^    build:/ { found = 1 } END { exit !found }' \
-    "${1:-$BB_HOME/compose.yaml}"
+# The images the project makes itself (tools/release.mjs APP_IMAGE_NAMES), one per service here —
+# the bridge's only where it runs. How each arrives is the compose file's to say: a published
+# release names it by digest (tools/release.mjs cut writes it in place of its build line) and the
+# box PULLS exactly the image that was tested; a checkout (a developer, the throwaway pair, CI) has
+# the build line and builds it here from its source, tagged with the release.
+APP_IMAGES=(stream-api stream-ingest web backup ooye)
+app_services() { # app_services [env file] — the project's own images this install runs
+  printf '%s\n' stream-api stream-ingest web backup
+  if discord_on "${1:-}"; then echo ooye; fi
 }
-web_image() { # the image the site runs: the release's digest, or the tag a checkout builds
+built_here() { # built_here <service> [compose.yaml] — does this compose build that service here (a checkout)?
+  awk -v s="$1" '$0 ~ ("^  " s ":[[:space:]]*$") { w = 1; next } w && /^  [^ #]/ { exit } w && /^    build:/ { found = 1 } END { exit !found }' \
+    "${2:-$BB_HOME/compose.yaml}" 2>/dev/null
+}
+web_from_source() { built_here web "${1:-}"; } # web_from_source [compose.yaml] — does this release build the site here?
+app_image() { # app_image <service> [compose.yaml] — the image it runs: the release's digest, or the tag a checkout builds
   local ref
-  ref=$(awk '/^  web:[[:space:]]*$/ { w = 1; next } w && /^  [^ #]/ { exit } w && /^    image:/ { print $2; exit }' "$BB_HOME/compose.yaml")
+  ref=$(awk -v s="$1" '$0 ~ ("^  " s ":[[:space:]]*$") { w = 1; next } w && /^  [^ #]/ { exit } w && /^    image:/ { print $2; exit }' "${2:-$BB_HOME/compose.yaml}" 2>/dev/null || true)
+  # No compose file to read (a home being set up): the tag a build here gives it.
+  [ -n "$ref" ] || ref="blackbranch/$1:\${BB_RELEASE:-local}"
   ref="${ref//\$\{BB_RELEASE:-local\}/$(release_tag)}"
   printf '%s' "$ref"
 }
+web_image() { app_image web; } # the image the site runs
+image_label() { printf '%s' "$1" | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1…/'; } # a pinned image, short enough to read
 # Docker's own failure text, read for the causes a first install meets, as a plain reason and the
 # next step (R1.4: before, the raw text was the last thing printed and no `install:` line followed).
 # Reads Docker's stderr on stdin; prints nothing when the cause is not one of these.
@@ -247,10 +360,18 @@ docker_why() {
       echo "the bundle's private network $(env_get BB_SUBNET | grep . || echo 172.29.83.0/24) clashes with a network this server already has (docker network ls; ip route). Pick a free /24, set it in $ENV_FILE as BB_SUBNET with BB_CADDY_IP and BB_CLOUDFLARED_IP inside it (.249 and .250), then run the same command again" ;;
     *"toomanyrequests"*|*"pull rate limit"*|*"rate limit"*)
       echo "the image registry's download limit for this server's address was reached (Docker Hub allows a few pulls per hour without an account). Wait an hour, or sign in with docker login, then run the same command again — it carries on where it stopped" ;;
+    # The release names an image by its digest, and the registry has nothing by that digest.
+    *"manifest unknown"*|*"manifest for "*" not found"*|*"failed to resolve reference"*": not found"*)
+      echo "the image registry has no image by the digest the release names (digest not found): the registry lost it, or the release names one that was never published. Nothing on this server is wrong; tell the project (sudo blackbranch doctor --report) and run the same command again once it is fixed" ;;
+    *"Cannot connect to the Docker daemon"*|*"Is the docker daemon running"*|*"permission denied while trying to connect to the Docker daemon"*)
+      echo "Docker is not running: sudo systemctl start docker, then run the same command again" ;;
+    # ghcr.io answers "denied" for a package that is not public; any registry "unauthorized" for a sign-in it refuses.
+    *": denied"*|*"denied: "*|*"unauthorized"*|*"authentication required"*)
+      echo "the image registry refused to hand the image over (denied): the image is not public, or this server is signed in to that registry with an account that may not read it (docker logout <registry> signs it out). Run the same command again once that is fixed" ;;
+    *"503 Service Unavailable"*|*"502 Bad Gateway"*|*"504 Gateway"*|*"500 Internal Server Error"*|*"received unexpected HTTP status: 5"*|*"Service Unavailable"*)
+      echo "the image registry is not answering properly right now (it answered with a server error: down or overloaded). Wait a while, then run the same command again — it carries on where it stopped" ;;
     *"no space left on device"*)
       echo "the disk is full. Free some space (docker image prune removes unused images), then run the same command again" ;;
-    *"Cannot connect to the Docker daemon"*|*"Is the docker daemon running"*)
-      echo "Docker is not running: sudo systemctl start docker, then run the same command again" ;;
     *"no such host"*|*"TLS handshake timeout"*|*"i/o timeout"*|*"connection refused"*|*"network is unreachable"*|*"Temporary failure in name resolution"*)
       echo "this server could not reach the internet to download (DNS or the connection failed). Check that it can open https sites over IPv4, then run the same command again" ;;
   esac
@@ -268,32 +389,90 @@ docker_step() {
   fi
   rm -f "$errf"
 }
-images_present() {
-  local i
-  if discord_on; then docker image inspect "blackbranch/ooye:$(release_tag)" >/dev/null 2>&1 || return 1; fi
-  for i in "${APP_IMAGES[@]}"; do
-    if [ "$i" = web ] && ! web_from_source; then continue; fi
-    docker image inspect "blackbranch/$i:$(release_tag)" >/dev/null 2>&1 || return 1
-  done
-  docker image inspect "$(web_image)" >/dev/null 2>&1
+images_present() { # every image of ours this release runs is on this server (pulled, or built here)
+  local s
+  for s in $(app_services); do docker image inspect "$(app_image "$s")" >/dev/null 2>&1 || return 1; done
+}
+# Only an image pinned by digest is ever fetched: a name without one (`blackbranch/stream-api:1.2.0`)
+# would be looked up BY NAME on Docker Hub, whose `blackbranch` account is not the project's.
+pinned_ref() { [[ "$1" =~ @sha256:[0-9a-f]{64}$ ]]; }
+pull_quiet() {
+  pinned_ref "$1" || { echo "refusing to fetch $1: not pinned by digest (only a release's pinned images are fetched)" >&2; return 1; }
+  docker pull -q "$1" >/dev/null
+}
+# The name a box that BUILT its images gives each one (blackbranch/<service>:<release>), on a pulled
+# image: every earlier release's updater, still running when it switches to this one, runs
+# `docker run … blackbranch/stream-api:<this release>` for its last feed check (release_node) and
+# drops `blackbranch/<service>:<two releases back>` when it prunes. Without the local name that run
+# would fetch the name from Docker Hub — someone else's account — and run it as root.
+# It FAILS CLOSED (status 1, the reason on stderr), and every caller stops on it: a name not made
+# is exactly a by-name fetch from Docker Hub waiting to happen. Each name is checked after it is made
+# — it must be the pinned image itself (the same image ID) — so a tag that silently did nothing, or
+# named another image, is a failure too. Only a service this compose builds here is left out.
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+local_name() { # local_name <service> <release> [compose.yaml] → 1 when its name could not be made
+  local s="$1" ref want got
+  built_here "$s" "${3:-}" && return 0
+  ref=$(app_image "$s" "${3:-}")
+  if ! pinned_ref "$ref"; then
+    echo "the $s image is named $ref, neither pinned by digest nor built here: refusing to go on" >&2; return 1
+  fi
+  want=$(image_id "$ref")
+  if [ -z "$want" ]; then
+    echo "the $s image of release $2 ($(image_label "$ref")) is not on this server, so it cannot be given its local name blackbranch/$s:$2" >&2; return 1
+  fi
+  docker tag "$ref" "blackbranch/$s:$2" >/dev/null 2>&1 || true
+  got=$(image_id "blackbranch/$s:$2")
+  if [ "$got" != "$want" ]; then
+    echo "could not give the $s image ($(image_label "$ref")) its local name blackbranch/$s:$2 (Docker did not make it, or made it for another image): without that name an earlier release's updater would fetch it from Docker Hub" >&2; return 1
+  fi
+}
+local_names() { # local_names <release> [compose.yaml] [env file] → 1 when a name could not be made
+  local s rc=0
+  for s in $(app_services "${3:-}"); do local_name "$s" "$1" "${2:-}" || rc=1; done
+  return "$rc"
+}
+NAMES_FAILED="the images could not be given the local names an earlier release's updater runs (said above), so nothing more was done: free some disk space or restart Docker, then run the same command again"
+# image_pull <ref> → 0; else 1, with IMAGE_PULL_WHY one of docker_why's plain reasons (Docker's own
+# text goes to stderr, for the person at the terminal; the reason is what a record keeps).
+image_pull() {
+  local errf rc=0
+  IMAGE_PULL_WHY=""
+  if ! pinned_ref "$1"; then IMAGE_PULL_WHY="it is not pinned by digest, and only a release's pinned images are fetched"; return 1; fi
+  errf=$(mktemp)
+  docker pull -q "$1" >/dev/null 2>"$errf" || rc=$?
+  if [ "$rc" != 0 ]; then
+    tail -c 2000 "$errf" | sed 's/^/   | /' >&2
+    IMAGE_PULL_WHY=$(docker_why < "$errf")
+    [ -n "$IMAGE_PULL_WHY" ] || IMAGE_PULL_WHY="Docker gave a reason this server does not know (sudo docker pull $1 shows it)"
+  fi
+  rm -f "$errf"; return "$rc"
 }
 build_images() {
-  local want targets=(stream-api stream-ingest backup)
+  local want s targets=() pulls=()
   want=$(tree_hash)
   if [ "$(rstamp_get images)" = "$want" ] && images_present; then
+    local_names "$(release_tag)" || die "$NAMES_FAILED"
     info "images: up to date ($(release_tag), $want)"; return 0
   fi
-  if web_from_source; then
-    targets+=(web)
-    say "Building the images of release $(release_tag) from its source, the site's too (a checkout; first time: several minutes)"
-  else
-    say "Fetching the site's image ($(web_image | sed 's/@sha256:\(.\{12\}\).*/@sha256:\1…/'))"
-    docker_step "the site's image could not be fetched" compose pull -q web
-    say "Building the images of release $(release_tag) from its source (first time: a few minutes)"
+  # A released image already here is never fetched again (a registry that is down does not stop a
+  # restart or a repair); the bridge's only where it runs.
+  for s in $(app_services); do
+    if built_here "$s"; then targets+=("$s")
+    elif ! docker image inspect "$(app_image "$s")" >/dev/null 2>&1; then pulls+=("$s"); fi
+  done
+  if [ "${#pulls[@]}" -gt 0 ]; then
+    say "Fetching the images of release $(release_tag) by digest (${pulls[*]})"
+    for s in "${pulls[@]}"; do
+      info "$s: $(image_label "$(app_image "$s")")"
+      docker_step "the $s image of release $(release_tag) could not be fetched ($(image_label "$(app_image "$s")"))" pull_quiet "$(app_image "$s")"
+    done
   fi
-  # The Discord bridge's image only where it runs (built from OOYE's pinned upstream source).
-  if discord_on; then targets+=(ooye); fi
-  docker_step "the images of release $(release_tag) did not build" compose --profile backup build "${targets[@]}"
+  if [ "${#targets[@]}" -gt 0 ]; then
+    say "Building the images of release $(release_tag) from its source (${targets[*]}; a checkout — first time: several minutes)"
+    docker_step "the images of release $(release_tag) did not build" compose --profile backup build "${targets[@]}"
+  fi
+  local_names "$(release_tag)" || die "$NAMES_FAILED"
   rstamp_set images "$want"
 }
 
@@ -324,6 +503,8 @@ render_caddyfile() {
 EOF
 )
   fi
+  local ip
+  ip=$(matrix_inputs >/dev/null && printf '%s' "${MX_ISSUER_PATH:-/auth}") || ip=/auth
   case "$mode" in
     tunnel)
       # cloudflared hands caddy plain HTTP; TLS ended at Cloudflare. Only cloudflared's own
@@ -337,9 +518,11 @@ EOF
       global=$'\t# Certificates from Let\'s Encrypt; ports 80 and 443 are this box\'s.'
       [ -n "$email" ] && global+=$'\n\temail '"$email" ;;
     internal)
-      global=$'\t# LAB MODE — NOT FOR PRODUCTION. Certificates come from caddy\'s own local CA, which no\n\t# browser trusts until its root (caddy-data volume: pki/authorities/local/root.crt) is added.\n\tlocal_certs' ;;
+      global=$'\t# LAB MODE — NOT FOR PRODUCTION. Certificates come from caddy\'s own local CA, which no\n\t# browser trusts until its root (caddy-data volume: pki/authorities/local/root.crt) is added.\n\tlocal_certs\n\t# The storage cleaner off: at first start it can delete a name\'s new, still empty certificate\n\t# folder while the local CA saves into it, and that name fails TLS until a retry 60 s later.\n\tstorage_clean_interval off' ;;
     *) die "BB_TLS_MODE must be tunnel, direct or internal (got \"$mode\")" ;;
   esac
+  # caddy's own log (its error lines carry a request's headers) never holds the door's key.
+  global+=$'\n\tlog {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\tfields {\n\t\t\t\trequest>headers>'"$DOOR_HEADER"$' delete\n\t\t\t}\n\t\t}\n\t}'
   cat <<EOF
 # GENERATED by \`blackbranch render\` from $ENV_FILE — never edit by hand; it is overwritten.
 # TLS mode: $mode
@@ -357,21 +540,312 @@ $global
 	}
 }
 
+# The front door, closed while an update runs (blackbranch: DOOR_DIR). While /door/closed exists,
+# every request on every name — pages, the API, the homeserver, sign-in, every webhook — is answered
+# 503 with Retry-After and reaches no app. The update's own checks carry $DOOR_HEADER with that
+# update's key (/door/key, read on each request; no key file = nobody passes). Each name's routes sit
+# in one catch-all \`handle\` after the door's, so the door is decided first, whatever the routes inside
+# it are; the catch-all strips the header first, so no app ever sees the key. Read-only discovery documents pass (a GET of the
+# homeserver's versions and sign-in metadata, the .well-known files, the account server's own): they
+# write nothing, and the site's own server reads them by the public names when a sign-in starts — the
+# update's sign-in check failed on its own closed door without them (found on a real update, task 72).
+$(door_snippet door "$ip")
+# The same door with ONE more way through (task 79): while /door/$MONEY_PASS_FILE is there — an updater
+# whose release replays money events writes it only while the services are up and keeping — a POST to
+# the signature-verified money webhooks named in the import (the rest of its arguments) reaches its
+# app, which checks the signature and KEEPS the event on disk (config/money-journal.mjs), answering ok
+# only once it is there; nothing is written to a database a rollback restores. Nothing else passes.
+$(door_snippet door_money "$ip")
+# An OBS overlay reloaded while the door is closed (task 116): a GET of /overlay/* gets a page that
+# shows nothing and loads the overlay again every $OVERLAY_DOOR_RETRY_S s (the overlays' own socket
+# retry), so the source comes back by itself once the door opens; a person's page is the one above.
+$(door_overlay_snippet)
+
 # The site, and the Matrix discovery files it serves itself (/.well-known/matrix/*).
 $scheme$domain {
-$site
+	import door_overlay
+	import door_money text/html \`$(door_page)\` /api/billing/webhook /api/billing/paypal/webhook
+	handle {
+		request_header -$DOOR_HEADER
+$(printf '%s\n' "$site" | sed 's/^/\t/')
+	}
 }
 
 # The platform API and its WebSocket.
 ${scheme}api.$domain {
-	import upstream stream-api:3001
+	import door_overlay
+	import door_money application/json \`{"error":"updating","detail":"Updating — back in a moment"}\` /webhook/kofi /webhook/patreon
+	handle {
+		request_header -$DOOR_HEADER
+		import upstream stream-api:3001
+	}
 }
 
 # The homeserver: Synapse, and MAS for sign-in (install/matrix/render.sh writes these routes).
 ${scheme}matrix.$domain {
-$routes
+	import door application/json \`{"errcode":"M_UNKNOWN","error":"Updating — back in a moment"}\`
+	handle {
+		request_header -$DOOR_HEADER
+$(printf '%s\n' "$routes" | sed 's/^/\t/')
+	}
 }
 EOF
+}
+# The door's snippet (render_caddyfile): `door` lets the update's own checks and the discovery GETs
+# through; `door_money` lets the signed money webhooks its import names through too, while the marker
+# pass is there (task 79). $2: the account server's path (its .well-known).
+door_snippet() { # door_snippet door|door_money <issuer path>
+  local money=""
+  [ "$1" = door_money ] && money=$'\n\t\tnot {\n\t\t\tfile {\n\t\t\t\troot /door\n\t\t\t\ttry_files /'"$MONEY_PASS_FILE"$'\n\t\t\t}\n\t\t\tmethod POST\n\t\t\tpath {args[2:]}\n\t\t}'
+  cat <<EOF
+($1) {
+	@bb_door_closed {
+		file {
+			root /door
+			try_files /closed
+		}
+		not {
+			file {
+				root /door
+				try_files /key
+			}
+			header $DOOR_HEADER {file./door/key}
+		}
+		not {
+			method GET HEAD
+			path /_matrix/client/versions /_matrix/client/*/auth_metadata /.well-known/matrix/* $2/.well-known/*
+		}$money
+	}
+	handle @bb_door_closed {
+		header Retry-After "120"
+		header Cache-Control "no-store"
+		header Content-Type "{args[0]}; charset=utf-8"
+		respond "{args[1]}" 503
+	}
+}
+EOF
+}
+# The closed door's answer to an overlay's page (render_caddyfile): the door of `door`, for a GET of
+# /overlay/* only — no words (an OBS source would put them on stream), a transparent page that loads
+# itself again until the door opens. The update's key passes it as it passes `door`.
+door_overlay_snippet() {
+  cat <<EOF
+(door_overlay) {
+	@bb_door_overlay {
+		file {
+			root /door
+			try_files /closed
+		}
+		not {
+			file {
+				root /door
+				try_files /key
+			}
+			header $DOOR_HEADER {file./door/key}
+		}
+		method GET HEAD
+		path /overlay/*
+	}
+	handle @bb_door_overlay {
+		header Retry-After "120"
+		header Cache-Control "no-store"
+		header Content-Type "text/html; charset=utf-8"
+		respond \`$(door_overlay_page)\` 503
+	}
+}
+EOF
+}
+door_overlay_page() {
+  printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="%s"><title></title></head><body style="margin:0;background:transparent"></body></html>' "$OVERLAY_DOOR_RETRY_S"
+}
+# The closed door's page: fixed words, styled inline — no {…} (caddy reads one in a reply as a
+# placeholder) and no backtick (the Caddyfile string's own quote).
+door_page() {
+  printf '%s' '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  printf '%s' '<meta http-equiv="refresh" content="30"><meta name="color-scheme" content="dark light"><title>Updating</title></head>'
+  printf '%s' '<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box;font:16px/1.5 system-ui,sans-serif">'
+  printf '%s' '<main style="max-width:32rem"><h1 style="font-size:1.4rem;margin:0 0 8px">Updating — back in a moment</h1>'
+  printf '%s' '<p style="margin:8px 0">This site is installing an update. This page tries again by itself every 30 seconds.</p>'
+  printf '<p style="margin:8px 0;opacity:.75">If it stays for more than %s minutes, the site&#39;s owner can run this on the server: <code>%s</code></p>' "$DOOR_PAGE_MINUTES" "$DOOR_RECOVER"
+  printf '%s' '</main></body></html>'
+}
+# ── the front door (DOOR_DIR at the top: why, and the contract between releases) ─────────────
+door_is_closed() { [ -e "$DOOR_DIR/closed" ]; }
+# The key the update's own checks pass the closed door with (64 hex), or nothing while it is open.
+door_key() { local k=""; [ -f "$DOOR_KEY_FILE" ] && k=$(head -c 64 "$DOOR_KEY_FILE" 2>/dev/null | tr -cd '0-9a-f'); [ "${#k}" = 64 ] && printf '%s' "$k"; return 0; }
+# The header line the update's checks send (on curl's stdin), or nothing.
+door_header() { local k; k=$(door_key); [ -z "$k" ] || printf '%s: %s' "$DOOR_HEADER" "$k"; }
+# door_close → 1 when it could not be closed (said by the caller). A NEW key first (mode 600 before a
+# byte of it is written), then the door: closed with no key, nobody passes — not even the update's own
+# checks, which then fail and the update goes back, never through an open door. The file's words are
+# for `status`; the door is closed by the file being there, so even an empty one (a full disk) closes it.
+door_close() {
+  local k
+  mkdir -p "$DOOR_DIR" 2>/dev/null || true; chmod 755 "$DOOR_DIR" 2>/dev/null || true
+  k=$(od -An -tx1 -N32 /dev/urandom | tr -cd '0-9a-f')
+  if [ "${#k}" = 64 ]; then
+    if ! { ( umask 077; printf '%s' "$k" > "$DOOR_KEY_FILE.new" ) && mv -f "$DOOR_KEY_FILE.new" "$DOOR_KEY_FILE"; }; then rm -f "$DOOR_KEY_FILE.new"; fi
+  fi
+  # The money journal's marker before the door: its folders first (a marker with no folder to keep in
+  # would answer every kept webhook 503 — safe, but no better than no marker). No marker = nothing held.
+  rm -f "$DOOR_DIR/$MONEY_JOURNAL_MARKER" "$DOOR_DIR/$MONEY_PASS_FILE" 2>/dev/null || true
+  if money_journal_dirs; then
+    local v marker=""
+    for v in $MONEY_JOURNAL_READS; do marker+="reads=$v"$'\n'; done
+    if ! { printf '%s' "$marker" > "$DOOR_DIR/$MONEY_JOURNAL_MARKER.new" && mv -f "$DOOR_DIR/$MONEY_JOURNAL_MARKER.new" "$DOOR_DIR/$MONEY_JOURNAL_MARKER"; }; then
+      rm -f "$DOOR_DIR/$MONEY_JOURNAL_MARKER.new" "$DOOR_DIR/$MONEY_JOURNAL_MARKER" 2>/dev/null || true
+    fi
+  fi
+  printf 'since=%s\nto=%s\n' "$(now_utc)" "$(printf '%s' "${U_VERSION:-}" | tr -cd 'A-Za-z0-9._+-')" > "$DOOR_DIR/closed" 2>/dev/null || true
+  door_is_closed
+}
+# The journal keys (MONEY_KEY_DIR at the top): money-key/ root 755, money-key/<service>/ root:<its
+# group> 750, the key root:<its group> 440 — 32 random bytes, hex, made once. → 1 when one could not be made.
+money_keys() {
+  local i svc gid d k
+  mkdir -p "$MONEY_KEY_DIR" 2>/dev/null && chmod 755 "$MONEY_KEY_DIR" 2>/dev/null || return 1
+  for i in "${!MONEY_JOURNAL_SERVICES[@]}"; do
+    svc="${MONEY_JOURNAL_SERVICES[$i]}"; gid="${MONEY_KEY_GIDS[$i]}"; d="$MONEY_KEY_DIR/$svc"
+    mkdir -p "$d" 2>/dev/null || return 1
+    if [ ! -s "$d/key" ]; then
+      k=$(od -An -tx1 -N32 /dev/urandom | tr -cd '0-9a-f')
+      [ "${#k}" = 64 ] || return 1
+      if ! { ( umask 077; printf '%s' "$k" > "$d/key.new" ) && mv -f "$d/key.new" "$d/key"; }; then rm -f "$d/key.new"; return 1; fi
+    fi
+    if [ "$(id -u)" = 0 ]; then chown "0:$gid" "$d" "$d/key" 2>/dev/null || return 1; fi
+    chmod 750 "$d" 2>/dev/null && chmod 440 "$d/key" 2>/dev/null || return 1
+  done
+}
+# The money journal's folders (MONEY_JOURNAL_DIR at the top): root's parent, one folder per service
+# that keeps, owned by the account the services run as (app_uid), mode 700. → 1 when one could not be made.
+money_journal_dirs() {
+  local svc top uid
+  uid=$(app_uid) || return 1
+  money_keys || return 1
+  for top in "$MONEY_JOURNAL_DIR" "$MONEY_STATUS_DIR"; do
+    mkdir -p "$top" 2>/dev/null && chmod 755 "$top" 2>/dev/null || return 1
+    for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+      mkdir -p "$top/$svc" 2>/dev/null || return 1
+      if [ "$(id -u)" = 0 ]; then chown "$uid:$uid" "$top/$svc" 2>/dev/null || return 1; fi
+      chmod 700 "$top/$svc" 2>/dev/null || return 1
+    done
+  done
+}
+# 🔴 THE DOOR OPENS ONLY ONTO A RELEASE THAT IS WHOLE AND HEALTHY. Every caller proves it first:
+#   u_start_again   the release from before (never switched), compose up AND every service healthy
+#   u_rollback      the release from before, its snapshot restored, its health check passed
+#   update_apply    the new release, its last check passed, the marker cleared
+#   update_put_back (the fallback) only with no progress marker: the site was never stopped, or the
+#                   finish had already proved the above — never while a "stopped" marker says it is down
+# A stop or an error between proving and opening finds the record already true (U_DONE, U_RB_DONE).
+# Open: the door first, then its key (it passes nothing once the door is open, and the next update makes its own).
+# Then the money journal's marker: once the door is open nothing is kept, and the services apply what
+# they kept (config/money-journal.mjs).
+door_open() { rm -f "$DOOR_DIR/closed" 2>/dev/null || true; door_is_closed && return 1; rm -f "$DOOR_KEY_FILE" "$DOOR_DIR/$MONEY_PASS_FILE" "$DOOR_DIR/$MONEY_JOURNAL_MARKER" 2>/dev/null || true; }
+# The money webhooks' way through the closed door (MONEY_PASS_FILE at the top): on only while the door
+# is closed with the journal's marker (the services keep) and the services are up; off before they stop.
+door_money_pass() { # door_money_pass on|off
+  if [ "$1" = on ] && door_is_closed && [ -e "$DOOR_DIR/$MONEY_JOURNAL_MARKER" ]; then
+    : > "$DOOR_DIR/$MONEY_PASS_FILE" 2>/dev/null || true
+  else rm -f "$DOOR_DIR/$MONEY_PASS_FILE" 2>/dev/null || true; fi
+}
+# The money journal's counts (config/money-journal.mjs status.json, one per service), for `status`,
+# the daily check and the Admin Panel's Updates page (which reads the same files):
+#   money_journal_num <service> <field>   a count from that service's status.json, or nothing
+#   money_journal_waiting                 how many kept events wait to be applied, all services
+money_journal_num() { sed -n 's/.*"'"$2"'":\([0-9]\{1,9\}\).*/\1/p' "$MONEY_STATUS_DIR/$1/status.json" 2>/dev/null | head -1; }
+money_journal_waiting() {
+  local svc n w=0
+  for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+    [ -e "$MONEY_JOURNAL_DIR/$svc/journal.jsonl" ] || continue
+    n=$(money_journal_num "$svc" waiting); w=$(( w + ${n:-0} ))
+    # A journal with no counts yet (the service has not written them): its lines all wait.
+    [ -n "$n" ] || w=$(( w + $(grep -c '"id"' "$MONEY_JOURNAL_DIR/$svc/journal.jsonl" 2>/dev/null || echo 0) ))
+  done
+  printf '%s' "$w"
+}
+money_journal_not_ours() { # lines still ON DISK that a person must look at (all services): not sealed by
+  # this install, or held because their "applied" mark was not believed and they have no key to dedup on.
+  # Only while that journal is there — what a finished journal resolved is history, never an alarm.
+  local svc n w=0
+  for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+    [ -e "$MONEY_JOURNAL_DIR/$svc/journal.jsonl" ] || continue
+    n=$(money_journal_num "$svc" notOurs); w=$(( w + ${n:-0} ))
+    n=$(money_journal_num "$svc" markHeld); w=$(( w + ${n:-0} ))
+  done
+  printf '%s' "$w"
+}
+money_journal_marks_resolved() { # "applied" marks not believed during the last update (history: their lines were applied once)
+  local svc n w=0
+  for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+    [ -e "$MONEY_JOURNAL_DIR/$svc/journal.jsonl" ] && continue
+    n=$(money_journal_num "$svc" forgedMarksResolved); w=$(( w + ${n:-0} ))
+  done
+  printf '%s' "$w"
+}
+# The services whose journal key is not usable, as each one found it at its start (money-status/<service>/key.json,
+# written for people; nothing decides from it): "stream-api (missing)" … or nothing.
+money_journal_key_problems() {
+  local svc f p out=""
+  for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+    f="$MONEY_STATUS_DIR/$svc/key.json"
+    [ -f "$f" ] || continue
+    grep -q '"ok":false' "$f" 2>/dev/null || continue
+    p=$(sed -n 's/.*"problem":"\([a-zA-Z0-9 _.-]\{1,40\}\)".*/\1/p' "$f" 2>/dev/null | head -1)
+    out+="${out:+, }$svc (${p:-not usable})"
+  done
+  printf '%s' "$out"
+}
+money_journal_key_line() { # for `status`: whether payments during the next update will be kept or refused
+  local p
+  p=$(money_journal_key_problems)
+  if [ -n "$p" ]; then printf 'NOT usable for %s: payments that arrive during the next update will be REFUSED (their senders send them again) until it is. Run: sudo blackbranch render, then sudo blackbranch restart stream-api and sudo blackbranch restart web' "$p"
+  else printf 'usable'; fi
+}
+money_journal_line() { # the money kept during the last update, for `status`
+  local svc kept applied total=0 done_total=0 waiting at="" forged
+  for svc in "${MONEY_JOURNAL_SERVICES[@]}"; do
+    kept=$(money_journal_num "$svc" kept); applied=$(money_journal_num "$svc" applied)
+    total=$(( total + ${kept:-0} )); done_total=$(( done_total + ${applied:-0} ))
+    [ -n "$kept" ] && at=$(sed -n 's/.*"lastAt":"\([0-9TZ:.-]\{10,30\}\)".*/\1/p' "$MONEY_STATUS_DIR/$svc/status.json" 2>/dev/null | head -1)
+  done
+  waiting=$(money_journal_waiting); forged=$(money_journal_not_ours)
+  if [ "$forged" -gt 0 ]; then
+    printf '%s line(s) in the money journal need a person: not written by this install (never applied), or held because their "applied" mark was not this install'"'"'s and applying them again could count them twice (look at %s/<service>/journal.jsonl)' "$forged" "$MONEY_JOURNAL_DIR"
+    [ "$waiting" -gt "$forged" ] && printf '; %s more waiting to be applied' "$(( waiting - forged ))"
+    return 0
+  fi
+  if [ "$waiting" -gt 0 ]; then
+    if door_is_closed; then printf '%s kept so far while the front door is closed — applied once it opens' "$waiting"
+    else printf '%s payment event(s) kept during the last update are WAITING to be applied (the site tries again every few seconds; %s of %s applied). If this stays: sudo blackbranch logs stream-api, sudo blackbranch logs web' "$waiting" "$done_total" "$total"; fi
+  elif [ "$total" -gt 0 ]; then printf '%s payment event(s) arrived during the last update (until %s): all %s applied, each once' "$total" "${at:-?}" "$done_total"
+  else printf 'none kept'; fi
+  local resolved; resolved=$(money_journal_marks_resolved)
+  if [ "$resolved" -gt 0 ] && [ "$waiting" = 0 ]; then printf ' (%s "applied" mark(s) were not believed during the last update; every payment was still applied once)' "$resolved"; fi
+}
+service_account_line() { # the account the three services run as, for `status`
+  local u acct
+  u=$(app_uid) || { printf 'BB_APP_UID in .env names neither %s nor %s: sudo blackbranch up refuses to start until it does. Set BB_APP_UID=%s in .env (the services'"'"' own account), then run sudo blackbranch up' "$APP_UID" "$APP_UID_LEGACY" "$APP_UID"; return 0; }
+  if app_owner_unfinished; then printf 'NOT FINISHED: %s — a service may not be able to write its own files. Run: sudo blackbranch up' "$(app_owner_unfinished_words)"; return 0; fi
+  if [ "$u" != "$APP_UID" ]; then
+    printf 'stream-api, stream-ingest and the site run as uid %s — on most servers the first login account, which can read their secrets. sudo blackbranch up gives them their own account (the next update does too)' "$u"; return 0
+  fi
+  if ! command -v getent >/dev/null 2>&1; then printf 'stream-api, stream-ingest and the site run as uid %s, their own account (not checked whether an account on this server has it: no getent here)' "$u"; return 0; fi
+  acct=$(getent passwd "$u" 2>/dev/null | head -1 | cut -d: -f1 | tr -cd 'A-Za-z0-9._-' | cut -c1-32 || true)
+  if [ -n "$acct" ]; then printf 'the host account %s has uid %s, the one stream-api, stream-ingest and the site run as: it can read what they run with (every secret) through /proc while they run — give it another uid or remove it' "$acct" "$u"
+  else printf 'stream-api, stream-ingest and the site run as uid %s, which no login account has (root and anyone in the Docker group still control the server)' "$u"; fi
+}
+bridge_account_line() { # the account the Discord bridge runs as, for `status` (switched on only)
+  local u; u=$(bridge_uid) || { printf 'BB_BRIDGE_UID in .env names neither %s nor %s: sudo blackbranch up refuses to start until it does. Set BB_BRIDGE_UID=%s in .env (the bridge'"'"'s own account), then run sudo blackbranch up' "$BRIDGE_UID" "$APP_UID_LEGACY" "$BRIDGE_UID"; return 0; }
+  if [ "$u" != "$BRIDGE_UID" ]; then printf 'the Discord bridge runs as uid %s — on most servers the first login account, which can read its bot token. sudo blackbranch up gives it its own account (the next update does too)' "$u"
+  else printf 'the Discord bridge runs as uid %s, its own account' "$u"; fi
+}
+door_line() { # the front door, for `status`
+  local since
+  if ! door_is_closed; then printf 'open'; return; fi
+  since=$(sed -n 's/^since=//p' "$DOOR_DIR/closed" 2>/dev/null | tr -cd '0-9TZ:-')
+  if update_running; then printf 'CLOSED since %s: an update is running — visitors see "Updating — back in a moment"' "${since:-?}"
+  else printf 'CLOSED since %s, and no update is running — visitors see "Updating". Run: %s' "${since:-?}" "$DOOR_RECOVER"; fi
 }
 
 # A failed write (status 1) leaves <file> as it was: a request-driven render on a full disk must not
@@ -382,8 +856,238 @@ write_if_changed() { # write_if_changed <file> [mode] [uid] (content on stdin) �
   chmod "$mode" "$tmp"
   if ! cat > "$tmp" || [ ! -s "$tmp" ]; then rm -f "$tmp"; echo "$why" >&2; return 1; fi
   if [ -n "$uid" ] && [ "$(id -u)" = 0 ]; then chown "$uid:$uid" "$tmp"; fi
-  if [ -f "$f" ] && cmp -s "$tmp" "$f"; then rm -f "$tmp"; echo unchanged
+  # The same content is unchanged only with the owner and mode render gives it: a file kept from before a move of
+  # its service's account (the bridge's registration, task 107) must not stay another account's.
+  if [ -f "$f" ] && cmp -s "$tmp" "$f" && [ "$(stat -c '%u:%g %a' "$f")" = "$(stat -c '%u:%g %a' "$tmp")" ]; then rm -f "$tmp"; echo unchanged
   else replace_file "$tmp" "$f" || { echo "$why" >&2; return 1; }; echo written; fi
+}
+# ── the services' own account (APP_UID at the top) ──────────────────────────────────────────
+app_uid() { # the uid stream-api, stream-ingest and the site run as here: .env's BB_APP_UID (none = a box from before: 1000) → 1 when it is neither
+  local u; u=$(env_get BB_APP_UID)
+  case "$u" in "$APP_UID"|"$APP_UID_LEGACY") printf '%s' "$u" ;; "") printf '%s' "$APP_UID_LEGACY" ;; *) return 1 ;; esac
+}
+# The uid the bridge runs as here: .env's BB_BRIDGE_UID (none = a box from before: 1000) → 1 when it is neither.
+bridge_uid() {
+  local u; u=$(env_get BB_BRIDGE_UID)
+  case "$u" in "$BRIDGE_UID"|"$APP_UID_LEGACY") printf '%s' "$u" ;; "") printf '%s' "$APP_UID_LEGACY" ;; *) return 1 ;; esac
+}
+APP_UID_WORDS="BB_APP_UID in $ENV_FILE must be $APP_UID (the services' own account) — or $APP_UID_LEGACY on a box whose services were not moved yet; nothing was started"
+app_uid_or_die() { app_uid || die "$APP_UID_WORDS"; }
+# Give every folder the three services write (APP_OWN_VOLUMES, APP_OWN_DIRS) to <uid>, from a root
+# one-shot of each service's own image with its own volume (Compose makes a missing one, as the service
+# would): whole (every file), or only a folder whose top is another account's. The host folders ride
+# in the first one-shot. Nothing of theirs may run meanwhile (the callers stop them, or they are stopped).
+# With <bridge uid> <bridge whole> as well (the bridge switched on), the bridge's own volume goes the same way,
+# from a one-shot of its own image, to its own account.
+# app_owner_set <uid> <whole 0|1> [<bridge uid> <bridge whole 0|1>] → 1 when a one-shot failed (Docker's own words on stderr)
+app_owner_set() {
+  local uid="$1" whole="$2" buid="${3:-}" bwhole="${4:-}" svc v first=1 d args=() paths=()
+  app_owner_leftovers_clear || { echo "an earlier move's one-shot is still running and could not be removed" >&2; return 1; }
+  for svc in stream-api web; do
+    args=(); paths=()
+    for v in "${APP_OWN_VOLUMES[@]}"; do [ "${v%%:*}" = "$svc" ] && paths+=("${v#*:}"); done
+    if [ "$first" = 1 ]; then
+      for d in "${APP_OWN_DIRS[@]}"; do
+        [ -d "$BB_HOME/$d" ] || continue
+        args+=(-v "$BB_HOME/$d:/bb-own/$d"); paths+=("/bb-own/$d")
+      done
+    fi
+    first=0
+    # Its own label and its own clean-up (app_owner_leftovers_clear), not an up's (BB_UP_RUN).
+    BB_UP_RUN="" compose run --rm --no-deps -T --user 0:0 --entrypoint sh --label "$APP_OWNER_LABEL" "${args[@]}" "$svc" -c "$APP_OWNER_SH" sh "$uid" "$whole" "${paths[@]}" >&2 5>&- || return 1
+  done
+  if [ -n "$buid" ]; then
+    BB_UP_RUN="" compose run --rm --no-deps -T --user 0:0 --entrypoint sh --label "$APP_OWNER_LABEL" ooye -c "$APP_OWNER_SH" sh "$buid" "$bwhole" /data >&2 5>&- || return 1
+    # Its settings on the host too (rendered/ooye: its registration, mode 600): a release's render may keep a file
+    # whose content did not change, owner and all (one from before does), and the bridge must read it.
+    if [ -d "$BB_HOME/rendered/ooye" ] && [ "$(id -u)" = 0 ]; then chown -R -h "$buid:$buid" "$BB_HOME/rendered/ooye" || return 1; fi
+  fi
+  # The recovery sheet, while the site holds it (root's results/ folder; the site reads it by its owner).
+  if [ -f "$BB_HOME/results/$RECOVERY_FILE" ] && [ "$(id -u)" = 0 ]; then chown "$uid:$uid" "$BB_HOME/results/$RECOVERY_FILE" || return 1; fi
+}
+# This project's owner one-shots (stream-api's and the site's, by APP_OWNER_LABEL) that a stopped move left
+# running — an update stopped mid-move KILLs its `docker compose run` client, and the container lives on —
+# removed before another one starts, so two never chown the same folders to two accounts at once.
+app_owner_leftovers_clear() {
+  local proj ids="" s
+  proj=$(env_get COMPOSE_PROJECT_NAME); proj="${proj:-blackbranch}"
+  for s in stream-api web ooye; do
+    ids+=" $(docker ps -aq --filter "label=com.docker.compose.project=$proj" --filter label=com.docker.compose.oneoff=True --filter "label=com.docker.compose.service=$s" --filter "label=com.blackbranch.owner-move=1" 2>/dev/null || true)"
+  done
+  ids=$(printf '%s' "$ids" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086 # docker's own hex ids
+  docker rm -fv $ids >/dev/null 2>&1 || return 1
+  info "an earlier move's one-shot left running was removed before this one"
+}
+# Whole unless the stamp says every folder is <uid>'s already. A box from before has no stamp: its
+# folders are 1000's as its release made them, so for 1000 only the tops are looked at.
+app_owner_whole() { local st; st=$(stamp_get "${2:-$APP_OWNER_STAMP}"); if [ "$st" = "$1" ] || { [ -z "$st" ] && [ "$1" = "$APP_UID_LEGACY" ]; }; then echo 0; else echo 1; fi; }
+# The move's lock (APP_OWNER_LOCK, fd 5), with a bounded wait that says what it waits for. → 1 when it ran out.
+owner_lock_take() { # owner_lock_take <what is waited for>
+  mkdir -p "$STATE"; exec 5>"$APP_OWNER_LOCK"
+  flock -n 5 && return 0
+  info "waiting: $1"
+  flock -w "${BB_OWNER_LOCK_WAIT:-900}" 5 && return 0
+  exec 5>&-; return 1
+}
+owner_lock_drop() { exec 5>&-; }
+# An updater, right after its own update lock: a move `up` began before it (it tested the update lock free)
+# finishes first. Taken and dropped again: from here on an up sees the update lock held and moves nothing.
+# Who can hold it while an updater waits: an up by hand that began first (the installer and every updater hold the update lock first) — it checks
+# the folders' tops, or moves them; seconds, or minutes with very many files.
+OWNER_HOLDER_WORDS="sudo blackbranch up is running (it checks the services' folders, then starts them)"
+owner_barrier() { owner_lock_take "$OWNER_HOLDER_WORDS; the update goes on once it has finished" || return 1; owner_lock_drop; }
+# How long the move's lock is waited for, in words (15 minutes; a test's few seconds as seconds).
+owner_wait_words() { local w="${BB_OWNER_LOCK_WAIT:-900}"; if [ "$w" -ge 120 ] 2>/dev/null; then printf '%s minutes' "$(( w / 60 ))"; else printf '%s s' "$w"; fi; }
+OWNER_BARRIER_WORDS="$OWNER_HOLDER_WORDS, and has been for $(owner_wait_words)"
+# The words of an updater's own give (its way back, its put-back), waiting for the same lock.
+OWNER_WAIT_WORDS="$OWNER_HOLDER_WORDS; this goes on once it has finished"
+# The reconcile's wait (reconcile_owner): a reader never waits, a command that changes the box does.
+OWNER_RECONCILE_LATER="$OWNER_HOLDER_WORDS: what the last update left unfinished is looked at again once it has finished"
+OWNER_RECONCILE_WAIT="$OWNER_HOLDER_WORDS; what the last update left unfinished is finished once it has"
+# Is the update lock free right now? (a fresh descriptor, dropped at once: a test, never a hold)
+update_lock_free() { [ ! -f "$STATE/update.lock" ] || flock -n "$STATE/update.lock" true; }
+# Is this release's updater running (or going back)? Its own lock (UPDATE_OWNER_AWARE_LOCK) is held.
+owner_aware_update_running() { [ -f "$UPDATE_OWNER_AWARE_LOCK" ] && ! flock -n "$UPDATE_OWNER_AWARE_LOCK" true; }
+# This up is the updater's own (its forward start: BB_APP_OWNER_RETURNS; its restore: BB_UPDATER_CHILD), or
+# the installer's (BB_APP_OWNER_RETURNS): the update lock it finds held is its parent's.
+updater_child() { [ "${BB_APP_OWNER_RETURNS:-}" = 1 ] || [ "${BB_UPDATER_CHILD:-}" = 1 ]; }
+# A move that did not finish (the stamp says "moving …"), or a stamp that disagrees with .env.
+app_owner_unfinished() { local u st; u=$(app_uid) || return 0; st=$(stamp_get "$APP_OWNER_STAMP"); [ -n "$st" ] && [ "$st" != "$u" ]; }
+app_owner_unfinished_words() {
+  local st; st=$(stamp_get "$APP_OWNER_STAMP")
+  printf "the services' folders are part-way through a move to another account (%s), while .env names uid %s" "${st:-no record of the last move}" "$(app_uid 2>/dev/null || echo '?')"
+}
+# 🔴 BEFORE ANYTHING STARTS OR REVIVES stream-api, stream-ingest OR THE SITE outside up's own move
+# (service-account-guard.test.mjs reads every such place from this script): their folders must be the
+# account's that .env names. Unfinished (app_owner_unfinished: the stamp says "moving …", or another uid
+# than .env; no stamp at all is a box whose up has not run this release yet — up itself moves it):
+#   refuse  say it, with the one command that finishes it (sudo blackbranch up), and start nothing → 1
+#   give    give every folder to that account first (stop and remove the three, then whole) — only where
+#           the caller holds the update lock (an update: update_build, its put-back u_start_again, u_restart_twice)
+app_owner_guard() { # app_owner_guard give|refuse
+  local have; have=$(app_uid) || { printf '\033[31mblackbranch: %s\033[0m\n' "$APP_UID_WORDS" >&2; return 1; }
+  app_owner_unfinished || return 0
+  if [ "$1" != give ]; then
+    printf '\033[31mblackbranch: %s: nothing was started — run: sudo blackbranch up (it gives them all to uid %s first)\033[0m\n' "$(app_owner_unfinished_words)" "$have" >&2
+    return 1
+  fi
+  say "Giving every folder of stream-api, stream-ingest and the site to uid $have before they start ($(app_owner_unfinished_words))"
+  owner_lock_take "$OWNER_WAIT_WORDS" || return 1
+  compose stop web stream-ingest stream-api >/dev/null 2>&1 || true
+  compose rm -f web stream-ingest stream-api >/dev/null 2>&1 || true
+  if ! stamp_set "$APP_OWNER_STAMP" "moving $have" || ! app_owner_set "$have" 1 || ! stamp_set "$APP_OWNER_STAMP" "$have"; then owner_lock_drop; return 1; fi
+  owner_lock_drop
+}
+# How this server's Docker runs (docker info's SecurityOptions): root (its own root daemon), userns (userns-remap),
+# rootless; nothing when it could not say. The bundle supports only root: under the other two the homeserver's
+# settings, which render gives to Synapse's and MAS's uids on the host, are unreadable inside their containers.
+docker_mode() { local o; o=$(docker info -f '{{json .SecurityOptions}}' 2>/dev/null) || return 0; case "$o" in *'"name=rootless'*) echo rootless ;; *'"name=userns'*) echo userns ;; '['*) echo root ;; esac; }
+docker_mode_words() { # docker_mode_words userns|rootless
+  case "$1" in
+    userns) echo "Docker on this server remaps user namespaces (userns-remap in /etc/docker/daemon.json). Black Branch does not support that yet: the homeserver could not read its own settings and the site would not start. Remove userns-remap from /etc/docker/daemon.json and restart Docker (sudo systemctl restart docker), then run this again" ;;
+    rootless) echo "Docker on this server runs rootless. Black Branch does not support that yet: the homeserver could not read its own settings and the site would not start. Use Docker's own packages and its root daemon, then run this again" ;;
+  esac
+}
+# Is any of stream-api, stream-ingest or the site running? (`compose ps -q` without -a lists running ones;
+# it answers 0 with nothing for a service that has no container.) → 0 one runs · 1 none runs · 2 Docker
+# could not say: never read as "stopped" (a caller that would stop or chown on "stopped" refuses instead).
+app_three_running() { local s out; for s in web stream-ingest stream-api; do out=$(compose ps -q "$s" 2>/dev/null) || return 2; [ -z "$out" ] || return 0; done; return 1; }
+# Does the site (web) run? → 0 it runs · 1 it does not · 2 Docker could not say.
+site_running() { local out; out=$(compose ps -q web 2>/dev/null) || return 2; [ -n "$out" ] || return 1; }
+# Not the updater's own up, while this release's updater runs, goes back, or finishes a cut-off update
+# (it holds both its locks): refused at once — before any wait, so it never meets that updater's own
+# give-back, never removes its one-shot, never chowns, never starts the release gone back to before its
+# restore. (An updater from before takes no such lock: its up of this release carries on as it always did.)
+app_owner_update_refused() {
+  if ! updater_child && ! update_lock_free && owner_aware_update_running; then
+    owner_lock_drop
+    die "an update is running, going back, or being finished after it was cut off (sudo blackbranch status shows which): nothing was started — run sudo blackbranch up again once it has finished"
+  fi
+}
+# `up`, before anything of the three starts: the folders are the account's that .env names — and a box
+# from before is moved to APP_UID when it may be (stop, every folder whole, .env last: a move cut off is
+# "moving" in the stamp, and the next run moves everything again; .env still names the old account).
+app_owner_up() {
+  local have want whole bhave bwant bwhole=0
+  have=$(app_uid_or_die); want="$have"
+  bhave=$(bridge_uid) || die "BB_BRIDGE_UID in $ENV_FILE must be $BRIDGE_UID (the bridge's own account) — or $APP_UID_LEGACY on a box whose bridge was not moved yet; nothing was started"
+  bwant="$bhave"
+  # An earlier build marked its hold of the update lock with this file; nothing reads it any more.
+  rm -f "$STATE/update.lock.up" 2>/dev/null || true
+  app_owner_update_refused
+  # The move's lock first (another up's move finishes first), then the update lock tested, never held: an
+  # update that takes its lock after this test waits for ours (owner_barrier); one that took it before is seen.
+  owner_lock_take "another start of the services (sudo blackbranch up, the installer or an update) is running" \
+    || die "another start of the services (sudo blackbranch up, the installer or an update) has held their folders for $(owner_wait_words): nothing was started — run this again once it has finished"
+  app_owner_update_refused
+  if [ "$have" = "$APP_UID_LEGACY" ]; then
+    # A move only where nothing can go back without putting the folders back. Not while an updater that
+    # cannot holds the update lock: one from before (0.1.0-preview.5 among them) goes back to a release
+    # that runs the services as 1000 with no step of ours in between, which then could not write its own
+    # files. An updater that can says so with BB_APP_OWNER_RETURNS=1 (its way back: app_owner_back); so
+    # does install.sh, which has no way back. No update holding its lock (tested under the move's lock):
+    # nothing can go back.
+    if [ "${BB_APP_OWNER_RETURNS:-}" = 1 ] || { ! updater_child && update_lock_free; }; then want="$APP_UID"
+    else info "the services still run as uid $APP_UID_LEGACY while the update running now could go back to a release that runs them so: the next start or update moves them to their own account"; fi
+  fi
+  # The bridge, by the same rule, with its own marker: an updater whose way back gives the bridge's folder back
+  # (this release's) passes BB_BRIDGE_OWNER_RETURNS=1; one from before gives back only the three's.
+  if [ "$bhave" = "$APP_UID_LEGACY" ]; then
+    if [ "${BB_BRIDGE_OWNER_RETURNS:-}" = 1 ] || { ! updater_child && update_lock_free; }; then bwant="$BRIDGE_UID"
+    else info "the Discord bridge still runs as uid $APP_UID_LEGACY while the update running now could go back to a release that runs it so: the next start or update moves it to its own account"; fi
+  fi
+  # Its folder only while it is switched on (its image is here then); switched on later, this runs again.
+  if discord_on; then
+    bwhole=$(app_owner_whole "$bwant" "$BRIDGE_OWNER_STAMP")
+    if [ "$bwhole" = 1 ]; then
+      [ "$bwant" = "$bhave" ] || say "Moving the Discord bridge to its own account (uid $bwant)"
+      compose stop ooye >/dev/null 2>&1 || true
+      compose rm -f ooye >/dev/null 2>&1 || true
+      stamp_set "$BRIDGE_OWNER_STAMP" "moving $bwant" || die "could not record the move of the bridge's folder (is the disk full?) — nothing was started"
+    fi
+  fi
+  whole=$(app_owner_whole "$want")
+  if [ "$whole" = 1 ]; then
+    [ "$want" = "$have" ] || say "Moving stream-api, stream-ingest and the site to their own account (uid $want)"
+    compose stop web stream-ingest stream-api >/dev/null 2>&1 || true
+    # No stopped container carrying the old user is left for a restart to revive: the next start makes
+    # them again from compose and .env.
+    compose rm -f web stream-ingest stream-api >/dev/null 2>&1 || true
+    stamp_set "$APP_OWNER_STAMP" "moving $want" || die "could not record the move of the services' folders (is the disk full?) — nothing was started"
+  fi
+  if discord_on; then
+    app_owner_set "$want" "$whole" "$bwant" "$bwhole" || die "could not give the services' folders to uid $want and the bridge's to uid $bwant (Docker said why, above) — nothing was started; run sudo blackbranch up again"
+    stamp_set "$BRIDGE_OWNER_STAMP" "$bwant" || die "could not record the bridge's account (is the disk full?) — run sudo blackbranch up again"
+  else
+    app_owner_set "$want" "$whole" || die "could not give the services' folders to uid $want (Docker said why, above) — nothing was started; run sudo blackbranch up again"
+  fi
+  stamp_set "$APP_OWNER_STAMP" "$want" || die "could not record the services' account (is the disk full?) — run sudo blackbranch up again"
+  if [ "$want" != "$have" ]; then env_set BB_APP_UID "$want" || die "could not record the services' account in .env — run sudo blackbranch up again"; info "the services run as uid $want, their own account"; fi
+  if [ "$bwant" != "$bhave" ]; then env_set BB_BRIDGE_UID "$bwant" || die "could not record the bridge's account in .env — run sudo blackbranch up again"; info "the Discord bridge runs as uid $bwant, its own account"; fi
+  # An up run by hand (or by a restore) keeps the lock to its end: an update that starts meanwhile waits for it
+  # (owner_barrier) instead of starting services beside it. The kernel drops it with the last process holding it.
+  updater_child || return 0
+  owner_lock_drop
+}
+# The way back of an update (u_rollback), before the release gone back to starts: its folders are the
+# account's that its .env (now in place) names — none: a release from before, 1000. → 1 when not.
+# The bridge's folder too (switched on in that .env), to its BB_BRIDGE_UID (none: 1000), with the bridge stopped.
+app_owner_back() {
+  local uid whole buid bwhole=0 rc=0; uid=$(app_uid) || uid="$APP_UID_LEGACY"; buid=$(bridge_uid) || buid="$APP_UID_LEGACY"
+  owner_lock_take "$OWNER_WAIT_WORDS" || return 1
+  whole=$(app_owner_whole "$uid")
+  if [ "$whole" = 1 ]; then stamp_set "$APP_OWNER_STAMP" "moving $uid" || rc=1; fi
+  if discord_on; then
+    bwhole=$(app_owner_whole "$buid" "$BRIDGE_OWNER_STAMP")
+    if [ "$bwhole" = 1 ]; then
+      compose stop ooye >/dev/null 2>&1 || true; compose rm -f ooye >/dev/null 2>&1 || true
+      stamp_set "$BRIDGE_OWNER_STAMP" "moving $buid" || rc=1
+    fi
+    if [ "$rc" = 0 ]; then app_owner_set "$uid" "$whole" "$buid" "$bwhole" && stamp_set "$APP_OWNER_STAMP" "$uid" && stamp_set "$BRIDGE_OWNER_STAMP" "$buid" || rc=1; fi
+  elif [ "$rc" = 0 ]; then app_owner_set "$uid" "$whole" && stamp_set "$APP_OWNER_STAMP" "$uid" || rc=1; fi
+  owner_lock_drop; return "$rc"
 }
 private_dir() { # private_dir <dir> [uid] — exists, mode 700, owned by uid when we are root
   mkdir -p "$1"; chmod 700 "$1"
@@ -603,9 +1307,9 @@ render_all() { # render_all [ro]
   if [ -n "$MX_COMMUNITY_REGISTRATION" ]; then
     as_txt=$(mx_render_appservice_community) || { echo "the community service account's registration did not render" >&2; return 1; }
   fi
-  ooye_txt=""; ooye_as_txt=""
+  ooye_txt=""; ooye_as_txt=""; janitor_txt=""
   if [ -n "$MX_OOYE_REGISTRATION" ]; then
-    if ! ooye_txt=$(mx_render_appservice_ooye) || ! ooye_as_txt=$(mx_render_appservice_ooye synapse); then
+    if ! ooye_txt=$(mx_render_appservice_ooye) || ! ooye_as_txt=$(mx_render_appservice_ooye synapse) || ! janitor_txt=$(mx_render_janitor_accounts); then
       echo "the Discord bridge's registration did not render" >&2; return 1
     fi
   fi
@@ -616,7 +1320,18 @@ cmd_render() {
   local r hs log mas as oo ooas caddy_txt hs_txt log_txt mas_txt as_txt ooye_txt ooye_as_txt
   # --check: render everything and write nothing (an update tries the next release's templates
   # against the migrated .env before the site goes down).
-  if [ "${1:-}" = --check ]; then render_all ro || die "the config does not render (see above)"; info "renders"; return 0; fi
+  if [ "${1:-}" = --check ]; then
+    # Run by an updater from before pulled images, this script still reads the INSTALLED release's
+    # compose.yaml — which names blackbranch/<service>:${BB_RELEASE} beside a build line — with the
+    # NEXT release's .env: the readers' `compose run stream-api` would ask Docker Hub for that name
+    # (someone else's account) and then build it from the old source. The next release's own images
+    # are here already (that updater pulled them first): give them that name before anything runs.
+    local own; own="$(cd "$(dirname "$0")" && pwd -P)/compose.yaml"
+    if [ -n "${BB_DOTENV:-}" ] && [ -f "$own" ] && [ "$own" != "$(readlink -f "$BB_HOME/compose.yaml" 2>/dev/null)" ]; then
+      local_names "$(release_tag)" "$own" "$ENV_FILE" || die "$NAMES_FAILED"
+    fi
+    render_all ro || die "the config does not render (see above)"; info "renders"; return 0
+  fi
   private_dir "$BB_HOME/matrix"
   if [ ! -s "$BB_HOME/matrix/mas-keys.yaml" ]; then
     mx_generate_mas_keys "$(image_of ghcr.io/element-hq/matrix-authentication-service)" "$BB_HOME/matrix/mas-keys.yaml" \
@@ -635,7 +1350,14 @@ cmd_render() {
   # The router's folder is its own: caddy (internet-facing, root in its image) mounts rendered/caddy
   # alone. It mounted all of rendered/ before, and could read Synapse's and MAS's secrets.
   private_dir "$BB_HOME/rendered/caddy" 0
-  r=$(printf '%s\n' "$caddy_txt" | write_if_changed "$BB_HOME/rendered/caddy/Caddyfile") || die "could not write rendered/caddy/Caddyfile (see above)"
+  # The front door's folder (caddy mounts it read-only; an update puts door/closed in it). Made here so
+  # Docker never makes it for the mount. The Caddyfile is root's alone (mode 600); the door's key is
+  # never in it — it is door/key, made per update (door_close).
+  mkdir -p "$DOOR_DIR"; chmod 755 "$DOOR_DIR"
+  # The money journal's folders (stream-api and the site mount theirs; made here so Docker never makes
+  # them, root's, for the mount — the services could not write in them).
+  money_journal_dirs || die "could not make $MONEY_JOURNAL_DIR's folders (is the disk full?)"
+  r=$(printf '%s\n' "$caddy_txt" | write_if_changed "$BB_HOME/rendered/caddy/Caddyfile" 600) || die "could not write rendered/caddy/Caddyfile (see above)"
   info "rendered/caddy/Caddyfile: $r"
   if [ "$r" = written ] && [ -n "$(compose ps -q caddy 2>/dev/null)" ]; then
     if compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1; then info "caddy reloaded"
@@ -656,22 +1378,31 @@ cmd_render() {
   # The Discord bridge: its own copy (the bot token in it) readable by its uid alone, Synapse's copy
   # beside homeserver.yaml. Switched off, both go (homeserver.yaml below stops listing it).
   if [ -n "$ooye_txt" ]; then
-    private_dir "$BB_HOME/rendered/ooye" "$OOYE_UID"
-    oo=$(printf '%s\n' "$ooye_txt" | write_if_changed "$BB_HOME/rendered/ooye/registration.yaml" 600 "$OOYE_UID") \
+    local buid; buid=$(bridge_uid) || die "BB_BRIDGE_UID in $ENV_FILE must be $BRIDGE_UID (the bridge's own account) — or $APP_UID_LEGACY on a box whose bridge was not moved yet"
+    private_dir "$BB_HOME/rendered/ooye" "$buid"
+    oo=$(printf '%s\n' "$ooye_txt" | write_if_changed "$BB_HOME/rendered/ooye/registration.yaml" 600 "$buid") \
       || die "could not write rendered/ooye/registration.yaml (see above)"
     ooas=$(printf '%s\n' "$ooye_as_txt" | write_if_changed "$BB_HOME/rendered/synapse/$OOYE_REGISTRATION" 600 "$SYNAPSE_UID") \
       || die "could not write rendered/synapse/$OOYE_REGISTRATION (see above)"
+    # The media janitor's folder, its uid's alone: the bridge's accounts without the bridge's tokens.
+    # Made here so Docker never makes it for the mount. Nothing writes a token into it.
+    private_dir "$BB_HOME/rendered/ooye-janitor" "$JANITOR_UID"
+    jan=$(printf '%s\n' "$janitor_txt" | write_if_changed "$BB_HOME/rendered/ooye-janitor/accounts.json" 600 "$JANITOR_UID") \
+      || die "could not write rendered/ooye-janitor/accounts.json (see above)"
   else
-    oo=unchanged; ooas=unchanged
+    oo=unchanged; ooas=unchanged; jan=unchanged
+    if [ -e "$BB_HOME/rendered/ooye-janitor/accounts.json" ]; then rm -f "$BB_HOME/rendered/ooye-janitor/accounts.json"; jan=removed; fi
     if [ -e "$BB_HOME/rendered/ooye/registration.yaml" ]; then rm -f "$BB_HOME/rendered/ooye/registration.yaml"; oo=removed; fi
     if [ -e "$BB_HOME/rendered/synapse/$OOYE_REGISTRATION" ]; then rm -f "$BB_HOME/rendered/synapse/$OOYE_REGISTRATION"; ooas=removed; fi
   fi
-  info "rendered/ooye/registration.yaml: $oo · rendered/synapse/$OOYE_REGISTRATION: $ooas"
+  info "rendered/ooye/registration.yaml: $oo · rendered/synapse/$OOYE_REGISTRATION: $ooas · rendered/ooye-janitor/accounts.json: $jan"
   # The bridge's accounts for the site's reconciler feed (its bot, and its user namespace copied from
   # the registration), only while the registration is rendered. No results folder: skipped.
   if [ -d "$BB_HOME/results" ]; then
     if [ -n "$ooye_txt" ]; then
-      printf '{"v":1,"bot":"%s","userPatterns":["%s"]}\n' "$(mx_ooye_sender)" "$(mx_json_bs "$(mx_ooye_user_regex)")" \
+      # usersExclusive: the registration this renders declares its user namespace exclusive (mx_ooye_registration);
+      # the site's signed-out forum media trusts the bridge's accounts only on that word (web bridgeNamespace.ts).
+      printf '{"v":1,"bot":"%s","userPatterns":["%s"],"usersExclusive":true}\n' "$(mx_ooye_sender)" "$(mx_json_bs "$(mx_ooye_user_regex)")" \
         | (results_put "$BRIDGE_ACCOUNTS_RESULT") || info "could not record the Discord bridge's accounts for the site (results/$BRIDGE_ACCOUNTS_RESULT)"
     else
       # Off: no accounts and no links for the site to read (the bridge's own database keeps its links).
@@ -682,9 +1413,13 @@ cmd_render() {
     || die "could not write rendered/synapse/homeserver.yaml (see above)"
   log=$(printf '%s\n' "$log_txt" | write_if_changed "$BB_HOME/rendered/synapse/log.config" 644 "$SYNAPSE_UID") \
     || die "could not write rendered/synapse/log.config (see above)"
+  # The templates before the config that names them: MAS never starts on a config naming a missing folder.
+  local tpl
+  tpl=$(mx_install_mas_templates "$BB_HOME/rendered/mas/templates" "$MAS_UID") || die "could not write rendered/mas/templates (see above)"
   mas=$(printf '%s\n' "$mas_txt" | write_if_changed "$BB_HOME/rendered/mas/config.yaml" 600 "$MAS_UID") \
     || die "could not write rendered/mas/config.yaml (see above)"
-  info "rendered/synapse/homeserver.yaml: $hs (federation $BB_FEDERATION) · log.config: $log · rendered/mas/config.yaml: $mas"
+  info "rendered/synapse/homeserver.yaml: $hs (federation $BB_FEDERATION) · log.config: $log · rendered/mas/config.yaml: $mas · templates: $tpl"
+  [ "$tpl" = written ] && mas=written
   # The cap this render gave the homeserver, for the site (the privacy page states what the server
   # applies, not a saved change it has not taken yet). No results folder (the site cannot read one
   # then): skipped, never a failed render.
@@ -810,10 +1545,18 @@ wait_healthy() { # wait_healthy <seconds> <service>... (BB_HEALTH_WAIT caps the 
 # homeserver (it migrates itself) once healthy, then stream-api, stream-ingest, and the site.
 cmd_up() {
   need_root up; need_install
+  # An up that is not this release's updater's own, while that updater runs or goes back: refused before
+  # it touches anything (an .env migration, the host files, the images would race the update's own).
+  app_owner_update_refused
+  export BB_UP_RUN="$$"
+  # A Docker setup the bundle cannot run on says so first, not as a homeserver that never becomes healthy.
+  local dm; dm=$(docker_mode)
+  case "$dm" in userns|rootless) die "$(docker_mode_words "$dm") — nothing was started" ;; esac
   mkdir -p "$BB_HOME/rendered" "$BB_HOME/requests" "$BB_HOME/results" "$BB_HOME/lab-ca" "$STATE"
   # The install's home: root's and its group's alone (install.sh's mode, kept on a box made before it).
-  # A host account that shares a service's uid — 65532 owns cloudflared/, 1000 the site's drop box
-  # and its recovery sheet — cannot walk in. The containers need no way through it: Docker mounts.
+  # A host account that shares a service's uid — 65532 owns cloudflared/, the services' account
+  # (BB_APP_UID) the site's drop box and its recovery sheet — cannot walk in by a path (it can still read
+  # a RUNNING service of its uid through /proc). The containers need no way through it: Docker mounts.
   # Its group is root's: a group with members would walk in through the 750.
   if [ "$(id -u)" = 0 ]; then chown root:root "$BB_HOME"; fi
   chmod 750 "$BB_HOME"
@@ -823,6 +1566,9 @@ cmd_up() {
   env_report_shape
   install_files "$BB_HOME/release" | sed 's/^/   updated /'
   build_images
+  # Before anything of stream-api, stream-ingest or the site starts: their folders are their account's.
+  app_owner_up
+  anon_volumes_retire
   say "Starting the database and applying migrations"
   local since; since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   docker_step "the database did not start" compose up -d postgres
@@ -864,6 +1610,26 @@ cmd_up() {
   if community_reconciler_on; then community_reconcile_start apply >/dev/null || true; fi
 }
 
+# The services whose image declares a VOLUME they keep nothing in have a tmpfs there (compose.yaml). On a box from
+# before, their container still holds an anonymous volume at that path, and Compose carries it over to every
+# recreated container, tmpfs or not; neither `compose rm -v` nor `docker rm -v` removes a carried-over volume
+# (measured). Such a container is removed, then the volume by its name: both keep nothing there, and the next start
+# makes the container anew.
+ANON_RETIRE=(ooye-janitor:/data migrate:/var/lib/postgresql)
+anon_volumes_retire() {
+  local e svc at id vol
+  for e in "${ANON_RETIRE[@]}"; do
+    svc="${e%%:*}"; at="${e#*:}"
+    id=$(compose ps -aq "$svc" 2>/dev/null | head -1 || true)
+    [ -n "$id" ] || continue
+    vol=$(docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{"\n"}}{{end}}' "$id" 2>/dev/null \
+         | awk -v at="$at" '$1 == "volume" && length($2) == 64 && $2 !~ /[^0-9a-f]/ && $3 == at { print $2; exit }' || true)
+    [ -n "$vol" ] || continue
+    compose rm -sf "$svc" >/dev/null 2>&1 || true
+    if docker volume rm -- "$vol" >/dev/null 2>&1; then info "$svc: removed its old container and the unused anonymous volume it held at $at"
+    else info "$svc: removed its old container; the anonymous volume it held at $at is still in use and stays"; fi
+  done
+}
 cmd_migrate() {
   need_root migrate; need_install
   compose up -d postgres >/dev/null
@@ -891,7 +1657,13 @@ cmd_status() {
   printf '  backups      %s\n' "$(backup_status_line)"
   restart_status_lines
   printf '  update check %s\n' "$(update_check_line)"
-  printf '  last update  %s\n\n' "$(update_last_line)"
+  printf '  last update  %s\n' "$(update_last_line)"
+  printf '  front door   %s\n' "$(door_line)"
+  printf '  money kept   %s\n' "$(money_journal_line)"
+  printf '  money key    %s\n' "$(money_journal_key_line)"
+  printf '  account      %s\n' "$(service_account_line)"
+  if discord_on; then printf '  bridge       %s\n' "$(bridge_account_line)"; fi
+  printf '\n'
   printf '  %-15s %s\n' SERVICE STATE
   while read -r s; do
     h=$(service_health "$s")
@@ -1007,14 +1779,16 @@ update_last_line() {
 cmd_logs() {
   need_install
   local svc="${1:?usage: blackbranch logs <service> [-f]}"; shift
-  compose config --services 2>/dev/null | grep -qx "$svc" || die "no service \"$svc\" (try: blackbranch status)"
+  grep -qx -- "$svc" <<< "$(compose config --services 2>/dev/null)" || die "no service \"$svc\" (try: blackbranch status)"
   compose logs --tail 200 "$@" "$svc"
 }
 
 cmd_restart() {
   need_root restart; need_install
   local svc="${1:?usage: blackbranch restart <service>}"
-  compose config --services 2>/dev/null | grep -qx "$svc" || die "no service \"$svc\""
+  # Read whole, then matched: piped into grep -q, an early exit of grep can fail the writer under pipefail.
+  grep -qx -- "$svc" <<< "$(compose config --services 2>/dev/null)" || die "no service \"$svc\""
+  app_owner_guard refuse || exit 1
   compose restart "$svc"
   wait_healthy 180 "$svc" || die "$svc did not come back healthy"
   info "$svc: $(service_health "$svc")"
@@ -1030,6 +1804,7 @@ cmd_set() {
   [ "${#val}" -le 300 ] || die "the value is longer than 300 characters"
   old=$(env_get "$key")
   [ "$old" = "$val" ] && { info "$key is already that value"; return 0; }
+  app_owner_guard refuse || exit 1
   env_set "$key" "$val" || die "nothing changed"
   if ! compose config -q 2>/dev/null; then
     env_set "$key" "$old" || die "that value does not survive .env parsing, AND putting the old one back failed: check $key in $ENV_FILE"
@@ -1251,10 +2026,9 @@ ensure_setup_token() {
 RECOVERY_FILE=recovery-passphrase.json
 RECOVERY_SHOWN="$STATE/recovery-sheet-shown"
 RECOVERY_DUE="$STATE/recovery-sheet-due"
-# The site's image runs as `node` (install/Dockerfile: USER node), uid 1000: the one account that may
-# read the sheet (mode 600, its owner). A host account with uid 1000 — often the first person's — could
-# too, but cannot reach it: $BB_HOME is 750, root's.
-WEB_UID=1000
+# The site runs as its own account (app_uid: APP_UID, or 1000 on a box not moved yet): the one account
+# that may read the sheet (mode 600, its owner). $BB_HOME is 750, root's, so no host account reaches it
+# by its path.
 setup_step() { # the setup pages' current step ("" before the first admin's)
   printf '%s\n' "SELECT value ->> 'step' FROM site.instance_config WHERE key = :'k';" \
     | compose exec -T postgres psql -U postgres -d stream -qAt -v ON_ERROR_STOP=1 -v k=setup.state
@@ -1301,7 +2075,7 @@ recovery_sheet() { # the request `recovery-sheet`, from the setup pages' recover
   results_dir_ok "$res" || die "refusing to write the recovery sheet: $res must be a real directory owned by $(id -un), writable by nobody else"
   tmp=$(mktemp "$res/.result.XXXXXX") || die "could not write the recovery sheet (is the disk full?)"
   chmod 600 "$tmp"
-  if [ "$(id -u)" = 0 ] && ! chown "$WEB_UID" "$tmp"; then rm -f "$tmp"; die "could not hand the recovery sheet to the site's user"; fi
+  if [ "$(id -u)" = 0 ] && ! chown "$(app_uid_or_die)" "$tmp"; then rm -f "$tmp"; die "could not hand the recovery sheet to the site's user"; fi
   printf '{"v":1,"passphrase":"%s"}\n' "$pass" > "$tmp" || { rm -f "$tmp"; die "could not write the recovery sheet (is the disk full?)"; }
   replace_file "$tmp" "$res/$RECOVERY_FILE" || die "could not write the recovery sheet (is the disk full?)"
   echo "the recovery sheet is ready for the setup page; it is taken back once setup moves on"
@@ -1316,6 +2090,7 @@ cmd_setup_link() {
     die "the setup link no longer works: the first admin ($admin) exists. Sign in at https://$(env_get BB_DOMAIN)/"
   fi
   if [ "${1:-}" = --new ] || [ ! -s "$SETUP_TOKEN_FILE" ]; then
+    app_owner_guard refuse || exit 1
     new_setup_token
     compose up -d --no-deps web >/dev/null
     wait_healthy 180 web || die "web did not come back with the new link"
@@ -1335,6 +2110,7 @@ cmd_apply_install() {
   local name val k ok i names=() vals=() changed=() backup
   postgres_up || die "the database is not running"
   [ -z "$(config_get setup.completedAt)" ] || die "setup is finished — change a display value with: blackbranch set <KEY> <value>"
+  app_owner_guard refuse || exit 1
   # The setup pages' last step: the recovery sheet is long past.
   recovery_sheet_retire
   # Read and check every value first; .env is touched only when all of them pass.
@@ -1390,6 +2166,7 @@ export_lab_ca() {
   r=$(printf '%s\n' "$crt" | write_if_changed "$BB_HOME/lab-ca/root.crt" 644) || die "could not write lab-ca/root.crt (see above)"
   if [ "$r" = written ]; then
     info "lab CA root copied for the apps; restarting web and stream-api to trust it"
+    app_owner_guard refuse || exit 1
     compose up -d --no-deps --force-recreate web stream-api >/dev/null
     wait_healthy 180 web stream-api || die "web / stream-api did not come back after trusting the lab CA"
   fi
@@ -1463,7 +2240,7 @@ cmd_install_files() { need_root install-files; need_install; install_files "$BB_
 
 # .env written by an earlier release: add what this one reads (never changes a value that is set),
 # and keep BB_RELEASE (the images' tag) on the release that release/ points at.
-# .env's BB_RELEASE (the tag of the images this box built) names the release release/ points at.
+# .env's BB_RELEASE (the tag of the images this box runs) names the release release/ points at.
 sync_release_tag() {
   local rel
   rel=$(readlink "$BB_HOME/release" 2>/dev/null || true); rel="${rel#releases/}"
@@ -1515,8 +2292,9 @@ matrix_bootstrap() {
   [[ "$localpart" =~ ^[a-z0-9._=/-]+$ ]] || die "\"$localpart\" is not a Matrix user name"
   # The first admin exists (it is who we bootstrap as): the setup link is dead, so its token goes.
   [ -z "$as" ] && rm -f "$SETUP_TOKEN_FILE"
-  printf '%s\n' "SELECT count(*) FROM users WHERE username = :'u';" \
-    | compose exec -T postgres psql -U postgres -d mas -qAt -v ON_ERROR_STOP=1 -v u="$localpart" | grep -qx 1 \
+  # Read whole, then matched (never `| grep -q` under pipefail: its early exit can fail the writer).
+  [ "$(printf '%s\n' "SELECT count(*) FROM users WHERE username = :'u';" \
+    | compose exec -T postgres psql -U postgres -d mas -qAt -v ON_ERROR_STOP=1 -v u="$localpart")" = 1 ] \
     || die "MAS has no account \"$localpart\""
   say "Bootstrapping the community as $owner"
 
@@ -1602,8 +2380,8 @@ reader_ensure() { # → 1 when there is no working sign-in (the Forums tab then 
   info "forum reader: @$READER_LOCALPART:$(env_get BB_DOMAIN) $made; its sign-in is in .env"
 }
 reader_in_synapse() {
-  printf '%s\n' "SELECT count(*) FROM users WHERE name = :'n';" \
-    | compose exec -T postgres psql -U postgres -d synapse -qAt -v ON_ERROR_STOP=1 -v n="@$READER_LOCALPART:$(env_get BB_DOMAIN)" 2>/dev/null | grep -qx 1
+  [ "$(printf '%s\n' "SELECT count(*) FROM users WHERE name = :'n';" \
+    | compose exec -T postgres psql -U postgres -d synapse -qAt -v ON_ERROR_STOP=1 -v n="@$READER_LOCALPART:$(env_get BB_DOMAIN)" 2>/dev/null)" = 1 ]
 }
 reader_join_forum() {
   local t; t=$(env_get MATRIX_READER_TOKEN); [ -n "$t" ] || return 1
@@ -1913,7 +2691,8 @@ cmd_discord() {
     want=$(printf ',%s,' "$p" | sed 's/,discord,/,/g; s/^,//; s/,$//')
   fi
   env_set COMPOSE_PROFILES "$want" || die "nothing changed"
-  if [ "$sub" = off ]; then compose rm -sf ooye >/dev/null 2>&1 || true; fi
+  # Off: the bridge and its media janitor (task 78) both go.
+  if [ "$sub" = off ]; then compose rm -sf ooye ooye-janitor >/dev/null 2>&1 || true; fi
   info "COMPOSE_PROFILES=$want; bringing the bundle to it"
   cmd_up
 }
@@ -2026,6 +2805,7 @@ community_switch() { # community_switch true|false
   local want="$1" old
   old=$(env_get COMMUNITY_RECONCILER)
   if [ "$old" != "$want" ]; then
+    app_owner_guard refuse || exit 1
     env_set COMMUNITY_RECONCILER "$want" || die "nothing changed"
     info "COMMUNITY_RECONCILER is now $want; restarting the site with it"
     # The site reads it when it starts (it stops writing room settings from the browser once it is on).
@@ -2212,9 +2992,16 @@ backup_target_label() {
 }
 
 backup_image() {
-  docker image inspect "blackbranch/backup:$(release_tag)" >/dev/null 2>&1 && return 0
-  say "Building the backup image (once)"
-  compose build backup
+  local ref; ref=$(app_image backup)
+  docker image inspect "$ref" >/dev/null 2>&1 && return 0
+  if built_here backup; then say "Building the backup image (once)"; compose build backup; return; fi
+  say "Fetching the backup image (once): $(image_label "$ref")"
+  # Named, and checked, like every image of ours — the backup's own name only: the backup needs no other.
+  if image_pull "$ref"; then
+    local_name backup "$(release_tag)" && return 0
+    echo "the backup image could not be given its local name (said above): free some disk space or restart Docker, then run the same command again" >&2; return 1
+  fi
+  echo "the backup image could not be fetched ($(image_label "$ref")) — $IMAGE_PULL_WHY" >&2; return 1
 }
 # run.sh in the backup image as one of its three services; the target's address and keys go in
 # the container's environment through ours (`run -e NAME`), never on a command line.
@@ -2253,7 +3040,7 @@ bb_backup() {
   local out res msg snap
   backup_lock
   if ! backup_target strict; then backup_record false "" "the backup target is not usable"; die "nothing was backed up: the target is not usable (see above)"; fi
-  backup_image || { backup_record false "" "the backup image did not build"; die "the backup image did not build"; }
+  backup_image || { backup_record false "" "the backup image is not on this server (it could not be built or fetched)"; die "the backup image is not on this server: it could not be built or fetched (said above)"; }
   postgres_up || { backup_record false "" "the database is not running"; die "the database is not running (blackbranch up)"; }
   say "Backing up to $(backup_target_label)"
   out=$(backup_run backup backup "$BK_KEEP_DAILY" "$BK_KEEP_WEEKLY") || true
@@ -2319,7 +3106,7 @@ bb_verify() {
     die "the backup target is not usable (see above)"
   fi
   case "$BK_FROM" in settings|command-line) ;; *) info "the database is not running: using the target the last backup used" ;; esac
-  backup_image || die "the backup image did not build"
+  backup_image || die "the backup image is not on this server: it could not be built or fetched (said above)"
   backup_passphrase
   say "Checking that the $([ "$snap" = latest ] && echo "newest backup" || echo "backup $snap") restores (nothing live is touched)"
   out=$(backup_run backup-verify verify "$snap") || true
@@ -2345,12 +3132,12 @@ env_file_set() { local ENV_FILE="$1"; env_set "$2" "$3"; }
 bb_restore() { # bb_restore <snapshot> <with_env 0|1> [--from address]
   local snap="$1" with_env="$2" from="${3:-}" out res id when differ=() k home="$STATE/backup-scratch/r/bb/home" have
   backup_lock
-  # .env's BB_RELEASE is the tag of the images this box built: always the release in use (a restore
+  # .env's BB_RELEASE is the tag of the images this box runs: always the release in use (a restore
   # that stopped half-way after taking a snapshot's .env heals here when it is run again).
   sync_release_tag
   if [ -n "$from" ]; then backup_from "$from"; else backup_target || die "the backup target is not usable (see above)"; fi
   case "$BK_FROM" in settings|command-line) ;; *) info "the database is not running: restoring from the target the last backup used ($(backup_target_label))" ;; esac
-  backup_image || die "the backup image did not build"
+  backup_image || die "the backup image is not on this server: it could not be built or fetched (said above)"
   backup_passphrase
   say "Reading snapshot $snap from $(backup_target_label)"
   out=$(backup_run backup-restore restore-stage "$snap") || true
@@ -2389,6 +3176,7 @@ bb_restore() { # bb_restore <snapshot> <with_env 0|1> [--from address]
   if [ "${#differ[@]}" -gt 0 ]; then
     # A new box: its .env becomes the snapshot's, and its (empty) database is made again with the
     # snapshot's passwords — Postgres only reads them when its volume is created.
+    local keep_uid; keep_uid=$(env_get BB_APP_UID)
     cp -p "$ENV_FILE" "$BB_HOME/.env.before-restore-$(date -u +%Y%m%d-%H%M%S)" \
       || die "could not keep a copy of .env (is the disk full?) — .env is unchanged; the site is stopped (blackbranch up starts it)"
     # Into place by a rename, complete or not at all.
@@ -2398,6 +3186,9 @@ bb_restore() { # bb_restore <snapshot> <with_env 0|1> [--from address]
     # The snapshot's .env names the release it was made on; the images here are this release's.
     # (Its .env migrations, if it is older, run in the `up` below.)
     sync_release_tag
+    # The account the services run as describes THIS box's folders, not the site the snapshot is of:
+    # kept (a snapshot from before the services had their own names none, or 1000).
+    if [ -n "$keep_uid" ]; then env_set BB_APP_UID "$keep_uid" || die "could not write .env (is the disk full?) — run the restore again"; fi
     info ".env replaced by the snapshot's (the old one kept beside it)"
     compose rm -sf postgres >/dev/null 2>&1 || true
     docker volume rm "$(env_get COMPOSE_PROJECT_NAME)_pg-data" >/dev/null 2>&1 || true
@@ -2441,7 +3232,7 @@ bb_restore() { # bb_restore <snapshot> <with_env 0|1> [--from address]
 
 backup_ssh_key() { # the SFTP key's public half (made once, kept in backup-ssh/, root's)
   local out
-  backup_image || die "the backup image did not build"
+  backup_image || die "the backup image is not on this server: it could not be built or fetched (said above)"
   BK_REPOSITORY=""
   out=$(backup_run backup key) || die "could not make the SFTP key"
   printf '%s\n' "$out" | grep -E '^ssh-ed25519 ' | tail -n 1
@@ -2455,7 +3246,7 @@ cmd_backup() {
     --scheduled) if update_running; then info "an update is running (it makes its own backup): skipped"; return 0; fi
                  # The nightly timer's run: a failure reaches the operator (alerts below).
                  trap 'alert_on_failure backup' EXIT; bb_backup; trap - EXIT ;;
-    list) backup_target || die "the backup target is not usable (see above)"; backup_image || die "the backup image did not build"; backup_run backup snapshots ;;
+    list) backup_target || die "the backup target is not usable (see above)"; backup_image || die "the backup image is not on this server: it could not be built or fetched (said above)"; backup_run backup snapshots ;;
     key) backup_ssh_key ;;
     *) die "usage: blackbranch backup [list|key]" ;;
   esac
@@ -2613,7 +3404,22 @@ alerts_check() {
       problems+=("No good backup in the last $ALERT_BACKUP_AGE_H hours (the last good one: ${ok_at:-none}). See why: sudo blackbranch status")
     fi
   fi
-  if [ "${#problems[@]}" -eq 0 ]; then info "daily check: disk, certificates and backups are fine"; return 0; fi
+  # The front door left closed (an update killed, a way back that did not finish): visitors see
+  # "Updating" and every webhook is refused until someone runs the one command the page names.
+  if door_is_closed && ! update_running; then
+    problems+=("The site has shown \"Updating — back in a moment\" since $(sed -n 's/^since=//p' "$DOOR_DIR/closed" 2>/dev/null | tr -cd '0-9TZ:-'), and no update is running: visitors cannot get in. On the server, run: $DOOR_RECOVER")
+  fi
+  # Money kept during an update (task 79) that still waits with the door open: the services retry it
+  # by themselves, so a day later something stops them.
+  if [ -n "$(money_journal_key_problems)" ]; then
+    problems+=("Payments that arrive during the next update will be refused (their senders send them again) until the money journal's key is readable: $(money_journal_key_problems). Run: sudo blackbranch render, then sudo blackbranch restart stream-api and sudo blackbranch restart web")
+  fi
+  if [ "$(money_journal_not_ours)" -gt 0 ]; then
+    problems+=("$(money_journal_not_ours) line(s) in the money journal need a person: not written by this install, or held because applying them again could count them twice. Look at them: sudo blackbranch status")
+  elif ! door_is_closed && [ "$(money_journal_waiting)" -gt 0 ]; then
+    problems+=("$(money_journal_waiting) payment event(s) kept during an update are still waiting to be applied (counted in the ledger only once they are). See why: sudo blackbranch status, then sudo blackbranch logs stream-api and sudo blackbranch logs web")
+  fi
+  if [ "${#problems[@]}" -eq 0 ]; then info "daily check: disk, certificates, backups and the front door are fine"; return 0; fi
   alert 4 "the daily check found $( [ "${#problems[@]}" = 1 ] && echo "a problem" || echo "${#problems[@]} problems")" "$(printf '%s\n' "${problems[@]}")"
   return 1
 }
@@ -2695,7 +3501,7 @@ backup_facts_json() { # backup_facts_json [check] — check: also ask the target
   local last verify reach=null kind=null res
   last=$(cat "$BB_HOME/results/$BACKUP_LAST" 2>/dev/null || true)
   verify=$(cat "$BB_HOME/results/$VERIFY_LAST" 2>/dev/null || true)
-  if [ "${1:-}" = check ] && [ -f "$BB_HOME/compose.yaml" ] && docker image inspect "blackbranch/backup:$(release_tag)" >/dev/null 2>&1; then
+  if [ "${1:-}" = check ] && [ -f "$BB_HOME/compose.yaml" ] && docker image inspect "$(app_image backup)" >/dev/null 2>&1; then
     if backup_target ro 2>/dev/null; then
       kind="\"$BK_TARGET\""
       res=$(bbresult "$(backup_run backup check 2>/dev/null || true)")
@@ -2769,7 +3575,7 @@ setup_facts_json() {
   postgres_up || { printf 'null'; return; }
   st=$(config_get setup.state 2>/dev/null | head -c 65536 || true)
   [ -n "$(config_get setup.completedAt 2>/dev/null || true)" ] && completed=true
-  if printf '%s' "$st" | grep -qE '"visited": ?\['; then
+  if grep -qE '"visited": ?\[' <<< "$st"; then
     while IFS= read -r id; do list+="$sep\"$id\""; sep=","; done < <(printf '%s' "$st" | grep -oE '"visited": ?\[[^]]*\]' | head -1 \
       | grep -oE '"(module|core):[a-z0-9_-]{1,40}"' | tr -d '"' | head -n 64)
     printf '{"visited":[%s],"completed":%s}' "$list" "$completed"
@@ -2789,6 +3595,35 @@ retention_rendered_json() {
   printf '{"rendered":true,"defaultDays":%s,"maxDays":%s}' "$(jnum "$d")" "$(jnum "$m")"
 }
 
+# The account the three services run as: .env's (null when it names neither), their own, and the user
+# each RUNNING container was started with ("" = not running: nothing to say about it).
+service_account_json() {
+  local u c v s sep="" run="" st acct=null checked=false uinv=false
+  u=$(app_uid 2>/dev/null) || { u=null; uinv=true; }
+  for s in stream-api stream-ingest web; do
+    v=""; c=$(compose ps -q "$s" 2>/dev/null | head -1 || true)
+    [ -z "$c" ] || v=$(docker inspect -f '{{.Config.User}}' "$c" 2>/dev/null | tr -cd '0-9:' | cut -c1-24 || true)
+    run+="$sep\"$s\":\"$v\""; sep=","
+  done
+  # What the folders are (the stamp: a uid, "moving <uid>", or none), in fixed shapes only.
+  st=$(stamp_get "$APP_OWNER_STAMP" | head -1 | tr -cd 'a-z0-9 ' | cut -c1-24)
+  # A host account with the services' uid (it could read them through /proc): looked up, never assumed.
+  if [ "$u" != null ] && command -v getent >/dev/null 2>&1; then
+    checked=true
+    v=$(getent passwd "$u" 2>/dev/null | head -1 | cut -d: -f1 | tr -cd 'A-Za-z0-9._-' | cut -c1-32 || true)
+    [ -z "$v" ] || acct="\"$v\""
+  fi
+  # The Discord bridge, when it is switched on: the uid .env names for it, its own, and the user it runs as.
+  local bridge=null bu bc bv="" binv=false
+  if discord_on; then
+    bu=$(bridge_uid 2>/dev/null) || { bu=null; binv=true; }
+    bc=$(compose ps -q ooye 2>/dev/null | head -1 || true)
+    [ -z "$bc" ] || bv=$(docker inspect -f '{{.Config.User}}' "$bc" 2>/dev/null | tr -cd '0-9a-z:' | cut -c1-24 || true)
+    bridge=$(printf '{"uid":%s,"own":%s,"invalid":%s,"running":"%s"}' "$bu" "$BRIDGE_UID" "$binv" "$bv")
+  fi
+  # "uidInvalid" / the bridge's "invalid": .env names a uid that is neither the own one nor 1000 (up refuses), not "not checked".
+  printf '{"uid":%s,"own":%s,"uidInvalid":%s,"running":{%s},"stamp":"%s","hostAccount":%s,"hostChecked":%s,"bridge":%s}' "$u" "$APP_UID" "$uinv" "$run" "$st" "$acct" "$checked" "$bridge"
+}
 doctor_host_facts() { # doctor_host_facts [health] — health: the update's run, which skips the outside check
   local mode mem docker_root disk="" clock upg name_json="" tunnel=null certs="" answers="" outside="" via rendered="" render_err=false
   local l h ok code days missing="" k v n=0 maskeys signing=null release sep
@@ -2803,7 +3638,7 @@ doctor_host_facts() { # doctor_host_facts [health] — health: the update's run,
   case "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" in yes) clock=true ;; no) clock=false ;; *) clock=null ;; esac
   if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] || command -v dpkg-query >/dev/null 2>&1; then
     if grep -qE '^[[:space:]]*APT::Periodic::Unattended-Upgrade[[:space:]]+"1"' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null \
-       && dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'install ok installed'; then upg=true; else upg=false; fi
+       && grep -q 'install ok installed' <<< "$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null)"; then upg=true; else upg=false; fi
   else upg=null; fi
 
   # The front door. Direct and lab mode: the router (caddy) is asked at this box's own port 443, by
@@ -2820,17 +3655,21 @@ doctor_host_facts() { # doctor_host_facts [health] — health: the update's run,
       if getent ahosts "$h" >/dev/null 2>&1; then ok=true; else ok=false; fi
       name_json+="$sep{\"name\":\"$l\",\"resolves\":$ok}"
     fi
-    local curl_opts=(-s -o /dev/null -w '%{http_code}' --max-time 10)
+    local curl_opts=(-s -o /dev/null -w '%{http_code}' --max-time 10) dh hdr=()
+    # Through a closed front door too (an update's own check): the router's routing is what is asked.
+    # The header is read from stdin (-H @-, curl 7.55+; every supported release carries 7.81 or
+    # newer): on the command line the key would be in the process list for any local user to read.
+    dh=$(door_header); [ -z "$dh" ] || hdr=(-H @-)
     if [ "$via" = box ]; then
       curl_opts+=(--resolve "$h:443:127.0.0.1")
       if [ "$mode" = internal ]; then
         if [ -s "$BB_HOME/lab-ca/root.crt" ]; then curl_opts+=(--cacert "$BB_HOME/lab-ca/root.crt"); else curl_opts+=(-k); fi
       fi
     fi
-    code=$(curl "${curl_opts[@]}" "https://$h$(answer_path "$l")" 2>/dev/null || true)
+    code=$(curl "${curl_opts[@]}" "${hdr[@]}" "https://$h$(answer_path "$l")" 2>/dev/null <<< "$dh" || true)
     answers+="$sep{\"name\":\"$l\",\"status\":$(jnum "$((10#${code:-0}))")}"
     if [ "$mode" = direct ] && [ "${1:-}" != health ]; then
-      code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "https://$h$(answer_path "$l")" 2>/dev/null || true)
+      code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 10 "${hdr[@]}" "https://$h$(answer_path "$l")" 2>/dev/null <<< "$dh" || true)
       outside+="$sep{\"name\":\"$l\",\"status\":$(jnum "$((10#${code:-0}))")}"
     fi
     if [ "$mode" = direct ]; then
@@ -2897,11 +3736,12 @@ doctor_host_facts() { # doctor_host_facts [health] — health: the update's run,
     if compose exec -T synapse test -s /data/signing.key 2>/dev/null; then signing=true; else signing=false; fi
   fi
 
-  printf '{"v":1,"at":"%s","release":"%s","mode":"%s","memTotalMiB":%s,"disk":[%s],"clockSynced":%s,"upgrades":%s,' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$release" "$(printf '%s' "$mode" | tr -cd '[:lower:]')" "$(jnum "$mem")" "$disk" "$clock" "$upg"
+  printf '{"v":1,"at":"%s","release":"%s","mode":"%s","memTotalMiB":%s,"disk":[%s],"clockSynced":%s,"upgrades":%s,"dockerMode":%s,' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$release" "$(printf '%s' "$mode" | tr -cd '[:lower:]')" "$(jnum "$mem")" "$disk" "$clock" "$upg" "$(jsn "$(docker_mode)")"
   printf '"names":[%s],"tunnel":%s,"certs":[%s],"answers":[%s],"answersVia":"%s","outside":[%s],"rendered":[%s],"renderError":%s,' \
     "$name_json" "$(jbool "$tunnel")" "$certs" "$answers" "$via" "$outside" "$rendered" "$render_err"
   printf '"secrets":{"count":%s,"missing":[%s],"masKeys":%s,"signingKey":%s},' "$n" "$missing" "$maskeys" "$(jbool "$signing")"
+  printf '"serviceAccount":%s,' "$(service_account_json)"
   printf '"community":{"registration":"%s","whoami":%s,"nameTaken":%s,"nameChecked":%s,"localpart":%s},' "$creg" "$cwho" "$ctaken" "$(community_name_checked)" "$clp"
   printf '"retention":%s,' "$(retention_rendered_json)"
   printf '"discord":{"profile":%s,"token":%s,"state":%s,"registration":%s,"answer":%s},' "$dprof" "$dtok" "$dstate" "$dreg" "$danswer"
@@ -2948,6 +3788,24 @@ signin_facts_json() {
     answers=$(compose exec -T stream-api node -e "$SIGNIN_DISCOVERY_JS" "{$want}" 2>/dev/null | head -c 2048 | head -n 1 || true)
     [[ "$answers" =~ ^\{(\"[a-z]{1,10}\":\{\"status\":[0-9]{1,3},\"issuer\":(true|false|null)\},?)*\}$ ]] || answers=""
   fi
+  # Twitch's token request goes through stream-api's relay (render.sh): asked the way MAS asks it, from
+  # the bundle's network (Synapse's container: MAS's image has no shell), with a made-up pair. The
+  # healthy answer is the relay's own refusal of a pair that is not this install's — nothing reaches
+  # Twitch, and no secret of the install leaves the host.
+  local relay=null rr
+  if [[ "$want" == *'"twitch":'* ]]; then
+    rr=$(compose exec -T synapse curl -sS -m 10 -o /dev/null -w '%{http_code} %header{x-signin-relay}' -X POST \
+      -H 'Content-Type: application/x-www-form-urlencoded' \
+      --data 'grant_type=authorization_code&code=doctor-check&client_id=doctor-check&client_secret=doctor-check' \
+      http://stream-api:3001/signin/twitch/token 2>/dev/null | head -c 64 || true)
+    case "$rr" in
+      "401 refused") relay='"refuses"' ;;
+      "503 refused") relay='"unset"' ;;
+      404\ *) relay='"missing"' ;;
+      [1-5][0-9][0-9]\ *) relay='"open"' ;;
+      *) relay='"down"' ;;
+    esac
+  fi
   sep=""
   for s in $MX_SIGNIN_SLOTS; do
     lc="${s,,}"; on="MX_SIGNIN_${s}_ON"; uuid="MX_SIGNIN_${s}_UUID"
@@ -2959,6 +3817,7 @@ signin_facts_json() {
     fi
     d=null
     if [[ "$answers" =~ \"$lc\":(\{[^}]*\}) ]]; then d="${BASH_REMATCH[1]}"; fi
+    if [ "$s" = TWITCH ] && [ "$relay" != null ]; then d="$d,\"relay\":$relay"; fi
     out+="$sep\"$lc\":{\"on\":$on,\"complete\":$comp,\"listed\":$listed,\"discovery\":$d}"; sep=","
   done
   printf '{"read":true,"slots":{%s}}' "$out"
@@ -2994,13 +3853,15 @@ doctor_write_host_facts() {
 
 # The site's facts, from the web app itself (inside its container, so the secret that lets the
 # command ask never leaves it). Prints JSON, or fails with the reason on stderr.
-DOCTOR_FETCH_JS="fetch('http://127.0.0.1:3000/api/doctor/facts',{headers:{'x-doctor-key':process.env.STREAM_API_SECRET||''},signal:AbortSignal.timeout(60000)}).then(async r=>{const t=await r.text();if(!r.ok){console.error('the site answered '+r.status);process.exit(2)}process.stdout.write(t.replace(/\n/g,' ')+'\n')},()=>{console.error('the site did not answer');process.exit(2)})"
+# The front door's key arrives on stdin (never in an argument or the site's environment): the site's
+# own probes of its public names (the homeserver, sign-in, .well-known) pass a closed door with it.
+DOCTOR_FETCH_JS="let d='';process.stdin.on('data',c=>{d+=c}).on('end',()=>{const k=d.trim();fetch('http://127.0.0.1:3000/api/doctor/facts',{headers:{'x-doctor-key':process.env.STREAM_API_SECRET||'',...(/^[0-9a-f]{64}$/.test(k)?{'x-blackbranch-door':k}:{})},signal:AbortSignal.timeout(60000)}).then(async r=>{const t=await r.text();if(!r.ok){console.error('the site answered '+r.status);process.exit(2)}process.stdout.write(t.replace(/\n/g,' ')+'\n')},()=>{console.error('the site did not answer');process.exit(2)})})"
 doctor_site_facts() {
   # Test hook: a file of site facts in place of the running site.
   if [ -n "${BB_DOCTOR_SITE_FACTS:-}" ]; then tr '\n' ' ' < "$BB_DOCTOR_SITE_FACTS"; echo; return; fi
   local h; h=$(service_health web)
   case "$h" in healthy|running) ;; *) echo "web is $h" >&2; return 1 ;; esac
-  compose exec -T web node -e "$DOCTOR_FETCH_JS"
+  compose exec -T web node -e "$DOCTOR_FETCH_JS" <<< "$(door_key)"
 }
 # The evaluator: install/doctor.mjs with the release's config/doctor.mjs, run by node inside the
 # stream-api image (the host has no Node). Test hook: BB_DOCTOR_NODE=<node binary> runs it here.
@@ -3058,8 +3919,8 @@ cmd_doctor() {
 }
 
 # ── the update channel ───────────────────────────────────────────────────────────────────────
-# A release is one version that pins everything on the box: its source (a tarball pinned by sha256
-# — the images are built here from it, as at install) and every third-party image by digest. The
+# A release is one version that pins everything on the box: its source (a tarball pinned by sha256)
+# and every image by digest, ours and third-party alike (nothing is built on the box). The
 # feed names the newest release on a channel and is signed; the box checks the signature with
 # BB_RELEASE_KEY, the key it was installed with, using the INSTALLED release's verifier
 # (install/update/release.mjs). The update is run by this script, the installed release's; the
@@ -3070,7 +3931,7 @@ UPDATE_DIR="$STATE/update"
 UPDATE_STEPS=8
 if [ -n "${BB_UPDATE_NODE:-}" ]; then RN_WORK="$UPDATE_DIR"; RN_RELEASES="$BB_HOME/releases"; else RN_WORK=/bbu-work; RN_RELEASES=/bbu-releases; fi
 U_VERSION="" U_SECURITY="" U_PUBLISHED="" U_EXPIRES="" U_SRC_URL="" U_SRC_SHA256="" U_SRC_SIZE=""
-U_IMAGES="" U_NOTES="" U_DECISION="" U_REASON="" U_MANIFEST="" U_FROM="" U_SINCE="" U_ERR="" ENVN=""
+U_IMAGES="" U_IMAGE_SIZES="" U_IMAGE_SIZES_COMPLETE="" U_NOTES="" U_DECISION="" U_REASON="" U_MANIFEST="" U_FROM="" U_SINCE="" U_ERR="" ENVN=""
 
 jsn() { if [ -n "$1" ]; then printf '"%s"' "$1"; else printf null; fi; }
 current_version() { # the release in use as a version, or "-" (a source checkout has none)
@@ -3096,19 +3957,20 @@ fetch_url() { # fetch_url <url> <file> <max bytes> [seconds]
 # read-only filesystem, no capabilities. Test hook: BB_UPDATE_NODE=<node binary> runs it here.
 release_node() {
   if [ -n "${BB_UPDATE_NODE:-}" ]; then "$BB_UPDATE_NODE" "$BB_HOME/release/install/update/release.mjs" "$@"; return; fi
-  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 0:0 \
+  # --pull=never: the release in use's own stream-api image, never one fetched by name.
+  docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 0:0 \
     -v "$BB_HOME/release/install/update:/bbu:ro" -v "$UPDATE_DIR:/bbu-work:ro" -v "$BB_HOME/releases:/bbu-releases:ro" \
-    --entrypoint node "blackbranch/stream-api:$(release_tag)" /bbu/release.mjs "$@"
+    --entrypoint node "$(app_image stream-api)" /bbu/release.mjs "$@"
 }
 update_parse() { # the verifier's KEY=value lines into U_* (each value matched a fixed pattern there)
   local line k v
   U_VERSION="" U_SECURITY="" U_PUBLISHED="" U_EXPIRES="" U_SRC_URL="" U_SRC_SHA256="" U_SRC_SIZE=""
-  U_IMAGES="" U_NOTES="" U_DECISION="" U_REASON="" U_MANIFEST=""
+  U_IMAGES="" U_IMAGE_SIZES="" U_IMAGE_SIZES_COMPLETE="" U_NOTES="" U_DECISION="" U_REASON="" U_MANIFEST=""
   while IFS= read -r line; do
     case "$line" in
       "MANIFEST "*) U_MANIFEST="${line#MANIFEST }" ;;
       *=*) k="${line%%=*}"; v="${line#*=}"
-        case "$k" in VERSION|SECURITY|PUBLISHED|EXPIRES|SRC_URL|SRC_SHA256|SRC_SIZE|IMAGES|NOTES|DECISION|REASON) printf -v "U_$k" '%s' "$v" ;; esac ;;
+        case "$k" in VERSION|SECURITY|PUBLISHED|EXPIRES|SRC_URL|SRC_SHA256|SRC_SIZE|IMAGES|IMAGE_SIZES|IMAGE_SIZES_COMPLETE|NOTES|DECISION|REASON) printf -v "U_$k" '%s' "$v" ;; esac ;;
     esac
   done <<< "$1"
 }
@@ -3125,6 +3987,18 @@ update_check() {
     U_REASON="the feed did not answer"; update_check_record false "$U_REASON"; echo "the update feed did not answer: $url" >&2; return 1
   fi
   if postgres_up; then pg=$(postgres_major); fi
+  # The check runs in the release's own stream-api image, never one fetched by name (--pull=never):
+  # one removed while the site was stopped is said as such, with what brings it back.
+  # U_CHECK_NOT_RUN: the feed was read; the check itself could not run (said as such, not "the feed").
+  U_CHECK_NOT_RUN=""
+  if [ -z "${BB_UPDATE_NODE:-}" ] && ! docker info >/dev/null 2>&1; then
+    U_REASON="the release check could not run: Docker is not answering on this server. Start it (sudo systemctl start docker), then run sudo blackbranch update --check"
+    U_CHECK_NOT_RUN=1; update_check_record false "$U_REASON"; echo "$U_REASON" >&2; return 1
+  fi
+  if [ -z "${BB_UPDATE_NODE:-}" ] && ! docker image inspect "$(app_image stream-api)" >/dev/null 2>&1; then
+    U_REASON="the release check could not run: this server's stream-api image is not here (it was removed while the site was stopped, for example by docker image prune -a). Run sudo blackbranch up, which fetches it again, then sudo blackbranch update --check"
+    U_CHECK_NOT_RUN=1; update_check_record false "$U_REASON"; echo "$U_REASON" >&2; return 1
+  fi
   out=$(release_node check --feed "$RN_WORK/feed.json" --feed-url "$url" --key "$(env_get BB_RELEASE_KEY)" \
           --current "$(current_version)" --channel "$(update_channel)" --pg-major "$pg" 2>/dev/null) || rc=$?
   update_parse "$out"
@@ -3133,7 +4007,9 @@ update_check() {
     update_check_record false "$U_REASON"; echo "the feed was not accepted: $U_REASON" >&2; return 1
   fi
   if ! [[ "$U_VERSION" =~ $VERSION_RE ]] || ! [[ "$U_SRC_SHA256" =~ ^[0-9a-f]{64}$ ]] || ! [[ "$U_SRC_SIZE" =~ ^[0-9]{1,10}$ ]] \
-     || ! [[ "$U_PUBLISHED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+     || ! [[ "$U_PUBLISHED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+     || ! [[ "$U_IMAGE_SIZES" =~ ^([a-z0-9][a-zA-Z0-9./:_-]*@sha256:[0-9a-f]{64}=[0-9]{1,13}( |$))*$ ]] \
+     || ! [[ "$U_IMAGE_SIZES_COMPLETE" =~ ^(true|false|)$ ]]; then
     U_REASON="the verifier's answer was not readable"; update_check_record false "$U_REASON"; return 1
   fi
   # A validly signed feed OLDER than one this box has read is a replay (a network holding a release
@@ -3206,13 +4082,23 @@ hjson() { case "$1" in '{"ok":'*) if [ "${#1}" -le 8192 ]; then printf '%s' "$1"
 READER_RETRIES=3
 U_FAIL_KIND="" U_ATTEMPT=1
 u_record() { # u_record updated|rolled-back|rollback-failed|not-applied|interrupted <message> [health] [rollback health] [snapshot]
-  local ok=false reason=""; [ "$1" != updated ] || ok=true
+  local ok=false reason="" key; [ "$1" != updated ] || ok=true
   case "$1" in rolled-back|rollback-failed) reason="${U_FAIL_KIND:-failure}" ;; esac
   printf '{"v":1,"at":"%s","started":"%s","from":"%s","to":"%s","result":"%s","ok":%s,"message":"%s","snapshot":"%s","reason":"%s","attempts":%s,"health":%s,"rollbackHealth":%s}\n' \
     "$(now_utc)" "$(printf '%s' "$U_SINCE" | tr -cd '0-9TZ:-')" "$(jsafe "$U_FROM")" "$(jsafe "$U_VERSION")" "$1" "$ok" "$(jsafe "$2")" \
     "$(printf '%s' "${5:-}" | tr -cd '0-9a-f' | cut -c1-16)" "$reason" "$(jnum "$U_ATTEMPT")" "$(hjson "${3:-}")" "$(hjson "${4:-}")" | results_put update-last.json || true
-  # An update that went back, could not go back cleanly, or stopped without finishing reaches the operator.
-  case "$1" in rolled-back|rollback-failed|interrupted) alert_update "$1" || true ;; esac
+  # An update that went back, could not go back cleanly, or stopped without finishing reaches the operator, once
+  # while it stays unfinished: the boot reconcile tries again every few minutes, and the same alert at each try
+  # says nothing new (UPDATE_DIR/alerted goes with the progress record; the key names the update by its start, so
+  # one an older release left behind silences nothing later).
+  case "$1" in rolled-back|rollback-failed|interrupted)
+    key="$1 $U_FROM $U_VERSION ${U_SINCE:-}"
+    if [ -f "$UPDATE_DIR/progress" ] && [ "$(cat "$UPDATE_DIR/alerted" 2>/dev/null)" = "$key" ]; then :
+    else
+      alert_update "$1" || true
+      if [ -f "$UPDATE_DIR/progress" ]; then printf '%s\n' "$key" > "$UPDATE_DIR/alerted" 2>/dev/null || true; fi
+    fi ;;
+  esac
 }
 # This release's attempt number: one more than the last, when the last was the same release rolled
 # back for a reader regression alone; else 1.
@@ -3242,7 +4128,7 @@ U_PHASE="" U_PREV="" U_SNAP="" U_CHILD="" U_ROLLING=""
 # U_DONE: the new release passed its health checks and the marker is cleared — what follows is clean-up.
 U_DONE="" U_HEALTH=""
 u_progress() { # u_progress <phase> [previous release] [snapshot] — "" clears it
-  if [ -z "$1" ]; then U_PHASE=""; rm -f "$UPDATE_DIR/progress"; return 0; fi
+  if [ -z "$1" ]; then U_PHASE=""; rm -f "$UPDATE_DIR/progress" "$UPDATE_DIR/alerted"; return 0; fi
   # The phase in memory moves only once the record of it is written: a failed write (a full disk)
   # leaves both saying the step before, so the way back is the one that matches what happened.
   if printf 'phase=%s\nprev=%s\nsnap=%s\n' "$1" "${2:-}" "${3:-}" > "$UPDATE_DIR/progress.new" \
@@ -3252,28 +4138,168 @@ u_progress() { # u_progress <phase> [previous release] [snapshot] — "" clears 
 }
 # A long step runs as a child the update waits for, so a stop signal is handled AT ONCE — a trap
 # waits for a foreground command to end, and a hung backup never ends.
-u_wait() { # u_wait <command…> → its status
-  local rc=0
+# Each step has a deadline (update_deadline): the front door is closed meanwhile, so no step may
+# keep it closed for ever — a hung backup or a start that never ends is stopped, its whole tree, and
+# the update goes back. U_DOG: the watchdog, stopped with the step by the update's traps.
+U_DOG=""
+u_wait() { # u_wait <seconds> <command…> → its status; 124 when the deadline stopped it
+  local max="$1" rc=0 dog mark="$UPDATE_DIR/deadline.$$"; shift
+  rm -f "$mark"
   "$@" & U_CHILD=$!
+  # The watchdog: past the deadline it marks the step and stops its tree (the step's own trap, if
+  # any, runs; the update then takes its way back). It counts in seconds and ends at once when the
+  # step or the update itself is gone (a kill -9 of the update must not leave it to stop a later
+  # process that reused the step's number), and it holds none of the step's output open.
+  ( trap 'exit 0' TERM; n=0
+    while [ "$n" -lt "$max" ]; do
+      sleep 1 & wait $!
+      kill -0 "$U_CHILD" 2>/dev/null && kill -0 "$$" 2>/dev/null || exit 0
+      n=$(( n + 1 ))
+    done
+    : > "$mark"; kill_tree "$U_CHILD" ) </dev/null >/dev/null 2>&1 & dog=$!; U_DOG=$dog
   wait "$U_CHILD" || rc=$?
-  U_CHILD=""
+  kill_tree "$dog" 2>/dev/null || true; wait "$dog" 2>/dev/null || true
+  U_CHILD="" U_DOG=""
+  if [ -e "$mark" ]; then rm -f "$mark"; return 124; fi
   return "$rc"
 }
-# A step's whole tree: the child is a subshell whose own children (a docker client, a comsub) would
-# otherwise run on, holding the step's lock and output.
-kill_tree() { # kill_tree <pid>
-  local c
-  for c in $(pgrep -P "$1" 2>/dev/null || true); do kill_tree "$c"; done
-  kill -TERM "$1" 2>/dev/null || true
+# The deadline of one step, in seconds: BB_UPDATE_DEADLINE_<STEP> overrides it (a test's short wait,
+# an operator with a very large media store); never below 1. What each covers, on a small server:
+#   BACKUP  the backup before the switch (the three databases, Synapse's media: incremental after the
+#           first nightly backup)                                         default 30 min
+#   START   the new release's `up` (its own waits add up to ~15 min)        default 20 min
+#   CHECK   one health check (its waits: services 4 min, probes 15 s each)  default 10 min
+#   RESTART the two restarts (each waited up to 4 min)                      default 15 min
+# The way back's restore has NO deadline (u_restore): it IS the recovery. A restore reads the whole
+# snapshot back (the backup before it was incremental), so a slow one says nothing about a stuck one,
+# and a restore stopped half-way through the databases is the worst state there is.
+update_deadline() { # update_deadline BACKUP|START|CHECK|RESTART
+  local v d
+  case "$1" in BACKUP) d=1800 ;; START) d=1200 ;; CHECK) d=600 ;; RESTART) d=900 ;; *) d=600 ;; esac
+  v="BB_UPDATE_DEADLINE_$1"; v="${!v:-}"
+  if [[ "$v" =~ ^[0-9]{1,6}$ ]] && [ "$v" -ge 1 ]; then printf '%s' "$v"; else printf '%s' "$d"; fi
 }
+# The way back's restore: waited out however long it takes, never stopped by a clock. Every
+# RESTORE_NOTICE seconds (30 min) the update's progress says how long it has run and that it is not
+# stopped, and the first time the owner is told (alert) — with what to do if it has really stuck: stop
+# the update (its unit, or Ctrl-C), then the one command, which restores the snapshot again from the
+# start (the switch's record stays until a restore has finished).
+RESTORE_NOTICE="${BB_UPDATE_RESTORE_NOTICE:-1800}"
+[[ "$RESTORE_NOTICE" =~ ^[0-9]{1,6}$ ]] && [ "$RESTORE_NOTICE" -ge 1 ] || RESTORE_NOTICE=1800
+RESTORE_STOP="Ctrl-C where it runs, or: sudo systemctl stop 'blackbranch-update*' blackbranch-reconcile"
+# A restore container left by a way back that was stopped (its `docker compose run` client got KILL;
+# the container may still be starting or running): removed before a new restore starts, so the two
+# never overlap. The new restore starts from the beginning anyway.
+restore_leftovers_clear() {
+  local proj ids
+  proj=$(env_get COMPOSE_PROJECT_NAME); proj="${proj:-blackbranch}"
+  ids=$(docker ps -q --filter "label=com.docker.compose.project=$proj" --filter "label=com.docker.compose.oneoff=True" \
+    --filter "label=com.docker.compose.service=backup-restore" 2>/dev/null || true)
+  ids+=" $(docker ps -q --filter "label=com.docker.compose.project=$proj" --filter "label=com.docker.compose.oneoff=True" \
+    --filter "label=com.docker.compose.service=backup" 2>/dev/null || true)"
+  # shellcheck disable=SC2086 # ids are docker's hex ids
+  if [ -n "${ids// /}" ]; then docker rm -fv $ids >/dev/null 2>&1 || true; info "a restore left running by the stopped way back was removed before restoring again"; fi
+}
+# One-offs an up started (com.blackbranch.up-run, compose) that a killed client left running: the update's own up,
+# stopped or past its deadline (no other up runs beside an update: refused, or waited for). Removed before the
+# way back stops, restores or starts anything, so nothing of that up keeps starting things.
+up_leftovers_clear() {
+  local proj ids
+  proj=$(env_get COMPOSE_PROJECT_NAME); proj="${proj:-blackbranch}"
+  ids=$(docker ps -aq --filter "label=com.docker.compose.project=$proj" --filter "label=com.blackbranch.up-run" 2>/dev/null || true)
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086 # docker's own hex ids
+  docker rm -fv $ids >/dev/null 2>&1 || true
+  info "a one-off the update's start left running was removed before going back"
+}
+u_restore() { # u_restore <snapshot> → the restore's status
+  local rc=0 dog snap="$1"
+  restore_leftovers_clear
+  # Its up is the updater's own (BB_UPDATER_CHILD): the update lock it finds held is this updater's.
+  BB_UPDATER_CHILD=1 "$BIN_DIR/blackbranch" restore "$snap" --yes >&2 & U_CHILD=$!
+  ( trap 'exit 0' TERM; t=0
+    while kill -0 "$U_CHILD" 2>/dev/null && kill -0 "$$" 2>/dev/null; do
+      sleep 1 & wait $!
+      t=$(( t + 1 ))
+      if [ $(( t % RESTORE_NOTICE )) = 0 ]; then
+        words="going back: restoring snapshot ${snap:0:8} has run for $(( t / 60 )) min ($t s); it is NOT stopped — a large media store takes long, and a restore stopped half-way is the worst state. Only if this has not changed for hours: stop it ($RESTORE_STOP), then $DOOR_RECOVER restores it again from the start"
+        update_state running 8 "$words"
+        if [ "$t" = "$RESTORE_NOTICE" ]; then alert 4 "going back after the update to $(printf '%s' "$U_VERSION" | tr -cd 'A-Za-z0-9._+-') is taking long" "$words" || true; fi
+      fi
+    done ) </dev/null >/dev/null 2>&1 & dog=$!; U_DOG=$dog
+  wait "$U_CHILD" || rc=$?
+  kill_tree "$dog" 2>/dev/null || true; wait "$dog" 2>/dev/null || true
+  U_CHILD="" U_DOG=""
+  return "$rc"
+}
+# The way back was stopped (a signal) or ended on an error part-way. Never started again from inside
+# the update: that is what the one command is for, and a stop asked for must stop. The record names
+# what is true for the stage it reached (U_RB_STAGE). u_rollback_cut <how it ended>
+U_RB_STAGE="" U_RB_DONE=""
+u_rollback_cut() {
+  if [ "$U_RB_STAGE" = checking ]; then
+    # The snapshot is restored and the release is the one from before: only its health check did not
+    # finish. The door stays closed; the one command opens it once every service runs.
+    u_record rollback-failed "the update to $U_VERSION failed, and going back $1 during the health check that follows the restore: the box is back on $U_FROM with its data from just before the update; visitors see the Updating page — run $DOOR_RECOVER, which opens the site once every service runs" "" "" "$U_SNAP"
+  else
+    # Not restored yet (or part-way): the switch's record stays, so the one command goes back from the start.
+    [ -f "$UPDATE_DIR/progress" ] || u_progress switched "$U_PREV" "$U_SNAP" || true
+    u_record rollback-failed "the update to $U_VERSION failed, and going back to $U_FROM $1 before its data was restored: visitors see the Updating page — run $DOOR_RECOVER, which restores snapshot ${U_SNAP:0:8} again and opens the site once it runs" "" "" "$U_SNAP"
+  fi
+  U_PHASE=""; update_state idle 0 ""
+  printf '\033[31mblackbranch: going back to %s %s — the site shows "Updating"; run: %s\033[0m\n' "$U_FROM" "$1" "$DOOR_RECOVER" >&2
+}
+deadline_words() { local s; s=$(update_deadline "$1"); if [ "$s" -ge 120 ]; then printf '%s minutes' "$(( s / 60 ))"; else printf '%s s' "$s"; fi; }
+# A step's whole tree: the child is a subshell whose own children (a docker client, a comsub) would
+# otherwise run on, holding the step's lock and output. TERM first; whatever of the tree is still there
+# after 10 s gets KILL — a child that ignores TERM (it inherited an ignore) must not outlive its deadline
+# or a person's stop.
+# Several trees at once (the step and its watchdog): one after the other, the step ran on while the first waited.
+# A zombie is gone (kill -0 still answers for one): where the box's first process reaps no orphan (a container),
+# the watchdog's own sleep stayed a zombie and held the stop for its full 10 s.
+tree_pids() { local c; for c in $(pgrep -P "$1" 2>/dev/null || true); do printf '%s ' "$c"; tree_pids "$c"; done; }
+pid_alive() { local st; kill -0 "$1" 2>/dev/null || return 1; st=$(cut -d')' -f2- "/proc/$1/stat" 2>/dev/null | cut -d' ' -f2); [ "$st" != Z ]; }
+kill_tree() { # kill_tree <pid>…
+  local pids="" p n=0 alive
+  for p in "$@"; do [ -n "$p" ] && pids+="$p $(tree_pids "$p") "; done
+  for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
+  while [ "$n" -lt 20 ]; do
+    alive=""; for p in $pids; do if pid_alive "$p"; then alive=1; fi; done
+    [ -n "$alive" ] || return 0
+    sleep 0.5; n=$(( n + 1 ))
+  done
+  for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
+}
+# The update's stop and exit handlers begin by ignoring TERM/INT/HUP (one stop must not cut its own
+# way back short); an ignore is inherited by every child started after it, and a child cannot undo it.
+# So the way back re-arms the stop handler before it starts anything (u_rollback): a second stop then
+# reaches the restore and the health check, and ends the way back where the one command can finish it
+# (update_stopped → u_rollback_cut). A shell started with them ignored (nohup, a parent that ignores)
+# cannot re-arm them at all: cmd_update starts itself again with them reset (signals_reset).
+u_arm_stop() { trap update_stopped TERM INT HUP; }
+# Test hook: BB_TEST_PAUSE_AT=<point> holds the update at that point (its pid in BB_TEST_PAUSE_FILE),
+# interruptibly, so a test can stop it in exactly that window. Unset on a box: does nothing.
+test_pause() {
+  [ "${BB_TEST_PAUSE_AT:-}" = "$1" ] && [ -n "${BB_TEST_PAUSE_FILE:-}" ] && [ -z "${U_PAUSED:-}" ] || return 0
+  U_PAUSED=1  # once: the stop handler may pass the same point again on its way out
+  # (the sleep holds neither the output nor the update lock: a stopped update must not leave them held)
+  echo "$$" > "$BB_TEST_PAUSE_FILE"; sleep 30 >/dev/null 2>&1 3>&- 6>&- 7>&- & wait $! || true
+}
+# Only TERM and INT: an ignored HUP is what nohup is FOR (a lost SSH session must not stop an update —
+# after the switch a stop means going back and a restore). It stays ignored; TERM and INT are reset.
+signals_ignored_at_entry() { grep -q "^trap -- '' " <<< "$(trap -p TERM INT)"; }
 # The site the update stopped for its backup, started again: "started" means compose started it AND
-# every service came back healthy — never just that the command was issued.
+# every service came back healthy — never just that the command was issued. Only then is the front
+# door opened (the release in use is the one from before the update, whole, with its own data).
 U_START_ERR=""
-u_start_again() { # → 1, with U_START_ERR, when it did not come back
+u_start_again() { # → 1, with U_START_ERR, when it did not come back (the door stays closed)
   U_START_ERR=""
+  # This holds the update lock (an update's put-back, a reconcile): an unfinished move is given whole first.
+  if ! app_owner_guard give; then U_START_ERR="the services' folders could not be given to the account .env names"; return 1; fi
   if ! compose up -d >/dev/null 2>&1; then U_START_ERR="docker compose up failed"; return 1; fi
   # shellcheck disable=SC2046
   if ! wait_healthy 240 $(expected_services); then U_START_ERR="not every service became healthy: $HEALTH_PROBLEM"; return 1; fi
+  door_open || info "the front door could not be opened (rm $DOOR_DIR/closed did not work): visitors still see \"Updating\""
 }
 # Starting it again FAILED: the site is down. The record says so in as many words, and the progress
 # marker (phase=stopped) stays, so the boot unit and the next update command (update_reconcile) try
@@ -3281,8 +4307,9 @@ u_start_again() { # → 1, with U_START_ERR, when it did not come back
 u_down() {
   [ -f "$UPDATE_DIR/progress" ] || u_progress stopped || true
   U_PHASE="" # in memory only: the exit trap must not take the same way back a second time
+  test_pause site-down
   rm -f "$UPDATE_DIR/env.next"
-  u_record interrupted "$1, and starting $U_FROM again FAILED ($U_START_ERR): the site is down; no release was switched. blackbranch update --reconcile tries again (so does the next boot); blackbranch status shows what runs"
+  u_record interrupted "$1, and starting $U_FROM again FAILED ($U_START_ERR): the site is down and visitors see the Updating page; no release was switched. blackbranch update --reconcile tries again (so does the next boot) and opens the site once it runs; blackbranch status shows what runs"
   update_state idle 0 ""
   printf '\033[31mblackbranch: starting %s again FAILED (%s): the site is down — run: blackbranch update --reconcile\033[0m\n' "$U_FROM" "$U_START_ERR" >&2
   return 1
@@ -3300,9 +4327,16 @@ update_put_back() {
       else u_down "the update to $U_VERSION $1 before it switched" || true; fi ;;
     switched) u_rollback "$U_PREV" "$U_SNAP" "$1 before it finished" "" ;;
     *)
+      # A "stopped" marker with no phase in memory: u_down had begun to record that starting the site
+      # again FAILED (the site is down). The door stays closed and the record says so — never "not
+      # applied", never an open door onto a down site.
+      if [ -f "$UPDATE_DIR/progress" ]; then u_down "the update to $U_VERSION $1 while the site was down" || true; return 0; fi
+      # Gone back, healthy, the result recorded (u_rollback): the record is true; only the door is left.
+      if [ -n "$U_RB_DONE" ]; then door_open || true; update_state idle 0 ""; return 0; fi
       # The update had finished (healthy, switched, the marker cleared) when something after it — the
       # clean-up of older releases — stopped: the release in use IS the new one, so "not applied"
-      # would be false.
+      # would be false. Either way the release in use is whole (no marker): the door opens.
+      door_open || true
       if [ -n "$U_DONE" ]; then
         u_record updated "$U_FROM → $U_VERSION; the health check passed, and again after two restarts — but finishing up afterwards $1 (dropping older releases may not have finished)" "$U_HEALTH" "" "$U_SNAP"
         update_state idle 0 ""
@@ -3312,7 +4346,11 @@ update_put_back() {
 # The update's TERM/INT/HUP trap (a stopped unit, a shutdown).
 update_stopped() {
   trap '' TERM INT HUP
-  if [ -n "$U_CHILD" ]; then kill_tree "$U_CHILD"; fi
+  # A stop during the way back (u_rollback re-armed this handler; this may run inside the first stop's
+  # own way back): the way back ends here with what is true, and the one command finishes it.
+  # The step and its watchdog together, the step first: it must not run on while the watchdog ends.
+  if [ -n "$U_CHILD$U_DOG" ]; then kill_tree "$U_CHILD" "$U_DOG"; fi
+  if [ -n "$U_ROLLING" ]; then u_rollback_cut "was stopped"; exit 143; fi
   update_put_back "was stopped"
   exit 143
 }
@@ -3327,12 +4365,11 @@ update_exited() {
   trap - EXIT; trap '' TERM INT HUP
   [ "$rc" != 0 ] || rc=1
   set +e # the way back runs to its end: one failed step of it must not leave the rest undone
-  if [ -n "$U_CHILD" ]; then kill_tree "$U_CHILD"; fi
-  if [ -n "$U_ROLLING" ] && [ "$U_PHASE" = switched ]; then
-    # Going back itself failed part-way: the record of the switch stays, so the boot unit and the next
-    # update command (update_reconcile) take the way back again from the start.
-    u_record rollback-failed "the update to $U_VERSION stopped on an error (exit $rc) while going back to $U_FROM: blackbranch update --reconcile goes back again" "" "" "$U_SNAP"
-    printf '\033[31mblackbranch: going back to %s stopped on an error — run: blackbranch update --reconcile\033[0m\n' "$U_FROM" >&2
+  if [ -n "$U_CHILD$U_DOG" ]; then kill_tree "$U_CHILD" "$U_DOG"; fi
+  if [ -n "$U_ROLLING" ]; then
+    # Going back itself failed part-way: what is true depends on how far it got (u_rollback_cut); the
+    # switch's record stays until the data is restored, so the one command goes back from the start.
+    u_rollback_cut "stopped on an error (exit $rc)"
     exit "$rc"
   fi
   update_put_back "stopped on an error (exit $rc)"
@@ -3342,15 +4379,97 @@ update_exited() {
 # started again; a release switched to but never confirmed healthy is rolled back to the previous one
 # and its data. update_reconcile [record] — record (`status`): start what was stopped and say so, but
 # never restore data from a read; it names `blackbranch update --reconcile` instead.
+# An update's lock is still held: it runs (or, after a kill -9 of the command alone, the step it had
+# started is still finishing: it holds the lock until it ends; then this command finishes the job).
+u_still_running() { # u_still_running [record]
+  [ "${1:-}" != record ] || return 0
+  info "an update is still running (blackbranch status shows its step): there is nothing to finish yet — run $DOOR_RECOVER again once it has stopped"
+}
+# The reconcile and an up that holds the move's lock (APP_OWNER_LOCK). `status` (record) never waits: it says
+# what holds the lock, leaves the record for later and goes on (→ 3); update --check / --dry-run take no lock at
+# all (update_reconcile_look). A command that changes the box (the boot unit, update --reconcile/--apply/--auto)
+# waits, bounded, and a wait that runs out says so (→ 2). Free: → 0.
+reconcile_owner() { # reconcile_owner <mode>
+  case "$1" in
+    record)
+      exec 5>"$APP_OWNER_LOCK"; if flock -n 5; then owner_lock_drop; return 0; fi
+      owner_lock_drop; info "$OWNER_RECONCILE_LATER"; return 3 ;;
+    *)
+      owner_lock_take "$OWNER_RECONCILE_WAIT" && { owner_lock_drop; return 0; }
+      printf '\033[31mblackbranch: %s: nothing was changed — run this again once it has finished\033[0m\n' "$OWNER_BARRIER_WORDS" >&2; return 2 ;;
+  esac
+}
+# What a cut-off update left, for a reader that only looks (update --check, --dry-run): what is unfinished
+# and the one command that finishes it. Nothing is taken, started, stopped, restored or opened. → 4 when
+# something is unfinished (the reader then stops: nothing it would say after that line is true yet).
+# → 5 while an update runs now (said by the caller: update_running_words), before anything else is looked at.
+update_reconcile_look() {
+  update_running && return 5
+  update_unfinished_look
+}
+update_running_words() { # the words for a reader or a setting while an update runs now: "an update is running now (to X; …)"
+  # The version only from a record that says "running": the lock is also held by the installer run again and
+  # by a --channel write, and the record then still names the last finished update.
+  local st to=""; st=$(cat "$BB_HOME/results/update-state.json" 2>/dev/null || true)
+  [ "$(jfield "$st" state)" != running ] || to=$(jfield "$st" to | tr -cd 'A-Za-z0-9._+-')
+  printf 'an update is running now (%ssudo blackbranch status shows its step)' "${to:+to $to; }"
+}
+update_unfinished_look() { # → 4 with its words when the last update is unfinished or the door was left closed; 0 otherwise
+  local st phase="" k v
+  st=$(cat "$BB_HOME/results/update-state.json" 2>/dev/null || true)
+  if [ "$(jfield "$st" state)" != running ] && [ ! -f "$UPDATE_DIR/progress" ]; then
+    door_is_closed || return 0
+    info "the front door is closed and no update is running: $DOOR_RECOVER opens it"; return 4
+  fi
+  if [ -f "$UPDATE_DIR/progress" ]; then
+    while IFS='=' read -r k v; do case "$k" in phase) phase="$v" ;; esac; done < "$UPDATE_DIR/progress"
+  fi
+  if [ "$phase" = switched ]; then
+    info "an update to $(jfield "$st" to) was cut off after switching to it: $DOOR_RECOVER goes back to $(jfield "$st" from) and its data (nothing was changed now)"
+  else
+    info "the last update (to $(jfield "$st" to)) did not finish: $DOOR_RECOVER finishes it (nothing was changed now)"
+  fi
+  return 4
+}
 update_reconcile() {
-  local st step phase="" prev="" snap="" k v
+  # A reader that only looks (update --check, --dry-run) changes nothing.
+  if [ "${1:-}" = read ]; then update_reconcile_look; return; fi
+  local st step phase="" prev="" snap="" k v rorc
   st=$(cat "$BB_HOME/results/update-state.json" 2>/dev/null || true)
   # Running in the record, or a marker left by an update whose site could not be started again (u_down).
-  [ "$(jfield "$st" state)" = running ] || [ -f "$UPDATE_DIR/progress" ] || return 0
-  if update_running; then return 0; fi
+  if [ "$(jfield "$st" state)" != running ] && [ ! -f "$UPDATE_DIR/progress" ]; then
+    # Nothing to finish — but the front door may still be closed: an update killed in the instant
+    # between its last step and opening it, or one from a release whose way back left it so. The
+    # release in use is whole (no switch is pending), so it opens once every service is healthy.
+    door_is_closed || return 0
+    if update_running; then u_still_running "${1:-}"; return 0; fi
+    if [ "${1:-}" = record ]; then info "the front door is closed and no update is running: $DOOR_RECOVER opens it"; return 0; fi
+    # A reader looks before it takes anything (an up's refusal reads the locks below); then again under them.
+    [ "${1:-}" != record ] || reconcile_owner record || return 0
+    mkdir -p "$STATE"; exec 6>"$STATE/update.lock"; flock -n 6 || return 0
+    exec 3>"$UPDATE_OWNER_AWARE_LOCK"; flock -n 3 || { exec 3>&- 6>&-; return 0; }
+    # A pass left by an update that was cut off: decided only under its lock (no update runs now); a running
+    # update turns its own on again.
+    door_money_pass off
+    rorc=0; reconcile_owner "${1:-}" || rorc=$?
+    case "$rorc" in 0) ;; 3) exec 3>&- 6>&-; return 0 ;; *) exec 3>&- 6>&-; return 2 ;; esac
+    if u_start_again; then
+      info "the front door was closed with no update running: every service is healthy, so it is open again"
+      exec 3>&- 6>&-; return 0
+    fi
+    printf '\033[31mblackbranch: the front door is closed and no update is running, but not every service is healthy (%s): it stays closed — blackbranch status says what runs; run this again once it does\033[0m\n' "$U_START_ERR" >&2
+    exec 3>&- 6>&-; return 1
+  fi
+  if update_running; then u_still_running "${1:-}"; return 0; fi
+  # A reader looks before it takes anything (an up's refusal reads the locks below); then again under them.
+  [ "${1:-}" != record ] || reconcile_owner record || return 0
   mkdir -p "$STATE"
   exec 6>"$STATE/update.lock"
   flock -n 6 || return 0
+  exec 3>"$UPDATE_OWNER_AWARE_LOCK"; flock -n 3 || { exec 3>&- 6>&-; return 0; }
+  door_money_pass off # under the lock, as above
+  rorc=0; reconcile_owner "${1:-}" || rorc=$?
+  case "$rorc" in 0) ;; 3) exec 3>&- 6>&-; return 0 ;; *) exec 3>&- 6>&-; return 2 ;; esac
   U_FROM=$(jfield "$st" from); U_VERSION=$(jfield "$st" to); U_SINCE=$(jfield "$st" since); step=$(jfield "$st" step)
   if [ -f "$UPDATE_DIR/progress" ]; then
     while IFS='=' read -r k v; do case "$k" in phase) phase="$v" ;; prev) prev="$v" ;; snap) snap="$v" ;; esac; done < "$UPDATE_DIR/progress"
@@ -3358,11 +4477,11 @@ update_reconcile() {
   if [ "$phase" = switched ] && [[ "$prev" =~ ^releases/[A-Za-z0-9._-]{1,64}$ ]] && [[ "$snap" =~ ^[0-9a-f]{8,64}$ ]] && [ -s "$UPDATE_DIR/env.before" ]; then
     if [ "${1:-}" = record ]; then
       info "an update to $U_VERSION was cut off after switching to it: blackbranch update --reconcile goes back to $U_FROM and its data"
-      exec 6>&-; return 0
+      exec 3>&- 6>&-; return 0
     fi
     U_PHASE=switched
     u_rollback "$prev" "$snap" "was cut off before it finished (the box restarted, or the update was stopped)" ""
-    exec 6>&-; return 0
+    exec 3>&- 6>&-; return 0
   fi
   local started="" what
   if [ "$(jfield "$st" state)" = running ]; then
@@ -3371,13 +4490,13 @@ update_reconcile() {
   # Stopped for the backup (or an older box's record past that step): the release in use is whole.
   if [ "$phase" = stopped ] || [ "$phase" = switched ] || { [[ "$step" =~ ^[0-9]+$ ]] && [ "$step" -ge 6 ]; }; then
     # The marker goes only once the site is up AND healthy: until then each reconcile tries again.
-    if ! u_start_again; then u_down "$what" || true; exec 6>&-; return 1; fi
+    if ! u_start_again; then u_down "$what" || true; exec 3>&- 6>&-; return 1; fi
     started=" $U_FROM was started again."
   fi
   u_record interrupted "${what}.${started} blackbranch status shows what runs; the backup made before it is the newest in blackbranch backup list"
   u_progress ""; rm -f "$UPDATE_DIR/env.next"
   update_state idle 0 ""
-  exec 6>&-
+  exec 3>&- 6>&-
 }
 
 # Fetch the release's source, check it against the signed manifest, and unpack it as <dir>
@@ -3424,31 +4543,80 @@ compose_next() {
   for f in "${cf[@]}"; do files+=(-f "$NEXT_DIR/install/$(basename "$f")"); done
   (cd "$BB_HOME" && BB_RELEASE_DIR="$NEXT_DIR" docker compose --project-directory "$BB_HOME" --env-file "$ENVN" "${files[@]}" "$@")
 }
-update_build() { # update_build <dir> — images pulled by digest (the site's among them), the release's own built, its config rendered, its site tried
-  local imgs=() img out targets=(stream-api stream-ingest backup)
+# What an update fetches before anything stops: every image the next release's compose names by
+# digest — the bridge's only where it runs here. An image already here is not fetched again.
+# Every awk program here runs under Debian 12's mawk (1.3.4-20200120), which has no {n} interval: a
+# length is counted with length() (old-awk.test.mjs refuses an interval).
+update_pull_list() { # update_pull_list <next release dir> → refs, one per line
+  awk -v bridge="$(discord_on "$ENVN" && echo 1)" '
+    /^[a-z]/ { svc = ""; inside = ($0 ~ /^services:/) }
+    inside && /^  [a-z0-9][a-z0-9-]*:[[:space:]]*$/ { svc = $1; sub(/:$/, "", svc); next }
+    svc != "" && /^    image:[[:space:]]*[^[:space:]]+@sha256:[0-9a-f]+[[:space:]]*$/ {
+      d = $2; sub(/^.*@sha256:/, "", d); if (length(d) != 64) next
+      if ((svc == "ooye" || svc == "ooye-janitor") && bridge != "1") next
+      print $2 }' "$1/install/compose.yaml" | LC_ALL=C sort -u
+}
+update_build() { # update_build <dir> — images pulled by digest, any the release still builds here built, its config rendered, its site tried
+  local imgs=() img out s targets=() got=0 had=0
   NEXT_DIR="$1"
   if ! out=$(release_node pins --compose "$RN_RELEASES/$U_VERSION/install/compose.yaml" --dockerfile "$RN_RELEASES/$U_VERSION/install/Dockerfile" --images "$U_IMAGES" 2>&1); then
     U_ERR="$U_VERSION does not pin its images as its manifest says ($(printf '%s\n' "$out" | sed -n 's/^PROBLEM=//p' | head -1))"; return 1
   fi
-  read -r -a imgs <<< "$U_IMAGES"
+  mapfile -t imgs < <(update_pull_list "$1")
   for img in "${imgs[@]}"; do
-    docker pull -q "$img" >/dev/null 2>&1 || { U_ERR="could not fetch $img"; return 1; }
+    [ -n "$img" ] || continue
+    if docker image inspect "$img" >/dev/null 2>&1; then had=$((had + 1)); continue; fi
+    image_pull "$img" || { U_ERR="could not fetch $(image_label "$img"): $IMAGE_PULL_WHY"; return 1; }
+    got=$((got + 1))
   done
-  info "fetched ${#imgs[@]} images by digest"
-  if web_from_source "$1/install/compose.yaml"; then targets+=(web); fi
-  if discord_on "$ENVN"; then targets+=(ooye); fi
-  if ! compose_next --profile backup build "${targets[@]}" >&2; then U_ERR="$U_VERSION's images did not build"; return 1; fi
+  info "images by digest: $got fetched, $had already here"
+  # The names an updater from before pulled images expects for this release (local_names).
+  if ! local_names "$U_VERSION" "$1/install/compose.yaml" "$ENVN"; then
+    U_ERR="$U_VERSION's images could not be given the local names an earlier release's updater runs (Docker did not make them: is the disk full?)"; return 1
+  fi
+  # A release names every image of ours by digest (tools/release.mjs cut refuses one that does not);
+  # one in a checkout's shape would still have its own built here, its bases fetched by the build.
+  for s in stream-api stream-ingest web backup; do if built_here "$s" "$1/install/compose.yaml"; then targets+=("$s"); fi; done
+  if discord_on "$ENVN" && built_here ooye "$1/install/compose.yaml"; then targets+=(ooye); fi
+  if [ "${#targets[@]}" -gt 0 ]; then
+    if ! compose_next --profile backup build "${targets[@]}" >&2; then U_ERR="$U_VERSION's images did not build"; return 1; fi
+  fi
   stamp_set "images.$U_VERSION" "$(tree_hash "$1")"
   if ! BB_DOTENV="$ENVN" bash "$1/install/blackbranch" render --check >&2; then U_ERR="$U_VERSION's config templates do not render with this .env"; return 1; fi
-  ustep 5 "trying $U_VERSION's site beside the running one (the site keeps running meanwhile)"
-  if ! web_candidate compose_next; then U_ERR="$U_VERSION's site did not start with this .env"; return 1; fi
+  # The site tried beside the running one runs as .env's account on its folders. An unfinished move: an
+  # update never stops running services before its own step 6, so with the three running it refuses (the one
+  # command that finishes it is sudo blackbranch up); with them stopped (an up cut off part-way) it gives
+  # every folder first — it holds the update lock — and a failure from here says they are still stopped.
+  local down=""
+  if app_owner_unfinished; then
+    local run=0; app_three_running || run=$?
+    if [ "$run" = 2 ]; then
+      U_ERR="$(app_owner_unfinished_words), and Docker did not say whether stream-api, stream-ingest and the site are running: nothing was stopped or changed — run the update again once Docker answers (sudo blackbranch status shows the services)"; return 1
+    fi
+    if [ "$run" = 0 ]; then
+      U_ERR="$(app_owner_unfinished_words), and stream-api, stream-ingest and the site are running: nothing was stopped or changed — run sudo blackbranch up first (it gives every folder to the account .env names), then the update"; return 1
+    fi
+    if ! app_owner_guard give; then U_ERR="$(app_owner_unfinished_words), and they could not be given to the account .env names (Docker said why, above); stream-api, stream-ingest and the site were already stopped and still are: sudo blackbranch up starts them"; return 1; fi
+    down=" — stream-api, stream-ingest and the site were already stopped when the update began (an up cut off part-way) and still are; their folders were given to uid $(app_uid) first: sudo blackbranch up starts them"
+  fi
+  # Step 5's words say what runs now, never what the stamp alone suggests (an up killed after its move leaves
+  # the three stopped with their folders finished).
+  local site=0; [ -n "$down" ] || { site_running || site=$?; }
+  if [ -n "$down" ]; then ustep 5 "trying $U_VERSION's site (stream-api, stream-ingest and the site are stopped: an up was cut off part-way)"
+  elif [ "$site" = 0 ]; then ustep 5 "trying $U_VERSION's site beside the running one (the site keeps running meanwhile)"
+  elif [ "$site" = 1 ]; then
+    ustep 5 "trying $U_VERSION's site (the site is not running now)"
+    down=" — the site was not running when the update began and still is not: sudo blackbranch up starts it"
+  else ustep 5 "trying $U_VERSION's site"; fi
+  if ! web_candidate compose_next; then U_ERR="$U_VERSION's site did not start with this .env$down"; return 1; fi
 }
 # Start a release's site as a second container on the bundle network — its image, its .env — and
 # ask it for / and /robots.txt, then remove it. Nothing live changes: the running site keeps
 # serving. <compose fn> is `compose` (this release) or `compose_next` (the one an update brings).
 web_candidate() { # web_candidate <compose fn>
   local cand="bb-web-candidate" deadline good=0
-  docker rm -f "$cand" >/dev/null 2>&1 || true
+  app_owner_guard refuse || return 1
+  docker rm -fv "$cand" >/dev/null 2>&1 || true
   "$1" run -d --no-deps --name "$cand" web >/dev/null || return 1
   deadline=$(( $(date +%s) + 120 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -3459,7 +4627,7 @@ web_candidate() { # web_candidate <compose fn>
     sleep 3
   done
   if [ "$good" != 1 ]; then docker logs --tail 40 "$cand" 2>&1 | sed 's/^/   | /' >&2 || true; fi
-  docker rm -f "$cand" >/dev/null 2>&1 || true
+  docker rm -fv "$cand" >/dev/null 2>&1 || true
   [ "$good" = 1 ] && info "the site answers / and /robots.txt"
 }
 # The update's health check: the release's OWN `blackbranch health` (its doctor list, its probes).
@@ -3529,39 +4697,105 @@ update_prune() { # update_prune <previous release> → 1 when a release's folder
     id=$(basename "$d")
     case "$id" in "$now"|"$prev") continue ;; esac
     drop+=" $(manifest_images "$d")"
+    # Images built here carry the release's tag; pulled ones are its manifest's (below).
     for i in "${APP_IMAGES[@]}"; do docker image rm "blackbranch/$i:$id" >/dev/null 2>&1 || true; done
     if rm -rf -- "$d" 2>/dev/null && rm -f -- "$STATE/images.$id"; then info "dropped release $id (two releases back)"
     else rc=1; info "could not drop release $id (two releases back): its folder stays"; fi
   done
-  for r in $drop; do case " $keep " in *" $r "*) ;; *) docker image rm "$r" >/dev/null 2>&1 || true ;; esac; done
+  # Kept by DIGEST, not by name: a release names an unchanged image of ours with its own tag
+  # (…backup:1.2.0@sha256:X, …backup:1.3.0@sha256:X), and removing one of those names removes the
+  # image itself — one the release in use needs (the backup's, held by no running container; found
+  # on the task-74 lab box).
+  local kd=" "
+  for r in $keep; do kd+="${r##*@} "; done
+  for r in $drop; do case "$kd" in *" ${r##*@} "*) ;; *) docker image rm "$r" >/dev/null 2>&1 || true ;; esac; done
   return "$rc"
+}
+
+# The room an update needs at its peak, where Docker keeps its data → U_NEED_GB (whole GB, rounded
+# up) and U_NEED_WHY. Its peak is just before the old images go: the images it fetches (those the
+# release names that are not here yet, at the sizes the release recorded), its source (the download
+# and the unpacked folder: 4 × the tarball), and BB_UPDATE_RESERVE_GB (default 2) left over for the
+# database, the logs and the backup's own files while it runs. The recorded size covers a pull's own
+# cost on either image store (task-74 review S2, measured on a lab box: a cold pull of all ten images
+# cost 0.70 × the recorded sizes on the containerd store and 0.52 × on the classic one, and no single
+# image's peak passed its recorded size; tools/release.mjs raises a classic-store reading by 1.4),
+# so the spare is not eaten by the pulls themselves. A release from before the sizes were
+# recorded: 5 GB, as always. BB_UPDATE_MIN_FREE_GB, when set, is the need (0: no check).
+update_need() {
+  local pair ref size bytes=0 n=0 reserve="${BB_UPDATE_RESERVE_GB:-2}" src="${U_SRC_SIZE:-0}"
+  if [ -n "${BB_UPDATE_MIN_FREE_GB:-}" ]; then U_NEED_GB="$BB_UPDATE_MIN_FREE_GB"; U_NEED_WHY="BB_UPDATE_MIN_FREE_GB"; return 0; fi
+  if [ -z "${U_IMAGE_SIZES:-}" ]; then U_NEED_GB=5; U_NEED_WHY="this release does not say its images' sizes, so 5 GB"; return 0; fi
+  [[ "$reserve" =~ ^[0-9]{1,4}$ ]] || reserve=2
+  [[ "$src" =~ ^[0-9]{1,12}$ ]] || src=0
+  for pair in $U_IMAGE_SIZES; do
+    ref="${pair%=*}"; size="${pair##*=}"
+    [[ "$size" =~ ^[0-9]{1,13}$ ]] || continue
+    docker image inspect "$ref" >/dev/null 2>&1 && continue
+    bytes=$((bytes + size)); n=$((n + 1))
+  done
+  local gib=1073741824
+  U_NEED_GB=$(( (bytes + 4 * src + reserve * gib + gib - 1) / gib ))
+  U_NEED_WHY="$n image(s) to fetch, $(( (bytes + gib / 2) / gib )) GB; its source; $reserve GB to spare"
+  # An image the release does not give a size for is room nobody counted: 5 GB more for those, on top
+  # of what was counted (extra, not instead).
+  if [ "${U_IMAGE_SIZES_COMPLETE:-}" != true ]; then
+    U_NEED_GB=$((U_NEED_GB + 5)); U_NEED_WHY="$U_NEED_WHY; and 5 GB more for the images the release gives no size for"
+  fi
 }
 
 # Back to the release before, with the data from the backup made just before switching.
 u_rollback() { # u_rollback <previous release link> <snapshot> <why> <health>
   local prev="$1" snap="$2" why="$3" health="$4" rb="" rrc=0
-  U_ROLLING=1
+  U_ROLLING=1 U_RB_STAGE=restoring U_PREV="$prev" U_SNAP="$snap"
+  # Entered from a stop or an error exit, TERM/INT/HUP are ignored here (see u_arm_stop): re-armed
+  # before the restore and the health check start, so they can be stopped and their deadlines fire.
+  u_arm_stop
   ustep 8 "going back to $U_FROM and its data from before the update"
+  door_money_pass off
+  up_leftovers_clear
   compose stop web stream-ingest stream-api mas synapse >/dev/null 2>&1 || true
   ln -sfn "$prev" "$BB_HOME/release.new" && mv -Tf "$BB_HOME/release.new" "$BB_HOME/release"
-  install -m 600 "$UPDATE_DIR/env.before" "$BB_HOME/.env.back.$$" && mv -f "$BB_HOME/.env.back.$$" "$ENV_FILE"
+  # The release's own files before its .env: the release gone back to reads only keys its .env has, while this
+  # release's compose.yaml requires keys that .env may lack (BB_APP_UID, BB_BRIDGE_UID); cut off between the two,
+  # the box then holds the old files with the new .env, which they read whole. (install_files reads .env only for
+  # the community timer, which that release's own start syncs again.)
   install_files "$BB_HOME/release" >/dev/null
+  install -m 600 "$UPDATE_DIR/env.before" "$BB_HOME/.env.back.$$" && mv -f "$BB_HOME/.env.back.$$" "$ENV_FILE"
   rm -f "$UPDATE_DIR/env.next"
-  if ! "$BIN_DIR/blackbranch" restore "$snap" --yes >&2; then
-    rm -f "$UPDATE_DIR/env.before"; u_progress ""
-    u_record rollback-failed "$why — and going back failed while restoring snapshot ${snap:0:8}: run blackbranch restore ${snap:0:8} --yes" "$health" "" "$snap"
+  # The front door stays closed through all of this: the restore puts back the data from before the
+  # update, so nothing a visitor wrote now could be kept.
+  # The services' folders first, back to the account the release gone back to runs them as (the new
+  # release may have moved them to their own: app_owner_up) — before anything of it starts, so it can
+  # write its own files, the money kept meanwhile among them.
+  # No clock on it (u_restore): the restore is the recovery.
+  local rrs=0 how="did not finish (blackbranch restore said why, above)"
+  if ! app_owner_back; then rrs=1; how="could not start: the services' folders could not be given back to the account $U_FROM runs them as (Docker said why, above)"
+  else u_restore "$snap" || rrs=$?; fi
+  if [ "$rrs" != 0 ]; then
+    # The record of the switch and the .env to go back to stay: the restore is taken again from the
+    # start by the ONE command the closed page names (and by the next boot), until it finishes.
+    U_PHASE="" # in memory only: the exit trap must not take the same way back a second time
+    u_record rollback-failed "$why — and going back failed while restoring snapshot ${snap:0:8} ($how): visitors see the Updating page; run $DOOR_RECOVER — it restores the snapshot again and opens the site once it runs" "$health" "" "$snap"
     update_state idle 0 ""
-    die "ROLLBACK FAILED: $U_VERSION $why, and restoring snapshot ${snap:0:8} did not finish — run: blackbranch restore ${snap:0:8} --yes"
+    die "ROLLBACK FAILED: $U_VERSION $why, and restoring snapshot ${snap:0:8} $how — run: $DOOR_RECOVER (it restores the snapshot again)"
   fi
-  rm -f "$UPDATE_DIR/env.before"; u_progress ""
-  rb=$(update_health) || rrc=1
+  rm -f "$UPDATE_DIR/env.before"; u_progress ""; U_RB_STAGE=checking
+  if u_wait "$(update_deadline CHECK)" update_health > "$UPDATE_DIR/health.out"; then rrc=0; else rrc=1; fi
+  rb=$(cat "$UPDATE_DIR/health.out" 2>/dev/null || true); rm -f "$UPDATE_DIR/health.out"
   if [ "$rrc" = 0 ]; then
+    # Back on the release from before, with its data, and healthy: the record first, and the way back
+    # marked done (a stop from here only opens the door), then visitors come back in.
     u_record rolled-back "$why; the box is back on $U_FROM with its data from just before the update" "$health" "$rb" "$snap"
-    say "ROLLED BACK: $U_VERSION $why; back on $U_FROM with its data from just before the update — its health check passed"
+    U_ROLLING="" U_RB_STAGE="" U_RB_DONE=1
+    test_pause rollback-done
+    door_open || info "the front door could not be opened (rm $DOOR_DIR/closed did not work): visitors still see \"Updating\""
+    say "ROLLED BACK: $U_VERSION $why; back on $U_FROM with its data from just before the update — its health check passed, and the site is open again"
   else
-    u_record rollback-failed "$why; the box is back on $U_FROM and its data, but its health check failed too" "$health" "$rb" "$snap"
-    say "ROLLED BACK, BUT NOT HEALTHY: back on $U_FROM; blackbranch doctor says what is wrong"
+    u_record rollback-failed "$why; the box is back on $U_FROM and its data, but its health check failed too: visitors see the Updating page until it is fixed — blackbranch doctor says what is wrong, then $DOOR_RECOVER opens the site" "$health" "$rb" "$snap"
+    say "ROLLED BACK, BUT NOT HEALTHY: back on $U_FROM, and the site stays closed (\"Updating\"); blackbranch doctor says what is wrong, then: $DOOR_RECOVER"
   fi
+  U_ROLLING="" U_RB_STAGE=""
   update_state idle 0 ""
 }
 
@@ -3569,20 +4803,26 @@ u_rollback() { # u_rollback <previous release link> <snapshot> <why> <health>
 # the box exactly as it was. Two steps are ordered deliberately: the source
 # is fetched before the .env check (the migrations ship IN the release), and the backup is made
 # after the site stops (a backup made while it runs would lose, on a rollback, everything written
-# during the minutes of fetching and building).
+# during the minutes of fetching).
 update_apply() { # update_apply [version] — that version only, when given (the Admin Panel's button)
   local want="${1:-}" next prev snap h="" hrc=0 i readers_before=""
   mkdir -p "$UPDATE_DIR" "$STATE"; chmod 700 "$UPDATE_DIR"
-  update_reconcile
+  update_reconcile || return 1
   exec 7>"$STATE/update.lock"
   flock -n 7 || die "an update is already running"
+  # This release's updater is running (its own lock, held to the end); a move up began before us finishes first.
+  exec 3>"$UPDATE_OWNER_AWARE_LOCK"; flock -n 3 || die "an update is already running"
+  owner_barrier || die "$OWNER_BARRIER_WORDS: the update was not started — run it again once that has finished"
   trap update_stopped TERM INT HUP
   trap update_exited EXIT
   # Cleared only by the lock's holder: an update refused above must not take a running one's rollback snapshot.
   rm -f "$STATE/backup-snapshot-last"
   U_FROM=$(current_label); U_SINCE=$(now_utc); U_VERSION="${want:-?}"
   ustep 1 "reading the release"
-  if ! update_check; then u_not_applied "the update feed could not be read: $U_REASON"; return 1; fi
+  if ! update_check; then
+    if [ -n "${U_CHECK_NOT_RUN:-}" ]; then u_not_applied "$U_REASON"; else u_not_applied "the update feed could not be read: $U_REASON"; fi
+    return 1
+  fi
   case "$U_DECISION" in
     newer) ;;
     refused) u_not_applied "$U_REASON"; return 1 ;;
@@ -3593,26 +4833,40 @@ update_apply() { # update_apply [version] — that version only, when given (the
   fi
   update_attempt; U_FAIL_KIND=failure
   next="$BB_HOME/releases/$U_VERSION"
-  # A release's images are fetched and made beside the running ones: room first, not half-way.
+  # A release's images are fetched beside the running ones (which stay until the checks pass: the
+  # way back needs them): room first, not half-way.
   local need free root
-  need="${BB_UPDATE_MIN_FREE_GB:-5}"; root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
-  free=$(df -Pk "${root:-$BB_HOME}" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }')
+  update_need; need="$U_NEED_GB"; root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
+  # A folder df cannot read (Docker's root seen from elsewhere) is not checked — never an error exit.
+  free=$(df -Pk "${root:-$BB_HOME}" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }' || true)
+  info "room: this update needs about $need GB where Docker keeps its data ($U_NEED_WHY); ${free:-an unknown number of} GB free"
   if [[ "$need" =~ ^[0-9]{1,4}$ ]] && [[ "$free" =~ ^[0-9]+$ ]] && [ "$free" -lt "$need" ]; then
-    u_not_applied "only $free GB free where Docker keeps its data; an update needs about $need GB (docker image prune -a removes unused images)"; return 1
+    u_not_applied "only $free GB free where Docker keeps its data; this update needs about $need GB ($U_NEED_WHY) — docker image prune -a removes unused images"; return 1
   fi
   ustep 2 "fetching $U_VERSION and checking it against the signed manifest"
   if ! update_fetch_source "$next"; then u_not_applied "$U_ERR"; return 1; fi
   ustep 3 "checking .env against $U_VERSION (a dry run on a copy)"
   if ! update_env_next "$next"; then rm -rf "$next"; u_not_applied "$U_ERR"; return 1; fi
-  ustep 4 "fetching the images by digest and building $U_VERSION's"
+  ustep 4 "fetching $U_VERSION's images by digest"
   if ! update_build "$next"; then u_not_applied "$U_ERR (nothing live was changed)"; return 1; fi
 
-  ustep 6 "stopping the site and backing up"
+  ustep 6 "closing the site's front door, stopping the site and backing up"
   # The chat readers as they run now, to compare with after the switch (readers_check).
   readers_before=$(app_fact_json stream-ingest "$INGEST_HEALTH_JS")
+  # From here until the last check has passed (or the release before is back and healthy), every
+  # visitor and every webhook is answered "Updating" (503): whatever they wrote now would be lost if
+  # the update goes back, because going back restores the backup made below. The marker first, so a
+  # kill at any point after it finds the door closed AND the way to open it (update_reconcile).
   u_progress stopped
+  if ! door_close; then
+    u_progress ""; u_not_applied "could not close the site's front door ($DOOR_DIR/closed could not be written: is the disk full?), so nothing was changed"; return 1
+  fi
+  info "the front door is closed: visitors and webhooks get \"Updating — back in a moment\" (503) until the update has finished"
   compose stop web stream-ingest stream-api mas synapse >/dev/null 2>&1 || true
-  if ! u_wait bb_backup >&2; then
+  local brc=0; u_wait "$(update_deadline BACKUP)" bb_backup >&2 || brc=$?
+  if [ "$brc" = 124 ]; then
+    u_not_started_again "the backup before the update did not finish within $(deadline_words BACKUP), so it was stopped and nothing was changed (blackbranch backup says why; BB_UPDATE_DEADLINE_BACKUP sets the limit)"; return 1
+  elif [ "$brc" != 0 ]; then
     u_not_started_again "the backup before the update failed, so nothing was changed (blackbranch backup says why)"; return 1
   fi
   snap=$(head -1 "$STATE/backup-snapshot-last" 2>/dev/null || true)
@@ -3637,22 +4891,30 @@ update_apply() { # update_apply [version] — that version only, when given (the
     rm -f "$BB_HOME/.env.next.$$"; u_rollback "$prev" "$snap" "could not put .env in place (is the disk full?)" ""; return 1
   fi
   install_files "$BB_HOME/release" >/dev/null
-  if ! u_wait "$BIN_DIR/blackbranch" up >&2; then u_rollback "$prev" "$snap" "did not start" ""; return 1; fi
+  # BB_APP_OWNER_RETURNS: this updater's way back gives the services' folders back to the account the
+  # release before runs them as (u_rollback app_owner_back), so the new release may move them (app_owner_up);
+  # BB_BRIDGE_OWNER_RETURNS: the same for the bridge's folder.
+  local src=0; u_wait "$(update_deadline START)" env BB_APP_OWNER_RETURNS=1 BB_BRIDGE_OWNER_RETURNS=1 "$BIN_DIR/blackbranch" up >&2 || src=$?
+  if [ "$src" = 124 ]; then u_rollback "$prev" "$snap" "did not start within $(deadline_words START)" ""; return 1
+  elif [ "$src" != 0 ]; then u_rollback "$prev" "$snap" "did not start" ""; return 1; fi
+  # The new release runs: the signed money webhooks may reach it now — it keeps them (task 79).
+  door_money_pass on
 
-  ustep 8 "checking health, then restarting twice and checking again"
-  if ! u_wait update_health > "$UPDATE_DIR/health.out"; then hrc=1; fi
+  ustep 8 "checking health, then restarting twice and checking again (the front door stays closed)"
+  if ! u_wait "$(update_deadline CHECK)" update_health > "$UPDATE_DIR/health.out"; then hrc=1; fi
   h=$(cat "$UPDATE_DIR/health.out" 2>/dev/null || true)
   if [ "$hrc" = 0 ]; then
-    if u_wait u_restart_twice; then
-      if ! u_wait update_health > "$UPDATE_DIR/health.out"; then hrc=1; fi
+    if u_wait "$(update_deadline RESTART)" u_restart_twice; then
+      if ! u_wait "$(update_deadline CHECK)" update_health > "$UPDATE_DIR/health.out"; then hrc=1; fi
       h=$(cat "$UPDATE_DIR/health.out" 2>/dev/null || true)
     else hrc=1; h='{"ok":false,"failed":["a restart: not every service came back"]}'; fi
   fi
+  case "$h" in '{"ok":'*) ;; *) [ "$hrc" = 0 ] || h=$(printf '{"ok":false,"failed":["the health check did not finish within %s"]}' "$(deadline_words CHECK)") ;; esac
   rm -f "$UPDATE_DIR/health.out"
   local why="failed its health check"
   if [ "$hrc" != 0 ]; then U_FAIL_KIND=health; fi
   # After the two restarts: the readers that ran before must run now (each given its start period).
-  if [ "$hrc" = 0 ] && ! u_wait readers_check "$readers_before" > "$UPDATE_DIR/readers.out"; then
+  if [ "$hrc" = 0 ] && ! u_wait "$(update_deadline CHECK)" readers_check "$readers_before" > "$UPDATE_DIR/readers.out"; then
     hrc=1; U_FAIL_KIND=reader-regression
     [ "$U_ATTEMPT" -lt "$READER_RETRIES" ] && info "(attempt $U_ATTEMPT of $READER_RETRIES: the nightly timer tries this release again)"
     why="failed its health check: $(head -n 1 "$UPDATE_DIR/readers.out" 2>/dev/null)"
@@ -3660,8 +4922,12 @@ update_apply() { # update_apply [version] — that version only, when given (the
   fi
   rm -f "$UPDATE_DIR/readers.out"
   if [ "$hrc" != 0 ]; then u_rollback "$prev" "$snap" "$why" "$h"; return 1; fi
+  # The last check has passed: nothing will be rolled back now, so visitors come back in — the marker
+  # first (a kill between the two finds the door closed with nothing to finish, and opens it).
   u_progress ""
   U_DONE=1; U_HEALTH="$h"
+  test_pause apply-done
+  door_open || info "the front door could not be opened (rm $DOOR_DIR/closed did not work): visitors still see \"Updating\" — $DOOR_RECOVER"
   local tidy=""
   update_prune "${prev#releases/}" || tidy=" — but dropping older releases did not finish (their folders stay in releases/; the next update tries again)"
   rm -f "$UPDATE_DIR/env.next" "$UPDATE_DIR/env.before"
@@ -3669,15 +4935,17 @@ update_apply() { # update_apply [version] — that version only, when given (the
   update_check >/dev/null 2>&1 || true
   u_record updated "$U_FROM → $U_VERSION; the health check passed, and again after two restarts$tidy" "$h" "" "$snap"
   update_state idle 0 ""
-  say "Updated: $U_FROM → $U_VERSION (backup ${snap:0:8} made before it)"
+  say "Updated: $U_FROM → $U_VERSION (backup ${snap:0:8} made before it); the site is open again"
 }
 
 u_restart_twice() { # the update's two restarts, each waited out
   local i rc=0
+  app_owner_guard give || return 1
   for i in 1 2; do
     info "restart $i of 2"
+    door_money_pass off
     compose restart stream-api stream-ingest web >/dev/null 2>&1 || rc=1
-    wait_healthy 240 stream-api stream-ingest web || rc=1
+    if wait_healthy 240 stream-api stream-ingest web; then door_money_pass on; else rc=1; fi
   done
   return "$rc"
 }
@@ -3691,7 +4959,7 @@ stream_live() { # live | offline | unknown, from stream-api's own /stream/curren
 }
 update_auto() {
   local poll="${BB_LIVE_POLL:-60}" max="${BB_LIVE_WAIT:-21600}" start
-  update_reconcile
+  update_reconcile || return 1
   update_check || return 1
   update_check_summary
   [ "$U_DECISION" = newer ] || return 0
@@ -3748,6 +5016,16 @@ start_update() { # the Admin Panel's button: the update runs as its own unit, so
 }
 cmd_update() {
   need_root update; need_install
+  # Started with TERM or INT ignored (a parent that ignores them): bash cannot trap or reset a signal
+  # ignored at entry, and every child would inherit the ignore — no stop and no deadline could end a
+  # step. Start again with those two at their defaults (coreutils env --default-signal, 8.31+), once.
+  # HUP is left as it came: nohup's ignore is the operator asking to survive a lost session.
+  if signals_ignored_at_entry && [ -z "${BB_SIGNALS_RESET:-}" ]; then
+    if env --default-signal=TERM true 2>/dev/null; then
+      BB_SIGNALS_RESET=1 exec env --default-signal=TERM,INT bash "${BASH_SOURCE[0]}" update "$@"
+    fi
+    info "this update was started with stop signals ignored, and this system's env cannot reset them: a stop will not reach it (kill -9 it, then $DOOR_RECOVER)"
+  fi
   local mode=ask want="" yes=0 ch="" a
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -3763,18 +5041,33 @@ cmd_update() {
   done
   if [ -n "$ch" ]; then
     case "$ch" in stable|beta) ;; *) die "the channel is stable or beta" ;; esac
+    # Under the update lock, and only with nothing unfinished: a channel written while an update runs is lost when
+    # it puts its env.next over .env, and one written while an update is unfinished when the way back puts
+    # env.before over it. 75 while one runs (try again later), as for the readers below.
+    mkdir -p "$STATE"; exec 8>"$STATE/update.lock"
+    if ! flock -n 8; then exec 8>&-; printf '\033[31mblackbranch: %s: the channel was not changed — set it again once the update has finished\033[0m\n' "$(update_running_words)" >&2; exit 75; fi
+    update_unfinished_look >/dev/null || { exec 8>&-; die "the channel was not changed: finish the last update first ($DOOR_RECOVER), then set it again"; }
     update_floor_adopt || die "could not keep the current channel's feed time (is the disk full?) — the channel was not changed"
     env_set BB_UPDATE_CHANNEL "$ch" || die "the channel was not changed"; info "channel: $ch"
+    exec 8>&-
     [ "$mode" != ask ] || mode=check
   fi
   if [ -n "$want" ] && ! [[ "$want" =~ $VERSION_RE ]]; then die "not a release version: $want"; fi
-  # Every update command first finishes one a power loss cut off (the boot unit runs only this).
-  mkdir -p "$UPDATE_DIR"; chmod 700 "$UPDATE_DIR"
-  # A site the last update could not start again is still down: a check may still read the feed;
-  # nothing else runs on top of it (and the boot unit shows failed).
-  if ! update_reconcile && [ "$mode" != check ]; then
-    die "the last update's site is still down (starting it again failed): blackbranch status says what runs"
-  fi
+  # Every update command that changes the box first finishes one a power loss cut off (the boot unit runs only
+  # this); --check and --dry-run only say what is unfinished and the command that finishes it (update_reconcile read).
+  # A site the last update could not start again is still down: nothing else runs on top of it (and the boot
+  # unit shows failed).
+  local rrc=0 rmode=""; case "$mode" in check|dry) rmode="read" ;; esac
+  # A reader while an update runs: said first, nothing written anywhere (not even this folder), 75: try again later.
+  [ -n "$rmode" ] || { mkdir -p "$UPDATE_DIR"; chmod 700 "$UPDATE_DIR"; }
+  update_reconcile ${rmode:+"$rmode"} || rrc=$?
+  case "$rrc" in
+    0) ;;
+    2) exit 1 ;; # its own words: an up held the services' folders past the wait, nothing was changed
+    4) die "update --check and --dry-run stop here: finish the last update first ($DOOR_RECOVER), then check again" ;;
+    5) printf '\033[31mblackbranch: %s: update --check and --dry-run say nothing until it has finished — run this again then\033[0m\n' "$(update_running_words)" >&2; exit 75 ;;
+    *) [ "$mode" = check ] || die "the last update's site is still down (starting it again failed): blackbranch status says what runs" ;;
+  esac
   case "$mode" in
     reconcile) ;;
     check) update_check || exit 1; update_check_summary ;;
@@ -3827,7 +5120,7 @@ cmd_health() {
     lp="${BASH_REMATCH[1]}"
     token=$(compose exec -T mas mas-cli manage issue-compatibility-token "$lp" "BBHEALTH$(date +%s)" 2>&1 | grep -oE 'mct_[A-Za-z0-9_]+' | head -1 || true)
   else owner=""; fi
-  probe=$(printf '%s %s\n' "$token" "$owner" | health_probe) || prc=$?
+  probe=$(printf '%s %s %s\n' "${token:--}" "${owner:--}" "$(door_key | grep . || echo -)" | health_probe) || prc=$?
   case "$probe" in '{'*'}') ;; *) probe='{"ws":{"ok":false,"detail":"the probe did not run"}}'; prc=1 ;; esac
   printf '%s\n' "$probe" | grep -oE '"(ws|signin|whoami)":\{"ok":(true|false|null),"detail":"[^"]*"' \
     | sed -E 's/^"([a-z]+)":\{"ok":([a-z]+),"detail":"(.*)"$/   [\2] \1 — \3/; s/\[true\]/[ok  ]/; s/\[false\]/[FAIL]/; s/\[null\]/[ -  ]/'

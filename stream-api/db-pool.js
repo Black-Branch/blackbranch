@@ -17,16 +17,17 @@
 //                                    answering at all (network partition), where the server-side
 //                                    timer can never report back. Above statement_timeout so the
 //                                    server's own cancel (a clean 57014) fires first.
-//   idle_in_transaction      60 s  — a transaction whose client hung (a stuck await between BEGIN
-//                                    and COMMIT) releases its row and advisory locks.
+//   idle_in_transaction      = statement_timeout (60 s) — a transaction whose client hung (a stuck
+//                                    await between BEGIN and COMMIT) releases its row and advisory locks.
 // Each is overridable by env (DB_CONNECT_TIMEOUT_MS, DB_STATEMENT_TIMEOUT_MS); garbage or 0 keeps
-// the default — a typo must never turn a bound off.
+// the default — a typo must never turn a bound off. DB_STATEMENT_TIMEOUT_MS is the ONE knob for the
+// statement, read and idle bounds together (and membership-lock.js's lock wait, a quarter of it): a
+// test that shrinks it keeps their order.
 
 const DB_TIMEOUTS = Object.freeze({
   connectionTimeoutMillis: 5_000,
   statement_timeout: 60_000,
   queryGraceMs: 5_000,
-  idle_in_transaction_session_timeout: 60_000,
 });
 
 function positiveMs(raw, fallback) {
@@ -48,7 +49,7 @@ function poolOptions(env) {
     connectionTimeoutMillis: positiveMs(env.DB_CONNECT_TIMEOUT_MS, DB_TIMEOUTS.connectionTimeoutMillis),
     statement_timeout: statement,
     query_timeout: statement + DB_TIMEOUTS.queryGraceMs,
-    idle_in_transaction_session_timeout: Math.max(DB_TIMEOUTS.idle_in_transaction_session_timeout, statement),
+    idle_in_transaction_session_timeout: statement,
   };
 }
 

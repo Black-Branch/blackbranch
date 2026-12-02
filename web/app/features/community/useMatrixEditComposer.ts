@@ -8,6 +8,7 @@ import type { EditsMap } from "@/app/lib/matrixEdits";
 import type { EmoteMap } from "@/app/lib/useEmotes";
 import { buildEditContent, type Mention } from "@/app/lib/buildMatrixMessage";
 import { stripReplyFallback } from "@/app/lib/stripReplyFallback";
+import { attachmentCaption } from "@/app/lib/mediaInfo";
 import { senderLabel } from "@/app/lib/discordSender";
 import { getMemberDisplayName } from "@/app/lib/matrixDisplay";
 
@@ -53,9 +54,12 @@ export function useMatrixEditComposer(args: {
     const edited = live.current.edits.get(id);
     // Prefill with the latest edited body if it's already been edited, else the
     // original (reply-fallback stripped so the quote prefix doesn't show).
-    const latest =
-      (edited?.body as string) ??
-      stripReplyFallback(((ev.getContent() as Record<string, unknown>).body as string) ?? "");
+    // A picture or file: its caption (its body unless that is just the file name), never the name.
+    const shown = (edited ?? ev.getContent()) as Record<string, unknown>;
+    const latest = typeof shown.url === "string" || (shown.file !== undefined && shown.file !== null)
+      ? (attachmentCaption(shown.body, shown.filename) ?? "")
+      : (edited?.body as string) ??
+        stripReplyFallback(((ev.getContent() as Record<string, unknown>).body as string) ?? "");
     // Re-seed pendingMentions from the message's own m.mentions, so an
     // untouched edit round-trips its pills instead of dropping them: prefer
     // the latest edit's m.new_content (aggregateEdits stores the whole thing,
@@ -122,7 +126,9 @@ export function useMatrixEditComposer(args: {
       // reading it directly here needs no dependency at all. Cleared only after
       // the send succeeds (below), same rule as the new-message send path.
       const mentions: Mention[] = [...pendingMentions.current.entries()].map(([label, userId]) => ({ label, userId }));
-      const editContent = buildEditContent(body, emotes, targetId ?? "", mentions);
+      // A picture keeps its file: the edit replaces its caption (buildEditContent says why). getContent()
+      // is the message as it shows now (the SDK applies an earlier edit to it).
+      const editContent = buildEditContent(body, emotes, targetId ?? "", mentions, capturedEdit.getContent() as Record<string, unknown>);
       await client.sendEvent(room.roomId, EventType.RoomMessage, editContent as unknown as TimelineEvents[EventType.RoomMessage]);
       pendingMentions.current.clear();
     } catch (err) {

@@ -21,7 +21,9 @@ import { sameOriginRequest } from "../instanceAdminView";
 import { installValue } from "../installValues";
 import { matrixServerName } from "../matrixConfig";
 import { createPasswordAccount, masAdmin } from "../matrixMasAdmin";
-import { INSTANCE_KEYS, resolveInstanceValue, parseInstanceValue } from "../instanceSchema.generated.mjs";
+import { INSTANCE_KEYS, resolveInstanceValue, parseInstanceValue, instanceEntry } from "../instanceSchema.generated.mjs";
+import { lockedInWeb } from "../serverLock";
+import { listPageWrites, shownValue, saveRefusalWords, SaidError, caughtWords, writeThenRecord } from "./setupWrites";
 import { hostRequestsAvailable, hostResult, requestHost, hostRecoveryPassphrase, type HostResult, type HostVerb } from "../hostRequests";
 import { setupGateState, setupApiRefusal, type SetupGateState } from "./setupGate";
 import { setupLinkConfigured, setupTokenMatches, setupLinkUsable } from "./setupToken";
@@ -152,27 +154,36 @@ function displayValue(name: string): string {
   return e ? installValue(e.key as Parameters<typeof installValue>[0]) : "";
 }
 
+/** stream-api's /config status (each service's source per key), or null when it does not answer. */
+async function configSnapshot(): Promise<StreamApiSnapshot | null> {
+  try {
+    const res = await streamApiFetch("/config", { cache: "no-store" });
+    return res.ok ? ((await res.json()) as StreamApiSnapshot) : null;
+  } catch { return null; }
+}
+
 /** Whether the alert topics are set: they are stream-api's keys alone, so its own status says
  *  (null when it does not answer). */
 async function savedAlerts(): Promise<{ wake: boolean; quiet: boolean } | null> {
-  try {
-    const res = await streamApiFetch("/config", { cache: "no-store" });
-    return res.ok ? alertsSet(((await res.json()) as StreamApiSnapshot).self) : null;
-  } catch { return null; }
+  const snap = await configSnapshot();
+  return snap ? alertsSet(snap.self) : null;
 }
 
 // ── writing ─────────────────────────────────────────────────────────────────────────────────
 
 async function saveState(next: SetupState): Promise<void> {
   const r = await writeInstanceValue("setup.state", next, by);
-  if (r.status !== 200) throw new Error(`could not save setup progress (${JSON.stringify(r.body)})`);
+  if (r.status !== 200) throw new SaidError(saveRefusalWords("Setup progress", r));
   await reloadInstanceConfig();
 }
 
 async function writeSetting(key: string, value: unknown): Promise<void> {
   const empty = value === null || value === undefined || value === "";
   const r = empty ? await clearInstanceValue(key, by) : await writeInstanceValue(key, value, by);
-  if (r.status !== 200) throw new Error(`${key}: ${JSON.stringify(r.body)}`);
+  // Any refusal is said in words (setupWrites.ts): a value the server's environment sets, the grace
+  // window's "try again in a moment", the writer's own line, or a plain sentence — never raw JSON,
+  // and never as saved. The page keeps what was typed, so Continue can be pressed again.
+  if (r.status !== 200) throw new SaidError(saveRefusalWords(INSTANCE_KEYS.find((e) => e.key === key)?.label ?? key, r));
 }
 
 const fail = (status: number, error: string): Out => ({ status, body: { error } });
@@ -262,13 +273,21 @@ async function stepData(step: string): Promise<Record<string, unknown>> {
     const { skip, page } = list;
     const values: Record<string, string> = {};
     const isSet: Record<string, boolean> = {};
+    // A value a service's environment sets is shown LOCKED, never as a field that can only fail
+    // (second review, item 4): web's own environment here; stream-api's and stream-ingest's from
+    // stream-api's status (one read per page load; null when it does not answer).
+    const locked: Record<string, boolean> = {};
+    const snap = await configSnapshot();
     for (const s of page?.steps ?? []) for (const f of s.fields) {
       const r = instanceResolve(f.key);
       isSet[f.key] = r.value !== null && r.value !== undefined && r.value !== "";
-      if (!f.secret) values[f.key] = typeof r.value === "string" ? r.value : typeof r.value === "boolean" ? String(r.value) : "";
+      if (!f.secret) values[f.key] = shownValue(r.value);
+      const e = instanceEntry(f.key);
+      if (e && (lockedInWeb(e, instanceResolve) || (e.env.length > 0 && e.tier !== "install"
+        && (snap?.self?.[f.key]?.source === "env" || snap?.reports?.["stream-ingest"]?.keys?.[f.key]?.source === "env")))) locked[f.key] = true;
     }
     const own = ownSkips(skip, page);
-    return { page, values, isSet, skipped: (state.skipped ?? []).filter((x) => own.has(x)) };
+    return { page, values, isSet, locked, skipped: (state.skipped ?? []).filter((x) => own.has(x)) };
   }
   if (step === "community") {
     // registration: the answer to "who can join?" — null until it is given (the page asks).
@@ -387,6 +406,9 @@ export async function saveStep(req: Request, body: { step?: unknown; data?: unkn
   if (!maySave(step, current, order)) return fail(409, `this is the ${current} step`);
   const data = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : {};
   let next: SetupState = { ...state };
+  // A list page's writes and what follows them, run before the step is recorded.
+  let pendingWrites: { key: string; value: string | null }[] = [];
+  let afterWrites = async (): Promise<void> => {};
 
   try {
     if (step === "recovery") {
@@ -432,15 +454,16 @@ export async function saveStep(req: Request, body: { step?: unknown; data?: unkn
         const problem = formatProblem(key, value);
         if (problem) return fail(400, `${INSTANCE_KEYS.find((k) => k.key === key)?.label ?? key}: ${problem}`);
       }
-      for (const [key, value] of Object.entries(values) as [string, string][]) {
-        const e = INSTANCE_KEYS.find((k) => k.key === key);
-        if (e?.secret && !value.trim()) continue; // a blank secret field keeps what is stored
-        await writeSetting(key, value.trim() || null);
-      }
+      // Only what the person changed (setupWrites.ts): an unchanged pre-filled value is not re-saved,
+      // so a value the server sets never blocks the page; a blank secret keeps what is stored. The
+      // writes run in writeThenRecord below, before the step is recorded.
+      pendingWrites = listPageWrites(values as Record<string, string>, (k) => shownValue(instanceResolve(k).value), (k) => !!INSTANCE_KEYS.find((x) => x.key === k)?.secret);
       // A channel or app key saved here: the platform id behind the channel is found and saved too.
       if (Object.keys(values).some((k) => idsFoundFrom(k).length)) {
-        await reloadInstanceConfig();
-        if ((await refindDerivedIds(Object.keys(values), by)).some((f) => f.ok)) await reloadInstanceConfig();
+        afterWrites = async () => {
+          await reloadInstanceConfig();
+          if ((await refindDerivedIds(Object.keys(values), by)).some((f) => f.ok)) await reloadInstanceConfig();
+        };
       }
       const skippedNow = Array.isArray(data.skipped) ? data.skipped.filter((x): x is string => typeof x === "string") : [];
       const own = ownSkips(skip, page);
@@ -464,12 +487,13 @@ export async function saveStep(req: Request, body: { step?: unknown; data?: unkn
     // `stay`: save without moving on (a module page saves its fields before its Test runs).
     const after = body.stay === true ? current : (nextStep(step, currentOrder(next)) ?? "finish");
     next = { ...withVisit(next, step), step: after };
-    await saveState(next);
+    // The page's writes, then the step is recorded: a refused write throws first (writeThenRecord).
+    await writeThenRecord(pendingWrites, writeSetting, afterWrites, () => saveState(next));
     // Past the recovery step: the host takes the sheet back, for good.
     if (step === "recovery") void requestHost("recovery-sheet");
     return { status: 200, body: { ok: true, step: after } };
   } catch (e) {
-    return fail(502, e instanceof Error ? e.message.slice(0, 300) : "could not save");
+    return fail(502, caughtWords(e));
   }
 }
 
@@ -502,7 +526,7 @@ async function uploadIcons(files: unknown): Promise<Out> {
   const v = checkIconSet(files);
   if (!v.ok) return fail(400, v.error);
   try { await writeIconSet(v.files); } catch (e) {
-    return fail(502, `could not hand the icons to the server: ${e instanceof Error ? e.message.slice(0, 200) : "write failed"}`);
+    return fail(502, caughtWords(e));
   }
   const r = await requestHost(ICON_VERB);
   return r.ok ? { status: 200, body: { ok: true, requestedAt: r.requestedAt } } : fail(503, r.error);
@@ -519,7 +543,7 @@ async function iconsAnswer(askedAt: unknown): Promise<Out> {
   try {
     await saveState({ ...state, install: stageIconSet(state.install) });
   } catch (e) {
-    return fail(502, e instanceof Error ? e.message.slice(0, 300) : "could not save");
+    return fail(502, caughtWords(e));
   }
   return { status: 200, body: { ok: true, state: "placed" } };
 }
@@ -538,7 +562,7 @@ export async function startCommunity(req: Request, body: { federation?: unknown;
     // The channels beyond #general and #forum: stored now, made after setup (setupChannels.ts).
     const stored = encodeSetupChannels(v.channels);
     if (setupChannelsNeedWrite(instanceResolve("community.setupChannels"), stored)) await writeSetting("community.setupChannels", stored);
-  } catch (e) { return fail(502, e instanceof Error ? e.message : "could not save"); }
+  } catch (e) { return fail(502, caughtWords(e)); }
   const r = await requestHost("matrix-bootstrap");
   if (!r.ok) return fail(503, r.error);
   // Federation is rendered into the homeserver's config; the host applies it after the rooms exist.
@@ -578,7 +602,7 @@ export async function startBackupTest(req: Request, body: Record<string, unknown
     await saveState({ ...readState(), backupAskedAt: r.requestedAt });
     return { status: 200, body: { ok: true, requestedAt: r.requestedAt } };
   } catch (e) {
-    return fail(502, e instanceof Error ? e.message.slice(0, 300) : "could not save");
+    return fail(502, caughtWords(e));
   }
 }
 
@@ -647,7 +671,7 @@ export async function finishSetup(req: Request, body: { quietHour?: unknown; ale
     if (!r.ok) return fail(503, `${r.error} — set the values with \`sudo blackbranch set\`, then finish again`);
     return { status: 200, body: { ok: true, phase: "applying", requestedAt: r.requestedAt, pending } };
   } catch (e) {
-    return fail(502, e instanceof Error ? e.message.slice(0, 300) : "could not save");
+    return fail(502, caughtWords(e));
   }
 }
 

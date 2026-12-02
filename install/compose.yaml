@@ -11,13 +11,14 @@
 # Each service gets exactly the variables it reads, spelled out below — no env_file, so no
 # process sees a secret it has no use for.
 #
-# stream-api, stream-ingest and the backup image are built here from the release's source
-# (./release → releases/<release>, install/Dockerfile) and tagged with the release (BB_RELEASE), so
-# an update keeps the previous release's images to go back to. The site (web) is ONE image for every
-# install: a published release names it by digest — tools/release.mjs writes it
-# into this file in place of web's `image` + `build` lines, as it does every other image's digest
-# — and the box pulls it; only a checkout builds it here. An update builds the next
-# release's images before switching (BB_RELEASE_DIR points at its source then).
+# The images the project makes itself — web, stream-api, stream-ingest, the backup image and the
+# Discord bridge (ooye) — are ONE set for every install. A published release names each by digest:
+# tools/release.mjs cut writes it into this file in place of its `image` + `build` lines, as it does
+# every other image's digest, and the box PULLS exactly the image that was tested (an update fetches
+# the next release's before anything stops, and keeps the previous release's to go back to). Only a
+# checkout (a developer, the throwaway pair, CI) builds them here, from ./release → releases/<release>
+# with install/Dockerfile, tagged with the release (BB_RELEASE; BB_RELEASE_DIR points an update's
+# build at the next release's source).
 
 name: ${COMPOSE_PROJECT_NAME:-blackbranch}
 
@@ -85,6 +86,9 @@ services:
     image: pgvector/pgvector:pg18
     restart: "no"
     entrypoint: ["bash", "/install/migrate.sh"]
+    # Its image declares VOLUME /var/lib/postgresql, which the migrations never use (they talk to postgres): a tmpfs
+    # there, so no anonymous volume is made (see ooye-janitor).
+    tmpfs: [/var/lib/postgresql]
     environment:
       PGHOST: postgres
       PGDATABASE: stream
@@ -106,6 +110,9 @@ services:
     # (SHUTDOWN_GRACE_MS) and says so in its log if that runs out; 40 s leaves room for the log.
     stop_grace_period: 40s
     build: { context: "${BB_RELEASE_DIR:-./release}", dockerfile: install/Dockerfile, target: stream-api }
+    # Its own account, which no login account has (BB_APP_UID in .env; blackbranch app_owner_up gives it
+    # every folder this service writes). Root and the Docker group still control the server.
+    user: "${BB_APP_UID:?BB_APP_UID is required}:${BB_APP_UID:?BB_APP_UID is required}"
     environment:
       STREAM_API_HOST: 0.0.0.0
       STREAM_API_PORT: "3001"
@@ -123,6 +130,9 @@ services:
       # viewer under their own address for its per-address cap (MAX_WS_PER_ADDRESS). Trusting nobody
       # counted the whole audience as caddy's one address.
       WS_TRUSTED_PROXIES: ${BB_CADDY_IP:-172.29.83.249}
+      # The bundle's own network: the webhook output refuses an endpoint inside it, like loopback
+      # (config/address-rule.mjs, the backup target's rule).
+      BB_SUBNET: ${BB_SUBNET:-172.29.83.0/24}
       TTS_TMP_DIR: /data/tts
       TTS_CLIPS_DIR: /data/tts-clips
       # Outgoing mail, when .env sets it (else the Admin Panel's): `blackbranch` reads it in this image
@@ -149,8 +159,24 @@ services:
       SIGNIN_OIDC_CLIENT_ID: ${SIGNIN_OIDC_CLIENT_ID:-}
       SIGNIN_OIDC_CLIENT_SECRET: ${SIGNIN_OIDC_CLIENT_SECRET:-}
       SIGNIN_OIDC_NAME: ${SIGNIN_OIDC_NAME:-}
+      # The money journal (task 79, config/money-journal.mjs): while an update has the front door
+      # closed, Ko-fi, Patreon, Streamlabs and the chat readers' paid events are kept in its own
+      # folder — outside every database and volume a rollback restores — and applied once it opens.
+      BB_DOOR_DIR: /door
+      BB_MONEY_JOURNAL_DIR: /money-journal
+      BB_MONEY_STATUS_DIR: /money-status
+      BB_MONEY_KEY_FILE: /run/money-key/key
+    # The journal key's own group (blackbranch money_keys): this service, and no other service, reads the
+    # key file (a host account with the services' own uid can still read the running process; see there).
+    group_add: ["60791"]
     volumes:
       - media:/data
+      # The front door's folder, read-only (only root opens and closes it); the journal's folder and its
+      # counts' folder (blackbranch render makes both, owned by the services' account BB_APP_UID, mode 700).
+      - ./door:/door:ro
+      - ./money-journal/stream-api:/money-journal
+      - ./money-status/stream-api:/money-status
+      - ./money-key/stream-api:/run/money-key:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -164,6 +190,8 @@ services:
     <<: *app
     image: blackbranch/stream-ingest:${BB_RELEASE:-local}
     build: { context: "${BB_RELEASE_DIR:-./release}", dockerfile: install/Dockerfile, target: stream-ingest }
+    # The same account as stream-api and the site (it writes no folder of the box).
+    user: "${BB_APP_UID:?BB_APP_UID is required}:${BB_APP_UID:?BB_APP_UID is required}"
     stop_grace_period: 40s
     # No PLATFORMS: unset = read no platform until the setup pages switch one on.
     environment:
@@ -199,6 +227,8 @@ services:
     # The site ends a waiting request within 10 s of the stop signal; 40 s covers the rest of its drain.
     # (After `build`: the release tool replaces web's image and build lines as a pair.)
     stop_grace_period: 40s
+    # The same account as stream-api (it reads stream-api's counts, mode 600).
+    user: "${BB_APP_UID:?BB_APP_UID is required}:${BB_APP_UID:?BB_APP_UID is required}"
     environment:
       <<: *install-values
       NODE_ENV: production
@@ -248,8 +278,23 @@ services:
       # `blackbranch up` makes it and keeps its sign-in in .env.
       MATRIX_READER_TOKEN: ${MATRIX_READER_TOKEN:-}
       BB_ENV_FILE: ${BB_HOME:-/opt/blackbranch}/.env
+      # The money journal (task 79, config/money-journal.mjs): while an update has the front door
+      # closed, the Stripe and PayPal webhooks keep their verified events in the site's own folder and
+      # apply them once it opens. The Admin Panel's Updates page reads the counts: its own and
+      # stream-api's (read-only) — never stream-api's journal lines, which it is not given.
+      BB_DOOR_DIR: /door
+      BB_MONEY_JOURNAL_DIR: /money-journal
+      BB_MONEY_STATUS_DIR: /money-status
+      BB_MONEY_STATUS_PEER_DIR: /money-status-stream-api
+      BB_MONEY_KEY_FILE: /run/money-key/key
+    group_add: ["60792"]
     volumes:
       - web-cache:/app/.next/cache
+      - ./door:/door:ro
+      - ./money-journal/web:/money-journal
+      - ./money-status/web:/money-status
+      - ./money-status/stream-api:/money-status-stream-api:ro
+      - ./money-key/web:/run/money-key:ro
       # The install's own files — its icons (SITE_ICON_SET=/site-files), its points icon
       # (CURRENCY_ICON=/site-files/<file>) — served at /site-files/ without being in the image.
       - ./site-files:/app/public/site-files:ro
@@ -277,6 +322,9 @@ services:
       # mount would keep showing the old one. Its OWN directory: rendered/ also holds Synapse's and
       # MAS's secrets, and the internet-facing router has no business reading them.
       - ./rendered/caddy:/etc/caddy:ro
+      # The front door (blackbranch: DOOR_DIR): while an update runs, door/closed is there and every
+      # request is answered "Updating" (503). Read-only: only root opens and closes it.
+      - ./door:/door:ro
       - caddy-data:/data
       - caddy-config:/config
     # A fixed address: stream-api believes the client address caddy sends from this one alone.
@@ -358,19 +406,23 @@ services:
   # The Discord bridge: Out Of Your Element (AGPL-3.0-or-later), built here from its pinned upstream
   # source (install/ooye/Dockerfile). Started only with `discord` in COMPOSE_PROFILES. Its settings
   # are ONE file the renderer writes into ./rendered/ooye; its database is the bridge-data volume,
-  # owned by the uid it runs as (node, 1000). Port 6693 stays on the bundle network: Synapse pushes
-  # to it, and caddy serves its page.
+  # owned by the uid it runs as: its own account (BB_BRIDGE_UID in .env, not a login account's and not the
+  # three's; blackbranch app_owner_up gives its folder to it). Port 6693 stays on the bundle network:
+  # Synapse pushes to it, and caddy serves its page.
   ooye:
     <<: *app
     image: blackbranch/ooye:${BB_RELEASE:-local}
     build: { context: "${BB_RELEASE_DIR:-./release}/install/ooye" }
     profiles: ["discord"]
+    user: "${BB_BRIDGE_UID:?BB_BRIDGE_UID is required}:${BB_BRIDGE_UID:?BB_BRIDGE_UID is required}"
     # node as PID 1 ignores SIGTERM: without an init every stop waited Docker's 10 s and then killed
     # the bridge with its SQLite database open.
     init: true
     volumes:
       - bridge-data:/data
       - ./rendered/ooye:/config:ro
+      # The media janitor's socket (below): the bridge may ask it, it never holds its token.
+      - janitor-socket:/run/janitor
     depends_on:
       synapse: { condition: service_started }
     # Healthy = OOYE answers on its port, which it opens only once Discord and the homeserver have
@@ -382,6 +434,40 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+
+  # The forum mirror's media janitor (task 78): the ONE holder of the homeserver admin token the
+  # mirror needs to delete a file it copied from Discord — its own service, its own user (uid 1001, not
+  # the bridge's node/1000), its own folder rendered/ooye-janitor/ mounted into it ALONE, read-only:
+  # accounts.json (the bridge's accounts WITHOUT its tokens; the render writes it) and, when one is put
+  # there, the admin token media-admin.token (owner uid 1001, mode 0400). The bridge reaches it through
+  # the janitor-socket folder only. The bundle has no door, so the forum mirror is not available here
+  # yet, and nothing writes a token: this service waits idle and answers "off" to anything.
+  ooye-janitor:
+    <<: *app
+    image: blackbranch/ooye:${BB_RELEASE:-local}
+    # The bridge's own image: pulled by a release, built here by a checkout, like the bridge.
+    build: { context: "${BB_RELEASE_DIR:-./release}/install/ooye" }
+    profiles: ["discord"]
+    init: true
+    user: "1001:1001"
+    # The bridge's group (BB_BRIDGE_UID) as a second group: the janitor hands its socket and its folder to
+    # it, and only to it (it never relies on the folder's group or setgid bit surviving a volume copy).
+    group_add: ["${BB_BRIDGE_UID:?BB_BRIDGE_UID is required}"]
+    command: ["node", "/opt/blackbranch-ooye/janitor.js"]
+    # Its image (the bridge's) declares VOLUME /data, which the janitor never uses: a tmpfs there, or Docker makes an
+    # anonymous volume that `compose down -v` leaves behind once the container was recreated (every release).
+    tmpfs: [/data]
+    environment:
+      BB_SYNAPSE_ADMIN_URL: http://synapse:8008
+      # Its own cap on removals an hour (1–1000). A few dozen is plenty for a forum; a hit shows on the
+      # site's Forum card and Doctor and pushes to the alert topic.
+      BB_JANITOR_HOURLY_MAX: "30"
+      BB_JANITOR_SOCKET_GROUP: "${BB_BRIDGE_UID:?BB_BRIDGE_UID is required}"
+    volumes:
+      - ./rendered/ooye-janitor:/config:ro
+      - janitor-socket:/run/janitor
+    depends_on:
+      synapse: { condition: service_started }
 
   # ── Backups ─────────────────────────────────────────────────────────────────────────────
   # One-shots, run by `blackbranch backup` / `restore` and the nightly and weekly timers (profile
@@ -470,4 +556,5 @@ volumes:
   caddy-config:
   synapse-data:
   backup-cache:
+  janitor-socket:
   bridge-data:

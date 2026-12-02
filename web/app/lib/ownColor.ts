@@ -38,7 +38,8 @@ export function colorSaver(d: Deps) {
     lastSave = d.now();
     const done = waiters;
     waiters = [];
-    await d.save(hex, false).catch(() => false);
+    inFlight++;
+    await d.save(hex, false).catch(() => false).finally(() => { inFlight--; });
     for (const w of done) w();
     if (pending) schedule();
   };
@@ -46,7 +47,10 @@ export function colorSaver(d: Deps) {
     if (timer) d.clearTimer(timer);
     timer = d.setTimer(() => void run(), Math.max(SETTLE_MS, lastSave + GAP_MS - d.now()));
   };
+  let inFlight = 0;
   return {
+    /** True while a colour is waiting or on its way to the account: the page's copy is newer. */
+    busy: (): boolean => pending !== null || timer !== null || inFlight > 0,
     /** Show `hex` now and save it soon; resolves once a save carrying it (or a newer one) has landed. */
     set(hex: string | null): Promise<void> {
       d.local(hex);
@@ -100,4 +104,9 @@ function saver() {
 /** Your name colour (`#rrggbb`, or null for the default): on the page now, saved to your account soon. */
 export function setOwnColor(hex: string | null): Promise<void> {
   return saver().set(hex);
+}
+
+/** A colour change of yours has not reached the account yet — a pull must not overwrite it. */
+export function ownColorSaving(): boolean {
+  return shared?.busy() ?? false;
 }

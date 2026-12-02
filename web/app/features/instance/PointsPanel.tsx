@@ -16,7 +16,8 @@ import type { InstanceView } from "@/app/lib/instanceAdminView";
 import { currencyLabel, currencyName } from "@/app/lib/currency";
 import { formatCoinsShort } from "@/app/lib/coins";
 import PointsIcon from "@/app/components/PointsIcon";
-import { card, h2, btn } from "./parts";
+import { SettingRow, CardSave, CardTitle } from "@/app/components/SettingRows";
+import { card, h2 } from "./parts";
 import { keyGroupsFor } from "./adminLayout";
 import KeyCards from "./KeyCards";
 
@@ -35,31 +36,19 @@ export function streamsForPrice(price: number, e: number): number {
   return Math.round((price / e) * 1000) / 1000;
 }
 
-function PriceRowEdit({ row, e, onSaved, note }: { row: PriceRow; e: number; onSaved: () => void; note: (m: string) => void }) {
-  const [draft, setDraft] = useState(String(row.price));
-  const [busy, setBusy] = useState(false);
+/** One item on one line (the row rules): its name, its price box, and what that is in streams. */
+function PriceRowEdit({ row, draft, setDraft }: { row: PriceRow; draft: string; setDraft: (v: string) => void }) {
   const label = ITEM_LABEL[row.itemKey] ?? row.itemKey;
-  async function save() {
-    setBusy(true);
-    try {
-      const res = await postJson(`/api/admin/points/prices/${encodeURIComponent(row.itemKey)}`, { baseStreams: streamsForPrice(Number(draft), e) }, "PUT");
-      const j = (await res.json().catch(() => ({}))) as { error?: string; from?: number; to?: number };
-      if (res.ok) { note(`${label}: ${j.from} → ${j.to}.`); onSaved(); }
-      else note(`${label}: ${j.error ?? "not saved"}`);
-    } catch { note(`${label}: not saved (network)`); }
-    finally { setBusy(false); }
-  }
-  const changed = draft.trim() !== "" && Number(draft) > 0 && Number(draft) !== row.price;
   return (
-    <li className="flex flex-wrap items-center gap-2 border-t border-edge pt-2 first:border-t-0 first:pt-0" data-item={row.itemKey}>
-      <span className="min-w-0 flex-1 basis-40 text-sm text-body">{label}</span>
-      <form className="flex items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); if (changed) void save(); }}>
-        <input className={narrow} inputMode="numeric" value={draft} onChange={(ev) => setDraft(ev.target.value.replace(/\D/g, ""))}
-          aria-label={`${label}: price`} />
-        <span className="text-2xs text-muted">{currencyName()}</span>
-        <button type="submit" className={btn} disabled={busy || !changed}>Save</button>
-      </form>
-      <span className="ml-auto w-28 shrink-0 text-right text-2xs tabular-nums text-muted" data-streams>about {row.baseStreams} stream{row.baseStreams === 1 ? "" : "s"} of earning</span>
+    <li className="border-t border-edge py-1.5 first:border-t-0" data-item={row.itemKey}>
+      <SettingRow layout="line" name={label} control={
+        <>
+          <input className={narrow} inputMode="numeric" value={draft} onChange={(ev) => setDraft(ev.target.value.replace(/\D/g, ""))}
+            aria-label={`${label}: price`} />
+          <span className="text-2xs text-muted">{currencyName()}</span>
+          <span className="text-2xs tabular-nums text-muted" data-streams>about {row.baseStreams} stream{row.baseStreams === 1 ? "" : "s"} of earning</span>
+        </>
+      } />
     </li>
   );
 }
@@ -67,29 +56,47 @@ function PriceRowEdit({ row, e, onSaved, note }: { row: PriceRow; e: number; onS
 function StorePrices({ note }: { note: (m: string) => void }) {
   const [data, setData] = useState<{ rows: PriceRow[]; e: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
     getJson<{ rows: PriceRow[]; e: number }>("/api/admin/points", { cache: "no-store" })
-      .then((d) => { setData(d); setErr(null); })
+      .then((d) => { setData(d); setDrafts({}); setErr(null); })
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : "could not load"));
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const draftOf = (r: PriceRow) => drafts[r.itemKey] ?? String(r.price);
+  const changed = (data?.rows ?? []).filter((r) => { const d = draftOf(r); return d.trim() !== "" && Number(d) > 0 && Number(d) !== r.price; });
+
+  // The card's one Save (rule 3): every price that changed, one call each.
+  async function save() {
+    if (!data || !changed.length) return;
+    setBusy(true);
+    try {
+      for (const r of changed) {
+        const label = ITEM_LABEL[r.itemKey] ?? r.itemKey;
+        try {
+          const res = await postJson(`/api/admin/points/prices/${encodeURIComponent(r.itemKey)}`, { baseStreams: streamsForPrice(Number(draftOf(r)), data.e) }, "PUT");
+          const j = (await res.json().catch(() => ({}))) as { error?: string; from?: number; to?: number };
+          note(res.ok ? `${label}: ${j.from} → ${j.to}.` : `${label}: ${j.error ?? "not saved"}`);
+        } catch { note(`${label}: not saved (network)`); }
+      }
+    } finally { setBusy(false); load(); }
+  }
+
   return (
     <section className={card} aria-label="Store prices">
-      <h2 className={h2}>Store prices</h2>
-      <p className="mt-0.5 text-xs text-muted">
-        What each item costs. Badges and name styles are priced in the store itself.
-      </p>
+      <CardTitle title="Store prices" />
       {err && <p className="mt-2 text-xs text-red-300">Could not load the prices: {err}</p>}
       {!data && !err && <p role="status" className="mt-2 text-xs text-muted">Loading prices…</p>}
       {data && (
-        <>
-          <p className="mt-2 text-xs text-secondary" data-typical>A typical viewer earns about {currencyLabel(data.e)} per stream.</p>
-          <ul className="mt-3 space-y-2">
-            {/* Keyed on the stored value too: a saved change remounts the row with the new number. */}
-            {data.rows.map((r) => <PriceRowEdit key={`${r.itemKey}:${r.price}`} row={r} e={data.e} onSaved={load} note={note} />)}
+        <form className="mt-1" onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
+          <p className="text-xs text-secondary" data-typical>A typical viewer earns about {currencyLabel(data.e)} per stream.</p>
+          <ul className="mt-2">
+            {data.rows.map((r) => <PriceRowEdit key={r.itemKey} row={r} draft={draftOf(r)} setDraft={(v) => setDrafts((d) => ({ ...d, [r.itemKey]: v }))} />)}
           </ul>
-        </>
+          <CardSave changes={changed.length} busy={busy} what="Store prices" />
+        </form>
       )}
     </section>
   );

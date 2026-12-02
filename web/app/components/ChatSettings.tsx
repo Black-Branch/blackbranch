@@ -4,16 +4,18 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import BehaviorListPanel from "./BehaviorListPanel";
 import PictureStoragePanel from "./PictureStoragePanel";
+import NotificationsLinkPanel from "./NotificationsLinkPanel";
+import TabLayoutPanel from "./TabLayoutPanel";
 import MentionColourPreview from "./MentionColourPreview";
 import { pullAccountSettings } from "../lib/accountSettings";
 import { migrateSettingsBlob } from "../lib/settingsMigrate";
 import { scheduleSettingsSave, flushSettingsSave, useSettingsSaveState } from "../lib/settingsSave";
 import { emitChatNotice } from "../lib/chatNotice";
 import {
-  WEIGHTS, MIN_REM, MAX_REM,
-  remToSlider, sliderToRem,
-  DEFAULTS, ENTRIES, SETTING_KEYS, LOOK_KEYS,
-  serializeValue, setValue, applyEffect, readValues, defaultFor,
+  WEIGHTS,
+  sliderToPx, pxToSlider,
+  DEFAULTS, ENTRIES, SETTING_KEYS,
+  serializeValue, applyEffect, readValues, defaultFor,
   settingSet, isOverlayScope,
   type Values, type SettingKey, type ApplyCtx, type Control,
 } from "../lib/settingsRegistry";
@@ -22,6 +24,8 @@ import {
 } from "../lib/settingsMenu";
 import { CHAT_CONSOLE } from "@/app/lib/plugins/chat";
 import { lowPowerOn, lowPowerOff, lowPowerState } from "../lib/lowPower";
+import { applyLook, resetLook } from "../lib/lookSides";
+import { deviceClass } from "../lib/deviceClass";
 import { readPick, writePick, type Pick } from "../lib/settingsPick";
 import { PresetSlots } from "./PresetSlots";
 import { FontPicker } from "./FontPicker";
@@ -161,41 +165,20 @@ export default function ChatPrefs({
     writePick(pick);
   }, [hydrated, pick]);
 
-  // Apply a saved snapshot blob (from a preset slot): write each known key to
-  // localStorage, update state, run every effect. Keys absent from the blob keep
-  // their current value (forward-compatible with presets saved before a setting
-  // existed). setValues triggers the debounced DB save, so the applied preset
-  // becomes the new synced active config.
+  // Apply a saved look (a preset slot or a house look) on THIS device (lookSides.ts applyLook):
+  // its look settings, this device's side of each size setting, Low power held. Keys absent from
+  // the look keep their current value (a look saved before a setting existed); Behavior, the
+  // device's own choices and your name colour are never in a look — an old one that holds them
+  // is read past. setValues triggers the debounced DB save, so the applied look becomes this
+  // device class's synced settings.
   const applyBlob = useCallback((savedBlob: Record<string, string>, slot?: number) => {
+    setPick(slot ? { slot, edited: false } : null);
     // A browser-saved preset (bb_preset_N / ov:bb_preset_N) never went
     // through the server's conversion, so a pre-update one still carries v1
     // keys — convert first or its panel colours/strengths silently drop.
     // Idempotent on an already-v2 blob.
-    const blob = migrateSettingsBlob(savedBlob);
-    setPick(slot ? { slot, edited: false } : null);
-    const next = { ...valuesRef.current } as Values;
-    // A look never carries Behavior — an old saved slot that has those keys
-    // must not overwrite them either.
-    for (const key of LOOK_KEYS) {
-      const raw = blob[ENTRIES[key].ls];
-      if (raw == null) continue;
-      setValue(next, key, raw);
-      settingSet(ENTRIES[key].ls, raw);
-    }
-    // Sync-only key with no registry control (read live by ChatMessage). The /chat window and
-    // the OBS page show the account's colour, never a copy of their own, so a look applied
-    // there leaves it alone.
-    if (blob.chatUsernameColor != null && !isOverlayScope()) settingSet("chatUsernameColor", blob.chatUsernameColor);
-    // A house look never carries Low power (houseLooks.ts), so the viewer's switch
-    // stays on while the look's effects land on. Re-run Low power over the merged
-    // values: the effects go into its memory and come back when it is turned off.
-    if (blob[ENTRIES.lowPower.ls] == null && next.lowPower) {
-      const lp = lowPowerOn(next as unknown as Record<string, unknown>);
-      for (const k of Object.keys(lp) as SettingKey[]) {
-        (next as unknown as Record<string, unknown>)[k] = lp[k];
-        settingSet(ENTRIES[k].ls, serializeValue(k, next[k]));
-      }
-    }
+    const { next, writes } = applyLook(valuesRef.current, migrateSettingsBlob(savedBlob), deviceClass());
+    for (const [ls, raw] of writes) settingSet(ls, raw);
     valuesRef.current = next;
     setValues(next);
     for (const key of SETTING_KEYS) applyEffect(key, next[key], ctx);
@@ -203,14 +186,13 @@ export default function ChatPrefs({
 
   function resetToDefaults() {
     // THIS device's defaults — DEFAULTS alone would write shadow ON for a phone.
-    // Reset resets LOOKS only — Behavior keeps its values.
-    const next = { ...valuesRef.current, ...Object.fromEntries(LOOK_KEYS.map((k) => [k, defaultFor(k)])) } as Values;
+    // Reset resets LOOKS only — Behavior and the device's own choices (Low power, the phone
+    // switches) keep their values; Low power still on files the defaults' effects in its memory.
+    const { next, writes } = resetLook(valuesRef.current, defaultFor);
     valuesRef.current = next;
     setValues(next);
-    for (const key of LOOK_KEYS) {
-      settingSet(ENTRIES[key].ls, serializeValue(key, next[key]));
-      applyEffect(key, next[key], ctx);
-    }
+    for (const [ls, raw] of writes) settingSet(ls, raw);
+    for (const key of SETTING_KEYS) applyEffect(key, next[key], ctx);
   }
 
   // ─── render a single registry-driven control ────────────────────────────────
@@ -261,6 +243,8 @@ export default function ChatPrefs({
             <Choice label={control.label} options={control.options} value={values[key] as string} onChange={v => { applyKey(key, v as Values[SettingKey]); control.preview?.(v); }} />
           </Row>
         );
+      case "memory":
+        return null;
       case "lowPower": {
         if (key !== "lowPower") return null;
         const state = lowPowerState(values as unknown as Record<string, unknown>);
@@ -281,9 +265,9 @@ export default function ChatPrefs({
         const raw = values[key] as number;
         const edit = control.fontSize
           ? {
-              value: Number(parseFloat(sliderToRem(raw)).toFixed(2)),
-              unit: "rem",
-              onCommit: (rem: number) => applyKey(key, remToSlider(Math.max(MIN_REM, Math.min(MAX_REM, rem))) as Values[SettingKey]),
+              value: sliderToPx(raw),
+              unit: "px",
+              onCommit: (px: number) => applyKey(key, pxToSlider(px) as Values[SettingKey]),
             }
           : undefined;
         return (
@@ -296,7 +280,7 @@ export default function ChatPrefs({
             value={control.toSlider(raw)}
             onChange={n => applyKey(key, control.fromSlider(n) as Values[SettingKey])}
             display={control.display(raw)}
-            title={control.title}
+            scale={control.scale}
             edit={edit}
           />
         );
@@ -311,9 +295,9 @@ export default function ChatPrefs({
 
   function renderSection(section: MenuSection) {
     return (
-      <Section key={section.title} title={section.title} hint={section.hint}>
+      <Section key={section.title} title={section.title}>
         {section.items.map(renderItem)}
-        {section.panel === "storage" ? <PictureStoragePanel /> : section.panel && <BehaviorListPanel kind={section.panel} />}
+        {section.panel === "storage" ? <PictureStoragePanel /> : section.panel === "notifications" ? <NotificationsLinkPanel /> : section.panel === "tabs" ? <TabLayoutPanel /> : section.panel && <BehaviorListPanel kind={section.panel} />}
         {section.preview === "mentionColours" && <MentionColourPreview />}
       </Section>
     );

@@ -12,6 +12,9 @@ import { clampIntoSpan, visibleViewport } from "@/app/lib/visibleViewport";
 // viewport, which matters for long-press menus on mobile. Callers render their
 // rows as children; MenuItem is the standard row.
 
+/** A menu's rows: actions (MenuItem) and choices (a picker's menuitemradio rows). */
+const ITEMS = '[role="menuitem"], [role="menuitemradio"]';
+
 export function ContextMenu({
   x,
   y,
@@ -19,6 +22,8 @@ export function ContextMenu({
   children,
   minWidth = 160,
   className = "",
+  within,
+  focusOnOpen = false,
 }: {
   x: number;
   y: number;
@@ -26,9 +31,15 @@ export function ContextMenu({
   children: ReactNode;
   minWidth?: number;
   className?: string;
+  /** A box the menu must stay inside as well as the visible viewport (a pane on a phone: never over
+   *  its tab bar or under the dock). Taller than the box, the menu scrolls inside it. */
+  within?: { left: number; top: number; width: number; height: number } | null;
+  /** The caller knows the menu was opened from the keyboard (its trigger's own Enter / Space /
+   *  ArrowDown): take focus as a :focus-visible opener would, and give it back on close. */
+  focusOnOpen?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y + 8 });
+  const [pos, setPos] = useState<{ left: number; top: number; maxH?: number }>({ left: x, top: y + 8 });
 
   // escape:true matches the row toolbar one level up, which passes it to the
   // same hook.
@@ -41,12 +52,14 @@ export function ContextMenu({
   // exists to prevent. On close, focus returns to the opener (the callers keep
   // it mounted for this — see their ⋯ handlers).
   const openerRef = useRef<HTMLElement | null>(null);
+  // A menu of choices (menuitemradio) lands on the checked one.
   useLayoutEffect(() => {
     const opener = document.activeElement;
-    if (!(opener instanceof HTMLElement) || !opener.matches(":focus-visible")) return;
+    if (!(opener instanceof HTMLElement) || !(focusOnOpen || opener.matches(":focus-visible"))) return;
     openerRef.current = opener;
-    ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    (ref.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? ref.current?.querySelector<HTMLElement>(ITEMS))?.focus({ preventScroll: true });
     return () => openerRef.current?.focus({ preventScroll: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only: the opener and how it opened are read once, as the menu mounts
   }, []);
 
   // ARIA menu pattern: the menu is ONE stop, arrows move within it, and Tab
@@ -59,7 +72,7 @@ export function ContextMenu({
       return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>(ITEMS) ?? []);
     if (items.length === 0) return;
     e.preventDefault();
     // -1 when focus sits on no item yet; ArrowDown then lands on the first,
@@ -85,13 +98,23 @@ export function ContextMenu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const vp = visibleViewport();
+    const vv = visibleViewport();
+    // The box to stay in: the visible viewport, cut to `within` when given.
+    const vp = within
+      ? (() => {
+        const l = Math.max(vv.left, within.left), t = Math.max(vv.top, within.top);
+        const r2 = Math.min(vv.left + vv.width, within.left + within.width), b = Math.min(vv.top + vv.height, within.top + within.height);
+        return { left: l, top: t, width: Math.max(0, r2 - l), height: Math.max(0, b - t) };
+      })()
+      : vv;
+    const maxH = within ? Math.max(0, vp.height - 16) : undefined;
     const r = el.getBoundingClientRect();
+    const h = maxH !== undefined ? Math.min(r.height, maxH) : r.height;
     const left = clampIntoSpan(x, r.width, vp.left, vp.width);
     let top = y + 8;
-    if (top + r.height > vp.top + vp.height - 8) top = y - r.height - 8; // flip above the point
-    top = clampIntoSpan(top, r.height, vp.top, vp.height); // hard clamp
-    setPos((p) => (p.left === left && p.top === top ? p : { left, top }));
+    if (top + h > vp.top + vp.height - 8) top = y - h - 8; // flip above the point
+    top = clampIntoSpan(top, h, vp.top, vp.height); // hard clamp
+    setPos((p) => (p.left === left && p.top === top && p.maxH === maxH ? p : { left, top, maxH }));
   });
 
   if (typeof document === "undefined") return null;
@@ -101,8 +124,8 @@ export function ContextMenu({
       role="menu"
       aria-orientation="vertical"
       onKeyDown={onKeyDown}
-      className={`fixed z-(--z-menu) glass rounded-lg overflow-hidden ${className}`}
-      style={{ left: pos.left, top: pos.top, minWidth }}
+      className={`fixed z-(--z-menu) glass rounded-lg ${pos.maxH !== undefined ? "overflow-y-auto overscroll-contain" : "overflow-hidden"} ${className}`}
+      style={{ left: pos.left, top: pos.top, minWidth, maxHeight: pos.maxH }}
     >
       {children}
     </div>,
@@ -114,10 +137,13 @@ export function MenuItem({
   onClick,
   children,
   className = "",
+  disabled = false,
 }: {
   onClick: () => void;
   children: ReactNode;
   className?: string;
+  /** Shown, announced as unavailable, and inert to a click (aria-disabled keeps it in the arrow order). */
+  disabled?: boolean;
 }) {
   // keepFocus covers both consumers, MessageContextMenu (live chat) and
   // MsgContextMenu (Matrix/forum), and every row on both is safe with it:
@@ -132,8 +158,9 @@ export function MenuItem({
       // -1: the ARIA menu is a single tab stop with arrows inside; tabbable
       // items in a portal at body end would make Tab a trap.
       tabIndex={-1}
-      className={`w-full px-4 py-2.5 text-left text-sm text-body hover:bg-surface-2 flex items-center gap-2 transition-colors ${className}`}
-      onClick={onClick}
+      aria-disabled={disabled || undefined}
+      className={`w-full px-4 py-2.5 text-left text-sm flex items-center gap-2 transition-colors ${disabled ? "text-muted cursor-default" : "text-body hover:bg-surface-2"} ${className}`}
+      onClick={disabled ? undefined : onClick}
       onMouseDown={keepFocus}
     >
       {children}

@@ -99,10 +99,14 @@ test("mobile defaults the shadow OFF, in the registry and the pre-paint alike", 
   // in the pre-paint script, and nothing else proves someone wrote it. Growing
   // the map is meant to fail here, then be re-pinned deliberately. (glassOn is
   // mirrored in the two pre-paint blocks and pinned by glassSurface.test.ts;
-  // transparencyOn is ON on phones, so it is not in the map.)
-  assert.match(reg, /const MOBILE_DEFAULTS: Partial<Values> = \{ shadowOn: false, glassOn: false \};/,
+  // transparencyOn is ON on phones, so it is not in the map. playerAutoPip,
+  // task 92, is the one entry with no mirror: it is not a pre-paint key —
+  // nothing paints from it — and the line below holds it to that.)
+  assert.match(reg, /const MOBILE_DEFAULTS: Partial<Values> = \{ shadowOn: false, glassOn: false, playerAutoPip: true \};/,
     "the mobile-defaults map changed — every entry here needs a hand-written " +
     "mirror in the pre-paint script, so re-pin this only after adding one");
+  assert.match(reg, /playerAutoPip: E\(\{ ls: "chatStyle_playerAutoPip", prePaint: false,/,
+    "playerAutoPip became a pre-paint key: it now needs a mirror like the two above");
   assert.match(reg, /return \(v === null \? defaultFor\(key\) : v\)/,
     "parseValue fell back to DEFAULTS again, so the device-dependent default is dead " +
     "everywhere at once — this is the ONE choke point");

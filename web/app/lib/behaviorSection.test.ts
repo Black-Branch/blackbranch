@@ -22,7 +22,9 @@ const BEHAVIOR_KEYS = ["mentionSound", "mentionHl", "upvoteHl", "eventHl", "spot
   "communityReturnKey",
   // #244: the picture-cache switches (Site & bars › Storage on this device) are this device's
   // storage, not a look — Reset and a preset must never turn caching back on or off.
-  "pictureCache", "pictureCacheEmotes", "pictureCacheAvatars", "pictureCachePreviews"];
+  "pictureCache", "pictureCacheEmotes", "pictureCacheAvatars", "pictureCachePreviews",
+  // #235: the DM tabs (Behavior › Direct messages) — how the chat acts, synced per account.
+  "dmTabsOn", "dmTabRequests", "dmTabDots", "dmTabMax"];
 
 const behaviorSections = () => [...menu.matchAll(/\{ title: "([^"]+)", tab: "behavior", items: \[([^\]]*)\]/g)];
 
@@ -36,11 +38,13 @@ test("its groups hold exactly the Behavior settings, in order (half B added Peop
   const got = behaviorSections().map((m) => [m[1], [...m[2]!.matchAll(/s\("(\w+)"/g)].map((x) => x[1])]);
   assert.deepEqual(got, [
     ["Sound", ["mentionSound"]],
+    ["Notifications", []],
     ["Highlights", ["mentionHl", "upvoteHl", "eventHl", "spotlightOn"]],
     ["Messages", ["ownTint", "firstMark", "profanityFilter"]],
     ["People", ["hideBots"]],
     ["Words", []],
     ["Tabs", ["unreadDots"]],
+    ["Direct messages", ["dmTabsOn", "dmTabRequests", "dmTabDots", "dmTabMax"]],
     ["History", ["histLength"]],
     ["Windows", ["winDock", "winFrom"]],
     ["Terminal", ["termButton"]],
@@ -65,7 +69,9 @@ test("each Behavior setting is listed once in the whole menu (spotlight left Cha
 
 test("every Behavior entry — and only those — carries behavior: true", () => {
   const flagged = [...reg.matchAll(/^\s{2}(\w+): E\(\{[^\n]*\bbehavior: true\b/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(flagged, [...BEHAVIOR_KEYS].sort());
+  // Home's layout is Behavior too (Reset, presets and looks leave it) but no menu row: Home's own
+  // Edit layout writes it (task 63).
+  assert.deepEqual(flagged, [...BEHAVIOR_KEYS, "homeGrid", "homeLayout"].sort());
 });
 
 test("defaults: sound off, highlights on except the streamer spotlight (opt-in), own tint off, filter off, dots on, history Default", () => {
@@ -73,23 +79,28 @@ test("defaults: sound off, highlights on except the streamer spotlight (opt-in),
     ["mentionSound", '"off" as MentionSound'], ["mentionHl", "true"], ["upvoteHl", "true"], ["eventHl", "true"], ["spotlightOn", "false"],
     ["ownTint", "false"], ["profanityFilter", "false"], ["unreadDots", "true"], ["histLength", '"default" as HistoryLength'],
     ["hideBots", "false"], ["firstMark", "true"],
+    // #235: tabs, request tabs and dots on; six tabs before "+N".
+    ["dmTabsOn", "true"], ["dmTabRequests", "true"], ["dmTabDots", "true"], ["dmTabMax", "6"],
   ] as const) {
     assert.match(reg, new RegExp(`\\n\\s+${k}:\\s+${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`), `${k} default`);
   }
 });
 
 test("Reset and applying a look touch LOOK_KEYS only; a saved look omits Behavior", () => {
-  assert.match(reg, /export const LOOK_KEYS = SETTING_KEYS\.filter\(\(k\) => !ENTRIES\[k\]\.behavior\)/);
+  // One predicate, read from each entry: Behavior, a device's own choices and the never-synced
+  // device settings are not part of a look (#245; lookSides.test.ts runs it).
+  assert.match(reg, /export const LOOK_KEYS = SETTING_KEYS\.filter\(\(k\) => !ENTRIES\[k\]\.behavior && !ENTRIES\[k\]\.deviceChoice && !ENTRIES\[k\]\.deviceLocal\)/);
   const cs = read("app", "components", "ChatSettings.tsx");
   const reset = cs.slice(cs.indexOf("function resetToDefaults"), cs.indexOf("function renderControl"));
-  assert.match(reset, /LOOK_KEYS\.map/, "Reset writes defaults over Behavior");
-  assert.doesNotMatch(reset, /SETTING_KEYS/, "Reset still walks every key");
+  assert.match(reset, /resetLook\(valuesRef\.current, defaultFor\)/, "Reset does not go through the look model");
   const apply = cs.slice(cs.indexOf("const applyBlob"), cs.indexOf("function resetToDefaults"));
-  assert.match(apply, /for \(const key of LOOK_KEYS\)/, "applying a preset/house look overwrites Behavior");
+  assert.match(apply, /applyLook\(/, "applying a preset/house look does not go through the look model");
+  const sides = read("app", "lib", "lookSides.ts");
+  assert.match(sides, /for \(const key of LOOK_KEYS\) \{\s*const raw = look\[ENTRIES\[key\]\.ls\];/, "applyLook walks more than LOOK_KEYS");
+  assert.match(sides, /for \(const k of LOOK_KEYS\) \(next as unknown as Record<string, unknown>\)\[k\] = defaultOf\(k\);/);
   const slots = read("app", "components", "PresetSlots.tsx");
   assert.doesNotMatch(slots, /collectLocalSettings\(\)/, "a preset slot still saves Behavior with the look");
-  // One save path through the shared store since step 3b; it is handed the look-only blob.
-  assert.match(slots, /savePreset\(store\(\), n, collectLookSettings\(\)\)/, "the save does not use the look-only blob");
+  assert.match(slots, /lookToSave\(collectLookSettings\(\), deviceClass\(\), presetFor\(n\)\?\.settings\)/, "the save does not use the look-only blob");
   const keys = read("app", "lib", "settingsKeys.ts");
   assert.match(keys, /export function collectLookSettings\(\)/);
 });
@@ -97,10 +108,12 @@ test("Reset and applying a look touch LOOK_KEYS only; a saved look omits Behavio
 test("People and Words carry the account-list panels", () => {
   assert.match(menu, /\{ title: "People", tab: "behavior", items: \[s\("hideBots"\)\], panel: "people" \}/);
   assert.match(menu, /\{ title: "Words", tab: "behavior", items: \[\], panel: "words" \}/);
-  assert.match(menu, /panel\?: "people" \| "words" \| "storage";/);
+  assert.match(menu, /panel\?: "people" \| "words" \| "storage" \| "notifications" \| "tabs";/);
+  // Notifications (task 46): a way to the account card's Notifications page, not a list.
+  assert.match(menu, /\{ title: "Notifications", tab: "behavior", items: \[\], panel: "notifications" \}/);
   const cs = read("app", "components", "ChatSettings.tsx");
   // The storage panel (#244) is the one that is not an account list.
-  assert.match(cs, /\{section\.panel === "storage" \? <PictureStoragePanel \/> : section\.panel && <BehaviorListPanel kind=\{section\.panel\} \/>\}/);
+  assert.match(cs, /\{section\.panel === "storage" \? <PictureStoragePanel \/> : section\.panel === "notifications" \? <NotificationsLinkPanel \/> : section\.panel === "tabs" \? <TabLayoutPanel \/> : section\.panel && <BehaviorListPanel kind=\{section\.panel\} \/>\}/);
   // No terminal.conf box in Settings — and so no /api/term call from opening Settings.
   assert.equal(existsSync(join(root, "app", "components", "TerminalConfPanel.tsx")), false, "the terminal.conf box is gone");
 });

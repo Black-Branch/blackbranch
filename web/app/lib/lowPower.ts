@@ -2,10 +2,8 @@
 // can flip by hand — no hidden override layer — and remembers which were on so
 // turning it off puts them back. Pure: node --test imports it.
 
-// @test-only the list itself has no production importer — lowPowerOn/Off/State
-// (this file's real exports, wired into ChatSettings.tsx) close over it
-// internally; lowPower.test.ts's all() helper is the one consumer that needs
-// the raw key list rather than the functions built on it.
+// The switches Low power flips. lookSides.ts reads the list to put a look's effects back from
+// Low power's memory (a look saved while it was on); lowPower.test.ts checks it whole.
 export const LOW_POWER_KEYS = [
   "animEmotesOn", "piCycle", "unAnim", "shadowOn", "seamOn", "chatFade", "transparencyOn", "glassOn",
 ] as const;

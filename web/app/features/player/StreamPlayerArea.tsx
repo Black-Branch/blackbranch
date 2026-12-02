@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayerFallbacks } from "@/app/lib/plugins/player";
-import StreamplaceThinPlayer from "./StreamplaceThinPlayer";
+import StreamplaceThinPlayer, { type PlayerMedia } from "./StreamplaceThinPlayer";
 import { TwitchPlayer } from "./TwitchPlayer";
 import { usePlayerAdapter } from "./usePlayerAdapter";
 import { PlayerFailurePanel } from "./PlayerFailurePanel";
@@ -10,7 +10,9 @@ import { createYouTubeAdapter } from "./adapters/youtube";
 import { createScriptLoader, browserScriptEnv } from "@/app/lib/playerScripts";
 import type { AdapterSource } from "@/app/lib/playerAdapter";
 import { communitySrc, type CommunityStatus, type CommunitySource, type LoopVideo } from "@/app/lib/streamView";
-import { loopPlaylistSrc } from "@/app/lib/loopPlaylist";
+import { loopPlaylistSrc, resumePlan } from "@/app/lib/loopPlaylist";
+import { readLoopResume, saveLoopResume } from "@/app/lib/loopResume";
+import { useClientValue } from "@/app/lib/useClientState";
 import { YT_EMBED_PARAMS, KICK_EMBED_CAPTION, type PlayerState } from "@/app/lib/playerSource";
 import { type Vod } from "@/app/lib/vods";
 import { usePlayerSeen } from "@/app/lib/usePlayerSeen";
@@ -75,6 +77,9 @@ type StreamPlayerAreaProps = {
   /** The Kick channel for the card's "Watch on Kick" link — "" when unset OR when the Live row
    *  offers Kick's embed (then Kick plays in the player and the card never links out). */
   kickChannel?: string;
+  /** The stream's own title, streamer and picture — the site's player hands them to the lock
+   *  screen and the notification shade (Media Session). */
+  media?: PlayerMedia;
 };
 
 // What every cross-origin player iframe carries. YouTube's own oEmbed markup,
@@ -122,7 +127,38 @@ function playerScriptLoader() {
 // the hydration commit, before iframe_api can possibly have loaded) still
 // ends up with a working adapter once the script resolves, instead of never
 // getting one for the rest of the session.
-function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey, ready }: {
+/**
+ * The community fallback playlist (nobody live): the viewer resumes where they were — the video
+ * and the second (loopResume.ts, per viewer, in this browser) — and the playlist then runs on in
+ * its own order and wraps (loopPlaylistSrc). Rendered after mount only: the place lives in browser
+ * storage, which the server render cannot read, and an iframe whose src changed at hydration would
+ * load twice. Recorded video: no live-edge correction.
+ */
+function LoopFrame({ ids, ready }: { ids: string; ready: (source: "youtube") => boolean }) {
+  const mounted = useClientValue(() => true, false);
+  const [plan] = useState(() => resumePlan(ids.split(","), readLoopResume()));
+  const onPosition = useCallback((p: { videoId: string; time: number; duration: number | null }) => {
+    saveLoopResume({ id: p.videoId, t: p.time, list: ids.split(","), ...(p.duration ? { d: p.duration } : {}) });
+  }, [ids]);
+  if (!mounted) return null;
+  const src = loopPlaylistSrc(plan.order.map((video_id) => ({ video_id })), { start: plan.start });
+  if (!src) return null;
+  return (
+    <YouTubeFrame
+      src={src}
+      title="Featured playlist"
+      className={IFRAME_CLASS}
+      allow={IFRAME_ALLOW}
+      referrerPolicy={IFRAME_REFERRER}
+      playerKey={ids}
+      ready={ready}
+      vod
+      onPosition={onPosition}
+    />
+  );
+}
+
+function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey, ready, vod = false, onPosition }: {
   src: string;
   title: string;
   className: string;
@@ -131,6 +167,10 @@ function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey,
   /** Re-create the adapter when this changes — a new video id, a new channel. */
   playerKey: string;
   ready: (source: "youtube") => boolean;
+  /** Recorded video (the fallback playlist): no live-edge correction. */
+  vod?: boolean;
+  /** Told what is playing and where (the fallback playlist remembers a viewer's place). */
+  onPosition?: (p: { videoId: string; time: number; duration: number | null }) => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   // A mount-time snapshot, upgraded once — never downgraded — when the
@@ -175,7 +215,7 @@ function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey,
   // disallowed) and 153 (referer refused) are exactly the failures that would
   // otherwise render an identical black rectangle a viewer cannot act on.
   const { blocked, failure, dismissFailure, play } = usePlayerAdapter({
-    source: "youtube", key: playerKey, create,
+    source: "youtube", key: playerKey, create, liveEdge: !vod, onPosition,
   });
 
   return (
@@ -217,11 +257,14 @@ export function StreamPlayerArea({
   tab, live, active, spSrc, ytSrc, twSrc, kkSrc, twitchChannel, twStartMuted, community, communitySource,
   loopVideos, embedHost, selectedVod, vodStartMuted, spThinPlayer, spStartMuted, spChannel,
   onToggleSpPlayer, isSignedIn, fallbackCollapsed, onToggleFallbackCollapsed, onPlayerLive,
-  livePlayable = true, liveCard = NO_CARD, kickChannel = "",
+  livePlayable = true, liveCard = NO_CARD, kickChannel = "", media,
 }: StreamPlayerAreaProps) {
   const { ids: fallbackIds, fallbackFor } = usePlayerFallbacks();
   const fallback = fallbackFor(tab);
-  const loopSrc = loopPlaylistSrc(loopVideos);
+  // The playlist's identity is its ids in order: the frame below re-mounts when a mod edits it,
+  // never on a status poll.
+  const loopIds = loopVideos.map((v) => v.video_id).filter(Boolean).join(",");
+  const loopSrc = loopIds ? loopIds : null;
 
   // Stable across renders (the singleton never changes), so it is safe inside
   // any child's own useCallback dependency array.
@@ -331,7 +374,7 @@ export function StreamPlayerArea({
           )}
           {tab === "live" && playLive && active === "sp" && (
             spThinPlayer ? (
-              <StreamplaceThinPlayer startMuted={spStartMuted} channel={spChannel} onFallback={onToggleSpPlayer} />
+              <StreamplaceThinPlayer startMuted={spStartMuted} channel={spChannel} onFallback={onToggleSpPlayer} media={media} />
             ) : (
               <iframe
                 src={spSrc}
@@ -406,16 +449,11 @@ export function StreamPlayerArea({
               guard), so this only fills the state that previously showed nothing.
               URL rules live in loopPlaylistSrc — they are not obvious. */}
           {tab === "community" && !community && loopSrc && (
-            <YouTubeFrame
+            <LoopFrame
               // Re-mount when the playlist itself changes (a mod edits it), not on
               // every status poll — the ids are the identity.
               key={loopSrc}
-              src={loopSrc}
-              title="Community playlist"
-              className={IFRAME_CLASS}
-              allow={IFRAME_ALLOW}
-              referrerPolicy={IFRAME_REFERRER}
-              playerKey={loopSrc}
+              ids={loopSrc}
               ready={ready}
             />
           )}

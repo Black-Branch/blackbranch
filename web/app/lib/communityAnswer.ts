@@ -17,6 +17,9 @@ export type CommunityAnswer = {
   roles: RoleRow[];
   staffIds: string[];
   botIds: string[];
+  /** The Admin Panel's order key per Matrix room id (rooms and categories it knows); {} from an
+   *  older server. The channel list sorts by it (matrixRooms.ts buildNav). */
+  order: Record<string, string>;
 };
 
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -46,7 +49,19 @@ export function parseCommunityAnswer(raw: unknown): CommunityAnswer {
     roles: Array.isArray(a.roles) ? a.roles.map(role).filter((r): r is RoleRow => r !== null) : [],
     staffIds: ids(a.staffIds),
     botIds: ids(a.botIds),
+    order: orderMap(a.order),
   };
+}
+
+/** Room id → order key, keeping only what an order key can be (printable ASCII, ≤ 50, as
+ *  m.space.child `order`). */
+function orderMap(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, key] of Object.entries(v as Record<string, unknown>)) {
+    if (k.startsWith("!") && typeof key === "string" && key.length <= 50 && /^[\x20-\x7E]+$/.test(key)) out[k] = key;
+  }
+  return out;
 }
 
 let pending: Promise<CommunityAnswer | null> | null = null;
@@ -98,6 +113,16 @@ export function watchCommunityAnswer(
     }
   })();
   return () => { live = false; };
+}
+
+const NO_ORDER: Record<string, string> = {};
+
+/** The Admin Panel's channel order (room id → key); empty until (or unless) the server answers, and
+ *  then the Matrix links' own `order` is all the list has. */
+export function useCommunityOrder(): Record<string, string> {
+  const [order, setOrder] = useState<Record<string, string>>(() => settled?.order ?? NO_ORDER);
+  useEffect(() => watchCommunityAnswer((a) => setOrder(a.order)), []);
+  return order;
 }
 
 /** The ladder for the members list; the default ladder until (or unless) the server answers. */

@@ -25,7 +25,7 @@ async function mount() {
   return { el, done: async () => { await act(async () => { root.unmount(); el.remove(); }); } };
 }
 
-test("three lines: Failing N, To look at N, OK N (N not checked), each with what it asks", async () => {
+test("three lines: Failing N, To look at N, OK N (N not checked): the words and the count, no line on what each asks (task 103)", async () => {
   const groups = DOCTOR.summary(rows) as { status: string; words: string; meaning: string; n: number }[];
   assert.deepEqual(groups.map((g) => [g.status, g.n]), [["fail", 1], ["warn", 2], ["ok", 3], ["grey", 1]], "vacuity: the summary counted the mixed set");
   const { el, done } = await mount();
@@ -35,8 +35,8 @@ test("three lines: Failing N, To look at N, OK N (N not checked), each with what
   assert.ok(text("fail").startsWith("Failing 1"), text("fail"));
   assert.ok(text("warn").startsWith("To look at 2"), text("warn"));
   assert.ok(text("ok").startsWith("OK 3 (1 not checked)"), text("ok"));
-  for (const g of groups.filter((x) => x.status !== "grey" && x.meaning)) assert.ok(text(g.status).includes(g.meaning), `${g.status} says what it asks`);
-  assert.ok(text("ok").includes(groups.find((g) => g.status === "grey")!.meaning), "why some are not checked");
+  for (const g of groups.filter((x) => x.meaning)) assert.ok(!(el.textContent ?? "").includes(g.meaning), `${g.status}: no meaning line`);
+  assert.ok(groups.some((g) => g.meaning), "vacuity: the summary has meanings to leave out");
   await done();
 });
 
@@ -52,7 +52,7 @@ test("the groups that need something are buttons to their first row; ok and not-
   const { el, done } = await mount();
   assert.ok(el.querySelector('[data-group="fail"] button'));
   assert.ok(el.querySelector('[data-group="warn"] button'));
-  assert.equal(el.querySelector('[data-group="ok"] button'), null);
+  assert.ok(el.querySelector('[data-group="ok"] button') === null);
   // The rows are still listed beneath, each with its status.
   assert.equal(el.querySelectorAll("[data-check]").length, rows.length);
   await done();
@@ -65,20 +65,20 @@ test("an empty group: its count and words, no meaning line, no button", async ()
     const { el, done } = await mount();
     const fail = el.querySelector('[data-group="fail"]')!;
     assert.equal(fail.getAttribute("data-n"), "0");
-    assert.equal(fail.querySelector("button"), null);
+    assert.ok(fail.querySelector("button") === null);
     const meaning = (DOCTOR.summary([]) as { status: string; meaning: string }[]).find((g) => g.status === "fail")!.meaning;
     assert.ok(meaning && !fail.textContent?.includes(meaning), "no meaning for a group with no rows");
     await done();
   } finally { view.rows = saved; }
 });
 
-test("the header says where to get help: the guides, the Discord, and the report to attach (the project's one copy of each)", async () => {
+test("the header says where to get help: two links, the guides and the Discord (the project's one copy of each), no sentence (task 103)", async () => {
   const { el, done } = await mount();
   const help = el.querySelector("[data-help]");
   assert.ok(help, "a help line in the header");
   const hrefs = [...help.querySelectorAll("a")].map((a) => a.getAttribute("href"));
   assert.deepEqual(hrefs, [DOCTOR.HELP.docs, DOCTOR.HELP.discord]);
-  assert.ok((help.textContent ?? "").startsWith("Need help?"));
-  assert.ok((help.textContent ?? "").includes(DOCTOR.HELP.report));
+  assert.equal((help.textContent ?? "").replace(/\s+/g, " ").trim(), "Guides ↗Discord ↗");
+  assert.doesNotMatch(el.textContent ?? "", /Every check only reads|attach the report/);
   await done();
 });

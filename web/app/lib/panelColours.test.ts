@@ -63,6 +63,8 @@ test("pre-paint: legacy panel keys are read ONLY as a fallback when the v2 key i
 });
 
 test("Reset writes THIS device's defaults (a phone reset must not turn the shadow on)", () => {
-  // LOOK_KEYS: Reset resets looks only.
-  assert.match(read("app", "components", "ChatSettings.tsx"), /\.\.\.Object\.fromEntries\(LOOK_KEYS\.map\(\(k\) => \[k, defaultFor\(k\)\]\)\) \} as Values;/);
+  // Reset resets looks only (LOOK_KEYS, in lookSides.ts resetLook — run in lookSides.test.ts), to
+  // THIS device's defaults: the menu hands it defaultFor, never DEFAULTS.
+  assert.match(read("app", "components", "ChatSettings.tsx"), /resetLook\(valuesRef\.current, defaultFor\)/);
+  assert.match(read("app", "lib", "lookSides.ts"), /for \(const k of LOOK_KEYS\) \(next as unknown as Record<string, unknown>\)\[k\] = defaultOf\(k\);/);
 });

@@ -47,6 +47,14 @@ const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 
 const defaultFormat: DateFormatter = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+/** The Supporter card's pill beside its status line: one state, the same one the line tells. A card
+ *  trial (a card bought during a gift) has not billed and gives no perks of its own, so not "Active". */
+export function supporterPill(p: { subStatus: string | null | undefined; paypalPastDue: boolean }): string {
+  if (p.subStatus === "past_due" || p.paypalPastDue) return "Payment due";
+  if (p.subStatus === "trialing") return "Not billed yet";
+  return "Active";
+}
+
 /** "Renews on Oct 13 (29 days)" and its siblings, or null when there is nothing to say. */
 export function subscriptionStatusLine(
   me: SubscriptionView,
@@ -56,6 +64,18 @@ export function subscriptionStatusLine(
   if (me.tier != null && me.subRenewsAt) {
     const date = fmt(new Date(me.subRenewsAt));
     const left = days(daysLeft(me.subRenewsAt, now));
+    // A card bought during a gift is a trial until its first charge: not a renewal, and no perks by
+    // itself (subscriptions/entitlement.ts) — the gift, while it stands, is what entitles.
+    if (me.subStatus === "trialing") {
+      if (me.subCancelAtPeriodEnd) {
+        return { tone: "ended", text: `Your card subscription ends on ${date} before its first charge — nothing will be charged` };
+      }
+      if (me.giftActive && me.giftExpiresAt) {
+        const from = me.giftFrom ? ` from ${me.giftFrom}` : "";
+        return { tone: "gift", text: `Supporter via a gift${from} — your card is first charged on ${date} (${left}), when the gift ends` };
+      }
+      return { tone: "ending", text: `Your card is first charged on ${date} (${left}) — Supporter perks begin with that payment` };
+    }
     if (me.subStatus === "past_due") {
       return { tone: "ending", text: `Payment due — access ends ${date} (${left} left) unless the card goes through` };
     }

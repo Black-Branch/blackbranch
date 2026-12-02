@@ -77,7 +77,7 @@ test('stream-side account erase against real Postgres', async (t) => {
   await pool.query(`INSERT INTO site.memory_opt_outs (matrix_id) VALUES ($1)`, [me]);
   await pool.query(`INSERT INTO site.platform_links (matrix_id, platform, platform_id, canonical_id) VALUES ($1, 'twitch', 'tw-ae', 'aetestcanon')`, [me]);
   await pool.query(`INSERT INTO stream.links (platform, platform_id, canonical) VALUES ('${NATIVE_PLATFORM}', $1, 'aetestcanon'), ('twitch', 'tw-ae', 'aetestcanon'), ('twitch', 'tw-other', 'aetestother')`, [me]);
-  await pool.query(`INSERT INTO stream.user_stats (user_id, name, activity, support) VALUES ('aetestcanon', 'meontwitch', 1, 4.99)`);
+  await pool.query(`INSERT INTO stream.user_stats (user_id, name, activity) VALUES ('aetestcanon', 'meontwitch', 1)`);
   const myLine = (await pool.query(`INSERT INTO stream.chat_log (user_id, platform, username, message, emotes, platform_msg_id) VALUES ('aetestcanon', 'twitch', 'meontwitch', 'my twitch words', '{"a":1}', 'aetest-mine') RETURNING id`)).rows[0].id;
   await pool.query(`INSERT INTO stream.chat_log (user_id, platform, username, message, reply_to_id, reply_to_username, reply_to_text) VALUES ('aetestother', 'twitch', 'someoneelse', 'answering', $1, 'meontwitch', 'my twitch words')`, [myLine]);
   await pool.query(`INSERT INTO stream.support_events (user_id, platform, username, amount_usd, event_type, event_id) VALUES ('aetestcanon', 'twitch', 'meontwitch', 4.99, 'sub', 'aetest-se-mine'), ('aetestother', 'twitch', 'someoneelse', 1, 'bits', 'aetest-se-other')`);
@@ -145,6 +145,12 @@ test('stream-side account erase against real Postgres', async (t) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      // The rebuild is an INSERT … SELECT over every person: a person another file deletes while it
+      // runs (a fixture cleanup, an identity merge — not every deleter takes `serially`) fails its
+      // foreign key and aborts this transaction (measured: 3 of 20 full runs). SHARE mode keeps every
+      // writer of stream.users waiting until this transaction rolls back; taken first, so this
+      // transaction holds nothing else they could be waiting on (owner/temperament.db.test.js).
+      await client.query('LOCK TABLE stream.users IN SHARE MODE');
       const db = { query: (...a) => client.query(...a) };
       const routes = {};
       registerProfileRoutes({ get: (p, ...h) => { routes[p] = h[h.length - 1]; } }, { pool: db, requireInternal: () => {}, wrap: (fn) => fn });
@@ -222,7 +228,7 @@ test('stream-side account erase against real Postgres', async (t) => {
   await t.test('the route is behind the bearer secret, never IP trust', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'account-erase.js'), 'utf8');
     assert.match(src, /app\.post\('\/account\/erase', requireSecret, wrap/);
-    assert.match(src, /module\.exports = \{ createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd \};\s*$/, 'vacuity: the file was read to its end');
+    assert.match(src, /module\.exports = \{ createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL \};\s*$/, 'vacuity: the file was read to its end');
   });
 
   // A TIMEOUT's restriction ends when the timeout does; a case with its evidence (A3-06): web's end,
@@ -307,6 +313,27 @@ test('stream-side account erase against real Postgres', async (t) => {
     await pool.query(`DELETE FROM stream.links WHERE platform = 'twitch' AND platform_id = 'tw-ban'`);
     await pool.query(`DELETE FROM stream.nameidx WHERE canonical = $1`, [fresh]);
     await serially(pool, () => pool.query(`DELETE FROM stream.users WHERE id = $1`, [fresh]));
+  });
+
+  // A Discord link joins no stream identity, but the bridge's account for that Discord user is the
+  // person's (web discordPuppets.ts, ADR 0158): a banned person's deletion restricts the Discord id
+  // too, so the puppet stays banned and nobody new links that Discord account meanwhile. Without a ban
+  // or a case, nothing is kept.
+  await t.test('a_banned_deletion_restricts_the_discord_id: the Discord link\'s id is recorded with the rest; an unrestricted deletion records nothing', async () => {
+    const who = '@aetest-dcban:x', free = '@aetest-dcfree:x';
+    for (const [m, dc] of [[who, '500000000000000001'], [free, '500000000000000002']]) {
+      await pool.query(`INSERT INTO site.users (matrix_id, display_name) VALUES ($1, 'Dc')`, [m]);
+      await pool.query(`INSERT INTO site.accounts (matrix_id, type, provider, provider_account_id) VALUES ($1, 'oauth', 'discord', $2)`, [m, dc]);
+    }
+    await ae.erase(who, { keepEvidence: true, keepLinks: true });
+    await ae.erase(free, {});
+    const kept = (await pool.query(`SELECT platform, platform_id, matrix_id, reason FROM stream.erased_restrictions WHERE matrix_id = ANY($1) ORDER BY matrix_id, platform`, [[who, free]])).rows;
+    assert.deepEqual(kept, [{ platform: 'discord', platform_id: '500000000000000001', matrix_id: who, reason: 'ban' }]);
+    // retry: the erase is idempotent, the record unchanged.
+    await ae.erase(who, { keepEvidence: true, keepLinks: true });
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM stream.erased_restrictions WHERE matrix_id = $1`, [who])).rows[0].n, 1);
+    await pool.query(`DELETE FROM stream.erased_restrictions WHERE matrix_id = ANY($1)`, [[who, free]]);
+    await pool.query(`DELETE FROM site.accounts WHERE matrix_id = ANY($1)`, [[who, free]]);
   });
 
   // The payments the ledger could not price (or record) are anonymised too, found by the

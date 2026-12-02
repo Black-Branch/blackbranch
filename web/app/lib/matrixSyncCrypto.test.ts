@@ -97,6 +97,114 @@ test("a backend without the method is left alone", () => {
   assert.equal(installSyncCryptoDoor(undefined), false);
 });
 
+test("a to-device call after the server reported fewer keys than the target still asks for none (the engine's own upload answer is newer)", async () => {
+  const { crypto, seen } = backend();
+  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(0) });
+  // …the engine uploads 50 and its upload's answer says 50; the door never sees that answer.
+  await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
+  assert.ok(seen[1]!.oneTimeKeysCounts!.get("signed_curve25519")! >= 50, "replaying the stale 0 makes the engine upload a second batch");
+  await crypto.receiveSyncChanges({ devices: { changed: ["@casey:site.test"] } });
+  assert.ok(seen[2]!.oneTimeKeysCounts!.get("signed_curve25519")! >= 50, "a device-list call likewise");
+  // The real count later in the sync still reaches the engine and still decides.
+  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(3) });
+  assert.equal(seen.length, 4);
+  assert.equal(seen[3]!.oneTimeKeysCounts!.get("signed_curve25519"), 3);
+});
+
+test("a stand-in keeps a higher reported count, and other algorithms' counts, as they were", async () => {
+  const { crypto, seen } = backend();
+  const both = () => new Map([["signed_curve25519", 400], ["curve25519", 2]]);
+  await crypto.receiveSyncChanges({ oneTimeKeysCounts: both() });
+  await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
+  assert.deepEqual([...seen[1]!.oneTimeKeysCounts!].sort(), [["curve25519", 2], ["signed_curve25519", 400]]);
+  // An unchanged real count after it is skipped as before (the engine was just given 400).
+  await crypto.receiveSyncChanges({ oneTimeKeysCounts: both() });
+  assert.equal(seen.length, 2);
+});
+
+// ── The same, on the REAL engine (node_modules' crypto-wasm OlmMachine, in memory) ───────────
+
+/** A real engine, called as RustCrypto.receiveSyncChanges calls it (behind the door unless
+ *  `door: false`), and a server that answers each key upload with the count it then holds. */
+async function engine(opts: { door?: boolean } = {}) {
+  const W = await import("@matrix-org/matrix-sdk-crypto-wasm");
+  await W.initAsync();
+  const m = await W.OlmMachine.initialize(new W.UserId("@rx:site.test"), new W.DeviceId(`RX${Math.random().toString(36).slice(2, 8)}`));
+  const rc = {
+    async receiveSyncChanges(c: SyncChanges) {
+      const devices = (c.devices as InstanceType<typeof W.DeviceLists> | undefined) ?? new W.DeviceLists();
+      return m.receiveSyncChanges(c.events ? JSON.stringify(c.events) : "[]", devices, c.oneTimeKeysCounts ?? new Map(), c.unusedFallbackKeys);
+    },
+  };
+  if (opts.door !== false) assert.equal(installSyncCryptoDoor(rc), true);
+  const server = { held: 0 };
+  /** Send the engine's key uploads; the sizes of the one-time-key batches it sent. */
+  const flush = async () => {
+    const out: number[] = [];
+    for (const r of await m.outgoingRequests()) {
+      if (!(r instanceof W.KeysUploadRequest)) continue;
+      const n = Object.keys((JSON.parse(r.body) as { one_time_keys?: object }).one_time_keys ?? {}).length;
+      if (n) out.push(n);
+      server.held += n;
+      await m.markRequestAsSent(r.id, r.type, JSON.stringify({ one_time_key_counts: { signed_curve25519: server.held } }));
+    }
+    return out;
+  };
+  const toDevice = () => rc.receiveSyncChanges({ events: [{ type: "m.dummy", sender: "@tx:site.test", content: {} }] });
+  /** One /sync as the SDK processes it: to-device first, then the key count the server put in the
+   *  response (what it held when it answered: a first sync's answer predates the first upload),
+   *  then the uploads the engine queued, sent after. The batch sizes uploaded. */
+  const sync = async (withToDevice: boolean) => {
+    const reported = server.held;
+    if (withToDevice) await toDevice();
+    await rc.receiveSyncChanges({ oneTimeKeysCounts: new Map([["signed_curve25519", reported]]), unusedFallbackKeys: new Set(["signed_curve25519"]) });
+    return flush();
+  };
+  return { rc, server, flush, sync, toDevice, close: () => m.close() };
+}
+
+test("real engine: a new device's first batch, then a sync with a to-device message, uploads nothing more", async () => {
+  const e = await engine();
+  try {
+    assert.deepEqual(await e.sync(false), [50], "vacuity: the first sync (the server holds none) makes the first batch");
+    assert.deepEqual(await e.sync(true), [], "a to-device message must not make the engine believe the server holds no keys");
+    assert.equal(e.server.held, 50);
+  } finally { e.close(); }
+});
+
+test("real engine, retry: twenty to-device syncs in a row upload nothing; a real claim is still topped up", async () => {
+  const e = await engine();
+  try {
+    await e.sync(false);
+    for (let i = 0; i < 20; i++) assert.deepEqual(await e.sync(true), [], `to-device sync ${i + 1}`);
+    e.server.held -= 3; // another device claimed three of its keys
+    assert.deepEqual(await e.sync(true), [3], "the real count still decides: the three claimed keys are replaced");
+    assert.equal(e.server.held, 50);
+  } finally { e.close(); }
+});
+
+test("real engine, restart: a new door (a page load) on a device that already published, first hearing a to-device message, uploads nothing", async () => {
+  const e = await engine({ door: false });
+  try {
+    await e.sync(false);
+    assert.equal(e.server.held, 50);
+    // The page loads again: the engine keeps what it knew, the door starts with nothing known.
+    assert.equal(installSyncCryptoDoor(e.rc), true);
+    await e.toDevice();
+    assert.deepEqual(await e.flush(), []);
+    assert.deepEqual(await e.sync(true), []);
+    assert.equal(e.server.held, 50);
+  } finally { e.close(); }
+});
+
+test("real engine, vacuity: WITHOUT the door the same to-device sync uploads a second batch", async () => {
+  const e = await engine({ door: false });
+  try {
+    await e.sync(false);
+    assert.deepEqual(await e.sync(true), [50]);
+  } finally { e.close(); }
+});
+
 // ── A one-time-key batch the server refuses (refusedKeyUploadFetch) ─────────────────────────
 
 const UPLOAD = new URL("https://hs.site.test/_matrix/client/v3/keys/upload");

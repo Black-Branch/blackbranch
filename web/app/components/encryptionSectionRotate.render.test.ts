@@ -54,13 +54,15 @@ test("an account with no recovery key at all is offered one (vacuity: the label 
   assert.match(t, /Generate a recovery key →/);
 });
 
-test("the rotate step says the history stays", () => {
+test("the rotate step says its one consequence before Generate: the old key stops working (task 104: one line)", () => {
   const t = render({ showSetupFlow: true });
-  assert.match(t, /message history/i);
+  assert.match(t, /Your old recovery key stops working\./);
+  assert.doesNotMatch(t, /This makes a new recovery key/);
   assert.doesNotMatch(t, /Generate a recovery key/);
 });
 
-test("the reset says what it costs", () => {
+test("the reset says what it costs: both consequences, and nothing that points at a missing sentence (task 104 fix 1)", () => {
   const t = render({ crossSigningOk: false, flowState: "orphaned" });
-  assert.match(t, /Messages older than this can't be read on new devices/);
+  assert.match(t, /Starting fresh: your other devices need verifying again, and messages from before the reset can't be read on new devices\./);
+  assert.doesNotMatch(t, /older than this/);
 });

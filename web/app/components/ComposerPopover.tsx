@@ -183,7 +183,7 @@ export function ComposerPopover({
   return createPortal(
     <div
       ref={innerRef}
-      className={`fixed glass rounded-xl overflow-hidden flex flex-col ${className}`}
+      className={`window-text-scope fixed glass rounded-xl overflow-hidden flex flex-col ${className}`}
       // --z-float is the scale's "floating menus/cards over the main layout"
       // rung (globals.css). At <body> level this popover is a peer of the user
       // menu, so it uses the same rung rather than a fresh magic number.

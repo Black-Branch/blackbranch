@@ -9,10 +9,15 @@ import { useContainerWidth } from "@/app/lib/useContainerWidth";
 import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
 import { postJson, postJsonOrThrow } from "@/app/lib/http";
 import type { PostSort } from "@/app/lib/matrixForum";
-import type { ForumAction, ForumPostView } from "@/app/lib/forumModel";
+import type { ForumAction, ForumPostView, ForumReplyView } from "@/app/lib/forumModel";
 import type { ThreadRef } from "@/app/lib/forumLinks";
+import type { ForumViewer } from "@/app/lib/forumPermissions";
+import type { ForumActs } from "@/app/components/forum/ForumMessage";
+import { useEmotes } from "@/app/lib/useEmotes";
+import { attachmentCaption } from "@/app/lib/mediaInfo";
 import { useForumPosts } from "./useForumPosts";
 import { useForumThread } from "./useForumThread";
+import { useForumLive } from "./useForumLive";
 import { ForumsView } from "./ForumsView";
 
 // The registry tab's content: the server adapter. Reading is public
@@ -26,6 +31,8 @@ const ForumActionHost = nextDynamic(
 );
 const WIDE_PX = 720;
 const TIGHT_PX = 560;
+/** The pane's shape for its own width (0 = not measured yet): what the tab keeps in state. */
+const paneFit = (w: number): "wide" | "tight" | "mid" => (w >= WIDE_PX ? "wide" : w > 0 && w < TIGHT_PX ? "tight" : "mid");
 const SORTS: PostSort[] = ["active", "new", "top"];
 
 export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
@@ -39,9 +46,10 @@ export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
   const { matrixId } = useMatrixIdentity();
   const { isAdmin } = useBadges();
   const userColors = useUserColors();
-  const [paneRef, width] = useContainerWidth();
-  const wide = width >= WIDE_PX;
-  const tight = width > 0 && width < TIGHT_PX;
+  const emotes = useEmotes();
+  const [paneRef, fit] = useContainerWidth(paneFit);
+  const wide = fit === "wide";
+  const tight = fit === "tight";
   const [room, setRoomState] = useState<string>(() => lsGet("forums_room") || "all");
   const [sort, setSortState] = useState<PostSort>(() => {
     const s = lsGet("mx-forum-sort") as PostSort | null;
@@ -91,6 +99,72 @@ export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
       .then(() => posts.refresh())
       .catch(() => posts.refresh());
   };
+  // A comment's vote: the same route and tally as a post's (site.forum_votes), optimistic, the
+  // server's answer reconciling it.
+  const patchReply = (id: string, fn: (r: ForumReplyView) => ForumReplyView) =>
+    th.patch((t) => ({ ...t, replies: t.replies.map((r) => (r.id === id ? fn(r) : r)) }));
+  const viewer: ForumViewer = { matrixId: signedIn ? matrixId : null, canModerate: !!th.thread?.canModerate };
+  const needSignIn = (what: string) => { setHint(`Sign in to ${what}`); };
+  const roomOf = thread?.roomId ?? "";
+  const acts: ForumActs = {
+    react: (m, key, extra) => {
+      if (!signedIn) return needSignIn("react");
+      setAction({ kind: "react", roomId: roomOf, eventId: m.id, key, mxc: extra?.mxc });
+    },
+    unreact: (_m, reactionId) => {
+      if (!signedIn) return needSignIn("react");
+      setAction({ kind: "unreact", roomId: roomOf, reactionId });
+    },
+    reply: (m) => {
+      if (!signedIn) return needSignIn("reply");
+      if (!thread || !th.thread || m.id === thread.eventId) { onReply(); return; }
+      const last = th.thread.replies[th.thread.replies.length - 1];
+      setAction({
+        kind: "reply", roomId: thread.roomId, rootId: thread.eventId, latestId: last?.id ?? thread.eventId,
+        rootSenderName: th.thread.root.senderName,
+        replyTo: { eventId: m.id, sender: m.sender, senderName: m.senderName, body: typeof m.content.body === "string" ? m.content.body : "" },
+      });
+    },
+    edit: (m) => {
+      if (!th.thread) return;
+      if (m.id === th.thread.root.id) {
+        const r = th.thread.root;
+        setAction({ kind: "editPost", roomId: roomOf, eventId: r.id, title: r.title, body: r.description, tags: r.tags, original: r.content });
+      } else {
+        // A picture: its caption, never its file name (the edit keeps the file).
+        const c = m.content;
+        const isFile = typeof c.url === "string";
+        const words = isFile ? (attachmentCaption(c.body, c.filename) ?? "") : typeof c.body === "string" ? c.body : "";
+        setAction({ kind: "editComment", roomId: roomOf, eventId: m.id, body: words, original: c });
+      }
+    },
+    remove: (m) => setAction({ kind: "delete", roomId: roomOf, eventId: m.id, attachmentIds: m.attachments.map((a) => a.id) }),
+    vote: (m, dir) => {
+      if (!signedIn) return needSignIn("vote");
+      if (th.thread && m.id === th.thread.root.id) {
+        const p = posts.data?.posts.find((x) => x.id === m.id) ?? { ...th.thread.root };
+        onVote(p, dir);
+        th.patch((t) => {
+          const cur = t.root.myVote ?? 0;
+          const next = cur === dir ? 0 : dir;
+          return { ...t, root: { ...t.root, score: t.root.score - cur + next, myVote: next === 0 ? null : next } };
+        });
+        return;
+      }
+      const cur = m.myVote ?? 0;
+      const next = cur === dir ? 0 : dir;
+      patchReply(m.id, (x) => ({ ...x, score: x.score - cur + next, myVote: next === 0 ? null : next }));
+      postJsonOrThrow<{ score: number; myVote: number | null }>("/api/forum/vote", { roomId: roomOf, eventId: m.id, vote: next })
+        .then((d) => patchReply(m.id, (x) => ({ ...x, score: Number(d.score), myVote: d.myVote === 1 || d.myVote === -1 ? d.myVote : null })))
+        .catch(() => { setHint("Couldn't vote right now."); th.refresh(); });
+    },
+  };
+  // The live word: a change in a room this tab shows → read it again (the list and the open post).
+  useForumLive(active, (changed) => {
+    if (changed === null || room === "all" || changed === room) posts.refresh();
+    if (thread && (changed === null || changed === thread.roomId)) th.refresh();
+  });
+
   const onNewPost = () => {
     if (!signedIn) { setHint("Sign in to post"); return; }
     const target = room !== "all" ? posts.data?.rooms.find((r) => r.roomId === room) : posts.data?.rooms[0];
@@ -108,15 +182,18 @@ export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
   }, []);
 
   const composer: ReactNode = !thread ? null : !signedIn
-    ? <a href="/auth/signin" className="text-sm text-accent hover:underline">Sign in to reply</a>
+    ? <a href="/auth/signin" className="inline-flex items-center min-h-6 text-sm text-accent hover:underline">{hint?.startsWith("Sign in") ? hint : "Sign in to reply"}</a>
     : (
       <button type="button" onClick={onReply} className="w-full text-left rounded-lg bg-surface-1 border border-edge px-3 py-2 text-secondary hover:text-strong">
-        Reply to this thread…
+        Reply…
       </button>
     );
 
   return (
-    <div ref={paneRef} className="h-full min-h-0">
+    // `.mx-scope`: the Community's scope (globals.css) — the forum's posts are sized as the rooms' are:
+    // the chat size on a computer, Settings › On a phone › Community text (16px by default) under
+    // 608px, never × Text › Pages (that factor sizes only the tab's own controls, as a page's).
+    <div ref={paneRef} className="h-full min-h-0 mx-scope page-text-scope">
       <ForumsView
         rooms={posts.data?.rooms ?? null}
         posts={posts.data?.posts ?? null}
@@ -133,6 +210,7 @@ export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
         threadOpen={thread !== null}
         threadLoading={th.loading}
         threadError={th.error}
+        threadGone={th.gone}
         onCloseThread={() => setThread(null)}
         wide={wide}
         tight={tight}
@@ -140,6 +218,9 @@ export function ForumsTab({ active, signedIn, openThread, onThreadConsumed }: {
         myUserId={matrixId}
         isAdmin={isAdmin}
         userColors={userColors}
+        emotes={emotes}
+        viewer={viewer}
+        acts={acts}
         hint={hint}
         composer={composer}
         onOpen={(p) => { setHint(null); setThread({ roomId: p.roomId, eventId: p.id }); }}

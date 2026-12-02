@@ -252,7 +252,9 @@ test("retry: a membership refresh redraws the rows with the same picture", async
 });
 
 test("the member picture has no size of its own: the md step; the gutter token is the timeline's alone", () => {
-  assert.match(listSrc, /<Avatar mxcUrl=\{memberAvatar\(m\)\} name=\{v\.label\} size="md" \/>/);
+  // The picture is the one decision (lookAvatar: a row wearing a person's name wears their picture), task 70 round 5.
+  assert.match(listSrc, /const picture = lookAvatar\(looks, m\.userId, memberAvatar\(m\), \(id\) => memberAvatar\(room\.getMember\(id\)\)\);/);
+  assert.match(listSrc, /<Avatar mxcUrl=\{picture\} name=\{v\.label\} size="md" \/>/);
   // No second number and no private box for the member picture.
   assert.doesNotMatch(listSrc, /size=\{26\}|box="--mx-avatar-box"/);
   assert.doesNotMatch(cssText, /\.mx-member[^{]*\{[^}]*--mx-(gutter-avatar|avatar-box)/, "the member row reads no gutter token");

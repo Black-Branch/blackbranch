@@ -153,10 +153,11 @@ export default function StoreSpend() {
   // Seeing the real moves first is the difference between a considered change
   // and a surprise repricing.
   async function editEarnRate() {
+    // The prompt is the box's only name, so it names the number and says the one consequence
+    // (task 105): every price moves with it, by at most 10% a change. How prices are stored is the
+    // wiki's.
     const raw = window.prompt(
-      `${currencyTitle()} a typical viewer earns per stream. Every price is stored as a number of ` +
-      `STREAMS and rendered against this, so changing it moves the whole store.\n\n` +
-      `Prices move by at most 10% per change, so a big jump takes several.`,
+      `${currencyTitle()} a typical viewer earns per stream. Every price moves with it, at most 10% per change.`,
       earnRate === null ? "" : String(earnRate)
     );
     if (raw === null) return;
@@ -202,7 +203,7 @@ export default function StoreSpend() {
   // $ control) — works on owned/equipped badges too; empty/0 takes it off sale.
   async function editBadgePrice(id: number, current: number | null) {
     const raw = window.prompt(
-      `Store price in ${currencyName()} (1 = 1¢). Empty or 0 removes it from the store.`,
+      `Store price in ${currencyName()} (1 = 1¢; empty or 0 takes it off sale)`,
       current ? String(current) : ""
     );
     if (raw === null) return;
@@ -216,7 +217,7 @@ export default function StoreSpend() {
   // Empty resets to the catalog default; styles are never delisted.
   async function editStylePrice(id: string, current: number, fallback: number) {
     const raw = window.prompt(
-      `Price in ${currencyName()} (1 = 1¢). Empty resets to the default (${fallback}).`,
+      `Price in ${currencyName()} (1 = 1¢; empty = the default, ${fallback})`,
       String(current)
     );
     if (raw === null) return;
@@ -297,9 +298,6 @@ export default function StoreSpend() {
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 text-xs text-body">
               {earnRate === null ? "—" : `${earnRate} ${currencyName(earnRate)} per stream`}
-              <span className="block text-2xs text-muted">
-                Every price is stored as a number of streams and rendered against this.
-              </span>
             </span>
             <button
               className={buyBtn}
@@ -347,7 +345,7 @@ export default function StoreSpend() {
                   {badges.isAdmin && (
                     <button
                       className={`shrink-0 text-3xs ${b.coinPrice != null ? "text-yellow-500/80" : "text-muted"} hover:text-yellow-300`}
-                      title="Set the store price (admin)"
+                      aria-label={`Set price: ${b.name}`}
                       onClick={() => editBadgePrice(b.id, b.coinPrice ?? null)}
                     >
                       ✎
@@ -365,7 +363,7 @@ export default function StoreSpend() {
         )}
         <div className="flex items-center justify-between border-t border-edge pt-2">
           <span className="text-xs text-body-dim">
-            Extra badge slot <span className="text-muted">(equip in your profile)</span>
+            Extra badge slot
           </span>
           <button
             className={buyBtn + armCls("slot")}
@@ -512,7 +510,7 @@ export default function StoreSpend() {
                     {badges.isAdmin && (
                       <button
                         className={`text-3xs ${stylePrices[s.id] != null ? "text-yellow-500/80" : "text-muted"} hover:text-yellow-300`}
-                        title="Set the store price (admin)"
+                        aria-label={`Set price: ${s.label} (${price.toLocaleString()})`}
                         onClick={() => editStylePrice(s.id, price, s.price)}
                       >
                         {price.toLocaleString()} ✎
@@ -528,10 +526,6 @@ export default function StoreSpend() {
         {USERNAME_STYLES.some((s) => err[`style-${s.id}`]) && (
           <p role="alert" className="text-xs text-red-400">{USERNAME_STYLES.map((s) => err[`style-${s.id}`]).find(Boolean)}</p>
         )}
-        <p className="text-2xs text-muted">
-          Effects follow your name color, and Custom gradient blends it into a second color
-          you pick — both live in Edit profile.
-        </p>
       </section>
 
       {/* Voice messages and the soundboard are not store items.

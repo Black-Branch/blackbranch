@@ -32,12 +32,15 @@ test("styleLookupLimited: a sliding minute per address", () => {
 for (const name of ["colors", "looks"] as const) {
   test(`/api/users/${name}: no ids → {} before any query; the query is bound to the ids; rate-limited`, () => {
     const raw = read("app", "api", "users", name, "route.ts");
-    assert.match(raw, /return Response\.json\((data|Object\.fromEntries\([^\n]*\))\);\n\}\n$/, `END of ${name} route not read`);
+    assert.match(raw, /return Response\.json\((data|aliased\(ids, puppets, Object\.fromEntries\([^\n]*\)\))\);\n\}\n$/, `END of ${name} route not read`);
     const src = stripComments(raw);
     assert.match(src, /const ids = parseStyleIds\(new URL\(req\.url\)\.searchParams\.get\("ids"\)\);\s*if \(ids\.length === 0\) return Response\.json\(\{\}\);\s*if \(styleLookupLimited\(ipKey\(req\)\)\) return new Response\("Too Many Requests", \{ status: 429/);
     assert.match(src, /matrix_id = ANY\(\$1::text\[\]\)/);
     assert.match(src, /deleted_at IS NULL/);
-    assert.match(src, /\[ids\]\s*\);/);
+    // Bound to the ids asked, plus the person of each shown Discord puppet among them (ADR 0158:
+    // withPersons adds only that, puppetAlias.ts) — never more.
+    assert.match(src, /\[withPersons\(ids, puppets\)\]\s*\);/);
+    assert.ok(src.indexOf("shownPuppetLooks(ids)") > src.indexOf("styleLookupLimited(ipKey(req))"), "the puppet read runs before the limit");
     assert.doesNotMatch(src, /let cache|cache = \{/, "the every-account cache is gone");
     assert.ok(src.indexOf("pool.query") > src.indexOf("ids.length === 0"), "no query runs for a request without ids");
   });
@@ -89,7 +92,7 @@ test("every component that draws a coloured name asks for its own ids", () => {
   const files: [string[], RegExp][] = [
     [["app", "components", "MatrixMessageRow.tsx"], /useWantUserStyles\(\[senderId\]\);/],
     [["app", "components", "forum", "PostCard.tsx"], /useWantUserStyles\(\[sender\]\);/],
-    [["app", "components", "forum", "ThreadView.tsx"], /useWantUserStyles\(\[sender\]\);/],
+    [["app", "components", "forum", "ForumMessage.tsx"], /useWantUserStyles\(\[sender\]\);/], // the thread's author line (ForumAuthor)
     [["app", "features", "community", "MemberList.tsx"], /useWantUserStyles\(members\.map\(\(m\) => m\.userId\)\);/],
   ];
   for (const [p, re] of files) assert.match(stripComments(read(...p)), re, p.join("/"));

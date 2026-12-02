@@ -35,7 +35,7 @@ test("the page and the command evaluate the same list: same ids, same verdicts, 
 
 test("the page renders the server's rows and keeps no list of its own", () => {
   const panel = stripComments(read("app/features/instance/DoctorPanel.tsx"));
-  assert.match(panel, /view\.rows\.filter\(\(r\) => r\.area === a\)\.map\(\(r\) => <DoctorRowItem key=\{r\.id\} r=\{r\} \/>\)/);
+  assert.match(panel, /view\.rows\.filter\(\(r\) => r\.area === a\)\.map\(\(r\) => <DoctorRowItem key=\{r\.id\} r=\{r\} opener=\{opener\} \/>\)/);
   assert.match(panel, /data-check=\{r\.id\}/);
   for (const c of SOURCE.CHECKS) assert.ok(!panel.includes(`"${c.id}"`), `the panel names ${c.id} itself`);
   const server = stripComments(read("app/lib/doctor/doctorServer.ts"));
@@ -43,7 +43,7 @@ test("the page renders the server's rows and keeps no list of its own", () => {
   assert.match(server, /DOCTOR\.evaluate\(\{ host, hostState: !bundle \? "none" : host \? "ok" : "missing", site, siteError: null \}\)/);
   // The panel is the Admin Panel's Doctor section (/admin/doctor), admin-only like the rest.
   assert.match(read("app/features/instance/adminLayout.ts"), /\{ key: "doctor", label: "Doctor" \}/);
-  assert.match(read("app/features/instance/AdminPanel.tsx"), /if \(section === "doctor"\) return <DoctorPanel \/>;/);
+  assert.match(read("app/features/instance/AdminPanel.tsx"), /if \(section === "doctor"\) return <DoctorPanel opener=\{open\} \/>;/);
 });
 
 test("the routes: the page's is admin-only, the command's needs the secret, and both only read", () => {
@@ -53,7 +53,8 @@ test("the routes: the page's is admin-only, the command's needs the secret, and 
   assert.ok(get.indexOf("requireAdminResponse()") >= 0 && get.indexOf("requireAdminResponse()") < get.indexOf("doctorView()"));
   assert.ok(post.indexOf("requireAdminMutation(req)") >= 0 && post.indexOf("requireAdminMutation(req)") < post.indexOf("doctorRecheck()"));
   const facts = stripComments(read("app/api/doctor/facts/route.ts"));
-  assert.match(facts, /if \(!doctorKeyOk\(req\.headers\.get\("x-doctor-key"\)\)\) return Response\.json\(\{ error: "not found" \}, \{ status: 404 \}\);\n {2}return Response\.json\(await gatherSiteFacts\(\)/);
+  assert.match(facts, /if \(!doctorKeyOk\(req\.headers\.get\("x-doctor-key"\)\)\) return Response\.json\(\{ error: "not found" \}, \{ status: 404 \}\);\n {2}const doorKey = req\.headers\.get\("x-blackbranch-door"\);\n {2}return Response\.json\(await gatherSiteFacts\(\{ doorKey \}\)/,
+    "the door's key (task 72) is read only once the doctor key has passed");
   assert.match(readFileSync(join(REPO, "install/blackbranch"), "utf8"), /'x-doctor-key':process\.env\.STREAM_API_SECRET/);
 });
 

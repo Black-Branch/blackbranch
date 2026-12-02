@@ -1,5 +1,6 @@
 import pool from "@/lib/db";
-import { requireMod } from "@/app/lib/admin";
+import { requireMod, requireAdmin } from "@/app/lib/admin";
+import { ADMIN_ONLY_LOG_ACTIONS } from "@/app/lib/adminNicknameServer";
 import { NextRequest } from "next/server";
 import { failedByBatch } from "@/app/lib/modPropagation";
 
@@ -26,6 +27,11 @@ export async function GET(req: NextRequest) {
 
   const params: unknown[] = [limit, offset];
   const where: string[] = [];
+  // Admin nicknames are for admins only (ADR 0148): a moderator's history never lists their rows.
+  if (!(await requireAdmin())) {
+    params.push([...ADMIN_ONLY_LOG_ACTIONS]);
+    where.push(`l.action <> ALL($${params.length}::text[])`);
+  }
   if (before) { params.push(before); where.push(`l.id < $${params.length}`); }
   if (from) { params.push(from); where.push(`l.created_at >= $${params.length}::timestamptz`); }
   if (to) { params.push(to); where.push(`l.created_at <= $${params.length}::timestamptz`); }
@@ -33,17 +39,23 @@ export async function GET(req: NextRequest) {
     params.push(q);
     const n = params.length;
     where.push(`(l.action ILIKE '%' || $${n}::text || '%' OR l.target_id ILIKE '%' || $${n}::text || '%'
-      OR COALESCE(tu.display_name, '') ILIKE '%' || $${n}::text || '%' OR l.performed_by ILIKE '%' || $${n}::text || '%'
-      OR COALESCE(mu.display_name, '') ILIKE '%' || $${n}::text || '%' OR COALESCE(l.reason, '') ILIKE '%' || $${n}::text || '%')`);
+      OR COALESCE(tu.display_name, su.name, '') ILIKE '%' || $${n}::text || '%' OR l.performed_by ILIKE '%' || $${n}::text || '%'
+      OR COALESCE(mu.display_name, '') ILIKE '%' || $${n}::text || '%' OR COALESCE(l.reason, '') ILIKE '%' || $${n}::text || '%'
+      OR COALESCE(pe.by_name, '') ILIKE '%' || $${n}::text || '%')`);
   }
 
   const { rows } = await pool.query(
     `SELECT l.id, l.action, l.target_id, l.performed_by, l.duration_minutes,
-            l.expires_at, l.reason, l.batch_id, l.created_at,
-            tu.display_name AS target_name, mu.display_name AS mod_name
+            l.expires_at, COALESCE(l.reason, 'by ' || pe.by_name) AS reason, l.batch_id, l.created_at,
+            COALESCE(tu.display_name, NULLIF(su.name, '')) AS target_name, mu.display_name AS mod_name
      FROM site.mod_log l
      LEFT JOIN site.users tu ON tu.matrix_id = l.target_id
+     -- A chatter with no site account (a platform's own ban names one): their chat name.
+     LEFT JOIN stream.users su ON su.id = l.target_id
      LEFT JOIN site.users mu ON mu.matrix_id = l.performed_by
+     -- A platform's own ban (task 112): who did it, when the platform said, is kept once, on its event
+     -- row ("Delete my account" clears it there), and read here.
+     LEFT JOIN site.platform_mod_events pe ON pe.mod_log_id = l.id
      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      ORDER BY l.id DESC
      LIMIT $1 OFFSET $2`,

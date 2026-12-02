@@ -102,14 +102,15 @@ test("the look keys are classes / a var on <html>, and globals.css reads them on
 
 test("Community follows the chat's own switches through the SAME classes and vars (no duplicate keys)", () => {
   const row = read("app", "components", "MatrixMessageRow.tsx");
-  assert.match(row, /<span className=\{`chat-un-style \$\{nameAnimClass\}`\} style=\{nameStyleCss\}>/, "Name styles (.chat-namestyles-off)");
+  // The name span may carry an admin's nickname title (ADR 0148) between its style and its text.
+  assert.match(row, /<span className=\{`chat-un-style \$\{nameAnimClass\}`\} style=\{nameStyleCss\}[^>]{0,160}>\{shownLabel\}<\/span>/, "Name styles (.chat-namestyles-off)");
   assert.match(row, /<PronounMark pronouns=\{look\?\.p\} \/>/, "Pronoun symbols (.chat-pron-off)");
   assert.match(row, /<span className="chat-badges contents">/, "Badges (.chat-badges-off)");
   assert.match(row, /alt \? "chat-msg-alt" : ""/, "Alternating rows (.alt-rows .chat-msg-alt)");
   assert.match(row, /color: "var\(--chat-text-color\)"/, "Colours › Text colour");
   assert.doesNotMatch(row, /text-shadow-chat/, "the fixed shadow class no setting reaches");
   assert.match(css, /\.mx-text \{ text-shadow: var\(--chat-shadow\); \}/, "Effects › Shadow (all its sliders)");
-  assert.match(css, /\.mx-row \{\s*margin-top: max\(0px, calc\(var\(--chat-msg-gap, 1px\) - 1px\)\);/, "Text › Message gap, adding nothing at its default");
+  assert.match(css, /\.mx-row\[data-head\] \{ margin-top: max\(0px, calc\(var\(--chat-msg-gap, 1px\) - 1px\)\); \}/, "Text › Message gap before each new person (task 41), adding nothing at its default");
   assert.match(row, /formatChatTime\(ts, tsFormat, "community-header"\)/, "Text › Timestamp format");
   assert.match(row, /export const MatrixMessageRow = memo\(MatrixMessageRowImpl, rowPropsEqual\);\s*$/, "vacuity anchor");
 });

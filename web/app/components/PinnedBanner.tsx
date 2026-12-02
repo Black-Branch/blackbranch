@@ -102,7 +102,10 @@ export default function PinnedBanner({
   return (
     <div
       ref={ref}
-      className="absolute top-0 left-0 right-0 z-10 p-1.5 pointer-events-none"
+      className="absolute top-0 right-0 z-10 p-1.5 pointer-events-none"
+      // Over the live chat the DM tabs hang from the same top edge: the line starts past them
+      // (--dm-tabs-w, published by DmTabs on the live column; unset = no tabs = the full width).
+      style={{ left: "var(--dm-tabs-w, 0px)" }}
     >
       <div
         className="pin-card rounded-lg border pointer-events-auto"

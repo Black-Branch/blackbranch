@@ -6,6 +6,7 @@ import { clockRemainSecFor, clockFracFor } from "@/app/lib/sponsorClock";
 import { useStorePrices } from "@/app/lib/useStorePrices";
 import { DEFAULT_EARN_RULES } from "@/app/lib/earnRules";
 import { currencyName } from "@/app/lib/currency";
+import { NAME_CORNER } from "./nameCornerMark";
 
 // Fund the Night: a tiny green clock glyph at the upper-right corner of a chat
 // row's username, shown while that viewer's donation is currently keeping
@@ -66,15 +67,15 @@ function LitClock({ frac }: { frac: number }) {
       title={`Keeping tonight's clock funded · earning ${multiplier}× ${currencyName()} while lit`}
       style={{
         display: "inline-block",
-        verticalAlign: "0.45em",
-        marginLeft: "0.12em",
+        verticalAlign: NAME_CORNER.lift,
+        marginLeft: NAME_CORNER.gap,
         width: "0.5em",
         height: "0.5em",
         borderRadius: "50%",
         background: `conic-gradient(#3fae6f 0 ${pct}, rgba(63,174,111,0.22) ${pct} 100%)`,
         WebkitMaskImage: ring,
         maskImage: ring,
-        filter: "drop-shadow(0 1px 1px rgba(0,0,0,0.55))",
+        filter: NAME_CORNER.shadow,
         pointerEvents: "none",
       }}
     />

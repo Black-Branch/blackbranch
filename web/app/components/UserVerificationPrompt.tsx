@@ -6,7 +6,7 @@ import { useMatrixClient } from "@/app/lib/MatrixClientContext";
 // Mounted once under MatrixClientProvider (app/(main)/layout.tsx), so another person's verification
 // request reaches the person wherever they are on the site — the DM window, the chat, the community.
 // It starts nothing: it renders only once the client is running. The window half carries the
-// crypto-api dependency and is its own chunk, as SecureAccountPrompt does.
+// crypto-api dependency and is its own chunk.
 
 const Host = nextDynamic(() => import("./UserVerificationWindow"), { ssr: false });
 

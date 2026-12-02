@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { getJson, postJson } from "@/app/lib/http";
 import { useEmotes } from "@/app/lib/useEmotes";
 import { useEmoteAutocomplete } from "@/app/lib/useEmoteAutocomplete";
 import { EmoteCompletionList } from "@/app/components/EmoteCompletionList";
@@ -33,8 +34,14 @@ export type { TipDraft } from "./types";
 // charges in), written by formatPrice, never with a literal "$".
 const PRESETS = [3, 5, 10, 25];
 
-/** The line under the name box for a signed-in tipper (ADR 0145). */
-const TIP_NAME_HINT = "Your own name, or a blank box, shows with your badges and colours. Any other name shows plain, not linked to you.";
+/** The line under the name box for a signed-in tipper (ADR 0145): what the alert and chat show
+ *  for each choice, so it stays (task 105: what is public about a payment). */
+const TIP_NAME_HINT = "Blank or your own name shows as you; any other name shows plain, not linked to you.";
+
+/** The remembered "Hide my username styling" box (ADR 0150) — per account, /api/me/tip-styling.
+ *  Its label is the whole of it (task 105): it says "styling", never "anonymous" — the name still
+ *  shows, and mods still see who tipped. */
+const TIP_STYLING_URL = "/api/me/tip-styling";
 
 export function TipForm(props: {
   onSubmit: (draft: TipDraft) => void;
@@ -129,6 +136,26 @@ export function TipForm(props: {
   const [name, setName] = useState(() => props.initialDraft?.displayName ?? props.initialName ?? "");
   const [donateAnon, setDonateAnon] = useState(() => props.initialDraft?.anonymous ?? false);
   const anonHelpId = useId();
+  // "Hide my username styling" (ADR 0150), signed in only. A remembered draft (back from a
+  // declined checkout) wins; otherwise the account's remembered choice is read once and applied
+  // unless the person has already touched the box. Every change is remembered at once (PUT).
+  const [hideStyling, setHideStyling] = useState(() => props.initialDraft?.hideStyling ?? false);
+  const stylingTouched = useRef(props.initialDraft !== undefined);
+  useEffect(() => {
+    if (!props.signedIn || stylingTouched.current) return;
+    let live = true;
+    getJson<{ hideStyling?: unknown }>(TIP_STYLING_URL, { cache: "no-store" })
+      .then((d) => { if (live && !stylingTouched.current && d.hideStyling === true) setHideStyling(true); })
+      .catch(() => { /* offline or signed out: the box starts off */ });
+    return () => { live = false; };
+  }, [props.signedIn]);
+  const changeHideStyling = (next: boolean) => {
+    stylingTouched.current = true;
+    setHideStyling(next);
+    // Best-effort: the tip carries its own copy of the choice, so a failed save only means the
+    // box will not start ticked next time.
+    void postJson(TIP_STYLING_URL, { hideStyling: next }, "PUT").catch(() => {});
+  };
   // The Announce switch (Qorm-for-all-income piece 3): off turns this form
   // into a quiet Qorm purchase. Ignored when signed out — a guest gets no
   // switch and always tips (see `initialAnnounce`'s doc above).
@@ -155,8 +182,9 @@ export function TipForm(props: {
   // ""/""/false, whatever is still sitting in the (hidden) controls — a
   // message nobody will hear must never leak into a Qorm order.
   const draft: TipDraft = announce
-    ? { amount: effective, message, displayName: donateAnon ? "" : name.trim(), anonymous: donateAnon, announce: true }
-    : { amount: effective, message: "", displayName: "", anonymous: false, announce: false };
+    ? { amount: effective, message, displayName: donateAnon ? "" : name.trim(), anonymous: donateAnon, announce: true,
+        hideStyling: props.signedIn && !donateAnon && hideStyling }
+    : { amount: effective, message: "", displayName: "", anonymous: false, announce: false, hideStyling: false };
   const valid = validAmount && !messageTooLong;
   // This exact substring (`!validAmount || messageTooLong`) is pinned by
   // donationTts.scan.test.ts — kept written out in full, rather than only
@@ -249,7 +277,7 @@ export function TipForm(props: {
                 props.onAmountChange?.();
               }}
               disabled={controlsDisabled}
-              className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 ${
+              className={`rounded-lg px-3 sm:px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 ${
                 selected ? (announce ? "bg-emerald-500 text-on-accent" : "bg-yellow-500 text-on-accent") : "bg-raised text-body hover:bg-control"
               }`}
             >
@@ -258,8 +286,10 @@ export function TipForm(props: {
           );
         })}
         {/* The sign sits IN the row, not over a fixed padding: a sign wider than "$" (a "CHF") can
-            never run into the digits. The focus ring is the row's. */}
-        <label className="flex w-28 items-center gap-1 rounded-lg border border-control bg-canvas px-3 py-2 focus-within:border-emerald-500 has-[:disabled]:opacity-50">
+            never run into the digits. The focus ring is the row's. It takes what the presets leave on
+            their line, with a floor that fits the sign and "Other" (a 390-px phone keeps one line:
+            tipFormAmountRow.render.test.ts); below the floor it wraps and fills its own line. */}
+        <label className="flex min-w-[5.5rem] flex-1 items-center gap-1 rounded-lg border border-control bg-canvas px-3 py-2 focus-within:border-emerald-500 has-[:disabled]:opacity-50">
           <span className="shrink-0 text-sm text-muted">
             {currencySign()}
           </span>
@@ -337,7 +367,7 @@ export function TipForm(props: {
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={(e) => { handleOverlayKeyDown(e); }}
               onSelect={onSelectionChange}
-              placeholder="Add a message (optional) — type : for emotes"
+              placeholder="Message (optional)"
               // A plain textarea, not ChatComposerField, so the combobox wiring
               // is inline — same conditions as the overlay's own render above.
               role="combobox"
@@ -377,6 +407,23 @@ export function TipForm(props: {
           <p id={anonHelpId} className="mt-1 text-xs text-body-dim">
             Hides your name from public alerts and chat. The payment provider and site operator still have payment records.
           </p>
+
+          {props.signedIn && (
+            // ADR 0150. After the anonymous box, not before it: anonymous already hides the name
+            // and the look, so ticking it greys this one out. Remembered per account.
+            <>
+              <label className="mt-3 flex items-center gap-2 text-xs text-secondary select-none cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hideStyling && !donateAnon}
+                  onChange={(e) => changeHideStyling(e.target.checked)}
+                  disabled={donateAnon || controlsDisabled}
+                  className="accent-emerald-500 disabled:opacity-50"
+                />
+                Hide my username styling
+              </label>
+            </>
+          )}
         </>
       )}
 
@@ -396,7 +443,7 @@ export function TipForm(props: {
       />
       {locked && (
         <p className="mt-1 text-xs text-body-dim">
-          Finish in the PayPal window — the amount is locked until you do.
+          Finish in the PayPal window.
         </p>
       )}
       {props.error && (

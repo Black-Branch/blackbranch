@@ -14,7 +14,8 @@ import { EarnChip } from "@/app/components/EarnChip";
 import { normalizeUsername, type ChatMsg } from "@/app/lib/chatMsg";
 import type { ChatPerson } from "@/app/lib/chatDirectory";
 import PlatformIcon, { PLATFORM_COLORS } from "@/app/components/PlatformIcon";
-import { isRoutablePlatform } from "@/app/lib/platforms";
+import { isRoutablePlatform, platformLabel } from "@/app/lib/platforms";
+import { startPlatformConnect } from "@/app/lib/startPlatformConnect";
 import { PaperPlaneRight, Lock } from "@phosphor-icons/react/dist/ssr";
 import PollComposer from "@/app/components/PollComposer";
 import { HIGHLIGHT_PRICE, TTS_PRICE } from "@/app/lib/coins";
@@ -44,17 +45,22 @@ import { currentBinding, releaseComposer, watchBoundText } from "@/app/lib/compo
 import { CHAT_CONSOLE } from "@/app/lib/plugins/chat";
 import { formatMxid } from "@/app/lib/matrixDisplay";
 import { useComposerBinding } from "@/app/lib/useComposerBinding";
-import { dmPlaceholder } from "@/app/lib/dm/dmPlaceholder";
+import { composerPlaceholder } from "@/app/lib/dm/dmPlaceholder";
 import { provideChatSender, setChatDest } from "@/app/lib/chatSender";
 import { shouldRecallHistory } from "@/app/lib/historyRecallGate";
 import { chatScrollKey, type ChatScrollKey } from "@/app/lib/chatScrollKeys";
 import { normalizePlatform } from "@/app/lib/nativePlatform";
-import { useRefusalNote, useSkippedPlatforms, dismissRefusalNote, retryDestination } from "@/app/lib/platformRefusals";
+import { useRefusalNote, useSkippedPlatforms, dismissRefusalNote, retryDestination, refusalAction } from "@/app/lib/platformRefusals";
+import { useUnavailablePlatforms, sendToStates } from "@/app/lib/platformLineReach";
+import { useKeyboardSendKey } from "@/app/lib/useKeyboardSendKey";
 import { failedSendAction } from "@/app/lib/failedSend";
 import { createLineIds } from "@/app/lib/lineId";
 import { takeReHideNotice } from "@/app/lib/behaviorStore";
 import { featureOn } from "@/app/lib/siteFeatures";
 import { useComposerFocus } from "./useComposerFocus";
+import { matrixHandle } from "@/app/lib/matrixHandle";
+import { AttachButton, stagedFilesSlot, useComposerAttachments } from "@/app/components/composerAttachments";
+import { useNicknamedPeople } from "@/app/lib/adminNicknames";
 
 type Props = {
   replyTo: ChatMsg | null;
@@ -195,7 +201,7 @@ export default function ChatInput({
   const charLimit = chatCharLimit({ isMod, isAdmin }, spendMode === "tts" ? "tts" : null);
   const canEncrypt = supporter === undefined ? null : supporter;
   const {
-    forcedDest, destCycle, linkedDests, setDest, resetDest,
+    forcedDest, destCycle, linkedDests, postingStepDests, setDest, resetDest,
     supportArmed, armSupport, leaveSupport,
   } = useSendDestination(canEncrypt);
   const encryptArmed = forcedDest === ENCRYPTED_DEST;
@@ -243,6 +249,19 @@ export default function ChatInput({
   // text (the box empties, so Enter never posts it to Live), and hands it back when it holds the
   // box again. Synchronous with the slot, not a render (composerBinding.watchBoundText).
   useEffect(() => watchBoundText(() => inputRef.current?.value ?? "", setInput), [inputRef]);
+  // A DM holding the box offers the Community's attach flow into its room (the binding's `attach`;
+  // composerAttachments.tsx — one implementation, encrypted rooms included). Unbound, or a draft
+  // with no room yet: no room here, so no paperclip and nothing staged.
+  // The client is read from the handle, not the context: the box re-renders on its binding, and a DM
+  // can only hold it while the client runs (DmHost reads the same handle). Nothing here starts it.
+  const attachRoomId = binding?.kind === "sendTo" ? binding.attach?.roomId : undefined;
+  const mxClient = attachRoomId ? matrixHandle().client : null;
+  const attachRoom = attachRoomId && mxClient ? mxClient.getRoom(attachRoomId) : null;
+  const onAttachSent = useCallback(() => {
+    const b = currentBinding();
+    if (b?.kind === "sendTo" && b.attach?.roomId === attachRoomId) b.attach?.onSent?.();
+  }, [attachRoomId]);
+  const att = useComposerAttachments({ client: mxClient, room: attachRoom, value: input, onChange: setInput, onSent: onAttachSent, inputRef });
 
   function showNotice(text: string) {
     setNotice(text);
@@ -298,6 +317,9 @@ export default function ChatInput({
   // (platformRefusals.ts).
   const refusal = useRefusalNote();
   const refusalStates = useSkippedPlatforms();
+  // Platforms that cannot take a line right now (YouTube with no live broadcast): Send-to says why,
+  // and the send leaves them out; the saved choice is untouched (platformLineReach.ts).
+  const lineReach = useUnavailablePlatforms();
   useEffect(() => {
     if (!refusal || refusal.kind === "persistent") return;
     const t = setTimeout(() => dismissRefusalNote(refusal.id), ERROR_MS_FAILED_SEND);
@@ -394,6 +416,9 @@ export default function ChatInput({
     });
   }, [input, parsedCmd, setInput, inputRef]);
 
+  // On an admin's page `@` also finds people by the admin's nickname for them; it still writes
+  // their real name (ADR 0148).
+  const mentionPeople = useNicknamedPeople(mentionCandidates);
   const {
     overlayMatches, overlaySel,
     isMentionMode, hoverSelect, applyOverlayItem,
@@ -404,7 +429,7 @@ export default function ChatInput({
     emotes: inputEmotes,
     inputRef,
     suppress: cmdOwnsKeys,
-    mentions: mentionCandidates,
+    mentions: mentionPeople,
   });
 
   // Combobox wiring for the field (typeaheadCombobox.test.ts). The two
@@ -450,7 +475,12 @@ export default function ChatInput({
     setCaret(inputRef.current?.selectionStart ?? input.length);
   }, [inputRef, input.length]);
 
+  // The phone keyboard's Send in every shape it arrives in (its own line break after dictation, a
+  // 229 key) sends; Enter while an IME composes is the IME's (useKeyboardSendKey.ts, ticket #263).
+  const enterIsTheIme = useKeyboardSendKey(inputRef, onComposerChange);
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (enterIsTheIme(e)) return;
     // The feed's keys first: the browser would otherwise page the
     // focused textarea, which has no pages, and nothing would move.
     const scrollKey = chatScrollKey(e.key, { textEmpty: input.trim() === "", modified: e.altKey || e.metaKey || e.ctrlKey || e.shiftKey });
@@ -573,6 +603,9 @@ export default function ChatInput({
     // A bare "/" + Enter opens the install's console when it has one;
     // typing "/" still shows the suggestions, and a whole command still runs from here.
     if (text === "/" && CHAT_CONSOLE) { setInput(""); CHAT_CONSOLE.open(); return; }
+    // Files staged for the DM holding the box: they go with the text as the first one's caption,
+    // into that conversation's room, as the Community box sends them (composerAttachments).
+    if (att.staged.length && currentBinding()?.kind === "sendTo") { void att.sendStaged(input); return; }
     if (!text || sending || slowActive || spendBlocked) return;
     const capturedSpend =
       spendMode && spendActive && spendAffordable
@@ -884,7 +917,7 @@ export default function ChatInput({
           <span className="text-muted shrink-0">↩ Replying to</span>
           <span className="text-strong font-medium shrink-0">{normalizeUsername(replyTo.username)}</span>
           <span className="text-muted truncate flex-1"><RedactedQuote text={[...replyTo.message].slice(0, 60).join("")} /></span>
-          <button type="button" onClick={onClearReply} onMouseDown={keepFocus} aria-label="Cancel reply" className="shrink-0 text-muted hover:text-strong transition-colors">✕</button>
+          <button type="button" onClick={onClearReply} onMouseDown={keepFocus} aria-label="Cancel reply" className="tap-hit-44 shrink-0 text-muted hover:text-strong transition-colors">✕</button>
         </div>
       )}
 
@@ -938,11 +971,15 @@ export default function ChatInput({
             glance without opening anything. Folds while composing — the send
             button carries the colour so the audience is still visible. */}
         <span className="composer-collapsible" data-collapsed={composing ? "true" : "false"}>
-          <SendToButton destCycle={destCycle} forcedDest={forcedDest} onPick={setDest} onDisarm={resetDest} onRetry={retryDestination} refusals={refusalStates}
+          <SendToButton destCycle={destCycle} forcedDest={forcedDest} onPick={setDest} onDisarm={resetDest} onRetry={retryDestination} refusals={sendToStates(refusalStates, lineReach)}
+            postingStep={postingStepDests} onAllow={(p) => { void startPlatformConnect(p).catch(() => showError(`Couldn't start ${platformLabel(p)} — try Settings → Linked accounts.`, 5000)); }}
             binding={binding?.kind === "sendTo" ? { face: binding.face, release: () => releaseComposer(binding.windowId) } : null} />
         </span>
 
         {showPollComposer && <PollComposer onClose={() => setShowPollComposer(false)} />}
+
+        {/* A DM holding the box: the Community's paperclip, beside its send-to face. */}
+        <AttachButton att={att} collapsed={composing} />
 
         <ChatComposerField
           value={input}
@@ -955,9 +992,16 @@ export default function ChatInput({
           personalNeedsRelink={personalNeedsRelink}
           maxLength={charLimit}
           counterMax={charLimit}
-          // While a DM window holds the box, it says who the line goes to (its screen-reader name too).
-          placeholder={binding?.kind === "sendTo" ? dmPlaceholder(binding.face.label) : "Send a message…"}
-          note={refusal ? { text: refusal.text, forms: refusal.forms, onDismiss: () => dismissRefusalNote(refusal.id) } : null}
+          // The box says who the line goes to — a DM window, the help desk, or chat (its screen-reader name too).
+          placeholder={composerPlaceholder({ dmLabel: binding?.kind === "sendTo" ? binding.face.label : null, helpDesk: supportArmed })}
+          // Follow opens the channel page AND re-picks the platform: the next line tries it again.
+          // Reconnect opens Linked accounts in place and re-picks nothing: the platform's sign-in
+          // there leaves the page, and the page that comes back is a fresh session.
+          note={refusal ? {
+            text: refusal.text, forms: refusal.forms, onDismiss: () => dismissRefusalNote(refusal.id),
+            ...(refusal.action ? { action: refusalAction(refusal.action, refusal.platform) } : {}),
+          } : att.fieldNote}
+          attachments={stagedFilesSlot(att)}
           showEmotePicker={showEmotePicker}
           setShowEmotePicker={setShowEmotePicker}
           focusAfterPick="fine-pointer"
@@ -1017,14 +1061,15 @@ export default function ChatInput({
         <button
           type="submit"
           onMouseDown={keepFocus}
-          disabled={sending || !input.trim() || slowActive || spendBlocked}
+          disabled={att.uploading || ((sending || !input.trim() || slowActive || spendBlocked) && !att.staged.length)}
           title={
             slowActive ? `Slow mode — ${slowRemaining}s`
             : spendBlocked ? `Not enough ${currencyName()} — top up or cancel`
             : undefined
           }
           // The one FILLED control in the row.
-          className="tap-press chat-send-btn shrink-0 inline-flex items-center justify-center rounded-full text-on-accent disabled:opacity-30 hover:brightness-110 transition-[filter,background-color]"
+          className="composer-hit relative tap-press chat-send-btn shrink-0 inline-flex items-center justify-center rounded-full text-on-accent disabled:opacity-30 hover:brightness-110 transition-[filter,background-color]"
+          data-hit-l="gap"
           style={{ ...ctlBox, backgroundColor: sendBtnColor }}
           aria-label="Send"
         >

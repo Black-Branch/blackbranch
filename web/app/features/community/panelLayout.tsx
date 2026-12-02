@@ -12,10 +12,16 @@ import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
 //   mode 2 (≥ 680px):  timeline + at most one side panel (they push each other out)
 //   mode 3 (≥ 1140px): directory open by default, members as an extra toggle
 
-export const MODE2_AT = 680;
-export const MODE3_AT = 1140;
+const MODE2_AT = 680;
+const MODE3_AT = 1140;
 
 export { useContainerWidth } from "@/app/lib/useContainerWidth";
+
+/** The panel's shape for its own width — what MatrixView keeps in state (useContainerWidth's
+ *  `pick`), so a resize inside one shape renders nothing. */
+export function panelModeFor(width: number): 1 | 2 | 3 {
+  return width >= MODE3_AT ? 3 : width >= MODE2_AT ? 2 : 1;
+}
 
 function readPx(key: string, fallback: number): number {
   const v = parseInt(lsGet(key) ?? "", 10);

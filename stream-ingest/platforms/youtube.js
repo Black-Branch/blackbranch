@@ -196,7 +196,9 @@ export function ytParseModerationAction(a) {
   const del = a?.markChatItemAsDeletedAction;
   if (del?.targetItemId) return { platform: 'youtube', platformMsgId: String(del.targetItemId) };
   const byAuthor = a?.markChatItemsByAuthorAsDeletedAction;
-  if (byAuthor?.externalChannelId) return { platform: 'youtube', platformUserId: String(byAuthor.externalChannelId) };
+  // A by-author clear is all YouTube's chat says: not whether it was a ban, a timeout or "hide
+  // user", nor who did it, nor how long (task 112) — so its kind is 'removed'.
+  if (byAuthor?.externalChannelId) return { platform: 'youtube', platformUserId: String(byAuthor.externalChannelId), kind: 'removed' };
   return null;
 }
 

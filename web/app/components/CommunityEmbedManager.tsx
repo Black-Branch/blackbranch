@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { getJson, postJsonOrThrow } from "@/app/lib/http";
+import { parseYoutubeLink } from "@/app/lib/youtubeId";
+import { settingSaveError } from "@/app/lib/settingSaveError";
 import { Window } from "@/app/components/chrome";
 import { LoadingState } from "./Spinner";
 import EmptyState from "./EmptyState";
@@ -45,16 +47,19 @@ export default function CommunityEmbedManager({ onClose }: { onClose: () => void
   // Fallback playlist — what the community player loops when NOBODY is live.
   const [loop, setLoop] = useState<LoopVideo[]>([]);
   const [loopUrl, setLoopUrl] = useState("");
+  // "Replay the last stream when nobody is live" (install key community.replayLastVod; an admin's).
+  const [replayLast, setReplayLast] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [d, l] = await Promise.all([
         getJson<{ embeds?: Embed[] }>("/api/mod/embed"),
-        getJson<{ videos?: LoopVideo[] }>("/api/mod/loop-videos"),
+        getJson<{ videos?: LoopVideo[]; replayLastVod?: boolean }>("/api/mod/loop-videos"),
       ]);
       setEmbeds(d.embeds ?? []);
       setLoop(l.videos ?? []);
+      setReplayLast(l.replayLastVod === true);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load");
@@ -110,10 +115,22 @@ export default function CommunityEmbedManager({ onClose }: { onClose: () => void
   });
 
   const addLoop = () => flash(async () => {
-    if (!loopUrl.trim()) { setErr("Paste a YouTube link"); return; }
-    await postJsonOrThrow("/api/mod/loop-videos", { url: loopUrl.trim() });
+    // The one reading of a YouTube link (youtubeId.ts) — the same the server applies.
+    const parsed = parseYoutubeLink(loopUrl);
+    if ("error" in parsed) { setErr(parsed.error); return; }
+    await postJsonOrThrow("/api/mod/loop-videos", { url: parsed.id });
     setLoopUrl("");
     await load();
+  });
+
+  const toggleReplayLast = () => flash(async () => {
+    const next = !replayLast;
+    try {
+      await postJsonOrThrow(`/api/admin/instance/${encodeURIComponent("community.replayLastVod")}`, { value: next }, "PUT");
+    } catch (e) {
+      throw new Error(settingSaveError(e));
+    }
+    setReplayLast(next);
   });
 
   const removeLoop = (v: LoopVideo) => flash(async () => {
@@ -141,8 +158,8 @@ export default function CommunityEmbedManager({ onClose }: { onClose: () => void
   return (
     <Window
       presentation="dialog"
-      name="Community embeds"
-      title="Community embeds"
+      name="Featured"
+      title="Featured"
       onClose={onClose}
       width={512}
       actions={
@@ -222,8 +239,12 @@ export default function CommunityEmbedManager({ onClose }: { onClose: () => void
         <div className="px-4 py-3 border-t border-edge">
           <p className="text-2xs uppercase tracking-wide text-muted mb-1">Fallback playlist</p>
           <p className="text-3xs text-muted mb-2">
-            Loops in the Community player when nobody is live. A live streamer always wins.
+            Loops in the Community player when nobody is live. A live streamer always wins. Each viewer
+            picks up where they left off.
           </p>
+          <div className="mb-2" data-replay-last="">
+            <Toggle label="Replay the last stream first" on={replayLast} onClick={toggleReplayLast} busy={busy} />
+          </div>
           <div className="flex gap-2">
             <input
               value={loopUrl}
@@ -318,8 +339,10 @@ function Toggle({ label, on, onClick, busy }: {
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={busy}
+      aria-pressed={on}
       className="flex items-center gap-1.5 text-xs disabled:opacity-50"
     >
       <span className={`w-7 h-4 rounded-full relative transition-colors ${on ? "bg-[#6d98b3]" : "bg-surface-3"}`}>

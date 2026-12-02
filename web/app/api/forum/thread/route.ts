@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { forumReader, ForumReaderUnavailable } from "@/app/lib/forumReader";
-import { loadForumJoins, applyJoins } from "@/app/lib/forumJoins";
+import { loadForumJoins, applyThreadJoins } from "@/app/lib/forumJoins";
 
 // GET /api/forum/thread?room=!id&event=$id → { thread: { root, replies }, generatedAt }
 // Public. The reader's thread (cached 60s) plus this viewer's joins on the
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const t = await forumReader.thread(room, event);
     if (!t) return new Response("Not Found", { status: 404 });
     const joins = await loadForumJoins(pool, [room], myId);
-    return Response.json({ thread: { root: applyJoins(t.root, joins), replies: t.replies }, generatedAt: new Date().toISOString() });
+    return Response.json({ thread: applyThreadJoins(t, joins, myId), generatedAt: new Date().toISOString() });
   } catch (e) {
     return unavailable(e);
   }

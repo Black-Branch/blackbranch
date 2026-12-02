@@ -4,12 +4,14 @@
 // host request and the install's retention cap, so the tests can give their own.
 //
 // Rules held here by the data's shape, not by a prohibition in the panel:
-//   • a channel everyone can see is never encrypted; only such a channel is published (it always is);
+//   • only a channel everyone can see is published (it always is); any channel may be encrypted (ADR 0155);
 //   • encryption is chosen when a channel is made and never changed (spec §4.4);
 //   • a row whose room is already on the server is never deleted: the reconciler never touches a
 //     room no row knows, so the room would stay open and adopt would import it again. Archive it.
 import { orderKeyBetween, readDesired, validateRoomInput, type DesiredState, type RoomRow } from "./desired.ts";
 import { RUN_LIMIT_MS } from "./runLimit.ts";
+import { outsideNow } from "./outsideChangesServer.ts";
+import type { OutsideView } from "./outsideChanges.ts";
 
 type Rows<R> = Promise<{ rows: R[] }>;
 type Queryable = { query: <R extends object>(sql: string, params?: unknown[]) => Rows<R> };
@@ -390,7 +392,7 @@ function roleFields(b: Record<string, unknown>): { cols: [string, unknown][] } {
     cols.push(["label", label]);
   }
   if ("colour" in b) {
-    if (b.colour !== null && !(typeof b.colour === "string" && COLOUR.test(b.colour))) throw new Refusal(400, "A colour is like #33aa55.");
+    if (b.colour !== null && !(typeof b.colour === "string" && COLOUR.test(b.colour))) throw new Refusal(400, "A color is like #33aa55.");
     cols.push(["colour", typeof b.colour === "string" ? b.colour.toLowerCase() : null]);
   }
   if ("hoist" in b) {
@@ -480,6 +482,9 @@ export type CommunityView = DesiredState & {
   host: { ok: boolean; at: string; message: string } | null;
   hostReport: { ok: boolean; at: string; message: string } | null;
   retentionCapDays: number;
+  /** Made outside the site (task 85): the newest finished run's bans and rooms the site did not make,
+   *  open or decided; null when the decisions could not be read. */
+  outside: OutsideView | null;
 };
 
 /** Entries kept per list in the view: a run that changed a whole community is summarised. */
@@ -508,6 +513,10 @@ export async function communityViewResponse(deps: Pick<CommunityDeps, "pool" | "
     const out: CommunityView = {
       ...desired, lastApply: view("apply"), lastReport: view("report"), latestStartedAt: iso(latest?.started_at ?? null),
       reconciler: deps.reconciler, canAsk: deps.canAsk, host: await deps.host(), hostReport: deps.hostReport ? await deps.hostReport() : null, retentionCapDays: deps.retentionCapDays(),
+      outside: await outsideNow(deps.pool).then((o) => o.view, (e: unknown) => {
+        (deps.log ?? console).error("[community] the Made outside the site list could not be read:", e instanceof Error ? e.message : e);
+        return null;
+      }),
     };
     return reply(out);
   } catch (e) {

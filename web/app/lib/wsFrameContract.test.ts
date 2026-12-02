@@ -62,7 +62,7 @@ const NOT_SCANNED = new Map<string, string>([
  */
 function scanBroadcastTypes(): Map<string, string[]> {
   const found = new Map<string, string[]>();
-  // The install's owner/ folder broadcasts too (the meter, the radio); its frames are
+  // The install's owner/ folder broadcasts too (the bot's switches); its frames are
   // registered like any other.
   const src_ = (f: string) => f.endsWith(".js") && !f.endsWith(".test.js") && !NOT_SCANNED.has(f);
   const owned = existsSync(join(apiDir, "owner")) ? readdirSync(join(apiDir, "owner")).filter(src_).map((f) => `owner/${f}`) : [];
@@ -99,7 +99,7 @@ test("every frame stream-api broadcasts is in the registry", () => {
 // Frames only an install's site plugin sends (stream-api/owner/): registered for the clients that
 // read them, and absent from a tree with no owner folder. Exact — checked against the owner folder
 // wherever it exists.
-const OWNER_FRAMES = ["meterState", "bot_mode", "bot_active", "bot_tools"];
+const OWNER_FRAMES = ["bot_mode", "bot_active", "bot_tools"];
 const OWNER_PRESENT = existsSync(join(apiDir, "owner"));
 
 test("the owner-only frames are exactly the ones the owner folder sends", { skip: OWNER_PRESENT ? false : "no owner folder in this tree" }, () => {

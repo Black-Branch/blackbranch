@@ -52,13 +52,14 @@ const spaceAnswer = (kind = "category", keys: string[] = []): Answer => (sql) =>
 
 const NEW_ROOM = { spaceId: 3, kind: "text", name: "lobby", see: "everyone", post: "everyone", retentionDays: 30, encrypted: false };
 
-test("POST rooms with see everyone and encrypted true → 400 with the exact message", async () => {
+test("POST rooms with see everyone and encrypted true is accepted: encrypted AND published (ADR 0155)", async () => {
   const h = harness(spaceAnswer());
   const r = await read(await createRoomResponse(json({ ...NEW_ROOM, encrypted: true }), h.deps));
-  assert.equal(r.status, 400);
-  assert.equal(r.body.error, "A channel everyone can see cannot be encrypted.");
-  assert.equal(h.calls.filter((c) => /INSERT/.test(c.sql)).length, 0, "nothing written");
-  assert.equal(h.asked.length, 0, "the host is not asked");
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ins = h.calls.find((c) => /INSERT INTO site\.community_rooms/.test(c.sql))!;
+  assert.equal(ins.params[9], true, "encrypted");
+  assert.equal(ins.params[10], true, "published: everyone in the community can see it");
+  assert.equal(h.asked.length, 1, "the host is asked once");
 });
 
 test("POST rooms inserts and requests community-reconcile", async () => {
@@ -144,12 +145,14 @@ test("PATCH rooms: a rename writes the merged row and asks the host; published f
   assert.equal(h.asked.length, 1);
 });
 
-test("PATCH rooms: an encrypted channel cannot be opened to everyone", async () => {
+test("PATCH rooms: an encrypted channel may be opened to everyone in the community; it becomes published (ADR 0155)", async () => {
   const h = harness(roomAnswer({ ...ROOM_ROW, see: "mods", encrypted: true, published: false }));
   const r = await read(await patchRoomResponse(json({ see: "everyone" }, "PATCH"), "41", h.deps));
-  assert.equal(r.status, 400);
-  assert.equal(r.body.error, "A channel everyone can see cannot be encrypted.");
-  assert.ok(h.calls.some((c) => c.sql === "ROLLBACK"));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const up = h.calls.find((c) => /^UPDATE site\.community_rooms/.test(c.sql))!;
+  const pub = up.params[Number(/published = \$(\d+)/.exec(up.sql)![1]) - 1];
+  assert.equal(pub, true, "published once everyone can see it");
+  assert.ok(h.calls.some((c) => c.sql === "COMMIT"));
 });
 
 test("PATCH rooms: a channel linked to Discord stays open to everyone (the bridge keeps it so)", async () => {

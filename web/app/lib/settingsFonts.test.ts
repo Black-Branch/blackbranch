@@ -118,7 +118,7 @@ test("Atkinson Hyperlegible Next is self-hosted: next/font/google has no fallbac
 test("the font settings parse through the remap; the removed faces are no longer loaded; the picker shows groups", () => {
   const reg = read("lib/settingsRegistry.ts");
   const fontEntries = reg.match(/parse: parseFont,/g) ?? [];
-  assert.equal(fontEntries.length, 4, "fontFamily, usernameFont, tsFont, shellFont");
+  assert.equal(fontEntries.length, 6, "fontFamily, usernameFont, tsFont, shellFont, pageFont, windowFont");
   const layout = read("layout.tsx");
   const css = fontsCssRaw();
   for (const g of GONE) assert.ok(!layout.includes(`--font-${g}`) && !css.includes(`--font-${g}:`), `still loads ${g}`);

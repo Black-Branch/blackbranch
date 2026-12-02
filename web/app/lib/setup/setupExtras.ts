@@ -38,12 +38,13 @@ const LATER = (where: string) => `Not ready yet? Skip it and add it later in Adm
 const EMOTES = (id: string) => `Your channel's 7TV emotes are looked up by the ${id}: once it is saved they reach chat within half an hour. Without it chat has the global emote sets only.`;
 
 /** The scopes the site asks for when someone links an account (web/app/lib/platformOAuth.ts):
- *  everyone, and moderators on top.
+ *  everyone, moderators on top, and the streamer's own account on top of that.
  *  @test-only exported so setupPages.test.ts can hold both lists equal to platformOAuth.ts (the pages use them here). */
 export const TWITCH_SCOPES = { everyone: ["user:read:email", "chat:read", "user:write:chat", "user:read:emotes"],
-  moderators: ["moderator:manage:banned_users", "moderator:manage:chat_messages", "moderator:manage:chat_settings", "moderator:manage:automod"] } as const;
+  moderators: ["moderator:manage:banned_users", "moderator:manage:chat_messages", "moderator:manage:chat_settings", "moderator:manage:automod"],
+  streamer: ["channel:manage:broadcast"] } as const;
 /** @test-only exported so setupPages.test.ts can hold it equal to platformOAuth.ts (the pages use it here). */
-export const KICK_SCOPES ={ everyone: ["user:read", "chat:write"], moderators: ["moderation:ban", "moderation:chat_message:manage"] } as const;
+export const KICK_SCOPES ={ everyone: ["user:read", "chat:write"], moderators: ["moderation:ban", "moderation:chat_message:manage"], streamer: ["channel:write"] } as const;
 
 /** Help per step, by `<list>/<step>` (list = `module:<id>` or `core:<id>`). */
 export const STEP_HELP: Record<string, StepHelp> = {
@@ -57,6 +58,7 @@ export const STEP_HELP: Record<string, StepHelp> = {
     extraPaste: [
       { label: "Scopes the site asks every viewer for (nothing to tick at Twitch)", value: TWITCH_SCOPES.everyone.join(" ") },
       { label: "…and moderators, on top", value: TWITCH_SCOPES.moderators.join(" ") },
+      { label: "…and the streamer's own account, for the Stream tab's Stream info card", value: TWITCH_SCOPES.streamer.join(" ") },
     ],
     more: [{ title: "Which value goes where", body: [
       "Client ID (on the app's Manage page) → Twitch app client id.",
@@ -71,6 +73,7 @@ export const STEP_HELP: Record<string, StepHelp> = {
     extraPaste: [
       { label: "Scopes to tick on the Kick app — for everyone", value: KICK_SCOPES.everyone.join(" ") },
       { label: "…and for moderation from the site", value: KICK_SCOPES.moderators.join(" ") },
+      { label: "…and for the Stream tab's Stream info card (the streamer's own account)", value: KICK_SCOPES.streamer.join(" ") },
     ],
     more: [{ title: "Which value goes where", body: [
       "Client ID → Kick app client id. Client Secret → Kick app client secret.",
@@ -160,7 +163,7 @@ export const WIZARD_LISTS: WizardList[] = [
   { id: "kick", label: "", description: "", source: "kick" },
   { id: "streamplace", label: "", description: "", source: "streamplace" },
   { id: "kofi", label: "Ko-fi", description: "Ko-fi tips and memberships shown as alerts and counted on the support bar.", source: "donations", steps: ["kofi"] },
-  { id: "patreon", label: "Patreon", description: "New Patreon members shown as alerts and counted on the support bar.", source: "donations", steps: ["patreon"] },
+  { id: "patreon", label: "Patreon", description: "New Patreon members shown as alerts and counted on the support bar; patrons can link their Patreon account to be credited, and get perks for the tiers you pick.", source: "donations", steps: ["patreon", "patreon-link"] },
   { id: "streamlabs", label: "Streamlabs", description: "Streamlabs tips shown as alerts and counted on the support bar.", source: "donations", steps: ["streamlabs"] },
   { id: "voice", label: "", description: "", source: "voice" },
 ];
@@ -201,12 +204,17 @@ export const FIELD_FORMATS: Record<string, { ok: (v: string) => boolean; says: s
   "platform.streamplace.channel": { ok: (v) => /^[A-Za-z0-9.-]{3,253}$/.test(v) && v.includes("."), says: "a handle like you.bsky.social, without the @" },
   "kofi.verificationToken": { ok: (v) => /^[A-Za-z0-9-]{16,64}$/.test(v), says: "the verification token Ko-fi shows under the webhook address" },
   "patreon.webhookSecret": { ok: (v) => /^[A-Za-z0-9_-]{16,128}$/.test(v), says: "the secret Patreon shows for the webhook" },
+  "patreon.clientId": { ok: (v) => /^[A-Za-z0-9_-]{16,128}$/.test(v), says: "the Client ID Patreon shows for your client: one long word" },
+  "patreon.clientSecret": { ok: (v) => /^[A-Za-z0-9_-]{16,256}$/.test(v), says: "the Client Secret Patreon shows for your client: one long word" },
+  "patreon.creatorRefreshToken": { ok: (v) => /^[A-Za-z0-9_-]{16,256}$/.test(v), says: "the Creator's Refresh Token (not the Access Token) from your client's page" },
   "streamlabs.socketToken": { ok: (v) => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v), says: "the Socket API token: three parts joined by dots (it starts eyJ)" },
   "elevenlabs.apiKey": { ok: (v) => /^[A-Za-z0-9_]{24,80}$/.test(v), says: "the ElevenLabs key: one long word (it often starts sk_)" },
   "tts.voiceCasual": { ok: (v) => /^[A-Za-z0-9]{10,40}$/.test(v), says: "a voice id: letters and digits, from the voice's ID button" },
   "tts.voiceLoud": { ok: (v) => /^[A-Za-z0-9]{10,40}$/.test(v), says: "a voice id: letters and digits, from the voice's ID button" },
   "site.donateUrl": { ok: (v) => https(v) && v.length <= 512, says: "a full https:// address" },
   "paypal.plans": { ok: (v) => /^\{\s*"supporter"\s*:\s*"P-[A-Z0-9]{6,40}"\s*\}$/.test(v), says: 'paste {"supporter":"P-…"} with your plan id (it starts P-)' },
+  "announce.accountId": { ok: (v) => /^@[a-z0-9._=/+-]{1,255}:[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(v), says: "a Matrix id like @announcements:your.server" },
+  "announce.matrixToken": { ok: (v) => /^[A-Za-z0-9_.=-]{20,512}$/.test(v), says: "the access token: one long word (it often starts mct_ or syt_)" },
 };
 
 /** What is wrong with a value's shape, in words — null when it is fine or blank (blank = unset). */

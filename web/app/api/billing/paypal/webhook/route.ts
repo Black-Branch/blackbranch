@@ -1,13 +1,13 @@
 import { NextRequest } from "next/server";
 import { paypalModuleOn, paypalWebhookConfigured, verifyPaypalWebhook } from "@/app/lib/paypalClient";
-import { onCaptureCompleted, onCaptureRefunded, onDisputeResolved, onCaptureReversed } from "@/app/lib/paypalWebhookHandlers";
-import { reversePaypalSupport } from "@/app/lib/paymentReversalsLedger";
+import { applyPaypalEvent, type PaypalEvent } from "@/app/lib/paypalWebhookApply";
+import { keepMoneyEvent, keptProviderEvent } from "@/app/lib/moneyHold";
 import { plausiblePaypalDelivery } from "@/app/lib/paypalSubscriptions";
-import {
-  onPaypalSubscriptionEvent, onPaypalSaleCompleted, onPaypalSaleRefunded, onPaypalSaleReversed, onPaypalSaleDisputeResolved,
-} from "@/app/lib/subscriptions/paypal";
+import { createSlidingWindowLimiter, ipKey } from "@/app/lib/rateLimit";
 
 export const runtime = "nodejs";
+
+const isVerifyLimited = createSlidingWindowLimiter(60_000, 30);
 
 // POST /api/billing/paypal/webhook — PayPal webhook receiver, the ONLY writer
 // of PayPal payment state, and — through the PayPal subscription adapter
@@ -39,6 +39,14 @@ export async function POST(req: NextRequest) {
     return new Response("bad signature", { status: 400 });
   }
 
+  // A plausible delivery still costs a token fetch and a verify call at PayPal, so each address
+  // gets 30 a minute — far above PayPal's own rate to one site. A limited one answers 429, which
+  // PayPal retries like any non-2xx.
+  if (isVerifyLimited(ipKey(req))) {
+    console.warn("[paypal] webhook refused before verification: address over its verify limit");
+    return new Response("slow down", { status: 429, headers: { "Retry-After": "60" } });
+  }
+
   const raw = await req.text(); // RAW body — verification needs the exact bytes, never logged
 
   // verifyPaypalWebhook THROWS on a PayPal-side outage (a non-200 from
@@ -61,53 +69,22 @@ export async function POST(req: NextRequest) {
     return new Response("bad signature", { status: 400 });
   }
 
-  const event = JSON.parse(raw) as { id: string; event_type: string; create_time: string; resource: unknown };
+  const event = JSON.parse(raw) as PaypalEvent;
+
+  // While an update has the front door closed (moneyHold.ts, task 79): the verified bytes are KEPT on
+  // disk — nothing written, nothing announced — and PayPal is answered ok only once they are; the
+  // replay applies them through applyPaypalEvent once the door opens. A line that cannot be written
+  // answers 503 (PayPal retries a non-2xx).
+  let kept;
+  try { kept = keepMoneyEvent("paypal", `paypal:${event.id}`, () => ({ raw: keptProviderEvent(raw) })); }
+  catch (e) {
+    console.error("[money-hold] paypal %s %s could NOT be kept while the front door is closed (%s) — answered 503", event.event_type, event.id, (e as { code?: string }).code ?? "error");
+    return new Response("Updating — try again later", { status: 503, headers: { "Retry-After": "120" } });
+  }
+  if (kept) return new Response("ok");
 
   try {
-    switch (event.event_type) {
-      case "PAYMENT.CAPTURE.COMPLETED":
-        await onCaptureCompleted(event);
-        break;
-      // Each reversal then reaches the support ledger too (stream-api /support/reverse): a
-      // refunded tip stops counting toward lifetime support, tiers and sponsor weighting.
-      case "PAYMENT.CAPTURE.REFUNDED":
-        await onCaptureRefunded(event);
-        await reversePaypalSupport(event);
-        break;
-      case "CUSTOMER.DISPUTE.RESOLVED":
-        await onDisputeResolved(event);
-        await reversePaypalSupport(event);
-        // A dispute of a subscription SALE (not a tip capture): its reversal or restore.
-        await onPaypalSaleDisputeResolved(event);
-        break;
-      case "PAYMENT.CAPTURE.REVERSED":
-        await onCaptureReversed(event);
-        await reversePaypalSupport(event);
-        break;
-      // Subscriptions (spec §5.2): the event names a subscription; its state is read from PayPal.
-      case "BILLING.SUBSCRIPTION.CREATED":
-      case "BILLING.SUBSCRIPTION.ACTIVATED":
-      case "BILLING.SUBSCRIPTION.UPDATED":
-      case "BILLING.SUBSCRIPTION.EXPIRED":
-      case "BILLING.SUBSCRIPTION.CANCELLED":
-      case "BILLING.SUBSCRIPTION.SUSPENDED":
-      case "BILLING.SUBSCRIPTION.PAYMENT.FAILED":
-        await onPaypalSubscriptionEvent(event);
-        break;
-      // A subscription payment: its row, its access, its card (§8.2).
-      case "PAYMENT.SALE.COMPLETED":
-        await onPaypalSaleCompleted(event);
-        break;
-      // A sale's refund or chargeback → the stream ledger, under the sale's stored spendId (§8.4).
-      case "PAYMENT.SALE.REFUNDED":
-        await onPaypalSaleRefunded(event);
-        break;
-      case "PAYMENT.SALE.REVERSED":
-        await onPaypalSaleReversed(event);
-        break;
-      default:
-        break; // subscribed-but-unhandled is not an error
-    }
+    await applyPaypalEvent(event);
   } catch (e) {
     // 500 so PayPal retries — never silently drop a tip, the same rule the
     // Stripe webhook runs on (app/api/billing/webhook/route.ts:112-116).

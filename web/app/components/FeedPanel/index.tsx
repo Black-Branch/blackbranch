@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAT_FONT, CHAT_FONT_XS } from "@/app/lib/chatFont";
+import { CHAT_FONT, CHAT_FONT_XS, fieldFont } from "@/app/lib/chatFont";
 import { useEffect, useRef, useState } from "react";
 import { Plus, ArrowLeft, ArrowSquareOut, MagnifyingGlass, X } from "@phosphor-icons/react/dist/ssr";
 import { useRssFeed, type RssItem } from "@/app/lib/useRssFeed";
@@ -41,7 +41,7 @@ export default function FeedPanel({ view, active, openStory = null, onStoryConsu
   }, [openStory, onStoryConsumed]);
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden page-text-scope">
       {reading ? (
         <Reader item={reading} onBack={() => setReading(null)} suggest={suggest} />
       ) : view === "ticker" ? (
@@ -151,7 +151,7 @@ function FeedList({
           // A form control, so NOT keepFocus — it takes focus itself, and on a
           // phone that is the point: tapping it should raise the keyboard.
           className="flex-1 min-w-0 bg-transparent outline-none text-strong/85 placeholder:text-strong/35"
-          style={{ fontSize: FONT }}
+          style={{ fontSize: fieldFont(FONT) }}
         />
         {searching && (
           <button

@@ -65,14 +65,43 @@ export async function register() {
       .catch((e) => console.error(`[store-prices] seed check failed: ${e instanceof Error ? e.message : String(e)}`));
     const { startGiftExpirySweep } = await import("@/app/lib/giftServer");
     startGiftExpirySweep();
+    // A YouTube ban made while the stream was off waits for the next stream's live chat
+    // (platformMod/youtubeWaiting.ts): database reads only, until a stream runs and a ban waits.
+    const { startYouTubeWaitingSweep } = await import("@/app/lib/platformMod/youtubeWaiting");
+    startYouTubeWaitingSweep();
+    // The money hold's replay (moneyHold.ts, task 79): the Stripe and PayPal events the webhooks kept
+    // while an update had the front door closed, applied through each route's own post-verification
+    // path once the door is open. Nothing at all on an install with no door folder.
+    const { startMoneyReplay } = await import("@/app/lib/moneyHold");
+    const { applyStripeEvent } = await import("@/app/lib/stripeWebhookApply");
+    const { applyPaypalEvent } = await import("@/app/lib/paypalWebhookApply");
+    startMoneyReplay({
+      stripe: ({ raw }) => applyStripeEvent(JSON.parse(String(raw))),
+      paypal: ({ raw }) => applyPaypalEvent(JSON.parse(String(raw))),
+    });
+    // A recorded payment's support-ledger credit is owed until stream-api takes it (ledgerCredits.ts,
+    // task 96): at start and every two minutes, send again what a dead process or an outage left.
+    const { startLedgerCreditSweep } = await import("@/app/lib/ledgerCredits");
+    startLedgerCreditSweep();
     // "Delete my account": a Matrix account the erase could not deactivate at the time is retried
     // at boot and hourly until it lands; the Doctor counts what still waits (matrixEraseRetry.ts).
     const { startMatrixEraseRetry } = await import("@/app/lib/matrixEraseRetry");
     startMatrixEraseRetry();
+    // The go-live announcements (announce/announceServer.ts): a 15 s poll of stream-api's go-live
+    // events and the post queue. It does nothing while the module is off.
+    const { startAnnouncer } = await import("@/app/lib/announce/announceServer");
+    startAnnouncer();
+    // Notifications on people's devices (push/pushServer.ts): a 15 s poll of the go-live events,
+    // the posted announcements and the send queue. It does nothing while the module is off.
+    const { startPush } = await import("@/app/lib/push/pushServer");
+    startPush();
     // PayPal subscriptions (S3): every 6 h, re-read the records whose access runs out soon, so a
     // CANCELLED/EXPIRED webhook lost for good cannot leave access open.
     const { startPaypalRecheck } = await import("@/app/lib/subscriptions/paypal");
     startPaypalRecheck();
+    // Patreon: the webhook inbox's drain, the daily membership sweep (subscriptions/patreon.ts).
+    const { startPatreon } = await import("@/app/lib/subscriptions/patreon");
+    startPatreon();
     const { startAutomodEventSub } = await import("@/app/lib/automodEventSub");
     startAutomodEventSub();
     // Keeps the mod-curated blocklist re-grades (migrate-v87) current in this
@@ -92,5 +121,9 @@ export async function register() {
     // every 3 min; the status loader, the chat send and the heartbeat read it from memory.
     const { startCommunityRefresher } = await import("@/app/lib/communityLive");
     startCommunityRefresher();
+    // The forum mirror (forumMirror/mirrorServer.ts): a 10 s pass that reads one row and stops
+    // while the mirror is off, which it is until an admin pairs a forum and switches it on.
+    const { startForumMirror } = await import("@/app/lib/forumMirror/mirrorServer");
+    startForumMirror();
   }
 }

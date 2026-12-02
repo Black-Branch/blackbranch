@@ -1,20 +1,23 @@
 import type { HomeThread } from "@/app/lib/forumModel";
 import { agoLabel } from "@/app/lib/relativeTime";
 import { openForumThread } from "@/app/lib/forumLinks";
+import { HomeLines } from "./HomeLines";
 
-// "Active threads": the forums' top threads by activity. A click
-// asks the host to open the Forums tab on that thread (the deep link); the
-// host for this viewport claims it — nothing here knows which host that is.
-export function ThreadsWidget({ threads, loading, nowMs }: {
+// "Active threads": the forums' top threads, `count` of them (the whole lines its rows hold, cardSizes.ts), each with its replies,
+// room and time (`details`). A click asks the host to open the Forums tab on that thread (the deep
+// link); the host for this viewport claims it — nothing here knows which host that is.
+export function ThreadsWidget({ threads, loading, nowMs, count = 4, details = true }: {
   threads: HomeThread[] | null;
   loading: boolean;
   nowMs: number;
+  count?: number;
+  details?: boolean;
 }) {
   if (threads === null) return <p>{loading ? "Loading…" : "Couldn't load right now."}</p>;
   if (threads.length === 0) return <p className="text-muted">Nothing yet</p>;
   return (
-    <ul className="flex flex-col gap-1.5">
-      {threads.map((t) => (
+    <HomeLines className="flex flex-col gap-1.5">
+      {threads.slice(0, count).map((t) => (
         <li key={t.eventId} className="min-w-0">
           <button
             type="button"
@@ -22,12 +25,14 @@ export function ThreadsWidget({ threads, loading, nowMs }: {
             className="text-left w-full min-w-0 hover:text-strong"
           >
             <span className="block truncate">{t.title}</span>
-            <span className="block text-xs text-muted truncate">
-              {t.replyCount === 1 ? "1 reply" : `${t.replyCount} replies`} · {t.roomName} · {agoLabel(new Date(t.lastTs).toISOString(), nowMs)}
-            </span>
+            {details && (
+              <span className="block text-xs text-muted truncate">
+                {t.replyCount === 1 ? "1 reply" : `${t.replyCount} replies`} · {t.roomName} · {agoLabel(new Date(t.lastTs).toISOString(), nowMs)}
+              </span>
+            )}
           </button>
         </li>
       ))}
-    </ul>
+    </HomeLines>
   );
 }

@@ -2,7 +2,8 @@ import pool from "@/lib/db";
 import { requireAdmin } from "@/app/lib/admin";
 import { NextRequest } from "next/server";
 import { NATIVE_SQL } from "@/app/lib/nativePlatform";
-import { receivedRow, problemRow, mergePayments, type SupportEventRow, type ProblemRow } from "@/app/lib/paymentHistory";
+import { receivedRow, problemRow, settledRow, mergePayments, type SupportEventRow, type ProblemRow } from "@/app/lib/paymentHistory";
+import { ledgerCredits } from "@/app/lib/ledgerCredits";
 
 // GET /api/mod/payments?outcome=&source=&before=&limit=200 — admin-only Payment history: every
 // payment RECEIVED (stream.support_events, any platform) and every failed
@@ -10,6 +11,10 @@ import { receivedRow, problemRow, mergePayments, type SupportEventRow, type Prob
 //   outcome  received | a problem code (failed, refunded…) | omitted = both
 //   source   site | a platform (twitch, kofi…) | omitted = all — problems are the site's own
 //   before   ISO time: rows older than it (the "Show older" cursor)
+// Also `owed`: every payment the site recorded whose support-ledger credit stream-api has not taken
+// (ledgerCredits.ts, task 96) — refused ones at once, the rest once late — whatever the filters.
+// And, among the site's own rows, every refused credit an admin marked settled by hand (task 108,
+// v194; outcome "settled"), at the time it was settled.
 // Admin-only: this route is the real gate — the panel being admin-only is defense-in-depth.
 export async function GET(req: NextRequest) {
   const admin = await requireAdmin();
@@ -25,10 +30,11 @@ export async function GET(req: NextRequest) {
 
   const wantReceived = !outcome || outcome === "received";
   const wantProblems = (!outcome || outcome !== "received") && (!source || source === "site");
+  const wantSettled = (!outcome || outcome === "settled") && (!source || source === "site");
   // The site's own platform is stored as the native id; "site" asks for it.
   const nativeOnly = source === "site";
 
-  const [problems, received, totals] = await Promise.all([
+  const [problems, received, totals, owed, settled] = await Promise.all([
     wantProblems
       ? pool.query<ProblemRow>(
         `SELECT pe.*, u.display_name
@@ -61,18 +67,21 @@ export async function GET(req: NextRequest) {
         [nativeOnly, source && !nativeOnly ? source : null]
       )
       : null,
+    ledgerCredits.listOwed(),
+    wantSettled ? ledgerCredits.listSettled({ before, limit }) : null,
   ]);
 
   const { rows, nextBefore } = mergePayments(
     (received?.rows ?? []).map(receivedRow),
-    (problems?.rows ?? []).map(problemRow),
+    [...(problems?.rows ?? []).map(problemRow), ...(settled ?? []).map(settledRow)],
     limit,
-    { received: (received?.rows.length ?? 0) >= limit, problems: (problems?.rows.length ?? 0) >= limit },
+    { received: (received?.rows.length ?? 0) >= limit, problems: (problems?.rows.length ?? 0) >= limit || (settled?.length ?? 0) >= limit },
   );
   const t = totals?.rows[0];
   return Response.json({
     rows,
     nextBefore,
+    owed,
     last30: t ? { count: Number(t.n), cents: Math.round(Number(t.usd ?? 0) * 100) } : null,
   });
 }

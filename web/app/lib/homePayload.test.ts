@@ -74,8 +74,26 @@ test("statusFromStream keeps only what Home shows", () => {
     community: { key: "UC1", display_name: "cleo", youtube_channel_id: "UC1", video_id: null, stream_title: "t", avatar_url: "https://a/p.png", twitch_login: null, sources: [{ platform: "youtube", id: "UC1" }], scheduled: null },
     communities: [],
   });
-  assert.deepEqual(s, { live: false, viewers: null, community: { name: "cleo", avatarUrl: "https://a/p.png" } });
-  assert.deepEqual(statusFromStream({ live: true, community: null, communities: [], viewers: 41 }), { live: true, viewers: 41, community: null });
+  assert.deepEqual(s, { live: false, viewers: null, community: { name: "cleo", avatarUrl: "https://a/p.png" }, playlist: false });
+  assert.deepEqual(statusFromStream({ live: true, community: null, communities: [], viewers: 41 }), { live: true, viewers: 41, community: null, playlist: false });
+  // The Featured videos are there to watch only while nobody is live (the only time they are loaded).
+  assert.equal(statusFromStream({ live: false, community: null, communities: [], loopVideos: [{ video_id: "v1", title: null }] }).playlist, true);
+  assert.equal(statusFromStream({ live: false, community: null, communities: [], loopVideos: [] }).playlist, false);
+});
+
+test("statusFromStream: the next scheduled stream rides along only while offline and one is scheduled", () => {
+  const liveness = (scheduledStart?: number) => ({ at: 1, platforms: { youtube: { state: "upcoming" as const, since: 1, ...(scheduledStart === undefined ? {} : { scheduledStart }) } } });
+  const off = { live: false, community: null, communities: [] };
+  assert.equal(statusFromStream({ ...off, liveness: liveness(1788746815623) }).nextStart, 1788746815623);
+  assert.equal(statusFromStream({ ...off, liveness: liveness() }).nextStart, undefined, "upcoming with no start named");
+  assert.equal(statusFromStream({ ...off, live: true, liveness: liveness(1788746815623) }).nextStart, undefined, "live: no next");
+  assert.equal(statusFromStream(off).nextStart, undefined, "a degraded load (no liveness)");
+});
+
+
+test("Highlights never ride the cached body: no loader builds them", async () => {
+  const body = await buildHomePayload(ok);
+  assert.ok(!("highlights" in body), "laid over at every answer instead (homeCache.ts getHomePayload)");
 });
 
 test("newsFromRss keeps the WHOLE feed item (the widget shows its picture, the reader takes it) and trims to the limit", () => {
@@ -85,7 +103,7 @@ test("newsFromRss keeps the WHOLE feed item (the widget shows its picture, the r
   const out = newsFromRss(items, 4);
   assert.equal(out.length, 4);
   assert.deepEqual(out[0], items[0]);
-  assert.equal(newsFromRss(items).length, 4, "the default is the widget's row count");
+  assert.equal(newsFromRss(items).length, 8, "the default is the News widget's largest size");
 });
 
 test("getLastStream reads the newest ENDED session and returns null when there is none", async () => {

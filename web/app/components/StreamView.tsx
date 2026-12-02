@@ -23,13 +23,13 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { Window } from "@/app/components/chrome";
 import CommunityEmbedManager from "./CommunityEmbedManager";
 import { useKeyboardShortcuts } from "@/app/lib/useKeyboardShortcuts";
-import { usePanelResize } from "@/app/lib/usePanelResize";
+import { usePanelResize, CHAT_WIDTH_VAR } from "@/app/lib/usePanelResize";
 import { useBillingAvailability } from "@/app/lib/useStripe";
 import { subscribeButton } from "@/app/features/support";
 import dynamic from "next/dynamic";
 import { type Vod } from "@/app/lib/vods";
 import type { HomePayload } from "@/app/lib/homePayload";
-import { type CommunitySource, communityTarget } from "@/app/lib/streamView";
+import { type CommunitySource, type CommunityStatus, type LoopVideo, communityTarget } from "@/app/lib/streamView";
 import { useKeyboardOpenDetection } from "@/app/lib/useKeyboardOpenDetection";
 import { useKeyboardLift } from "@/app/lib/useKeyboardLift";
 import { barVisibility, type BarVisibility } from "@/app/lib/barVisibility";
@@ -43,7 +43,7 @@ import { useCoinHeartbeat } from "@/app/lib/useCoinHeartbeat";
 import { useNarrowViewport, narrowViewportNow } from "@/app/lib/useNarrowViewport";
 import { lsGet } from "@/app/lib/safeLocalStorage";
 import { writeDockTab } from "@/app/lib/dockState";
-import { foldForVisit, OPEN_HOME_EVENT, OPEN_LIVE_EVENT } from "@/app/lib/visitFold";
+import { firstPaintFor, foldForVisit, OPEN_HOME_EVENT, OPEN_LIVE_EVENT } from "@/app/lib/visitFold";
 import { StreamEmbedBar } from "./StreamEmbedBar";
 import { StreamPlayerArea } from "@/app/features/player";
 import { StreamMetaBar } from "./StreamMetaBar";
@@ -64,6 +64,7 @@ const NO_EMBEDS_OFF: readonly string[] = [];
 
 export default function StreamView({
   isLive,
+  initialPlayer = null,
   vods = [],
   homeInitial = null,
   ytChannelId,
@@ -91,6 +92,10 @@ export default function StreamView({
   kickChannel = "",
 }: {
   isLive: boolean;
+  /** What the offline player has from the server render (a featured streamer, the playlist), or
+   *  null while live or when the read failed. Seeds the status poll, so the first paint is its
+   *  first answer. */
+  initialPlayer?: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[] } | null;
   vods?: Vod[];
   /** The Home body from the server render, or null when it was not ready in time. */
   homeInitial?: HomePayload | null;
@@ -224,7 +229,7 @@ export default function StreamView({
   // `defaultMode`: the visit's shape when nothing is stored, so the
   // server render and a fresh device paint the chat folded while offline.
   const { panelMode, snapZone, snapping, applyMode, resizeHandlers } =
-    usePanelResize({ rootRef, narrow, defaultMode: "normal" });
+    usePanelResize({ rootRef, panelRef: chatPanelRef, narrow, defaultMode: "normal" });
   // Selected video source for a featured community streamer (their sp/yt/tw-style
   // switcher). Defaults to the first source; reset when the featured streamer changes.
   // Its writer is Community's dropdown on the rail.
@@ -244,7 +249,11 @@ export default function StreamView({
   // fallback (app/lib/plugins/player.ts), else Live and its offline card — is the
   // default whenever nothing is live.
   const offlineTab: PlayerState["tab"] = fallbackIds[0] ?? "live";
-  const [tab, setTab] = useState<PlayerState["tab"]>(isLive ? "live" : offlineTab);
+  // The shape the server paints (visitFold.firstPaintFor): the tab and fold the poll's first
+  // answer and the visit rule would reach anyway, so neither moves anything after the paint.
+  const communityAtLoad = !isLive && !!initialPlayer?.community;
+  const firstPaint = firstPaintFor({ live: isLive, community: communityAtLoad, playlist: (initialPlayer?.loopVideos.length ?? 0) > 0, offlineTab });
+  const [tab, setTab] = useState<PlayerState["tab"]>(firstPaint.tab);
   // What this tab is watching, for the per-source census. Seeded empty, not
   // "none": useStreamStatusPoll's mount effect fires its first poll before
   // this component's own effects have run, and the hydration render has
@@ -259,11 +268,13 @@ export default function StreamView({
   // ── Live/community status poll (see useStreamStatusPoll) — also owns the
   // live/community-edge tab auto-switch. ──
   const { live, community, communities, liveViewers, loopVideos, ytVideoId, liveness } =
-    useStreamStatusPoll(isLive, viewerCount, initialYtVideoId, setTab, sourceRef, offlineTab);
-  // Each platform's live state (the server render's, then the platformStates frame and the poll).
-  const platforms = usePlatformStates(initialLiveness, liveness);
+    useStreamStatusPoll(isLive, viewerCount, initialYtVideoId, setTab, sourceRef, offlineTab, initialPlayer);
   // The community entry on screen: the viewer's pick while it is listed, else the featured one.
   const shownCommunity = communityTarget({ community, communities }, communityPick);
+  // Each platform's live state (the server render's, then the platformStates frame and the poll).
+  // While a community streamer is the chat's target (the owner offline, as the send route decides),
+  // the install's states say nothing about that streamer's channels: Send-to shows none unavailable.
+  const platforms = usePlatformStates(initialLiveness, liveness, !(!live && shownCommunity));
   // The Live row: the set-up sources the Stream tab leaves on, minus those whose platform is offline
   // or only scheduled (livePlatforms.ts) — no fail-open there: none left = the player's card.
   const liveOn = useMemo(
@@ -286,7 +297,7 @@ export default function StreamView({
   // Identical on server and client, so hydration agrees; a device that HAS a
   // stored value is handled by the visit rule below, before paint.
   const [storedModeRaw, setStoredMode] = useLocalStorageString(PLAYER_MODE_KEY);
-  const storedMode = storedModeRaw ?? (isLive ? null : "none");
+  const storedMode = storedModeRaw ?? firstPaint.playerMode;
   const folded = parsePlayerMode(storedMode) === "none";
   // The fold's mount lifecycle — see app/lib/usePlayerFold.ts for why the
   // player outlives the collapse and why the wait for `transitionend` needs a
@@ -435,7 +446,7 @@ export default function StreamView({
     // a stored unfolded player open on an offline visit.
     // The chat is shown on a first visit and kept as the viewer left it; a community feed on
     // at load unfolds the video to it.
-    const communityOn = !isLive && !!homeInitial?.status?.community;
+    const communityOn = communityAtLoad;
     const v = foldForVisit({ live: isLive, community: communityOn, narrow: narrowViewportNow(), storedPlayerMode: lsGet(PLAYER_MODE_KEY) ?? storedMode, storedPanelMode: lsGet("panelMode") });
     if (v.player === "fold") setStoredMode("none");
     else if (v.player === "unfold") setStoredMode(modeForTab(isLive ? "live" : communityOn ? "community" : offlineTab));
@@ -444,7 +455,7 @@ export default function StreamView({
       if (!narrowViewportNow()) setDockTabRaw(writeDockTab("home"));
       window.dispatchEvent(new Event(OPEN_HOME_EVENT));
     }
-  }, [isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, homeInitial]);
+  }, [isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, communityAtLoad]);
 
   // The live edge's second half: the player-unfold above already
   // exists; going live also unfolds a folded chat on desktop and moves a phone
@@ -640,7 +651,9 @@ export default function StreamView({
   return (
     <PlayerFallbacksProvider value={fallbacks}>
     <div ref={rootRef} data-kb-ramp-host={rampArmed ? "" : undefined}
-      className="flex flex-col md:flex-row h-full overflow-hidden gap-0" style={{ padding: "var(--panel-gap, 12px)" }}>
+      className="flex flex-col md:flex-row h-full overflow-hidden gap-0"
+      // The insets are set only in the installed app (globals.css); elsewhere this is the gap all round.
+      style={{ padding: "max(var(--panel-gap, 12px), var(--inset-top, 0px)) var(--panel-gap, 12px) max(var(--panel-gap, 12px), var(--inset-bottom, 0px))" }}>
 
       {/* ── Left column — on DESKTOP "full" it collapses to zero width (not
            display:none) so the player iframe stays mounted and audio keeps
@@ -777,6 +790,7 @@ export default function StreamView({
                   livePlayable={liveOn.length > 0}
                   liveCard={liveCard}
                   kickChannel={kickOffered ? "" : kickChannel}
+                  media={{ streamTitle, streamerName, streamerAvatar }}
                 />
               </ErrorBoundary>
             )}
@@ -830,9 +844,10 @@ export default function StreamView({
               selectedVodId={selectedVod?.id ?? null}
               onPickVod={pickVod}
               isSignedIn={isSignedIn}
+              userId={userId}
               live={live}
               isAdmin={isAdmin}
-              onWatchCommunity={() => setSource("community")}
+              onWatchCommunity={() => selectMode("community")}
             />
           </ErrorBoundary>
         )}
@@ -843,7 +858,7 @@ export default function StreamView({
            the state machine lives in usePanelResize. ── */}
       {panelMode === "normal" && (
         <div
-          className="hidden md:block shrink-0 cursor-col-resize relative z-10"
+          className="hidden md:block shrink-0 cursor-col-resize relative z-10 touch-none"
           style={{ width: "var(--panel-gap, 12px)" }}
           {...resizeHandlers}
         >
@@ -884,7 +899,7 @@ export default function StreamView({
           borderRightWidth: !narrow && (panelMode === "theatre" || panelMode === "chatFolded") ? 0 : "var(--frame-width, 2px)",
           width: narrow ? undefined
             : (panelMode === "theatre" || panelMode === "chatFolded") ? 0
-            : "var(--chat-width, 320px)",
+            : CHAT_WIDTH_VAR,
           overflow: !narrow && (panelMode === "theatre" || panelMode === "chatFolded") ? "hidden" : undefined,
         }}
       >
@@ -905,7 +920,7 @@ export default function StreamView({
               homeInitial={homeInitial}
               selectedVodId={selectedVod?.id ?? null}
               onPickVod={pickVod}
-              onWatchCommunity={() => setSource("community")}
+              onWatchCommunity={() => selectMode("community")}
               communityKey={shownCommunity?.key ?? null} />
           </ErrorBoundary>
         </div>

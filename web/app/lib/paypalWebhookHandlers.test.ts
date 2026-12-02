@@ -17,6 +17,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fakeLedgerRows } from "./testLedgerRows.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPaypalWebhookHandlers } from "./paypalWebhookHandlers.ts";
@@ -30,18 +31,28 @@ const fixture = (name: string) => JSON.parse(readFileSync(join(FIXTURE_DIR, `${n
 type Row = Record<string, unknown>;
 function fakePool(handlers: Array<[RegExp, (p: unknown[]) => { rows: Row[]; rowCount: number }]>) {
   const seen: Array<{ sql: string; params: unknown[] }> = [];
+  // site.ledger_credits, kept for real (task 108 fix round): owe() answers the stored row and every
+  // send re-reads it, and a credit with no row is not sent — so the fake holds the rows it was given.
+  const ledgerSql = fakeLedgerRows();
   const pool = {
     query: async (sql: string, params: unknown[] = []) => {
       seen.push({ sql, params });
       for (const [re, fn] of handlers) if (re.test(sql)) return fn(params);
-      return { rows: [], rowCount: 0 };
+      return ledgerSql(sql, params) ?? { rows: [], rowCount: 0 };
     },
+    // The completing UPDATE and the owed credit share one transaction (ledgerCredits.ts, task 96):
+    // a client is the same fake.
+    connect: async () => ({ query: (sql: string, params?: unknown[]) => pool.query(sql, params), release: () => {} }),
   };
   return { pool: pool as never, seen };
 }
 
 const CAPTURE_UPDATE = /UPDATE site\.donations\s*\n?\s*SET status = 'completed'/;
-const EXTERNAL_ID_SELECT = /SELECT matrix_id FROM site\.donations WHERE external_id = \$1 AND provider = 'paypal'/;
+// The early read (task 96 review): it also carries what decides the donor lookup, made before the
+// completing UPDATE's transaction. Each fixture below answers it with the same row the UPDATE completes.
+const EXTERNAL_ID_SELECT = /SELECT matrix_id, anonymous FROM site\.donations WHERE external_id = \$1 AND provider = 'paypal'/;
+const early = (matrix_id: string | null, anonymous: boolean): [RegExp, () => { rows: Row[]; rowCount: number }] =>
+  [EXTERNAL_ID_SELECT, () => ({ rows: [{ matrix_id, anonymous }], rowCount: 1 })];
 const PROVIDER_REF_SELECT = /SELECT matrix_id FROM site\.donations WHERE provider = 'paypal' AND provider_ref = \$1/;
 const REFUNDED_AT_UPDATE = /UPDATE site\.donations SET refunded_at = NOW\(\)/;
 const EVENTS_INSERT = /INSERT INTO site\.payment_events/;
@@ -241,7 +252,7 @@ test("a guest (no matrix_id) with a blank display_name celebrates as Anonymous, 
 // getChatIdentity is now `deps.getChatIdentity`, so these run for real.
 
 test("a blank stored display_name ('') triggers getChatIdentity for a signed-in, non-anonymous donor, and its identity reaches the broadcast", async () => {
-  const { pool } = fakePool([[CAPTURE_UPDATE, () => ({
+  const { pool } = fakePool([early("@donor:site.test", false), [CAPTURE_UPDATE, () => ({
     rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "", message: null, anonymous: false, ordered_cents: 5700 }],
     rowCount: 1,
   })]]);
@@ -263,7 +274,7 @@ test("a blank stored display_name ('') triggers getChatIdentity for a signed-in,
 });
 
 test("an anonymous donor never calls getChatIdentity, even with a blank display_name and a matrix_id on the row", async () => {
-  const { pool } = fakePool([[CAPTURE_UPDATE, () => ({
+  const { pool } = fakePool([early("@donor:site.test", true), [CAPTURE_UPDATE, () => ({
     rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "", message: null, anonymous: true, ordered_cents: 5700 }],
     rowCount: 1,
   })]]);
@@ -286,7 +297,7 @@ test("an anonymous donor never calls getChatIdentity, even with a blank display_
 // name. The lookup still runs for every signed-in, non-anonymous donor — it is what tells the two
 // apart — but a typed name that differs sends a plain card, its payer apart for the ledger.
 const chatName = async () => ({ username: "Chat Name", usernameColor: "#00ff00", usernameStyle: { font: "arcade" } });
-const rowNamed = (display_name: string, anonymous = false) => fakePool([[CAPTURE_UPDATE, () => ({
+const rowNamed = (display_name: string, anonymous = false) => fakePool([early("@donor:site.test", anonymous), [CAPTURE_UPDATE, () => ({
   rows: [{ id: 1, matrix_id: "@donor:site.test", display_name, message: null, anonymous, ordered_cents: 5700 }],
   rowCount: 1,
 })]]).pool;
@@ -330,6 +341,94 @@ test("anonymous: no account, no payer, no look on the card — as before", async
   assert.equal(body.donorMatrixId, null);
   assert.equal(body.payerMatrixId, null);
   assert.equal(body.usernameColor, null);
+});
+
+// ADR 0150: "Hide my username styling" — the order route stored the choice on the pending row
+// (site.donations.hide_styling); the capture reads it back with the row and sends the card plain
+// under the account's own name. Nothing the money record keys on moves.
+const rowHidden = (display_name: string, hide_styling: boolean) => fakePool([early("@donor:site.test", false), [CAPTURE_UPDATE, () => ({
+  rows: [{ id: 1, matrix_id: "@donor:site.test", display_name, message: null, anonymous: false, hide_styling, ordered_cents: 5700 }],
+  rowCount: 1,
+})]]);
+
+test("hide styling: a row with hide_styling under the account's own name is a plain card — the name as text, no colour or style, the payer apart", async () => {
+  const { pool, seen } = rowHidden("Chat Name", true);
+  const fetchCalls = stubFetch(ok200);
+  const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool, getChatIdentity: chatName, credits: fakeCredits() as never });
+  await onCaptureCompleted(completedFixture);
+  assert.match(seen.find((s) => CAPTURE_UPDATE.test(s.sql))!.sql, /RETURNING[\s\S]*\bhide_styling\b/, "the capture reads the choice back with the row");
+  const body = fetchCalls[0]!.body as Record<string, unknown>;
+  assert.equal(body.donor, "Chat Name");
+  assert.equal(body.donorMatrixId, null);
+  assert.equal(body.tipIdentity, "plain");
+  assert.equal(body.usernameColor, null);
+  assert.equal(body.usernameStyle, null);
+  assert.equal(body.payerMatrixId, "@donor:site.test", "the money record still knows who paid");
+  assert.ok(!JSON.stringify(body).includes("#00ff00"), "the account's colour leaked onto a hidden-styling card");
+});
+
+test("hide styling changes no money field: the capture's UPDATE, credit and the card's money are the same with the flag on and off", async () => {
+  const run = async (hide: boolean) => {
+    const { pool, seen } = rowHidden("Chat Name", hide);
+    const fetchCalls = stubFetch(ok200);
+    const credits = fakeCredits();
+    const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool, getChatIdentity: chatName, credits: credits as never });
+    await onCaptureCompleted(completedFixture);
+    const body = fetchCalls[0]!.body as Record<string, unknown>;
+    const IDENTITY = new Set(["donor", "donorMatrixId", "payerMatrixId", "tipIdentity", "anonymous", "usernameColor", "usernameStyle"]);
+    // The owed credit's row carries the card itself (ledgerCredits.ts, task 96): its identity fields
+    // follow the flag like the card's; everything else in that write is compared as money.
+    const owed = seen.filter((s) => /INSERT INTO site\.ledger_credits/.test(s.sql));
+    assert.equal(owed.length, 1, "vacuity: the owed credit was written");
+    const [spendId, kind, payload, ...rest] = owed[0]!.params as [string, string, string, ...unknown[]];
+    const owedMoney = { spendId, kind, rest, card: Object.fromEntries(Object.entries(JSON.parse(payload) as Record<string, unknown>).filter(([k]) => !IDENTITY.has(k))) };
+    return {
+      writes: seen.filter((s) => !/INSERT INTO site\.ledger_credits/.test(s.sql)).map((s) => [s.sql, s.params]),
+      owedMoney,
+      credits: credits.recordTipCreditCalls,
+      money: Object.fromEntries(Object.entries(body).filter(([k]) => !IDENTITY.has(k))),
+      payer: (body.donorMatrixId ?? body.payerMatrixId) as string,
+    };
+  };
+  const off = await run(false);
+  const on = await run(true);
+  assert.deepEqual(on.writes, off.writes, "a database write differs");
+  assert.deepEqual(on.owedMoney, off.owedMoney, "a money field of the owed credit differs");
+  assert.ok(Object.keys(off.owedMoney.card).includes("amount"), "vacuity: the owed amount was compared");
+  assert.deepEqual(on.credits, off.credits, "the points credit differs");
+  assert.equal(off.credits.length, 1, "vacuity: the credit was compared");
+  assert.deepEqual(on.money, off.money, "a money field on the card differs");
+  assert.ok(Object.keys(off.money).includes("amount"), "vacuity: the amount was compared");
+  assert.equal(on.payer, off.payer);
+});
+
+test("restart: the choice rides the row, not the process — a fresh handler (a restarted site) still sends the card plain", async () => {
+  // Nothing in memory carries the flag between the order and the capture: two independent handler
+  // instances, the second built after the first is gone, both read it from the row.
+  for (let boot = 1; boot <= 2; boot++) {
+    const fetchCalls = stubFetch(ok200);
+    const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool: rowHidden("Chat Name", true).pool, getChatIdentity: chatName, credits: fakeCredits() as never });
+    await onCaptureCompleted(completedFixture);
+    assert.equal((fetchCalls[0]!.body as Record<string, unknown>).tipIdentity, "plain", `boot ${boot}`);
+  }
+});
+
+test("retry: a hidden-styling card retried after the ledger_unavailable 503 resends the SAME plain card", async () => {
+  let n = 0;
+  const calls: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    calls.push(JSON.parse(init.body));
+    n += 1;
+    return n === 1 ? new Response(JSON.stringify({ ok: false, error: "ledger_unavailable" }), { status: 503 }) : new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool: rowHidden("Chat Name", true).pool, getChatIdentity: chatName, credits: fakeCredits() as never });
+  await onCaptureCompleted(completedFixture);
+  assert.ok(calls.length >= 2, `expected a retry, got ${calls.length} delivery`);
+  for (const c of calls) {
+    assert.equal(c.donorMatrixId, null);
+    assert.equal(c.tipIdentity, "plain");
+    assert.equal(c.payerMatrixId, "@donor:site.test");
+  }
 });
 
 test("retry: a delivery retried after the ledger_unavailable 503 resends the SAME plain card — never the account", async () => {
@@ -386,7 +485,7 @@ test("captured amount matching the ordered amount logs nothing", async () => {
 test("a completed capture for a signed-in tip credits its cents, keyed on the capture id, BEFORE the completing UPDATE", async () => {
   const order: string[] = [];
   const { pool } = fakePool([
-    [EXTERNAL_ID_SELECT, () => { order.push("select"); return { rows: [{ matrix_id: "@donor:site.test" }], rowCount: 1 }; }],
+    [EXTERNAL_ID_SELECT, () => { order.push("select"); return { rows: [{ matrix_id: "@donor:site.test", anonymous: false }], rowCount: 1 }; }],
     [CAPTURE_UPDATE, () => { order.push("update"); return {
       rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "Donor Name", message: "hi", anonymous: false, ordered_cents: 5700 }],
       rowCount: 1,
@@ -407,7 +506,7 @@ test("a completed capture for a signed-in tip credits its cents, keyed on the ca
 
 test("a retry after a credit failure: the first delivery rejects and broadcasts nothing; the retry credits, completes, and broadcasts once", async () => {
   const { pool } = fakePool([
-    [EXTERNAL_ID_SELECT, () => ({ rows: [{ matrix_id: "@donor:site.test" }], rowCount: 1 })],
+    early("@donor:site.test", false),
     [CAPTURE_UPDATE, () => ({
       rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "Donor Name", message: "hi", anonymous: false, ordered_cents: 5700 }],
       rowCount: 1,
@@ -433,7 +532,7 @@ test("a retry after a credit failure: the first delivery rejects and broadcasts 
 
 test("a guest PayPal tip credits nothing", async () => {
   const { pool } = fakePool([
-    [EXTERNAL_ID_SELECT, () => ({ rows: [{ matrix_id: null }], rowCount: 1 })],
+    early(null, false),
     [CAPTURE_UPDATE, () => ({
       rows: [{ id: 1, matrix_id: null, display_name: null, message: null, anonymous: false, ordered_cents: 5700 }],
       rowCount: 1,
@@ -446,9 +545,38 @@ test("a guest PayPal tip credits nothing", async () => {
   assert.equal(credits.recordTipCreditCalls.length, 0);
 });
 
+// Task 96 review: the donor's look is read BEFORE the completing UPDATE's transaction (a lookup on the
+// shared pool while that transaction holds its client could wait for ever). The rules it carries:
+test("a donor lookup that throws writes nothing: no credit, no UPDATE, no owed credit — PayPal sends it again", async () => {
+  const credits = fakeCredits();
+  const { pool, seen } = fakePool([early("@donor:site.test", false), [CAPTURE_UPDATE, () => ({
+    rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "", message: null, anonymous: false, ordered_cents: 5700 }], rowCount: 1 })]]);
+  const calls = stubFetch(ok200);
+  const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool, credits: credits as never,
+    getChatIdentity: async () => { throw new Error("identity read failed"); } });
+  await assert.rejects(() => onCaptureCompleted(completedFixture), /identity read failed/);
+  assert.equal(seen.filter((q) => CAPTURE_UPDATE.test(q.sql) || /site\.ledger_credits|BEGIN/.test(q.sql)).length, 0, "nothing written, no transaction opened");
+  assert.equal(credits.recordTipCreditCalls.length, 0, "not even the points credit");
+  assert.equal(calls.length, 0);
+});
+
+test("a row made anonymous between the early read and the UPDATE (an erase in between): the card is Anonymous, the look read before is dropped", async () => {
+  let looked = 0;
+  const { pool } = fakePool([early("@donor:site.test", false), [CAPTURE_UPDATE, () => ({
+    rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: null, message: null, anonymous: true, ordered_cents: 5700 }], rowCount: 1 })]]);
+  const calls = stubFetch(ok200);
+  const { onCaptureCompleted } = createPaypalWebhookHandlers({ pool, credits: fakeCredits() as never,
+    getChatIdentity: async () => { looked++; return { username: "Account Name", usernameColor: "#ff0000", usernameStyle: null }; } });
+  await onCaptureCompleted(completedFixture);
+  assert.equal(looked, 1, "looked up when the early read said signed in and not anonymous");
+  const body = calls[0]!.body as Record<string, unknown>;
+  assert.deepEqual([body.donor, body.donorMatrixId, body.payerMatrixId, body.usernameColor], ["Anonymous", null, null, null],
+    "the UPDATE's RETURNING is the truth for anonymous");
+});
+
 test("an anonymous PayPal tip still credits the payer — anonymous only hides the name on stream", async () => {
   const { pool } = fakePool([
-    [EXTERNAL_ID_SELECT, () => ({ rows: [{ matrix_id: "@donor:site.test" }], rowCount: 1 })],
+    early("@donor:site.test", true),
     [CAPTURE_UPDATE, () => ({
       rows: [{ id: 1, matrix_id: "@donor:site.test", display_name: "Donor Name", message: null, anonymous: true, ordered_cents: 5700 }],
       rowCount: 1,

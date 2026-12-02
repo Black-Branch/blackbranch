@@ -17,6 +17,7 @@
 import { createElement, type ReactNode } from "react";
 import { TextAa, Rows, Palette, Browsers, Lightning, Bell, UsersThree } from "@phosphor-icons/react/dist/ssr";
 import type { SettingKey, Values } from "./settingsRegistry";
+import { foldSpelling } from "./spellingFold.ts";
 
 // There is no `{ type: "presets" }` item: the preset slots are not a SECTION
 // of one tab — ChatSettings renders them above whichever tab is showing, so
@@ -35,7 +36,7 @@ const ic = (C: typeof TextAa) => createElement(C, { size: 18, weight: "bold" });
 export const TABS: { key: MenuTab; label: string; icon: ReactNode }[] = [
   { key: "text",    label: "Text",        icon: ic(TextAa) },
   { key: "rows",    label: "Chat rows",   icon: ic(Rows) },
-  { key: "colours", label: "Colours",     icon: ic(Palette) },
+  { key: "colours", label: "Colors",     icon: ic(Palette) },
   { key: "site",    label: "Site & bars", icon: ic(Browsers) },
   { key: "effects", label: "Effects",     icon: ic(Lightning) },
   // Behavior: how the chat acts for you.
@@ -52,11 +53,9 @@ export interface MenuSection {
   tab: MenuTab;
   /** A panel drawn after the items: an account-list editor (BehaviorListPanel) — the hidden
    *  people or the highlighted words — or the device's picture storage (PictureStoragePanel). */
-  panel?: "people" | "words" | "storage";
+  panel?: "people" | "words" | "storage" | "notifications" | "tabs";
   /** A sample drawn under the group's controls, in the colours they set (MentionColourPreview). */
   preview?: "mentionColours";
-  /** One line under the group title — what the group does not say by its rows alone. */
-  hint?: string;
   /** Shown only when the install's plugin provides this part ("console" — the console beside
    *  the chat box, app/lib/plugins/chat.ts). The menu's renderer filters on it. */
   plugin?: "console";
@@ -78,6 +77,9 @@ export const SECTIONS: MenuSection[] = [
   { title: "Message text", tab: "text", items: [s("fontFamily"), s("sliderVal"), s("fontWeight"), s("lineHeight"), s("msgGap")] },
   { title: "Names", tab: "text", items: [s("usernameFont"), s("usernameWeight"), s("usernameSat")] },
   { title: "Site text", tab: "text", items: [s("shellFont"), s("tabSize"), s("wordmarkSize"), s("titleSize")] },
+  // Every text surface is on one scale (#256): the message text, the Community's, the pages', the windows'.
+  { title: "Pages", tab: "text", items: [s("pageFont"), s("pageSize")] },
+  { title: "Windows & menus", tab: "text", items: [s("windowFont"), s("windowSize")] },
   // The whole cluster is meaningless with timestamps off.
   { title: "Timestamps", tab: "text", items: [
     s("showTs"), s("tsFormat", (v) => v.showTs), s("tsFont", (v) => v.showTs), s("tsSize", (v) => v.showTs), s("indentTs", (v) => v.showTs),
@@ -95,27 +97,31 @@ export const SECTIONS: MenuSection[] = [
   { title: "Layout", tab: "rows", items: [s("altRows"), s("groupConsecutive"), s("groupIndent", (v) => v.groupConsecutive), s("wrapPadding")] },
   { title: "Emotes", tab: "rows", items: [s("emoteSize"), s("emoteOverlap")] },
   // ── Colours ──
-  { title: "Text colours", tab: "colours", items: [s("textColor"), s("tsColor"), s("fallbackNameMode"), s("fallbackNameColor", (v) => v.fallbackNameMode === "colour")] },
-  { title: "Mentions & highlights", tab: "colours", items: [s("mentionColor"), s("highlightColor")], preview: "mentionColours",
-    hint: "A mention names you or replies to you. A highlight has one of your words from Behavior › Words." },
+  { title: "Text colors", tab: "colours", items: [s("textColor"), s("tsColor"), s("fallbackNameMode"), s("fallbackNameColor", (v) => v.fallbackNameMode === "colour")] },
+  { title: "Mentions & highlights", tab: "colours", items: [s("mentionColor"), s("highlightColor")], preview: "mentionColours" },
   // Model B: one page gradient behind everything (Background 1/2 +
   // Direction); every bar and the chat body are one tint over it, each with its
   // own strength (how see-through it is).
-  { title: "Panel colours", tab: "colours", items: [s("bgStart"), s("bgEnd"), s("bgDir"), s("panelTint"), s("barStrength"), s("bodyStrength")] },
+  { title: "Panel colors", tab: "colours", items: [s("bgStart"), s("bgEnd"), s("bgDir"), s("panelTint"), s("barStrength"), s("bodyStrength")] },
+  { title: "Cards", tab: "colours", items: [s("cardColor")] },
   { title: "Borders", tab: "colours", items: [s("frameColor"), s("frameOpacity")] },
   { title: "Shape", tab: "colours", items: [s("roundedCorners")] },
+  // How windows look (task 86) — a look, so it sits with the panels' Borders and Shape, not in
+  // Behavior › Windows (how they act: float or slide), which is never part of a look.
+  { title: "Windows", tab: "colours", items: [
+    s("winBorderColor"), s("winBorderOpacity"), s("winBorderWidth"), s("winRadius"),
+    s("winFloatShadow"), s("winSlidePad"), s("winSlideShadow")] },
   { title: "Buttons", tab: "colours", items: [s("sendColor"), s("voteColor"), s("donateColor"), s("giftColor")] },
   // ── Site & bars ──
   { title: "Composer", tab: "site", items: [s("emoteBtnOn"), s("emoteAutoSuggest"), s("sendBtnOn"), s("sendToBtnOn"), s("toolsBtnOn")] },
   { title: "Sizes", tab: "site", items: [s("frameWidth"), s("panelGap")] },
-  { title: "On a phone", tab: "site", items: [s("phoneEdgeToEdge"), s("communityPhoneText")],
-    hint: "Only on screens narrower than 608 px." },
-  { title: "Tabs", tab: "site", items: [s("hideTabBar")] },
-  { title: "Player", tab: "site", items: [s("streamAutoMute"), s("playerSmooth")] },
+  { title: "On a phone", tab: "site", items: [s("phoneEdgeToEdge"), s("communityPhoneText")] },
+  { title: "Tabs", tab: "site", items: [s("hideTabBar")], panel: "tabs" },
+  { title: "Player", tab: "site", items: [s("streamAutoMute"), s("playerSmooth"), s("playerAutoPip")] },
   { title: "Storage on this device", tab: "site", items: [
     s("pictureCache"),
     s("pictureCacheEmotes", (v) => v.pictureCache), s("pictureCacheAvatars", (v) => v.pictureCache), s("pictureCachePreviews", (v) => v.pictureCache),
-  ], panel: "storage", hint: "Pictures you have seen show at once the next time. Kept on this device only." },
+  ], panel: "storage" },
   // ── Effects ── (each switch lives here ONCE)
   // GLASS ≠ TRANSPARENCY: `transparencyOn` governs every translucent surface
   // (glass fill, bar tint, chat body tint); `glassOn` governs the blur ONLY,
@@ -132,6 +138,8 @@ export const SECTIONS: MenuSection[] = [
   ] },
   // ── Behavior ──
   { title: "Sound", tab: "behavior", items: [s("mentionSound")] },
+  // The per-device notifications live on the account card's Notifications page; this is the way there.
+  { title: "Notifications", tab: "behavior", items: [], panel: "notifications" },
   { title: "Highlights", tab: "behavior", items: [s("mentionHl"), s("upvoteHl"), s("eventHl"), s("spotlightOn")] },
   { title: "Messages", tab: "behavior", items: [s("ownTint"), s("firstMark"), s("profanityFilter")] },
   // The two lists follow the ACCOUNT on every device (behaviorStore.ts), not the
@@ -139,20 +147,21 @@ export const SECTIONS: MenuSection[] = [
   { title: "People", tab: "behavior", items: [s("hideBots")], panel: "people" },
   { title: "Words", tab: "behavior", items: [], panel: "words" },
   { title: "Tabs", tab: "behavior", items: [s("unreadDots")] },
+  { title: "Direct messages", tab: "behavior", items: [
+    s("dmTabsOn"), s("dmTabRequests", (v) => v.dmTabsOn), s("dmTabDots", (v) => v.dmTabsOn), s("dmTabMax", (v) => v.dmTabsOn),
+  ] },
   { title: "History", tab: "behavior", items: [s("histLength")] },
   { title: "Windows", tab: "behavior", items: [s("winDock"), s("winFrom")] },
   // The terminal's colours and text size are its file, and the terminal is the one way into that
   // file (an immersive experience) — only the chat bar's >_ is here.
   { title: "Terminal", tab: "behavior", items: [s("termButton")], plugin: "console" },
   // ── Community ── (⑥). Text, names, badges, pronouns, avatar size, alternating
-  // rows, colours and the shadow come from the chat's own rows — the hint says so.
-  { title: "Timeline", tab: "community", items: [s("mxLayout"), s("mxAvatars"), s("mxTimes"), s("mxReactSize")],
-    hint: "Text, names, badges, pronouns, avatar size, alternating rows, colours and the shadow follow your chat settings." },
+  // rows, colours and the shadow come from the chat's own rows (the wiki says so; no hint, task 101).
+  { title: "Timeline", tab: "community", items: [s("mxLayout"), s("mxAvatars"), s("mxTimes"), s("mxReactSize")] },
   { title: "Edits & deletions", tab: "community", items: [s("mxEditedTag"), s("mxDeleted")] },
   { title: "Channel list", tab: "community", items: [s("mxUnread"), s("mxHideMuted")] },
   // The Community composer's own key (#242: it sat in Site & bars › Composer, the live chat's).
   { title: "Composer", tab: "community", items: [s("communityReturnKey")] },
-  // No hint (#246): its "Off: …" read as the current state while both switches were on.
   { title: "Privacy", tab: "community", items: [s("mxReceipts"), s("mxTyping")] },
 ];
 
@@ -166,21 +175,29 @@ export const SECTIONS: MenuSection[] = [
 // items whose labels match survive. Groups left with nothing are dropped. An
 // empty/whitespace query returns [] — the caller only searches when the query
 // is non-empty (the tab filter is the normal path).
+/** Words a search finds a setting by besides its label — a name it used to have, so the old word still
+ *  leads to it. Folded like the label (spellingFold.ts). */
+const SEARCH_ALSO: Partial<Record<SettingKey, string>> = {
+  winSlideShadow: "shadow", // "Sliding window shadow" until task 99
+};
+
 export function filterMenuSections(
   sections: readonly MenuSection[],
   query: string,
   labelOf: (key: SettingKey) => string,
   visible: (item: MenuItem) => boolean,
 ): MenuSection[] {
-  const q = query.trim().toLowerCase();
+  // Both sides are folded (spellingFold.ts): "colour" finds "Text color".
+  const q = foldSpelling(query.trim());
   if (!q) return [];
   const out: MenuSection[] = [];
   for (const sec of sections) {
-    const items = sec.title.toLowerCase().includes(q)
+    const title = foldSpelling(sec.title);
+    const items = title.includes(q)
       ? sec.items.filter(visible)
-      : sec.items.filter((it) => visible(it) && labelOf(it.key).toLowerCase().includes(q));
+      : sec.items.filter((it) => visible(it) && foldSpelling(`${labelOf(it.key)} ${SEARCH_ALSO[it.key] ?? ""}`).includes(q));
     // A list panel has no rows of its own: its group title is what search finds.
-    if (items.length > 0 || (sec.panel && sec.title.toLowerCase().includes(q))) out.push({ ...sec, items });
+    if (items.length > 0 || (sec.panel && title.includes(q))) out.push({ ...sec, items });
   }
   return out;
 }

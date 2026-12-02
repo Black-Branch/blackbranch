@@ -50,7 +50,9 @@ test("the lockdown GET carries stream-api's checkable platforms (contract 3), nu
 });
 
 test("the Admin Panel opens on Site; the add-space button is hidden (W18)", () => {
-  assert.match(read("app/(main)/admin/page.tsx"), /redirect\("\/admin\/site"\);/);
+  // Bare /admin reopens where it was left; the first time, on the home: Site.
+  assert.match(read("app/(main)/admin/page.tsx"), /return <AdminPopout at=\{isAddress\(at\) \? at : undefined\} \/>;/);
+  assert.match(read("app/features/instance/adminLayout.ts"), /export const ADMIN_HOME: AdminSection = "site";/);
   assert.match(read("app/features/community/MatrixView.tsx"), /canAddSpace=\{false\}/);
 });
 

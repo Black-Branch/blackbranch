@@ -56,7 +56,11 @@ export function DeviceSection(p: Props) {
                         verified
                       </span>
                     )}
-                    {d.verified === false && (
+                    {d.siteOwn ? (
+                      <span className="text-3xs px-1 py-px rounded bg-surface-1 border border-edge text-muted shrink-0" title="The site's own session for posting announcements as you. It never sets up encryption, so there is nothing to verify. End it with Stop using my account (Admin Panel, Announcements).">
+                        this site&apos;s announcements
+                      </span>
+                    ) : d.verified === false && (
                       <span className="text-3xs px-1 py-px rounded bg-surface-1 border border-edge text-muted shrink-0">
                         unverified
                       </span>
@@ -80,7 +84,7 @@ export function DeviceSection(p: Props) {
                   <span className="text-3xs px-1.5 py-0.5 rounded bg-surface-2 text-muted shrink-0 mt-0.5">
                     Current
                   </span>
-                ) : d.verified === false && p.verifyPhase === "idle" ? (
+                ) : d.verified === false && !d.siteOwn && p.verifyPhase === "idle" ? (
                   <button
                     onClick={() => p.startOutgoing(d.device_id, name)}
                     className="text-3xs px-1.5 py-0.5 rounded bg-yellow-400/10 hover:bg-yellow-400/20 border border-yellow-400/20 text-yellow-400 hover:text-yellow-300 transition-colors shrink-0 mt-0.5"

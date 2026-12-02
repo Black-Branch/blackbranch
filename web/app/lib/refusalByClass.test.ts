@@ -104,8 +104,8 @@ test("wiring: every sender asks the class rule before the status, and the old se
   assert.ok(twitchRefusal > 0 && twitchDown > twitchRefusal, "Twitch: the class rule first, then the status");
   const kickRefusal = chat.indexOf("const refusal = refusalByClass(res.status, body);");
   const kickDown = chat.indexOf('const down = httpUnavailable("kick", res.status);');
-  const kickForbidden = chat.indexOf("kickForbiddenOutcome(await kickFollowersOnly(");
-  assert.ok(kickRefusal > 0 && kickDown > kickRefusal && kickForbidden > kickDown, "Kick: class rule → infrastructure → the per-channel bare 403");
+  const kickForbidden = chat.indexOf("kickForbiddenOutcome(modes, standing)");
+  assert.ok(kickRefusal > 0 && kickDown > kickRefusal && kickForbidden > kickDown, "Kick: class rule → infrastructure → the bare 403 by the chat's modes and the sender's standing");
   assert.doesNotMatch(chat, /kickKnownRefusal|kickErrorOutcome/, "the known-sentence list is retired");
   const delivery = stripComments(readFileSync(new URL("./sendDelivery.ts", import.meta.url), "utf8"));
   assert.doesNotMatch(delivery, /KICK_PATTERNS/, "the known-sentence list is retired");

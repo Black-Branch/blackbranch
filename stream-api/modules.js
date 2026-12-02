@@ -4,7 +4,7 @@
 // and never on env + defaults alone: a slow first query must not boot the owner's install with
 // OBS off. Switches apply at the next restart (`reload: 'restart'`), and by config/modules.mjs's
 // ONE RULE this process's start is when they apply EVERYWHERE: the website shows a module that
-// stream-api serves (the radio) from what this process runs — its GET /config `self` — not from
+// stream-api serves from what this process runs — its GET /config `self` — not from
 // the saved switch.
 //
 // Routes of a module go on the Router this returns, which index.js mounts at the module's place —
@@ -16,7 +16,7 @@ const { MODULES: ALL_MODULES } = require('./instanceSchema.generated.js');
 
 // The manifests stream-api acts on. A module only the website or the ingest service reads (e.g.
 // youtube, stripe, paypal) owns nothing here — no starter, no routes, no boot-line entry.
-const MODULES = ALL_MODULES.filter((m) => m.packages.includes('stream-api'));
+const STREAM_API_MODULES = ALL_MODULES.filter((m) => m.packages.includes('stream-api'));
 
 /**
  * @param {object} o
@@ -27,8 +27,10 @@ const MODULES = ALL_MODULES.filter((m) => m.packages.includes('stream-api'));
  * Every product module ('module' kind) needs a product starter. An owner-only module ('owner'
  * kind) is started by whichever side provides it; with no starter at all it is NOT INSTALLED —
  * the public build, which has no owner folder. Its switch is then ignored.
+ * `modules` is the manifest list (tests hand in an owner module: the product ships none since the room
+ * lights left, ADR 0147, but an install's plugin may bring one).
  */
-function createModules({ instanceConfig, starters, ownerStarters = {}, log = console }) {
+function createModules({ instanceConfig, starters, ownerStarters = {}, log = console, modules: MODULES = STREAM_API_MODULES }) {
   const router = express.Router();
   const running = new Set();
   const all = { ...ownerStarters, ...starters };
@@ -64,4 +66,4 @@ function createModules({ instanceConfig, starters, ownerStarters = {}, log = con
   return { router, started, running: (id) => running.has(id) };
 }
 
-module.exports = { createModules, STREAM_API_MODULES: MODULES };
+module.exports = { createModules, STREAM_API_MODULES };

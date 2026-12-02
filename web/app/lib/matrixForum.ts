@@ -112,6 +112,21 @@ export function previewFromContent(c: ForumContent): string {
   return lines.join(" ").slice(0, 240);
 }
 
+/** A post's words in full, as the thread shows them: the explicit body field, else the body
+ *  without its title line and #tag lines. Line breaks kept, nothing cut. */
+export function descriptionFromContent(c: ForumContent): string {
+  const explicitBody = readFirst(FORUM_BODY, (k) => {
+    const v = c[k];
+    return typeof v === "string" && v.trim() ? v : undefined;
+  });
+  if (explicitBody) return explicitBody.trim();
+  const title = titleFromContent(c);
+  const lines = stripQuoteFallback(typeof c.body === "string" ? c.body : "").split("\n");
+  while (lines.length && !(lines[0] ?? "").trim()) lines.shift();
+  if (lines.length && (lines[0] ?? "").trim().replace(/^#+\s*/, "").toLowerCase() === title.toLowerCase()) lines.shift();
+  return lines.filter((l) => !isHashtagLine(l)).join("\n").trim();
+}
+
 /** Post body preview (everything that isn't the title or the tag line). */
 export function postPreview(ev: MatrixEvent): string {
   return previewFromContent(ev.getContent() as ForumContent);

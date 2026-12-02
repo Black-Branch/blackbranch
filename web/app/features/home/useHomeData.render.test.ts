@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mountHook, serveJson } from "../../lib/testDom.ts";
+import { mountHook, serveJson, React } from "../../lib/testDom.ts";
 import "../../lib/testTsx.ts";
 import { resetHomeStore } from "../../lib/homeStore.ts";
 const { useHomeData } = await import("./useHomeData.ts");
@@ -98,5 +98,49 @@ test("the NEWER of the remembered body and the server's body wins — an older r
     assert.equal(h.current.data?.generatedAt, "2026-09-26T10:00:00.000Z");
   } finally {
     await h.unmount();
+  }
+});
+
+test("task 102: the request carries the person's choices; a new choice asks again at once; a body answering other choices never wins over one answering these (restart and retry)", async () => {
+  const calls: string[] = [];
+  (globalThis as unknown as { fetch: unknown }).fetch = async (url: string) => {
+    calls.push(String(url));
+    const q = String(url).slice("/api/home".length);
+    return json({ ...body, generatedAt: "2026-09-25T11:00:00.000Z", chosen: q, threads: [{ roomId: "!r", roomName: "R", eventId: q || "default", title: q || "default", replyCount: 0, lastTs: 0 }] });
+  };
+  let setQuery: (q: string) => void = () => {};
+  const initial = { ...body, chosen: "?to=r", threads: [] } as never;
+  const h = await mountHook(() => { const [q, set] = React.useState("?to=r"); setQuery = set; return useHomeData(true, initial, q); });
+  try {
+    await h.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    assert.deepEqual(calls, ["/api/home?to=r"], "the choices ride the request");
+    assert.equal(h.current.data?.chosen, "?to=r", "both bodies answer these choices: the newer (the page's own) is drawn, as before");
+    await h.act(async () => { setQuery("?to=n"); });
+    // Before the new answer lands, neither body answers ?to=n: the newer is shown (no blank).
+    await h.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    assert.deepEqual(calls, ["/api/home?to=r", "/api/home?to=n"], "a new choice asks again at once");
+    assert.equal(h.current.data?.chosen, "?to=n", "the body for the new choice is drawn, though the page's own first body is newer");
+  } finally {
+    await h.unmount();
+  }
+});
+
+test("third review F4: a body whose forums and feeds could not be read (choicesUnknown) is asked for again soon, not a minute later; a whole one is not", async () => {
+  const { homeDataTiming } = await import("./useHomeData.ts");
+  const was = homeDataTiming.choicesRetryMs;
+  homeDataTiming.choicesRetryMs = 30;
+  const realFetch = globalThis.fetch;
+  try {
+    for (const [b, want] of [[{ ...body, choicesUnknown: true }, 2], [{ ...body, choices: { forums: [], feeds: [] } }, 1]] as const) {
+      let calls = 0;
+      globalThis.fetch = (() => { calls++; return Promise.resolve(json(calls > 1 ? { ...body, choices: { forums: [], feeds: [] } } : b)); }) as typeof fetch;
+      const h = await mountHook(() => useHomeData(true));
+      await h.act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+      await h.unmount();
+      assert.equal(calls, want, JSON.stringify(Object.keys(b)));
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    homeDataTiming.choicesRetryMs = was;
   }
 });

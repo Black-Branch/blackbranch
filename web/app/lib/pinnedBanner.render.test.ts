@@ -126,7 +126,9 @@ test("the banner FLOATS: an inset, rounded, bordered card — and the measured b
   // PADDING, so offsetHeight (what onHeightChange reports) covers card + gaps
   // and nothing hides under the float. It must not eat clicks beside the card.
   const outer = /^<div class="([^"]*)"/.exec(html)?.[1] ?? "";
-  assert.match(outer, /\babsolute top-0 left-0 right-0 z-10\b/);
+  assert.match(outer, /\babsolute top-0 right-0 z-10\b/);
+  // Its left edge starts past the DM tabs that hang from the same edge (task 84; unset = 0).
+  assert.match(/^<div class="[^"]*" style="([^"]*)"/.exec(html)?.[1] ?? "", /left:var\(--dm-tabs-w, 0px\)/);
   assert.match(outer, /\bp-1\.5\b/, "the inset is padding on the measured box");
   assert.match(outer, /\bpointer-events-none\b/);
   assert.doesNotMatch(outer, /border-b/, "no longer a full-width strip with a bottom rule");

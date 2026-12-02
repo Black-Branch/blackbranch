@@ -75,7 +75,7 @@ const TYPES = `/** @typedef {'string'|'list'|'origin'|'wsOrigin'|'url'|'serverNa
  * @property {string[]} [values]
  * @property {'serverName'} [items]
  * @property {string} [test]
- * @property {'ai'|'setup'|'rig'} [surface]
+ * @property {'ai'|'setup'|'rig'|'community'} [surface]
  * @property {'stream-api'} [writer]
  * @property {boolean} [nullable]
  * @property {boolean} [integer]
@@ -207,6 +207,42 @@ export const COPIES = [
   { source: "config/canonical-standing.mjs", name: "CANONICAL_STANDING", noun: "standing rule", targets: {
     "stream-api": { file: "stream-api/canonicalStanding.generated.js", format: "cjs" },
     web: { file: "web/app/lib/canonicalStanding.generated.mjs", format: "esm" },
+  } },
+  // Where an outbound connection a setting chose may go: the backup container imports the release's
+  // config/address-rule.mjs itself; stream-api's webhook output and web's push sender read their copies.
+  { source: "config/address-rule.mjs", name: "ADDRESS_RULE", noun: "address rule", targets: {
+    "stream-api": { file: "stream-api/addressRule.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/addressRule.generated.mjs", format: "esm" },
+  } },
+  // A Patreon member or user id where it must not be kept in the clear: an erased person's kept lines
+  // (stream-api) and every log line about a member (stream-api and web) — one keyed derivation.
+  { source: "config/patreon-ids.mjs", name: "PATREON_IDS", noun: "derivation", targets: {
+    "stream-api": { file: "stream-api/patreonIds.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/patreonIds.generated.mjs", format: "esm" },
+  } },
+  // "This account is being deleted right now": stream-api's Patreon resolve, hold and erase, and web's
+  // Link Patreon and membership writes ask ONE predicate.
+  { source: "config/deletion-in-progress.mjs", name: "DELETION_IN_PROGRESS", noun: "predicate", targets: {
+    "stream-api": { file: "stream-api/deletionInProgress.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/deletionInProgress.generated.mjs", format: "esm" },
+  } },
+  // A money credit's body with a deleted (or being-deleted) person taken off it (task 108): web's erase
+  // of the credits still owed and its sends, and stream-api's /chat/event, apply ONE rule.
+  { source: "config/erased-payer.mjs", name: "ERASED_PAYER", noun: "rule", targets: {
+    "stream-api": { file: "stream-api/erasedPayer.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/erasedPayer.generated.mjs", format: "esm" },
+  } },
+  // A sticker's total points (task 113): stream-api's boost delivery and web's release of a refused
+  // boost store ONE sum of the boosts that stand.
+  { source: "config/sticker-total.mjs", name: "STICKER_TOTAL", noun: "rule", targets: {
+    "stream-api": { file: "stream-api/stickerTotal.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/stickerTotal.generated.mjs", format: "esm" },
+  } },
+  // The money journal (task 79): stream-api's and web's money ingresses keep what arrives while an
+  // update has the front door closed, and replay it after, in ONE line format both can read.
+  { source: "config/money-journal.mjs", name: "MONEY_JOURNAL", noun: "journal", targets: {
+    "stream-api": { file: "stream-api/moneyJournal.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/moneyJournal.generated.mjs", format: "esm" },
   } },
   // The per-platform liveness vocabulary: stream-ingest owns the states, stream-api relays them and
   // web shows them, all in the same words.

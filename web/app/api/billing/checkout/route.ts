@@ -8,7 +8,7 @@ import { supporterPrice } from "@/app/lib/supporterPrice";
 import { NextRequest } from "next/server";
 import { createSlidingWindowLimiter } from "@/app/lib/rateLimit";
 import pool from "@/lib/db";
-import { entitledElsewhere, subscriptionSources } from "@/app/lib/subscriptions/entitlement";
+import { subscribedElsewhere, subscriptionSources } from "@/app/lib/subscriptions/entitlement";
 import { giftTrialEnd } from "@/app/lib/supportStatus";
 
 export const runtime = "nodejs";
@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
   // subscription — paying twice. Refused unless the viewer saw the warning and chose it
   // (`alsoElsewhere: true`), so a stale page cannot skip it (subscription sources D24, §10.1).
   if (body?.alsoElsewhere !== true) {
-    const other = await entitledElsewhere(pool, matrixId, "stripe", subscriptionSources());
+    const other = await subscribedElsewhere(pool, matrixId, "stripe", subscriptionSources());
     if (other) return Response.json({ error: "subscribed_elsewhere", provider: other.provider, periodEnd: other.periodEnd }, { status: 409 });
   }
 
@@ -58,8 +58,10 @@ export async function POST(req: NextRequest) {
 
   // A gift still running: billing starts when it ends, so the viewer never pays for days the gift
   // already covers (the forward twin of giftServer.ts grantGift, which starts a gift to a paying
-  // subscriber after the paid period). A trialing subscription entitles like an active one
-  // (normaliseStripeStatus). A gift ending inside Stripe's 48-hour trial floor is not waited for.
+  // subscriber after the paid period). The trial itself entitles nothing (subscriptions/entitlement.ts):
+  // the gift does while it stands, so a refunded gift leaves no free trial behind; Stripe still first
+  // charges on the date the viewer was told. A gift ending inside Stripe's 48-hour trial floor is not
+  // waited for.
   const gift = await pool
     .query<{ gift_expires: Date | null }>(
       `SELECT MAX(expires_at) AS gift_expires FROM site.gift_subscriptions

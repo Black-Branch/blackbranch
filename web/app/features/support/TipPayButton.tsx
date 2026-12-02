@@ -202,6 +202,7 @@ export function TipPayButton(props: {
               onLockChange={onLockChange}
               onCaptured={onPaypalCaptured}
               purpose={props.purpose ?? "tip"}
+              cardAvailable={cardAvailable}
             />
             <p className="mt-1 text-xs text-body-dim">
               {points ? `Buying ${pointsCount} ${currencyName()}` : `Tipping ${tipAmount}`} via {method === "paypal" ? "PayPal" : "Venmo"}

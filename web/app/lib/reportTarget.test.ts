@@ -69,7 +69,7 @@ test("Reports are a Mod Panel place, read from the mod-scoped route; the menu an
   assert.match(read("../features/moderation/modLayout.ts"), /\{ key: "reports", label: "Reports",/);
   assert.match(read("../features/moderation/ModPanel.tsx"), /\{shown === "reports" && <ReportsSection /);
   const support = read("../api/mod/support/route.ts");
-  assert.match(support, /export async function GET\(\) \{\s*const modId = await requireMod\(\);/, "mods, not only admins");
+  assert.match(support, /export async function GET\(req: NextRequest\) \{\s*const modId = await requireMod\(\);/, "mods, not only admins");
   assert.match(support, /COALESCE\(cm\.message, cl\.message\) AS message_text/);
   assert.match(read("../components/MessageContextMenu.tsx"), /\{onReport && \(\s*<MenuItem onClick=\{\(\) => \{ onClose\(\); onReport\(\); \}\}>/);
   const chat = read("../features/chat/ChatMessage.tsx");

@@ -99,10 +99,9 @@ test("validateRoomInput: accepts a mods-only, encrypted, unpublished channel wit
   assert.deepEqual(validateRoomInput(row), row);
 });
 
-test("validateRoomInput: a channel everyone can see cannot be encrypted", () => {
-  assert.deepEqual(validateRoomInput({ ...valid, encrypted: true }), {
-    error: "A channel everyone can see cannot be encrypted.",
-  });
+test("validateRoomInput: a channel everyone in the community can see may be encrypted (ADR 0155)", () => {
+  const row = { ...valid, encrypted: true };
+  assert.deepEqual(validateRoomInput(row), row);
 });
 
 test("validateRoomInput: only a channel everyone can see can be published", () => {

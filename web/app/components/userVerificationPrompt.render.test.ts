@@ -75,7 +75,7 @@ test("Decline cancels the request", async () => {
   const m = mount(req);
   await m.click("Decline");
   assert.deepEqual(calls, ["cancel"]);
-  assert.match(m.text(), /Verification cancelled/);
+  assert.match(m.text(), /Verification canceled/);
   m.unmount();
 });
 
@@ -110,12 +110,12 @@ test("the person's user id stands beside the name at every step (a display name 
   m.unmount();
 });
 
-test("the peer cancels while the prompt asks → 'Verification cancelled', and nothing left to press", async () => {
+test("the peer cancels while the prompt asks → 'Verification canceled', and nothing left to press", async () => {
   const { req, calls } = fakeRequest();
   const m = mount(req);
   assert.match(m.text(), /wants to verify you/, "vacuity: the prompt was asking");
   await act(async () => { req.phase = 5; req.emit("change"); });
-  assert.match(m.text(), /Verification cancelled/);
+  assert.match(m.text(), /Verification canceled/);
   assert.equal(m.button("Accept"), undefined, "no Accept on a request that is gone");
   assert.deepEqual(calls, [], "we sent nothing back");
   m.unmount();

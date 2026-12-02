@@ -68,7 +68,7 @@ function PeoplePanel() {
   return (
     <div className="space-y-1 pt-1">
       {lists.hidden.length === 0
-        ? <p className="text-2xs text-secondary">No one hidden. Hide someone from their name card, with /ignore name, or here.</p>
+        ? <p className="text-2xs text-secondary">No one hidden.</p>
         : <ul className="space-y-1">{lists.hidden.map((h) => (
             <Chip key={h.id} label={h.name} removeLabel={`Show ${h.name} again`} onRemove={() => { void unhidePerson(h.id); }} />
           ))}</ul>}
@@ -90,7 +90,7 @@ function WordsPanel() {
   return (
     <div className="space-y-1 pt-1">
       {lists.words.length === 0
-        ? <p className="text-2xs text-secondary">Messages with one of these words get highlighted, like a mention.</p>
+        ? <p className="text-2xs text-secondary">No words yet.</p>
         : <ul className="space-y-1">{lists.words.map((w) => (
             <Chip key={w} label={w} removeLabel={`Remove ${w}`} onRemove={() => { void setHighlightWords((cur) => cur.filter((x) => x !== w)); }} />
           ))}</ul>}

@@ -101,7 +101,8 @@ test("live, income off: graphs and platforms draw, no money is REQUESTED and non
     assert.match(html, /data-chart="viewers"/);
     assert.match(html, /data-chart="chat"/);
     assert.match(html, /data-composition/);
-    assert.match(html, /data-income-hidden/);
+    // Re-pinned by task 101: hidden income says nothing (the Show income switch does).
+    assert.doesNotMatch(html, /data-income-hidden|Income is hidden/);
     assert.doesNotMatch(html, /data-chart="earned"/);
     assert.doesNotMatch(html, /\$/);
     assert.match(html, /A stream title/);
@@ -155,7 +156,7 @@ test("offline: the last stream card; an empty install says how to start", async 
   serve({ live: false, empty: true });
   m = await mount();
   try {
-    assert.match(m.el.innerHTML, /No streams recorded yet/);
+    assert.match(m.el.innerHTML, /No streams yet\./);
     assert.match(m.el.innerHTML, /href="\/admin\/platforms"/);
   } finally { await m.done(); }
 });
@@ -204,7 +205,7 @@ test("chat readers: each platform's reader state from the ingest, a failed one w
   } finally { await m.done(); }
 });
 
-test("chat readers: each platform's live detection shows as a chip, with why it can't tell and YouTube's auto-stop note", async () => {
+test("chat readers: each platform's live detection shows as a chip, with why it can't tell (no YouTube Studio note, task 101)", async () => {
   const at = new Date(now - 60_000).toISOString();
   serve({ readers: { reachable: true, health: { ...readers.health, liveness: {
     twitch: { state: "live", since: at, lastAnswerAt: at, scheduledStart: null, evidence: "helix-live", misses: 0, stale: false },
@@ -224,8 +225,7 @@ test("chat readers: each platform's live detection shows as a chip, with why it 
     assert.equal(yt.textContent, "Can't tell");
     assert.equal(ytRow.querySelector("[data-live-why]")?.textContent, "Can't tell: YouTube showed a consent or bot-check page");
     assert.match(ytRow.querySelector("[data-live-note]")?.textContent ?? "", /No answer for over 15 min/);
-    assert.match(ytRow.querySelector("[data-youtube-note]")?.textContent ?? "", /only when auto-stop is on in YouTube Studio/);
-    assert.equal(m.el.querySelector('[data-platform="twitch"] [data-youtube-note]'), null, "the note is YouTube's only");
+    assert.ok((m.el.querySelector("[data-youtube-note]")) === null, "no note about YouTube Studio on any row");
   } finally { await m.done(); }
 });
 
@@ -236,7 +236,7 @@ test("chat readers: the ingest not answering says so plainly — never an empty 
     const p = m.el.querySelector('[data-readers="unreachable"]');
     assert.ok(p, m.el.innerHTML.slice(0, 200));
     assert.match(p!.textContent ?? "", /did not answer — no platform chat is coming in through it/);
-    assert.equal(m.el.querySelector("[data-reader]"), null);
+    assert.ok((m.el.querySelector("[data-reader]")) === null);
     assert.ok(m.el.querySelector('[data-platform="twitch"] [aria-label="Twitch on the watch page"]'), "the site's side still draws: the rows stay, only the reader lines are missing");
   } finally { await m.done(); }
   serve({ readers: { reachable: true, health: { ok: true, readers: {}, bot: "off" } } });
@@ -267,12 +267,13 @@ test("one card, one row per platform: no separate chat readers card; site rows i
   serve({ readers: allStates });
   const m = await mount();
   try {
-    assert.equal(m.el.querySelector('[data-section="readers"]'), null, "the readers card is merged, not kept beside");
+    assert.ok((m.el.querySelector('[data-section="readers"]')) === null, "the readers card is merged, not kept beside");
     const card = m.el.querySelector('[data-section="platforms"]')!;
     const keys = [...card.querySelectorAll("li[data-platform]")].map((li) => li.getAttribute("data-platform"));
     assert.deepEqual(keys, ["twitch", "youtube", "native", "kick", "streamplace", "zzz"], "every platform once; nothing the reader knows is dropped");
     assert.match(card.textContent ?? "", /Chat bot: running/);
-    assert.match(card.textContent ?? "", /Embed switches apply to viewers at their next page load/);
+    // Re-pinned by task 101: the card's explainer line is gone.
+    assert.doesNotMatch(card.textContent ?? "", /Embed switches apply|A row's Change sets/);
   } finally { await m.done(); }
 });
 
@@ -281,22 +282,25 @@ test("the merged row in each state: reading, failed with its one line, off, star
   serve({ readers: allStates, platforms: withSp });
   const m = await mount();
   try {
-    // Reading + Live + embed switch + title + its link, all in Twitch's ONE row.
+    // Reading + Live + embed switch + title, all in Twitch's ONE row. Task 101: no "Open Twitch ↗"
+    // link — the streamer already knows where Twitch is.
     const tw = rowOf(m.el, "twitch")!;
     assert.equal(tw.querySelector("[data-reader]")?.getAttribute("data-state"), "running");
     assert.match(tw.querySelector("[data-reader]")!.textContent ?? "", /^Chat reader: Reading · 10m ago$/);
     assert.equal(tw.querySelector("[data-live]")?.textContent, "Live");
     assert.ok(tw.querySelector('[aria-label="Twitch on the watch page"]'));
     assert.match(tw.querySelector("[data-title]")?.textContent ?? "", /A stream title · Just Chatting/);
-    assert.match(tw.textContent ?? "", /Change the title on Twitch/);
-    // Failed: the reason's first line only; scheduled chip; both YouTube notes kept.
+    assert.match(tw.textContent ?? "", /Change title or category here/);
+    assert.doesNotMatch(m.el.textContent ?? "", /Open (Twitch|YouTube|Kick) ↗|change it there ↗/);
+    assert.equal(m.el.querySelectorAll('[data-section="platforms"] a[target="_blank"]').length, 0, "no link out to a platform");
+    // Failed: the reason's first line only; scheduled chip; the live note kept.
     const yt = rowOf(m.el, "youtube")!;
     assert.equal(yt.querySelector("[data-reader]")?.getAttribute("data-state"), "failed");
     assert.equal(yt.querySelector("[data-reader-error]")?.textContent, "Chromium could not start: libnss3.so missing");
     assert.match(yt.querySelector("[data-live]")?.textContent ?? "", /^Scheduled for /);
     assert.match(yt.textContent ?? "", /Read while live on YouTube/);
-    assert.match(yt.textContent ?? "", /Read-only here: setting titles and scheduling on YouTube comes with 1.0/);
-    assert.ok(yt.querySelector("[data-youtube-note]"));
+    assert.doesNotMatch(yt.textContent ?? "", /Read-only here/, "titles and scheduling are the Stream info card's now");
+    assert.ok((yt.querySelector("[data-youtube-note]")) === null);
     // Off: no "since"; not set up: the setup jump, the switch, the offline chip.
     const kick = rowOf(m.el, "kick")!;
     assert.equal(kick.querySelector("[data-reader]")?.textContent, "Chat reader: Off");
@@ -309,17 +313,17 @@ test("the merged row in each state: reading, failed with its one line, off, star
     assert.match(sp.querySelector("[data-reader]")?.textContent ?? "", /^Chat reader: Starting · /);
     assert.equal(sp.querySelector("[data-live]")?.textContent, "Can't tell");
     assert.match(sp.querySelector("[data-live-why]")?.textContent ?? "", /^Can't tell: \S/);
-    assert.equal(tw.querySelector("[data-live-why]"), null, "only a can't-tell has a reason line");
+    assert.ok((tw.querySelector("[data-live-why]")) === null, "only a can't-tell has a reason line");
     assert.match(sp.textContent ?? "", /Not read/);
     // The site player has no chat reader: no reader line, no chip — its switch and note only.
     const site = rowOf(m.el, "native")!;
-    assert.equal(site.querySelector("[data-reader]"), null);
-    assert.equal(site.querySelector("[data-live]"), null);
+    assert.ok((site.querySelector("[data-reader]")) === null);
+    assert.ok((site.querySelector("[data-live]")) === null);
     assert.match(site.textContent ?? "", /Plays the Streamplace stream/);
     // A platform only the reader knows: its reader line, no switch.
     const zzz = rowOf(m.el, "zzz")!;
     assert.equal(zzz.querySelector("[data-reader]")?.getAttribute("data-state"), "running");
-    assert.equal(zzz.querySelector('[role="switch"]'), null);
+    assert.ok((zzz.querySelector('[role="switch"]')) === null);
   } finally { await m.done(); }
 });
 
@@ -369,18 +373,20 @@ test("the OBS card: status light, scene buttons and the two tests; a scene tap g
   } finally { await m.done(); }
 });
 
-test("the OBS card with the module off, or no rig page, says so in one line; an inactive tab does not ask", async () => {
+// Re-pinned by task 101: off is a state word in the card's title; no rig page connected is the light's own word.
+test("the OBS card with the module off, or no rig page, says so as a state; an inactive tab does not ask", async () => {
   serve({ rig: { on: false, error: null, connected: 0, pages: [], scenes: [], scene: null, speaking: false, sink: null, url: null } });
   let m = await mount();
   try {
     const obs = m.el.querySelector('[data-section="obs"]')!;
     assert.equal(obs.getAttribute("data-rig-panel"), "off");
-    assert.match(obs.textContent ?? "", /The OBS module is off/);
+    assert.equal(obs.querySelector("[data-state-label]")?.textContent, "Off");
+    assert.doesNotMatch(obs.textContent ?? "", /switched off|restart the chat service/);
   } finally { await m.done(); }
   serve({ rig: { ...rigOn, connected: 0, pages: [], scenes: [] } });
   m = await mount();
   try {
-    assert.match(m.el.querySelector('[data-section="obs"]')?.textContent ?? "", /No rig page is connected/);
+    assert.doesNotMatch(m.el.querySelector('[data-section="obs"]')?.textContent ?? "", /No rig page is connected|browser source/);
     assert.equal(m.el.querySelector('[data-section="obs"] [data-rig-light]')?.getAttribute("data-rig-light"), "off");
   } finally { await m.done(); }
   serve();
@@ -423,8 +429,8 @@ test("a settings jump opens the Admin window at its place (claimed: the stream s
   try {
     const links = [...m.el.querySelectorAll('[data-section="settings"] a')] as HTMLAnchorElement[];
     assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute("href")]), [
-      ["Timer", "/admin/utility?sub=timer"], ["Support bar", "/admin/utility?sub=bar"],
-      ["Effects", "/admin/utility?sub=effects"], ["OBS", "/admin/utility?sub=obs"],
+      ["Timer", "/admin?at=timer"], ["Support bar", "/admin?at=support-bar"],
+      ["Effects", "/admin?at=effects"], ["OBS", "/admin?at=obs"],
     ]);
     dom.window.addEventListener("bb:open-adminpanel", host);
     const click = new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
@@ -460,12 +466,12 @@ test("retry: a chat-reader read that failed says so, and Refresh fills the rows'
   const m = await mount();
   try {
     assert.match(m.el.querySelector('[data-readers="unknown"]')?.textContent ?? "", /Couldn't ask the chat reader service/);
-    assert.equal(m.el.querySelector("[data-reader]"), null);
+    assert.ok((m.el.querySelector("[data-reader]")) === null);
     assert.ok(rowOf(m.el, "twitch")?.querySelector("[data-title]"), "the site's side is there while the readers are not");
     const btn = [...m.el.querySelectorAll('[data-section="platforms"] button')].find((b) => b.textContent === "Refresh") as HTMLButtonElement;
     await act(async () => { btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
     await settle();
-    assert.equal(m.el.querySelector('[data-readers="unknown"]'), null);
+    assert.ok((m.el.querySelector('[data-readers="unknown"]')) === null);
     assert.equal(rowOf(m.el, "twitch")?.querySelector("[data-reader]")?.getAttribute("data-state"), "running");
   } finally { await m.done(); globalThis.fetch = served; }
 });
@@ -496,7 +502,57 @@ test("retry: a scene switch OBS refused says why, and the next tap goes through"
   } finally { await m.done(); globalThis.fetch = served; }
 });
 
+// ── the Announcement card (task 47) ────────────────────────────────────────────────────────────────
+test("the Announcement card sits in the tab; a title typed in Stream info becomes its preview's title", async () => {
+  serve();
+  const served = globalThis.fetch;
+  const announce = { on: true, ready: true, roomId: "!a:site.test", rooms: [], recent: [], check: { status: "ok", detail: "", fix: "" },
+    everyday: { onGoLive: { on: true, env: null }, ping: { on: false, env: null }, template: { value: "{streamer} is live: {title}", stored: true, env: null } },
+    preview: { streamer: "Streamer", title: "What Twitch shows", platforms: ["Twitch"], link: "https://site.test", site: "Site" } };
+  const info = { reads: [{ key: "twitch", label: "Twitch", status: "ready", now: { platform: "twitch", title: "What Twitch shows", categoryName: "Just Chatting", tags: [] } }], youtubeUnits: 0, streamerSet: true, youtubeSpentUntil: null, canReconnect: true };
+  globalThis.fetch = ((url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.startsWith("/api/admin/announce")) { calls.push(u); return Promise.resolve(Response.json(announce)); }
+    if (u.startsWith("/api/admin/stream/info")) { calls.push(u); return Promise.resolve(Response.json(info)); }
+    return served(url, init);
+  }) as typeof fetch;
+  const m = await mount();
+  try {
+    const card = m.el.querySelector('[data-section="announce"]')!;
+    assert.ok(card, "the card is in the tab");
+    assert.ok(calls.includes("/api/admin/announce?preview=1"), calls.join(", "));
+    const preview = () => card.querySelector("[data-announce-preview]")?.textContent;
+    assert.equal(preview(), "Streamer is live: What Twitch shows");
+    const open = m.el.querySelector('[data-section="stream-info"] .chrome-fold-summary') as HTMLButtonElement;
+    await act(async () => { open.click(); });
+    await settle();
+    const title = m.el.querySelector('[data-section="stream-info"] [data-field="title"]') as HTMLInputElement;
+    assert.equal(title.value, "What Twitch shows");
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(title, "Tonight: a new title");
+    await act(async () => { title.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+    await settle();
+    assert.equal(preview(), "Streamer is live: Tonight: a new title");
+  } finally { await m.done(); globalThis.fetch = served; }
+});
+
 // Vacuity anchor for the source scans above: they read real files with real content.
+// Task 101: one page a streamer uses in a hurry, in the order they use it — what is live, the title
+// and the announcement before going live, where it goes out, OBS and the jumps during, the graphs
+// after, the doctor's strip last.
+test("the tab's order: live, Stream info, Announcement, Platforms, OBS, Settings, then the graphs, then Health", async () => {
+  serve();
+  const m = await mount();
+  try {
+    const tab = m.el.querySelector("[data-stream-tab]")!;
+    const order = [...tab.querySelectorAll("[data-live], [data-section], [data-stream-review-bar], [data-chart]")]
+      .map((e) => e.getAttribute("data-section") ?? (e.hasAttribute("data-live") ? "live" : e.hasAttribute("data-stream-review-bar") ? "review-bar" : `chart:${e.getAttribute("data-chart")}`))
+      .filter((x, i, a) => a.indexOf(x) === i);
+    assert.deepEqual(order.slice(0, 7), ["live", "stream-info", "announce", "platforms", "obs", "settings", "review-bar"], order.join(", "));
+    assert.ok(order.indexOf("chart:viewers") > order.indexOf("review-bar"), "the graphs come after their picker");
+    assert.equal(order.at(-1), "health", "the doctor's strip last");
+  } finally { await m.done(); }
+});
+
 test("vacuity: the scanned sources are the real ones", () => {
   const tab = readFileSync(join(import.meta.dirname, "StreamTab.tsx"), "utf8");
   const plat = readFileSync(join(import.meta.dirname, "StreamPlatforms.tsx"), "utf8");

@@ -200,7 +200,7 @@ const INSTANCE_KEYS = [
     ],
     "required": true,
     "label": "API address",
-    "description": "The public origin of stream-api (https://…): radio audio and art, the content-security policy."
+    "description": "The public origin of stream-api (https://…): the rig page, the overlays, webhook addresses and the content-security policy."
   },
   {
     "key": "site.apiWsOrigin",
@@ -642,7 +642,7 @@ const INSTANCE_KEYS = [
       "web"
     ],
     "label": "Sign in with Google",
-    "description": "Make the app in the Google Cloud console: APIs & Services → Credentials → Create credentials → OAuth client ID, type Web application. Paste the redirect URL below under Authorised redirect URIs, then copy the client id and secret here."
+    "description": "Make the app in the Google Cloud console: APIs & Services → Credentials → Create credentials → OAuth client ID, type Web application. Paste the redirect URL below under Authorized redirect URIs, then copy the client id and secret here."
   },
   {
     "key": "signin.google.clientId",
@@ -1120,6 +1120,42 @@ const INSTANCE_KEYS = [
     "description": "The bridge's displayname_template. Its fixed tail (e.g. \" (Discord)\") is stripped for display; its {{if .Bot}}…{{end}} text marks bot accounts. Out Of Your Element adds neither: {{or .Nick .GlobalName .Username}}."
   },
   {
+    "key": "discordBridge.doorUrl",
+    "kind": "url",
+    "default": null,
+    "scope": "server",
+    "module": "discord-bridge",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "DISCORD_BRIDGE_DOOR_URL"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Bridge on another machine: its address",
+    "description": "Only when the Discord bridge runs on another machine than this site: the address of its door, e.g. http://192.168.1.20:6694. Plain http only to an address on your own network; anything else needs https. Unset = the bridge beside the site (the bundle) is used."
+  },
+  {
+    "key": "discordBridge.doorKey",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "discord-bridge",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [
+      "DISCORD_BRIDGE_DOOR_KEY"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Bridge on another machine: its key",
+    "description": "The key in that bridge's door.key file (at least 32 characters). Kept sealed; never shown again."
+  },
+  {
     "key": "community.serviceLocalpart",
     "kind": "localpart",
     "default": "blackbranch",
@@ -1174,6 +1210,25 @@ const INSTANCE_KEYS = [
     ],
     "label": "Keep changes made in Element",
     "description": "Off: a change made to a community channel outside this panel (in Element, say) is put back the way the panel has it, and the panel says what it put back. On: such a change is kept and only listed, for streamers who also run the community from Element. While this is on, changes made HERE to a channel that already exists (its name, topic, picture, who can see or post in it, how long it keeps messages, where it sits) are not applied either: they are listed as differences too. New channels, who is in which channel, and who is a moderator are still applied."
+  },
+  {
+    "key": "community.replayLastVod",
+    "kind": "bool",
+    "default": false,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "COMMUNITY_REPLAY_LAST_VOD"
+    ],
+    "packages": [
+      "web"
+    ],
+    "surface": "community",
+    "label": "Replay the last stream when nobody is live",
+    "description": "On: when nobody is live, the Community player plays the last stream's recording on YouTube first, then the fallback playlist. Off: the fallback playlist only."
   },
   {
     "key": "community.bridgeAccounts",
@@ -1729,6 +1784,25 @@ const INSTANCE_KEYS = [
     ],
     "label": "Leaderboard boards switched off",
     "description": "The boards the Leaderboard does not offer: points (points earned), credit (the vote score), creditRate (the vote score per 100 messages), streams, messages (top messages), emotes (top emotes). Empty = all of them."
+  },
+  {
+    "key": "home.layout",
+    "kind": "string",
+    "maxLength": 256,
+    "default": null,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "HOME_LAYOUT"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Home layout",
+    "description": "The cards on Home, their order, sizes and settings, as everyone starts with them. Set on Home: Edit layout, then Use for everyone. Unset = the product's layout."
   },
   {
     "key": "chat.autoPin.off",
@@ -2517,59 +2591,58 @@ const INSTANCE_KEYS = [
     "description": "One browser source in OBS, the rig page, plays the bot's voice into your stream, draws the bot's avatar, switches scenes on request and pauses the timer on a scene. It connects out from OBS, so it works from any network. Off: the rig page is refused and nothing reaches OBS."
   },
   {
-    "key": "modules.lights",
+    "key": "modules.webhooks",
     "kind": "bool",
     "default": false,
     "scope": "server",
-    "module": "lights",
+    "module": "webhooks",
     "secret": false,
     "reload": "restart",
     "tier": "instance",
     "env": [
-      "MODULE_LIGHTS"
+      "MODULE_WEBHOOKS"
     ],
     "packages": [
       "stream-api"
     ],
-    "label": "Room lights",
-    "description": "Flashes Home Assistant lights on alerts and runs a resting colour wash. Off: Home Assistant is never called."
+    "label": "Webhooks",
+    "description": "Sends your alerts (subs, gifts, tips, cheers, stream start and end, the timer running low) to addresses you choose, as signed HTTP POSTs: lights in Home Assistant, an alert box, any tool that takes a webhook. Off: nothing is sent, and the endpoints you added are kept."
   },
   {
-    "key": "modules.meter",
+    "key": "modules.announce",
     "kind": "bool",
     "default": false,
     "scope": "server",
-    "module": "meter",
+    "module": "announce",
     "secret": false,
-    "reload": "restart",
+    "reload": "live",
     "tier": "instance",
     "env": [
-      "MODULE_METER"
+      "MODULE_ANNOUNCE"
     ],
     "packages": [
-      "stream-api"
+      "web"
     ],
-    "label": "Support meter",
-    "description": "The pace meter on the stream bar, read from a finance snapshot table outside this platform. Off: no meter, and money events are not sent to it."
+    "label": "Go-live announcements",
+    "description": "Posts one line in a room of your community when the stream goes live (the title, the platforms that are up, the site's link), under your own account (one press, nothing to copy) or a separate account, with an @room ping if you want one. An admin can post an announcement there too. When the Discord bridge links that room to a Discord channel, the line reaches Discord as well and the ping arrives as @everyone. Off: nothing is posted."
   },
   {
-    "key": "modules.radio",
+    "key": "modules.push",
     "kind": "bool",
-    "default": false,
+    "default": true,
     "scope": "server",
-    "module": "radio",
+    "module": "push",
     "secret": false,
-    "reload": "restart",
+    "reload": "live",
     "tier": "instance",
     "env": [
-      "MODULE_RADIO"
+      "MODULE_PUSH"
     ],
     "packages": [
-      "web",
-      "stream-api"
+      "web"
     ],
-    "label": "Radio",
-    "description": "The music station that plays when nobody is live, with its library and generated DJ segments. Off: the player has no Radio tab and never names the station, the radio's addresses answer \"not found\", and nothing is refreshed or generated."
+    "label": "Notifications on devices",
+    "description": "Lets each signed-in person turn on notifications on their phone or computer, in Settings, for the stream going live and for an admin's announcement. They arrive with the site closed (on an iPhone, once the site is on the Home Screen). Nobody gets one without pressing the button on their own device. The site makes its own push keys and sends straight to each browser's push service; the message is encrypted to the device. Off: nothing is sent and the card says notifications are off on this site."
   },
   {
     "key": "modules.youtube",
@@ -2735,7 +2808,7 @@ const INSTANCE_KEYS = [
       "stream-api"
     ],
     "label": "Timer pause scene",
-    "description": "The stream timer pauses while OBS shows this scene and plays on any other. Unset = scene changes never pause or play the timer."
+    "description": "With no night running, the stream timer pauses while OBS shows this scene and plays on any other. A night ignores scenes: it ends at the time it was given. Unset = scene changes never pause or play the timer."
   },
   {
     "key": "obs.rigKeyVersion",
@@ -2871,24 +2944,6 @@ const INSTANCE_KEYS = [
     "description": "The ElevenLabs voice id for shouted lines when \"Loud voice for shouting\" is on. Unset = the main voice."
   },
   {
-    "key": "homeassistant.url",
-    "kind": "origin",
-    "default": null,
-    "scope": "server",
-    "module": "lights",
-    "secret": false,
-    "reload": "restart",
-    "tier": "install",
-    "env": [
-      "HA_URL"
-    ],
-    "packages": [
-      "stream-api"
-    ],
-    "label": "Home Assistant address",
-    "description": "Where Home Assistant answers (http://host:8123). Unset = the lights stay off."
-  },
-  {
     "key": "backup.s3.accessKeyId",
     "kind": "secret",
     "default": null,
@@ -2976,10 +3031,11 @@ const INSTANCE_KEYS = [
       "SIGNIN_DISCORD_CLIENT_SECRET"
     ],
     "packages": [
-      "stream-api"
+      "stream-api",
+      "web"
     ],
     "label": "Discord client secret",
-    "description": "The Discord application's client secret. Read by the server when it renders the sign-in service's config, never by the site."
+    "description": "The Discord application's client secret. Read by the server when it renders the sign-in service's config, and by the site for Linked accounts › Link Discord (the same application: add <site>/api/auth/link/discord/callback to its Redirects too)."
   },
   {
     "key": "signin.twitch.clientSecret",
@@ -3445,6 +3501,80 @@ const INSTANCE_KEYS = [
     "description": "Verifies that a Patreon pledge webhook is real."
   },
   {
+    "key": "patreon.clientId",
+    "kind": "string",
+    "maxLength": 200,
+    "default": null,
+    "scope": "server",
+    "module": "patreon",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PATREON_CLIENT_ID"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Patreon client id",
+    "description": "Your Patreon client (Patreon → the developer portal → My Clients). Lets a patron link their Patreon account."
+  },
+  {
+    "key": "patreon.clientSecret",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "patreon",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [
+      "PATREON_CLIENT_SECRET"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Patreon client secret",
+    "description": "Pairs with the Patreon client id."
+  },
+  {
+    "key": "patreon.creatorRefreshToken",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "patreon",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [
+      "PATREON_CREATOR_REFRESH_TOKEN"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Patreon creator refresh token",
+    "description": "From the same client's page. The site reads your campaign's members with it (never writes), and keeps the renewed token itself; paste a new one only if Patreon stops taking it."
+  },
+  {
+    "key": "patreon.tierMap",
+    "kind": "string",
+    "maxLength": 4000,
+    "default": null,
+    "scope": "server",
+    "module": "patreon",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PATREON_TIER_MAP"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Patreon perks",
+    "description": "What each Patreon tier gives a linked patron here, as JSON {\"<Patreon tier id>\":\"supporter\"}; a tier not named gives nothing. Set it with the tier list above. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them)."
+  },
+  {
     "key": "streamlabs.socketToken",
     "kind": "secret",
     "default": null,
@@ -3482,25 +3612,6 @@ const INSTANCE_KEYS = [
     "description": "Scenes, sounds and the bot avatar in OBS."
   },
   {
-    "key": "homeassistant.token",
-    "kind": "secret",
-    "default": null,
-    "scope": "server",
-    "module": "lights",
-    "secret": true,
-    "reload": "live",
-    "tier": "secret",
-    "env": [
-      "HA_TOKEN"
-    ],
-    "packages": [
-      "stream-api"
-    ],
-    "test": "homeassistant",
-    "label": "Home Assistant token",
-    "description": "Room lights."
-  },
-  {
     "key": "ntfy.wakeUrl",
     "kind": "secret",
     "default": null,
@@ -3535,6 +3646,211 @@ const INSTANCE_KEYS = [
     ],
     "label": "Quiet alerts topic",
     "description": "Where non-urgent operator alerts are pushed."
+  },
+  {
+    "key": "push.vapidKey",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "push",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "writer": "stream-api",
+    "label": "Push key",
+    "description": "The private key the site signs its notifications with. Made by the site itself; never typed. Every device turned on under one key stops when the key changes, and asks to be turned on again."
+  },
+  {
+    "key": "push.extraHosts",
+    "kind": "list",
+    "items": "serverName",
+    "default": [],
+    "scope": "server",
+    "module": "push",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PUSH_EXTRA_HOSTS"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "More push services",
+    "description": "The site sends notifications only to the push services of the common browsers (Google's for Chrome and most Android browsers, Mozilla's for Firefox, Apple's for Safari, Microsoft's for Edge). Add the name of another browser's push service here when its people see \"not one this site sends to\"; each name also covers its subdomains."
+  },
+  {
+    "key": "push.ownAddress",
+    "kind": "bool",
+    "default": true,
+    "productDefault": true,
+    "scope": "server",
+    "module": "push",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PUSH_OWN_ADDRESS"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Own push addresses (ntfy)",
+    "description": "Lets each person also send their notifications to their own ntfy topic, for phones without Google's push (a de-Googled Android). They paste the topic's address and type back a code from a test before anything else is sent there; at most two per person. Off: nothing is sent to these addresses and the choice is hidden."
+  },
+  {
+    "key": "announce.roomId",
+    "kind": "string",
+    "maxLength": 255,
+    "default": null,
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_ROOM_ID"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Announcements room",
+    "description": "The room (!…) of the community the announcements are posted in."
+  },
+  {
+    "key": "announce.template",
+    "kind": "string",
+    "maxLength": 1000,
+    "default": null,
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_TEMPLATE"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Go-live message",
+    "description": "What is posted when the stream goes live. Placeholders: {streamer} {title} {platforms} {link} {site}. A line whose placeholders are all empty is left out. Unset = \"{streamer} is live: {title}\", then \"On {platforms}\", then \"{link}\"."
+  },
+  {
+    "key": "announce.onGoLive",
+    "kind": "bool",
+    "default": false,
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_ON_GO_LIVE"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Announce when the stream goes live",
+    "description": "On = one post per stream, when it goes live on any platform. A drop and reconnect within the hour is the same stream: no second post."
+  },
+  {
+    "key": "announce.ping",
+    "kind": "bool",
+    "default": false,
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_PING"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Ping everyone when the stream goes live",
+    "description": "On = the go-live post starts with @room, which notifies everyone in the room (and is @everyone on a linked Discord channel). The account needs the room's power to notify everyone; the community's runs give it that, below a moderator's."
+  },
+  {
+    "key": "announce.as",
+    "kind": "enum",
+    "values": [
+      "me",
+      "account"
+    ],
+    "default": "me",
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_AS"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Post as",
+    "description": "me = the account of the admin who pressed \"Use my account\" (their name and picture; the site keeps a session of that account, named \"Announcements (…)\" in their devices). account = a separate account, its id and token below."
+  },
+  {
+    "key": "announce.meSession",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "announce",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [],
+    "packages": [
+      "web"
+    ],
+    "writer": "web",
+    "label": "Your account's announcements session",
+    "description": "Made by \"Use my account\" and ended by \"Stop using my account\" on the Announcements page; never typed. It can do what that account can."
+  },
+  {
+    "key": "announce.accountId",
+    "kind": "matrixId",
+    "default": null,
+    "scope": "server",
+    "module": "announce",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ANNOUNCE_ACCOUNT_ID"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Announcements account",
+    "description": "With Post as = a separate account: the Matrix id (@name:server) the announcements are posted as. The token below must belong to it."
+  },
+  {
+    "key": "announce.matrixToken",
+    "kind": "secret",
+    "default": null,
+    "scope": "server",
+    "module": "announce",
+    "secret": true,
+    "reload": "live",
+    "tier": "secret",
+    "env": [
+      "ANNOUNCE_MATRIX_TOKEN"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Announcements account token",
+    "description": "With Post as = a separate account: the access token of the announcements account. Whoever holds it can do what that account can. The community's runs give the account only the power to post in its room, and to notify everyone while the ping is on. Where posting itself needs a moderator's power (a room linked to a read-only Discord channel, or one only Staff post in), Matrix lets that power moderate the room too, and the Doctor says so."
   },
   {
     "key": "setup.completedAt",
@@ -3658,7 +3974,7 @@ const MODULES = [
         "id": "pause",
         "title": "Pause the timer on a scene",
         "need": "optional",
-        "explain": "The stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. The rig page tells the site which scene is on, so its page permission must be at least \"Read access to user information\". Type the name exactly as OBS shows it.",
+        "explain": "With no night running, the stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. A night ignores scenes: it ends at the time it was given. The rig page tells the site which scene is on, so its page permission must be at least \"Read access to user information\". Type the name exactly as OBS shows it.",
         "links": [],
         "paste": [],
         "fields": [
@@ -3669,72 +3985,98 @@ const MODULES = [
     ]
   },
   {
-    "id": "lights",
-    "label": "Room lights",
-    "kind": "owner",
+    "id": "webhooks",
+    "label": "Webhooks",
+    "kind": "module",
     "defaultOn": false,
     "packages": [
       "stream-api"
     ],
-    "description": "Flashes Home Assistant lights on alerts and runs a resting colour wash. Off: Home Assistant is never called.",
+    "description": "Sends your alerts (subs, gifts, tips, cheers, stream start and end, the timer running low) to addresses you choose, as signed HTTP POSTs: lights in Home Assistant, an alert box, any tool that takes a webhook. Off: nothing is sent, and the endpoints you added are kept.",
     "api": {
       "files": [
-        "lights.js"
+        "webhook-out.js"
       ]
+    },
+    "settings": [],
+    "doneTest": [
+      "boot:off"
+    ],
+    "setup": [
+      {
+        "id": "endpoint",
+        "title": "Add an endpoint",
+        "need": "optional",
+        "explain": "Admin Panel → Utility → Webhooks: add the address your tool gives you (https only; never this server itself, loopback or link-local — a server on your home network is fine), tick the events it should get and copy the signing secret, which is shown once. \"Send a test\" sends one signed test event, and the page lists the last 50 deliveries. Each request carries X-BlackBranch-Signature (t=<time>,v1=<HMAC-SHA256 of \"<time>.<body>\" with the secret), X-BlackBranch-Event and X-BlackBranch-Delivery. A failed delivery is tried 4 more times over about an hour. The Webhooks page of the docs has the payload and a Home Assistant example.",
+        "links": [
+          {
+            "label": "Docs: webhooks",
+            "url": "https://blackbranch.app/docs/webhooks/"
+          }
+        ],
+        "paste": [],
+        "fields": [],
+        "test": null
+      }
+    ]
+  },
+  {
+    "id": "announce",
+    "label": "Go-live announcements",
+    "kind": "module",
+    "defaultOn": false,
+    "packages": [
+      "web"
+    ],
+    "description": "Posts one line in a room of your community when the stream goes live (the title, the platforms that are up, the site's link), under your own account (one press, nothing to copy) or a separate account, with an @room ping if you want one. An admin can post an announcement there too. When the Discord bridge links that room to a Discord channel, the line reaches Discord as well and the ping arrives as @everyone. Off: nothing is posted.",
+    "api": {
+      "files": []
     },
     "settings": [
-      "homeassistant.url",
-      "homeassistant.token"
+      "announce.roomId",
+      "announce.template",
+      "announce.onGoLive",
+      "announce.ping",
+      "announce.as",
+      "announce.meSession",
+      "announce.accountId",
+      "announce.matrixToken"
     ],
-    "doneTest": [
-      "boot:off"
+    "doneTest": [],
+    "setup": [
+      {
+        "id": "account",
+        "title": "Who it posts as",
+        "need": "optional",
+        "explain": "By default the posts carry your own name and picture: on Admin Panel → Utility → Announcements, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as \"Announcements (…)\" in your devices, until Stop using my account). Only for A separate account: make one on your community's server, make a lasting sign-in for it there with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied out of a chat app stops working after five minutes), type its id and paste that token below; the community's runs give it only the power to post (by hand: 40, not a mod's 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab's Announcement card.",
+        "links": [],
+        "paste": [],
+        "fields": [
+          "announce.accountId",
+          "announce.matrixToken"
+        ],
+        "test": null
+      }
     ]
   },
   {
-    "id": "meter",
-    "label": "Support meter",
-    "kind": "owner",
-    "defaultOn": false,
+    "id": "push",
+    "label": "Notifications on devices",
+    "kind": "module",
+    "defaultOn": true,
     "packages": [
-      "stream-api"
+      "web"
     ],
-    "description": "The pace meter on the stream bar, read from a finance snapshot table outside this platform. Off: no meter, and money events are not sent to it.",
+    "description": "Lets each signed-in person turn on notifications on their phone or computer, in Settings, for the stream going live and for an admin's announcement. They arrive with the site closed (on an iPhone, once the site is on the Home Screen). Nobody gets one without pressing the button on their own device. The site makes its own push keys and sends straight to each browser's push service; the message is encrypted to the device. Off: nothing is sent and the card says notifications are off on this site.",
     "api": {
-      "files": [
-        "meter.js"
-      ]
+      "files": []
     },
-    "settings": [],
-    "doneTest": [
-      "boot:off"
-    ]
-  },
-  {
-    "id": "radio",
-    "label": "Radio",
-    "kind": "owner",
-    "defaultOn": false,
-    "packages": [
-      "web",
-      "stream-api"
+    "settings": [
+      "push.vapidKey",
+      "push.extraHosts",
+      "push.ownAddress"
     ],
-    "description": "The music station that plays when nobody is live, with its library and generated DJ segments. Off: the player has no Radio tab and never names the station, the radio's addresses answer \"not found\", and nothing is refreshed or generated.",
-    "api": {
-      "files": [
-        "radio.js",
-        "radio-dj.js",
-        "radio-art.js",
-        "radio-zip.js"
-      ]
-    },
-    "settings": [],
-    "doneTest": [
-      "boot:off"
-    ],
-    "servesMedia": true,
-    "helpdesk": {
-      "on": "Radio: when nobody is live, the player has a Radio tab that plays music."
-    }
+    "doneTest": []
   },
   {
     "id": "youtube",
@@ -3878,10 +4220,10 @@ const MODULES = [
         "id": "price",
         "title": "The supporter subscription's price",
         "need": "optional",
-        "explain": "Subscriptions need a monthly Price in Stripe. Product catalogue → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.",
+        "explain": "Subscriptions need a monthly Price in Stripe. Product catalog → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.",
         "links": [
           {
-            "label": "Stripe: product catalogue",
+            "label": "Stripe: product catalog",
             "url": "https://dashboard.stripe.com/products"
           }
         ],
@@ -4164,7 +4506,7 @@ function parseInstanceValue(entry, raw) {
     let v = raw;
     if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return { ok: false, error: 'expected JSON' }; } }
     let size = 0;
-    try { size = JSON.stringify(v).length; } catch { return { ok: false, error: 'not serialisable' }; }
+    try { size = JSON.stringify(v).length; } catch { return { ok: false, error: 'not serializable' }; }
     if (size > 32768) return { ok: false, error: 'too large' };
     const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
     const slug = (x) => typeof x === 'string' && /^[a-z0-9-]{1,24}$/.test(x);

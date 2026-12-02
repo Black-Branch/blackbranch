@@ -16,11 +16,12 @@
 // column, which nothing here needs to set. The field itself is untouched
 // server-side and in `/api/mod/timer`'s config passthrough.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { HttpError, postJson, postJsonOrThrow } from "@/app/lib/http";
 import { useStreamTimer } from "@/app/lib/useStreamTimer";
 import { formatTimer } from "@/app/lib/timerLowState";
-import { card, h2, input, btn } from "../shared";
+import { SettingRow, CardSave, CardTitle, StateLabel, boxClass, btn } from "@/app/components/SettingRows";
+import { card } from "../shared";
 
 /** "1h30m" | "90m" | "45s" | "90" (bare = seconds) — sent verbatim, stream-api parses. */
 const DURATION_HINT = "1h30m";
@@ -48,6 +49,7 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
   const [nightSeed, setNightSeed] = useState("");
   const [nightTarget, setNightTarget] = useState("");
   const [busy, setBusy] = useState(false);
+  const id = useId();
 
   // Goes through the SAME /api/mod/timer proxy the `/timer …` slash commands
   // use, so the panel and the commands can never drift apart. `/api/mod/bar`
@@ -114,78 +116,54 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
     }
   }
 
+  // The card's one Save (the panels redesign's rule 3): the starting length and the cap, each
+  // sent only when typed. A cap with no unit is refused BEFORE the call (stream-api also 400s it):
+  // parseDuration reads "10" as 10 SECONDS, so a cap meant as 10 hours would become a 10-second
+  // ceiling that clamps every donation's added time down to nothing for the whole stream.
+  async function saveSettings() {
+    if (capInput.trim() && /^\d+$/.test(capInput.trim())) {
+      note("Cap needs a unit — e.g. 10h or 90m — or 'off'.");
+      return;
+    }
+    if (baseInput.trim()) await call("/api/mod/timer", { action: "config", config: { baseSec: toSeconds(baseInput) } }, "Starting length updated.");
+    if (capInput.trim()) await call("/api/mod/timer", { action: "cap", input: capInput }, "Cap updated.");
+    setBaseInput(""); setCapInput("");
+  }
+  const changes = (baseInput.trim() ? 1 : 0) + (capInput.trim() ? 1 : 0);
+  const box = (k: string) => `${id}-${k}`;
+
   return (
-    <section className={card}>
-      <h2 className={h2}>Timer</h2>
-
-      <div className="flex items-center gap-2 mb-3">
-        <span className="font-mono tabular-nums text-base text-body">
-          {formatTimer(timer.remainingSec)}
-        </span>
-        <span className="text-xs text-secondary">
-          {!timer.known ? "connecting…" : timer.running ? "running" : "paused"}
-          {timer.locked && " · locked"}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap gap-2 mb-3">
-        <button type="button" className={btn} disabled={busy}
-          onClick={() => call("/api/mod/timer", { action: "start" }, "Timer started.")}>
-          Start
-        </button>
-        <button type="button" className={btn} disabled={busy}
-          onClick={() => call("/api/mod/timer", { action: "pause" }, "Timer paused.")}>
-          Pause
-        </button>
-        <button type="button" className={btn} disabled={busy}
-          onClick={() => call("/api/mod/bar", { action: "reset" }, "Bar and timer reset.")}>
-          Reset
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center mb-3">
-        <input className={input} value={amount} placeholder={DURATION_HINT}
-          onChange={(e) => setAmount(e.target.value)} aria-label="Time to add or subtract" />
-        <button type="button" className={btn} disabled={busy || !amount}
-          onClick={() => call("/api/mod/timer", { action: "add", input: amount }, `Added ${amount}.`, true)}>
-          Add
-        </button>
-        <button type="button" className={btn} disabled={busy || !amount}
-          onClick={() => call("/api/mod/timer", { action: "sub", input: amount }, `Subtracted ${amount}.`, true)}>
-          Sub
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center mb-2">
-        <span className="text-sm text-secondary w-24 shrink-0">Set default</span>
-        <input className={input} value={baseInput} placeholder={DURATION_HINT}
-          onChange={(e) => setBaseInput(e.target.value)} aria-label="Default the timer resets to" />
-        <button type="button" className={btn} disabled={busy || !baseInput}
-          onClick={() => call("/api/mod/timer", { action: "config", config: { baseSec: toSeconds(baseInput) } },
-            "Default updated.")}>
-          Save
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center">
-        <span className="text-sm text-secondary w-24 shrink-0">Cap</span>
-        <input className={input} value={capInput} placeholder="8h — or 'off'"
-          onChange={(e) => setCapInput(e.target.value)} aria-label="Maximum the timer may reach" />
-        <button type="button" className={btn} disabled={busy || !capInput}
-          // A bare number is refused BEFORE the call (stream-api also 400s
-          // it): parseDuration reads "10" as 10 SECONDS, so a cap meant as 10
-          // hours would become a 10-second ceiling that clamps every donation's
-          // added time down to nothing for the whole stream.
-          onClick={() => {
-            if (/^\d+$/.test(capInput.trim())) {
-              note("Cap needs a unit — e.g. 10h or 90m — or 'off'.");
-              return;
-            }
-            void call("/api/mod/timer", { action: "cap", input: capInput }, "Cap updated.");
-          }}>
-          Save
-        </button>
-      </div>
+    <>
+      <section className={card} aria-label="Timer">
+        <CardTitle title="Timer" />
+        <form className="mt-2" onSubmit={(e) => { e.preventDefault(); void saveSettings(); }}>
+          <SettingRow layout="line" name={<span className="font-mono tabular-nums">{formatTimer(timer.remainingSec)}</span>} control={
+            <>
+              <StateLabel>{!timer.known ? "Connecting…" : timer.running ? "Running" : "Paused"}</StateLabel>
+              {timer.locked && <StateLabel>Locked</StateLabel>}
+              <button type="button" className={btn} disabled={busy} onClick={() => call("/api/mod/timer", { action: "start" }, "Timer started.")}>Start</button>
+              <button type="button" className={btn} disabled={busy} onClick={() => call("/api/mod/timer", { action: "pause" }, "Timer paused.")}>Pause</button>
+              <button type="button" className={btn} disabled={busy} onClick={() => call("/api/mod/bar", { action: "reset" }, "Bar and timer reset.")}>Reset</button>
+            </>
+          } />
+          <SettingRow layout="line" name="Add or remove time" labelFor={box("amount")} control={
+            <>
+              <input id={box("amount")} className={boxClass("number")} value={amount} placeholder={DURATION_HINT} onChange={(e) => setAmount(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !amount}
+                onClick={() => call("/api/mod/timer", { action: "add", input: amount }, `Added ${amount}.`, true)}>Add</button>
+              <button type="button" className={btn} disabled={busy || !amount}
+                onClick={() => call("/api/mod/timer", { action: "sub", input: amount }, `Removed ${amount}.`, true)}>Remove</button>
+            </>
+          } />
+          <SettingRow layout="line" name="Starting length" labelFor={box("base")} control={
+            <input id={box("base")} className={boxClass("number")} value={baseInput} placeholder={DURATION_HINT} onChange={(e) => setBaseInput(e.target.value)} />
+          } />
+          <SettingRow layout="line" name="Longest it can run" labelFor={box("cap")} control={
+            <input id={box("cap")} className={boxClass("number")} value={capInput} placeholder="8h or off" onChange={(e) => setCapInput(e.target.value)} />
+          } />
+          <CardSave changes={changes} busy={busy} what="Timer" />
+        </form>
+      </section>
 
       {/* Fund the Night. The night is opened as an END TIME in the
           broadcaster's own words ("11pm") and converted to a streamed duration
@@ -193,50 +171,48 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
           stream-api owns the parse and says what it could not read. Seed = the
           free hours the clock OPENS with (a night ignores the marathon's
           default starting time; blank = the 2h default). Target = the night's
-          whole income goal in dollars: at start it overrides the meter's
-          required-$/day for that night, and "Set target" re-prices the RUNNING
-          night — same curve, new total — for when the meter's number is wrong
-          and a big donation would otherwise add insultingly little time. */}
-      <div className="flex flex-wrap gap-2 items-center mt-3">
-        <span className="text-sm text-secondary w-24 shrink-0">Night</span>
-        <input className={input} value={nightEnd} placeholder="end time, e.g. 11pm"
-          onChange={(e) => setNightEnd(e.target.value)} aria-label="Time the night ends" />
-        <input className={input} value={nightSeed} type="number" min="0" step="0.5" placeholder="free hours (2)"
-          onChange={(e) => setNightSeed(e.target.value)} aria-label="Free opening hours (seed)" />
-        <button type="button" className={btn} disabled={busy || !nightEnd}
-          onClick={() => callNight({
-            action: "start", end: nightEnd,
-            seedHours: nightSeed === "" ? undefined : Number(nightSeed),
-            targetUsd: nightTarget === "" ? undefined : Number(nightTarget),
-          }, "Night started.")}>
-          Start night
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center mt-2">
-        <span className="text-sm text-secondary w-24 shrink-0">Target $</span>
-        <input className={input} value={nightTarget} type="number" min="1" step="1" placeholder="income goal"
-          onChange={(e) => setNightTarget(e.target.value)} aria-label="Night target income in dollars" />
-        <button type="button" className={btn} disabled={busy || !nightTarget}
-          onClick={() => callNight({ action: "target", targetUsd: Number(nightTarget) },
-            `Target set — night repriced to $${nightTarget}.`)}>
-          Set target
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center mt-2">
-        <span className="text-sm text-secondary w-24 shrink-0">Extend by</span>
-        <input className={input} value={nightHours} type="number" min="0.25" step="0.5" placeholder="hours"
-          onChange={(e) => setNightHours(e.target.value)} aria-label="Hours to extend the night by" />
-        <button type="button" className={btn} disabled={busy || !nightHours}
-          onClick={() => callNight({ action: "extend", hours: Number(nightHours) }, `Night extended by ${nightHours}h.`)}>
-          Extend
-        </button>
-        <button type="button" className={btn} disabled={busy}
-          onClick={() => callNight({ action: "end" }, "Night ended.")}>
-          End night
-        </button>
-      </div>
-    </section>
+          whole income goal in dollars: at start it replaces the computed
+          price ($24 an hour over the whole clock) for that night, and "Set
+          target" re-prices the RUNNING night — same curve, new total — for when
+          a big donation would otherwise add insultingly little time.
+          Every control here is an action, so the card has no Save. */}
+      <section className={card} aria-label="Fund the Night">
+        <CardTitle title="Fund the Night" />
+        <div className="mt-2">
+          <SettingRow layout="line" name="Ends at" labelFor={box("end")} control={
+            <input id={box("end")} className={boxClass("short")} value={nightEnd} placeholder="11pm" onChange={(e) => setNightEnd(e.target.value)} />
+          } />
+          <SettingRow layout="line" name="Free hours" labelFor={box("seed")} control={
+            <input id={box("seed")} className={boxClass("number")} value={nightSeed} type="number" min="0" step="0.5" placeholder="2" onChange={(e) => setNightSeed(e.target.value)} />
+          } />
+          <SettingRow layout="line" name="Income goal ($)" labelFor={box("target")} control={
+            <>
+              <input id={box("target")} className={boxClass("number")} value={nightTarget} type="number" min="1" step="1" placeholder="—" onChange={(e) => setNightTarget(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !nightTarget}
+                onClick={() => callNight({ action: "target", targetUsd: Number(nightTarget) }, `Target set — night repriced to $${nightTarget}.`)}>Set target</button>
+            </>
+          }>
+            {/* A paid consequence (task 101 review B): pressing it changes what time costs mid-night. */}
+            <p className="text-xs text-secondary" data-reprice>Set target re-prices a night that is running.</p>
+          </SettingRow>
+          <div className="flex justify-end gap-2 py-1.5">
+            <button type="button" className={btn} disabled={busy || !nightEnd}
+              onClick={() => callNight({
+                action: "start", end: nightEnd,
+                seedHours: nightSeed === "" ? undefined : Number(nightSeed),
+                targetUsd: nightTarget === "" ? undefined : Number(nightTarget),
+              }, "Night started.")}>Start night</button>
+          </div>
+          <SettingRow layout="line" name="Extend by (hours)" labelFor={box("hours")} control={
+            <>
+              <input id={box("hours")} className={boxClass("number")} value={nightHours} type="number" min="0.25" step="0.5" placeholder="1" onChange={(e) => setNightHours(e.target.value)} />
+              <button type="button" className={btn} disabled={busy || !nightHours}
+                onClick={() => callNight({ action: "extend", hours: Number(nightHours) }, `Night extended by ${nightHours}h.`)}>Extend</button>
+              <button type="button" className={btn} disabled={busy} onClick={() => callNight({ action: "end" }, "Night ended.")}>End night</button>
+            </>
+          } />
+        </div>
+      </section>
+    </>
   );
 }

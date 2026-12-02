@@ -4,8 +4,12 @@ import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import PlatformIcon, { PLATFORM_COLORS } from "@/app/components/PlatformIcon";
 import { platformLabel, canCrossPost } from "@/app/lib/platforms";
-import { LINKING_IS_PRIVATE, POSTING_IS_SEPARATE, linkedBanner } from "@/app/lib/crossPostCopy";
+import { linkedBanner } from "@/app/lib/crossPostCopy";
+import { SettingRow, StateLabel } from "./SettingRows";
+import { allowSendingLabel, identityOnlyLine, prelinkNoteWords, discordLookLabel, IDENTITY_PLATFORMS, type PrelinkNote } from "@/app/lib/prelinkCopy";
+import { linkErrorWords } from "@/app/lib/linkErrorWords";
 import { wsGet } from "@/app/lib/windowScoped";
+import { discordLookState } from "@/app/lib/discordLookState";
 import { postJson, postJsonOrThrow } from "@/app/lib/http";
 import { fullDate } from "@/app/lib/textFormat";
 import EmptyState from "./EmptyState";
@@ -20,6 +24,8 @@ type LinkedAccount = {
   /** The platform refused this link's refresh: nothing reaches that platform until the
    *  person reconnects — say so, and offer it. */
   expired?: boolean;
+  /** Linked by signing in through the platform: the identity, not yet allowed to post. */
+  identityOnly?: boolean;
 };
 
 type Props = {
@@ -27,6 +33,14 @@ type Props = {
   configuredPlatforms: string[];
   /** site.users.show_links (v153): the person shows their linked platforms on their profile. */
   showLinks?: boolean;
+  /** A sign-in through a platform that could not link it: one calm line each. */
+  prelinkNotes?: PrelinkNote[];
+  /** A Discord link joins the person to the bridge's account here (the bridge's door is set up): only
+   *  then does the Discord row say what it does (ADR 0158; task 70 F4). */
+  identityJoins?: boolean;
+  /** The site knows the bridge's account for this person's Discord link (the bridge has met them):
+   *  with the switch on, their Discord lines wear their look now (discordLookState.ts). */
+  discordPuppetKnown?: boolean;
 };
 
 // Reads ?linked= / ?error= from the URL after OAuth redirect and fires setBanner.
@@ -53,20 +67,8 @@ function BannerReader({ onBanner }: { onBanner: (b: { type: "ok" | "err"; msg: s
       // Next App Router's state off this entry — and any armed back-sentinel
       // mark with it. Only the URL params are being consumed here.
       window.history.replaceState(window.history.state, "", window.location.pathname);
-    } else if (errorParam === "no_youtube_channel") {
-      onBanner({
-        type: "err",
-        msg: "That Google account has no YouTube channel — create one on youtube.com first, then re-link.",
-      });
-      window.history.replaceState(window.history.state, "", window.location.pathname);
-    } else if (errorParam === "permission_declined") {
-      onBanner({
-        type: "err",
-        msg: "A required permission was unchecked on the consent screen — re-link and keep every permission enabled (YouTube needs “Manage your YouTube account” to post chat).",
-      });
-      window.history.replaceState(window.history.state, "", window.location.pathname);
     } else if (errorParam) {
-      onBanner({ type: "err", msg: `Could not link account: ${errorParam.replace(/_/g, " ")}.` });
+      onBanner({ type: "err", msg: linkErrorWords(errorParam, searchParams.get("platform") ?? "") });
       window.history.replaceState(window.history.state, "", window.location.pathname);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot consumption of the OAuth redirect params: it banners and then replaceState()s them out of the URL. replaceState does not update useSearchParams, so re-running on a searchParams/onBanner identity change would re-show a banner for a link that already happened
@@ -74,7 +76,12 @@ function BannerReader({ onBanner }: { onBanner: (b: { type: "ok" | "err"; msg: s
   return null;
 }
 
-export default function AccountLinkPanel({ linked, configuredPlatforms, showLinks: initialShowLinks = false }: Props) {
+/** "Twitch", "Twitch and Kick", "Twitch, Kick or YouTube". */
+function joinWords(names: readonly string[], last: "and" | "or"): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`;
+}
+
+export default function AccountLinkPanel({ linked, configuredPlatforms, showLinks: initialShowLinks = false, prelinkNotes = [], identityJoins = false, discordPuppetKnown = false }: Props) {
   const [accounts, setAccounts] = useState<LinkedAccount[]>(linked);
   const [showLinks, setShowLinks] = useState(initialShowLinks);
   const [savingShow, setSavingShow] = useState(false);
@@ -154,6 +161,24 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
   }
 
   const linkedMap = new Map(accounts.map(a => [a.platform, a]));
+  // What leaves the site (task 104 fix 1: a consent line, true in every state and readable before
+  // the first link): a linked account that can post carries the person's messages there under
+  // their name, unless they pick another place in the chat box's Send to. A sign-in-only link
+  // (Discord) never posts, nor does a link the platform disconnected (until it is reconnected); a
+  // site with nowhere to post says nothing.
+  const postingLinked = accounts.filter((a) => !a.identityOnly && !a.expired && canCrossPost(a.platform)).map((a) => platformLabel(a.platform));
+  const postingOffered = configuredPlatforms.filter(canCrossPost).map(platformLabel);
+  const postingLine = postingLinked.length
+    ? `Your messages here also post to ${joinWords(postingLinked, "and")}, under your name there, unless you pick another place with Send to in the chat box.`
+    : postingOffered.length
+      ? `Linking ${joinWords(postingOffered, "or")} also posts your messages there, under your name, unless you pick another place with Send to in the chat box.`
+      : null;
+  // A platform the site has no link app for still shows when a sign-in linked it (Discord: the
+  // sign-in IS the whole link) or could not: the person sees what their account holds.
+  const shown = [...configuredPlatforms];
+  for (const p of [...accounts.filter((a) => a.identityOnly).map((a) => a.platform), ...prelinkNotes.map((n) => n.platform)]) {
+    if (!shown.includes(p)) shown.push(p);
+  }
 
   return (
     <div className="space-y-3">
@@ -183,41 +208,33 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
         </div>
       )}
 
-      {/* Two separate things, said separately (crossPostCopy.ts — the same pair About and the
-          legal page carry): the LINK is private; POSTING is on by default for a linked account. */}
-      <div className="rounded-xl border border-edge bg-surface-1 px-4 py-3 space-y-2 text-xs text-muted">
-        <p>
-          {LINKING_IS_PRIVATE} Other people see each of your accounts under its own name and are not
-          told they belong to the same person, unless you turn on the switch below.
-          Moderators can see which accounts are linked, to moderate the chat.
-        </p>
-        <p>
-          {POSTING_IS_SEPARATE} So anyone watching both can see it was you. To post here only, choose
-          it with the Send-to button in the chat box; that choice is remembered.
-        </p>
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="text-sm text-body">Show my linked platforms on my profile</span>
+      {/* The link is private: the switch says when it shows. Posting is on by default for a linked
+          account: the one line that says what leaves the site (task 104 "stays"; About and the legal
+          page keep the full pair, crossPostCopy.ts). */}
+      <div className="rounded-xl border border-edge bg-surface-1 px-4 py-2 space-y-1 text-xs text-muted">
+        <SettingRow layout="line" name="Show my linked platforms on my profile" control={
           <Toggle
             on={showLinks}
             onToggle={() => { void toggleShowLinks(); }}
             disabled={savingShow}
             label="Show my linked platforms on my profile"
           />
-        </div>
-        <p>Unlinking an account, or turning the switch off, hides it again.</p>
+        } />
+        {postingLine && <p data-posting-line="">{postingLine}</p>}
+        <p data-mods-see-links="">Moderators can see which accounts are linked.</p>
       </div>
 
-      {configuredPlatforms.length === 0 && (
-        // Say why there is nothing to link, not just that there is nothing.
-        <EmptyState>
-          There is nothing to link yet: this site has no platform sign-in set up (the streamer adds
-          Twitch, Kick and the others in the Admin Panel). Your account works without one.
-        </EmptyState>
+      {shown.length === 0 && (
+        <EmptyState>No platforms to link</EmptyState>
       )}
 
-      {configuredPlatforms.map(platform => {
+      {shown.map(platform => {
         const account = linkedMap.get(platform);
         const isLinked = !!account;
+        const identityOnly = account?.identityOnly === true;
+        // The posting step: the connect flow, where the site has a link app that can post there.
+        const canAllow = identityOnly && configuredPlatforms.includes(platform) && canCrossPost(platform);
+        const notes = prelinkNotes.filter((n) => n.platform === platform);
         const isBusy = pending === platform;
         const color = PLATFORM_COLORS[platform] ?? "#888";
         const label = platformLabel(platform);
@@ -236,9 +253,31 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
 
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-body">{label}</div>
-              {isLinked && account.expired ? (
-                <div className="text-xs text-amber-300">
-                  Disconnected by {label} — reconnect to post there again
+              {/* "Disconnected" only where its Reconnect button sits beside it (a sign-in-only link
+                  has no Reconnect: it keeps its own row). */}
+              {isLinked && account.expired && !identityOnly ? (
+                <div className="mt-0.5"><StateLabel tone="warn">Disconnected</StateLabel></div>
+              ) : isLinked && identityOnly && identityJoins && IDENTITY_PLATFORMS.includes(platform) ? (
+                <>
+                  <div className="text-xs text-muted truncate">
+                    {account.displayName ?? account.platform} · linked {fullDate(account.linkedAt)}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <span className="inline-flex" data-identity-meaning=""><StateLabel>{discordLookLabel(discordLookState(showLinks, discordPuppetKnown), label)}</StateLabel></span>
+                    {/* The same one switch as above, offered where its effect is read (task 70): its own
+                        write path (toggleShowLinks → PATCH /api/account-links), never set by a link. Named
+                        for what it does, so no line under it is needed (task 104). */}
+                    {!showLinks && (
+                      <button type="button" data-discord-show-links="" onClick={() => { void toggleShowLinks(); }} disabled={savingShow}
+                        className="min-h-9 text-xs font-medium px-3 py-1.5 rounded-lg border border-edge bg-surface-1 hover:bg-surface-2 text-body transition-colors disabled:opacity-40">
+                        {savingShow ? "…" : "Show my linked platforms"}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : isLinked && identityOnly ? (
+                <div className="text-xs text-muted truncate">
+                  {account.displayName ?? account.platform} · {identityOnlyLine(label)} {fullDate(account.linkedAt)}
                 </div>
               ) : isLinked ? (
                 <div className="text-xs text-muted truncate">
@@ -247,11 +286,23 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
               ) : (
                 <div className="text-xs text-muted">Not linked</div>
               )}
+              {notes.map((n) => (
+                <div key={n.kind} className="text-xs text-muted">{prelinkNoteWords(n.kind, label)}</div>
+              ))}
             </div>
 
             {isLinked ? (
               <div className="shrink-0 flex items-center gap-3">
-                {account.expired ? (
+                {identityOnly ? (canAllow && (
+                  <button
+                    onClick={() => handleLink(platform)}
+                    disabled={isBusy}
+                    className="text-xs font-medium px-3 py-1.5 rounded-lg border border-edge bg-surface-1 hover:bg-surface-2 text-body transition-colors disabled:opacity-40"
+                    style={isBusy ? {} : { borderColor: `${color}44` }}
+                  >
+                    {isBusy ? "…" : allowSendingLabel(label)}
+                  </button>
+                )) : account.expired ? (
                   <button
                     onClick={() => handleLink(platform)}
                     disabled={isBusy}
@@ -302,7 +353,7 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
                   Cancel
                 </button>
               </div>
-            ) : (
+            ) : !configuredPlatforms.includes(platform) ? null : (
               <button
                 onClick={() => handleLink(platform)}
                 disabled={isBusy}

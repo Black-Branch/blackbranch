@@ -9,6 +9,7 @@ import { useChatSocket, type ChatSocketEvent } from "@/app/lib/useChatSocket";
 import { useSetting } from "@/app/lib/useSetting";
 import { spotlightKeyOf, type SpotlightPick } from "@/app/lib/chatSpotlight";
 import { mergeOverlayHistory, seedOverlayRows } from "@/app/lib/chatOverlaySeed";
+import { withStickerTotal } from "@/app/lib/useChatMessages";
 import { CHAT_OVERLAY_CAP } from "@/app/lib/chatCaps";
 import { ScrollBottomBeforeHydration } from "@/app/components/ScrollBottomBeforeHydration";
 import ChatMessage from "./ChatMessage";
@@ -17,6 +18,7 @@ import UserCard from "@/app/components/UserCard";
 import { USER_CARD_H, clampCardLeft } from "@/app/lib/userCardLayout";
 import { useChatBgContrastRef } from "@/app/lib/useChatBgContrastRef";
 import { OverlaySettingsPanel } from "./OverlaySettingsPanel";
+import { setChatBoxHeight } from "@/app/lib/stickerFit";
 
 const MAX_MESSAGES = CHAT_OVERLAY_CAP;
 
@@ -103,6 +105,9 @@ export default function ChatOverlay({ scaleFactor = 1.5, initialMessages, initia
           ? { ...m, score: data.score }
           : m
       ));
+    } else if (data.type === "stickerTotal") {
+      // A refused boost was refunded: the sticker's true size, in place (useChatMessages.ts's rule).
+      setMessages((prev) => withStickerTotal(prev, data));
     } else if (data.type === "delete") {
       // String() both sides: the wire id and ChatMsg.id are each string|number.
       setMessages(prev => prev.filter(m => !(String(m.id) === String(data.messageId) && m.platform === data.platform)));
@@ -174,7 +179,7 @@ export default function ChatOverlay({ scaleFactor = 1.5, initialMessages, initia
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const assertBottom = () => { el.scrollTop = el.scrollHeight; };
+    const assertBottom = () => { setChatBoxHeight(el); el.scrollTop = el.scrollHeight; };
     const ro = new ResizeObserver(assertBottom);
     ro.observe(el);
     if (contentRef.current) ro.observe(contentRef.current);

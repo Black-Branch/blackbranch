@@ -3,14 +3,13 @@
 // interval and after every identity merge, guarded by single-flight + coalesce.
 
 const { refreshNames } = require('./names');
-const { NATIVE_SQL } = require('./native-platform');
 const { ERASED_CANONICAL } = require('./account-erase');
 
 const REFRESH_MS = 2 * 60 * 1000;
 
 // SINGLE-FLIGHT + COALESCE. refreshAggregates is a six-statement full rebuild
 // over stream.chat_log — a CTE LEFT JOINing stream.users to the whole table
-// with per-user correlated LIMIT-100 subqueries, then five full-table UPDATEs
+// with per-user correlated LIMIT-100 subqueries, then four full-table UPDATEs
 // with PERCENT_RANK windows. Without an in-flight guard a pass longer than
 // REFRESH_MS stacks on itself, and every identity merge detaches another copy,
 // so a burst of merges launches many concurrent full rebuilds against the pool
@@ -57,7 +56,10 @@ function makeRefresher(work, onError = () => {}) {
 // `afterAggregates` is the install plugin's own step over the fresh stats: a scoring plugin derives its labels from the scores there. The product derives none —
 // no scorer, no labels. It runs once per rebuild, after the product's last statement; a failure is
 // logged and costs neither this pass's stats nor the next pass.
-function createAggregates({ pool: realPool, schedule = setInterval, cancel = clearInterval, excludeEventTypes = [], afterAggregates = null }) {
+//
+// No money here: the rebuild neither sums a person's payments nor ranks people by them. A figure
+// over the ledger is summed where it is needed, for a stated window (a stream, a night).
+function createAggregates({ pool: realPool, schedule = setInterval, cancel = clearInterval, afterAggregates = null }) {
   // Every statement of a pass goes through this guard. Once stop() is called (the drain), the
   // statement already running finishes and the NEXT one is refused — so the drain waits for one
   // statement, never for the rest of a long rebuild, and the pass ends without touching an ended
@@ -69,9 +71,9 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
       : realPool.query(...args)),
   };
   // DIRTY-FLAG. A pass is expensive and runs every two minutes, while chat_log
-  // is silent most of the day. The rebuild's INSERT inputs are append-only
-  // (chat_log, support_events), so a MAX(id) watermark pair detects every new
-  // row. Two things it cannot see, each handled explicitly:
+  // is silent most of the day. The rebuild's INSERT input is append-only
+  // (chat_log), so a MAX(id) watermark detects every new row. Two things it
+  // cannot see, each handled explicitly:
   //   • late karma/intelligence UPDATEs land on existing rows after the last
   //     insert → ONE settle pass runs after the watermark stops moving;
   //   • identity merges rewrite user_id IN PLACE → mergeCanonicals calls
@@ -82,11 +84,10 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
 
   async function readWatermark() {
     const { rows } = await pool.query(`
-      SELECT (SELECT COALESCE(MAX(id), 0) FROM stream.chat_log)       AS c,
-             (SELECT COALESCE(MAX(id), 0) FROM stream.support_events) AS s
+      SELECT (SELECT COALESCE(MAX(id), 0) FROM stream.chat_log) AS c
     `);
     const r = rows[0] || {};
-    return `${r.c}:${r.s}`;
+    return String(r.c);
   }
 
   async function refreshAggregates() {
@@ -111,7 +112,6 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
     if (renamed) console.log(`[Refresh] ${renamed} name(s) set by the naming rule`);
 
     // ── Step 1: Raw metrics ──────────────────────────────────────────────
-    // Lifetime support excludes currency spends — spectacle, not support.
     await pool.query(`
       WITH user_metrics AS (
         SELECT
@@ -144,7 +144,7 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
         GROUP BY u.id, u.name
       )
       INSERT INTO stream.user_stats (
-        user_id, name, activity, streams, support,
+        user_id, name, activity, streams,
         karma, intelligence, avg_message_words,
         std_karma, extreme_pct,
         is_member, sub_tier, updated_at
@@ -154,7 +154,6 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
         um.name,
         um.activity,
         um.streams,
-        COALESCE(s.support, 0.0),
         COALESCE(um.karma_100, 0.5),
         um.intel_100,
         um.avg_words,
@@ -164,18 +163,6 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
         r.sub_tier,
         NOW()
       FROM user_metrics um
-      LEFT JOIN (
-        SELECT user_id, SUM(amount_usd) AS support
-        FROM stream.support_events
-        -- event_type is nullable; a blank kind lands as NULL, and bare
-        -- <> ALL(...) against NULL is NULL, which WHERE drops. COALESCE
-        -- keeps an untyped row counted as support instead of losing it.
-        -- Platform-scoped: only the site's own coin-spend rows are excluded —
-        -- an external platform's donation that happens to carry
-        -- event_type='cheer' must still count toward lifetime support.
-        WHERE NOT (platform IN ${NATIVE_SQL} AND COALESCE(event_type, '') = ANY($1::text[]))
-        GROUP BY user_id
-      ) s ON s.user_id = um.user_id
       LEFT JOIN LATERAL (
         SELECT is_member, NULLIF(TRIM(tier), '') AS sub_tier
         FROM stream.chat_log WHERE user_id = um.user_id
@@ -185,7 +172,6 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
         name              = EXCLUDED.name,
         activity          = EXCLUDED.activity,
         streams           = EXCLUDED.streams,
-        support           = EXCLUDED.support,
         karma             = EXCLUDED.karma,
         intelligence      = EXCLUDED.intelligence,
         avg_message_words = EXCLUDED.avg_message_words,
@@ -194,10 +180,10 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
         is_member         = EXCLUDED.is_member,
         sub_tier          = EXCLUDED.sub_tier,
         updated_at        = NOW()
-    `, [excludeEventTypes]);
+    `);
 
     // ── Step 2: Karma percentile (among users with activity >= 5) ────────
-    // PERCENT_RANK like steps 3/5/6 — the correlated-COUNT form this replaces
+    // PERCENT_RANK like steps 4/5 — the correlated-COUNT form this replaces
     // was O(n²) over the qualified pool (the pass's dominant cost at 216k
     // rows). Same strict-less semantics; denominator is N-1 instead of N,
     // which rounds to the same int everywhere but the single top row.
@@ -210,26 +196,7 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
       WHERE us.user_id = r.user_id
     `);
 
-    // ── Step 3: Support tier ─────────────────────────────────────────────
-    await pool.query(`
-      UPDATE stream.user_stats SET support_tier = 'None'
-      WHERE support = 0 AND is_member = false
-    `);
-    await pool.query(`
-      UPDATE stream.user_stats us SET support_tier = CASE
-        WHEN pct >= 0.90 THEN 'Blessing'
-        WHEN pct >= 0.75 THEN 'Patron'
-        WHEN pct >= 0.50 THEN 'Contributor'
-        ELSE                  'Supporter'
-      END
-      FROM (
-        SELECT user_id, PERCENT_RANK() OVER (ORDER BY support) AS pct
-        FROM stream.user_stats WHERE support > 0 OR is_member = true
-      ) r
-      WHERE us.user_id = r.user_id
-    `);
-
-    // ── Step 4: Word count tier (absolute thresholds) ────────────────────
+    // ── Step 3: Word count tier (absolute thresholds) ────────────────────
     await pool.query(`
       UPDATE stream.user_stats SET word_count_tier = CASE
         WHEN avg_message_words IS NULL THEN NULL
@@ -239,7 +206,7 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
       END
     `);
 
-    // ── Step 5: Regularity tier (percentile of streams attended) ─────────
+    // ── Step 4: Regularity tier (percentile of streams attended) ─────────
     await pool.query(`
       UPDATE stream.user_stats us SET regularity_tier = CASE
         WHEN pct <= 0.25 THEN 'Stranger'
@@ -254,7 +221,7 @@ function createAggregates({ pool: realPool, schedule = setInterval, cancel = cle
       WHERE us.user_id = r.user_id AND us.activity > 0
     `);
 
-    // ── Step 6: Intelligence tier (percentile within qualified pool) ──────
+    // ── Step 5: Intelligence tier (percentile within qualified pool) ──────
     await pool.query(`
       UPDATE stream.user_stats us SET
         intelligence_tier = CASE

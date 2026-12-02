@@ -108,7 +108,10 @@ test("a federated id (another homeserver) keeps its server, so it stays unambigu
 const CALLERS = [
   ["app", "api", "points", "spend", "sound", "route.ts"],
   ["app", "api", "points", "spend", "sticker", "route.ts"],
-  ["app", "api", "billing", "webhook", "route.ts"],
+  // The Stripe webhook's post-verification path (task 79): its donation recorder and its paid-month
+  // credit (task 96) take the helper as a dependency, bound to it at the bottom.
+  ["app", "lib", "donationRecorder.ts"],
+  ["app", "lib", "paidInvoiceCredit.ts"],
 ];
 
 for (const p of CALLERS) {

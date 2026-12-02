@@ -22,7 +22,7 @@ const refusal = (status: number, data: string) => new Response(JSON.stringify({ 
 const ok = () => new Response(null, { status: 204 });
 
 /** The deps with every outside thing recorded: the bridge's calls, the SQL, the host's verbs. */
-function world(opts: { rows?: Row[]; links?: BridgeLinks | null; bridge?: (Response | Error)[]; runs?: boolean; reconciler?: boolean; token?: boolean; bridgeForgets?: boolean; freshRead?: BridgeLinks; spaceKeeps?: "links" | "guild" } = {}) {
+function world(opts: { rows?: Row[]; links?: BridgeLinks | null; bridge?: (Response | Error)[]; runs?: boolean; reconciler?: boolean; token?: boolean; bridgeForgets?: boolean; freshRead?: BridgeLinks; spaceKeeps?: "links" | "guild"; mirrorChannel?: string } = {}) {
   const rows = opts.rows ?? [general()];
   const bridgeAnswers = [...(opts.bridge ?? [])];
   const calls = { bridge: [] as string[], verbs: [] as string[], sql: [] as { sql: string; params: unknown[] }[], host: [] as string[], reconcile: 0 };
@@ -31,6 +31,7 @@ function world(opts: { rows?: Row[]; links?: BridgeLinks | null; bridge?: (Respo
   const pool = {
     query: async <R extends object>(sql: string, params: unknown[] = []) => {
       calls.sql.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+      if (/FROM site\.forum_mirror WHERE discord_channel_id = \$1/.test(sql)) return { rows: (params[0] === opts.mirrorChannel ? [{ one: 1 }] : []) as unknown as R[] };
       if (/^\s*SELECT id, name, see_rule/.test(sql) && /WHERE id = \$1/.test(sql)) return { rows: rows.filter((r) => r.id === params[0]) as unknown as R[] };
       if (/^\s*SELECT id, name, see_rule/.test(sql)) return { rows: rows as unknown as R[] };
       if (/SELECT id FROM site\.community_rooms WHERE discord_channel_id = \$1/.test(sql)) return { rows: rows.filter((r) => r.discord_channel_id === params[0] && r.id !== params[1]) as unknown as R[] };
@@ -210,6 +211,18 @@ test("link a room: the server must be linked first; another room's channel is re
   const w = world({ rows: [general(), general({ id: 2, name: "other", discord_channel_id: CHANNEL })] });
   assert.match(String((await read(await linkRoomResponse(json({ roomId: 1, channelId: CHANNEL }), w.deps))).body.error), /linked to another room/);
   assert.deepEqual(w.calls.bridge, []);
+});
+
+test("link a room: the forum mirror's Discord channel is refused, so the bridge never links it too", async () => {
+  const w = world({ mirrorChannel: CHANNEL });
+  const r = await read(await linkRoomResponse(json({ roomId: 1, channelId: CHANNEL }), w.deps));
+  assert.equal(r.status, 409);
+  assert.match(String(r.body.error), /forum mirror's/);
+  assert.deepEqual(w.calls.bridge, []);
+  assert.equal(w.rows[0]!.discord_channel_id, null, "the row is not marked");
+  // Vacuity: another channel is linked as before.
+  const ok2 = world({ mirrorChannel: "100000000000009999" });
+  assert.equal((await linkRoomResponse(json({ roomId: 1, channelId: CHANNEL }), ok2.deps)).status, 200);
 });
 
 const HELD: BridgeLinks = { guilds: [{ guildId: GUILD, spaceId: HUB, privacyLevel: 1 }], links: [{ channelId: CHANNEL, roomId: ROOM, guildId: GUILD, name: "test" }] };

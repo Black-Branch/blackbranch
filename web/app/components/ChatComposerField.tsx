@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAT_FONT, CHAT_FONT_SM } from "@/app/lib/chatFont";
+import { CHAT_FONT, CHAT_FONT_SM, FIELD_CHAT_FONT } from "@/app/lib/chatFont";
 import React, { useLayoutEffect, useRef } from "react";
 import EmotePicker from "./EmotePicker";
 import { Smiley } from "@phosphor-icons/react/dist/ssr";
@@ -9,6 +9,7 @@ import { CTL_SIZE } from "@/app/lib/composerControls";
 import type { EmoteMap } from "@/app/lib/useEmotes";
 import { Q_POINTER_COARSE } from "@/app/lib/deviceQueries";
 import { CharCounter } from "./CharCounter";
+import { pickNoteForm, actionLabelScale } from "@/app/lib/refusalNoteFit";
 import { preparePicker } from "@/app/lib/emotePickerWarm";
 
 const NO_EMOTES: EmoteMap = {};
@@ -19,6 +20,10 @@ type RefusalNoteProp = {
   /** Every length of it, longest first; the longest that fits the field is shown. */
   forms?: string[];
   onDismiss: () => void;
+  /** A button beside the line: "Follow" → the channel page, opened in a new tab (ADR 0151). */
+  /** With `href`: a link opened in a new tab (Follow). Without: a button that only runs `onClick`
+   *  (Reconnect opens Linked accounts in place). */
+  action?: { label: string; href?: string; onClick?: () => void };
 };
 
 /**
@@ -27,25 +32,40 @@ type RefusalNoteProp = {
  * name and the controls sharing the row — so it MEASURES. An invisible,
  * out-of-flow copy of each form gives its natural width; the longest that fits
  * the slot is shown, the rest are `hidden`. Only below the shortest form does the
- * last one truncate, and the full sentence is always in the title and the
- * sr-only text. The choice is applied to the DOM directly (a layout effect,
+ * last one truncate — and with a button beside it, not even that: no words (the button names
+ * the platform and the fix; refusalNoteFit.ts). The full sentence is always in the title and the
+ * sr-only text. The button's label is never clipped: it is drawn smaller if it must be. The choice is applied to the DOM directly (a layout effect,
  * before paint) — no state, so no extra render per resize.
  *
  * pointer-events off on the line (a tap still lands in the field and focuses
- * it), on for the ✕. `right-9` keeps it clear of the emote button.
+ * it), on for the action link and the ✕. `right-9` keeps it clear of the emote button.
  */
 function RefusalNoteLine({ note }: { note: RefusalNoteProp }) {
   const forms = note.forms?.length ? note.forms : [note.text];
+  const hasAction = !!note.action;
+  const lineRef = useRef<HTMLSpanElement>(null);
   const slotRef = useRef<HTMLSpanElement>(null);
-  const key = forms.join("\n");
+  const actionRef = useRef<HTMLElement>(null);
+  const key = `${forms.join("\n")}\n${note.action?.label ?? ""}`;
   useLayoutEffect(() => {
+    const line = lineRef.current;
     const slot = slotRef.current;
-    if (!slot) return;
+    if (!line || !slot) return;
     const measure = () => {
-      const avail = slot.clientWidth;
+      // The button first: its label is never clipped. Natural width at the base size, against the
+      // line's room minus everything else on it (the ✕, the gaps, the padding).
+      const btn = actionRef.current;
+      if (btn) {
+        btn.style.fontSize = "";
+        const cs = (line.ownerDocument.defaultView ?? window).getComputedStyle(line);
+        const gap = parseFloat(cs.columnGap) || 0;
+        const dismiss = line.querySelector<HTMLElement>("[data-note-dismiss]")?.getBoundingClientRect().width ?? 0;
+        const room = line.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - dismiss - 2 * gap;
+        const scale = actionLabelScale(btn.scrollWidth, room);
+        if (scale < 1) btn.style.fontSize = `calc(${CHAT_FONT_SM} * ${scale})`;
+      }
       const copies = [...slot.querySelectorAll<HTMLElement>("[data-note-form]")];
-      const found = copies.findIndex((c) => c.scrollWidth <= avail);
-      const pick = found < 0 ? copies.length - 1 : found;
+      const pick = pickNoteForm(copies.map((c) => c.scrollWidth), slot.clientWidth, hasAction);
       slot.querySelectorAll<HTMLElement>("[data-note-option]").forEach((o, i) => {
         o.hidden = i !== pick;
         o.toggleAttribute("data-note-shown", i === pick);
@@ -54,15 +74,17 @@ function RefusalNoteLine({ note }: { note: RefusalNoteProp }) {
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
-    ro.observe(slot);
+    ro.observe(line);
     return () => ro.disconnect();
-  }, [key]);
+  }, [key, hasAction]);
   return (
     <span
+      ref={lineRef}
       data-refusal-note
       role="status"
       title={note.text}
-      className="absolute inset-y-0 left-0 right-9 flex items-center gap-1.5 pl-4 leading-tight text-secondary pointer-events-none select-none min-w-0"
+      // With a button the emote button steps aside (below), so the line takes the field's width.
+      className={`absolute inset-y-0 left-0 ${hasAction ? "right-0 pr-3" : "right-9"} flex items-center gap-1.5 pl-4 leading-tight text-secondary pointer-events-none select-none min-w-0`}
       style={{ fontSize: CHAT_FONT_SM, fontFamily: "var(--chat-font-family, inherit)" }}
     >
       <span className="sr-only">{note.text}</span>
@@ -74,10 +96,36 @@ function RefusalNoteLine({ note }: { note: RefusalNoteProp }) {
           <span key={`o${i}`} data-note-option aria-hidden="true" className="block truncate">{f}</span>
         ))}
       </span>
+      {note.action?.href ? (
+        <a
+          href={note.action.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          ref={actionRef as React.RefObject<HTMLAnchorElement>}
+          data-note-action
+          onMouseDown={keepFocus}
+          onClick={note.action.onClick}
+          className="shrink-0 whitespace-nowrap pointer-events-auto font-semibold text-strong underline underline-offset-2 hover:no-underline"
+        >
+          {note.action.label}
+        </a>
+      ) : note.action ? (
+        <button
+          type="button"
+          ref={actionRef as React.RefObject<HTMLButtonElement>}
+          data-note-action
+          onMouseDown={keepFocus}
+          onClick={note.action.onClick}
+          className="shrink-0 whitespace-nowrap pointer-events-auto font-semibold text-strong underline underline-offset-2 hover:no-underline"
+        >
+          {note.action.label}
+        </button>
+      ) : null}
       <button
         type="button"
         onMouseDown={keepFocus}
         onClick={note.onDismiss}
+        data-note-dismiss
         aria-label="Dismiss"
         className="shrink-0 pointer-events-auto text-muted hover:text-strong"
       >
@@ -249,7 +297,7 @@ export function ChatComposerField({
           // border in a near-identical colour — two soft edges stacked, which reads
           // as a thick blurry outline rather than a crisp one. The
           // focused state is carried by the border alone, brightened one step.
-          className={`chat-input-field${expanded ? " is-expanded" : ""} block w-full bg-surface-1 border border-edge px-4 py-1 outline-none focus:border-edge-bright resize-none leading-tight`}
+          className={`chat-input-field${expanded ? " is-expanded" : ""} block w-full bg-surface-1 border border-edge px-4 outline-none focus:border-edge-bright resize-none leading-tight`}
           // The bottom Bar grows past its token only for a descendant that says
           // so (chrome.css) — the field is the one that knows.
           data-chrome-grow={expanded || undefined}
@@ -262,7 +310,11 @@ export function ChatComposerField({
           data-accent={accentColor ? "on" : undefined}
           style={{
             ...(accentColor ? { "--composer-accent": accentColor } : null),
-            fontSize: CHAT_FONT,
+            // py-1 unless a surface sets the term: the community's phone scope (globals.css)
+            // centres one line in its 44px control with it. The placeholder takes the same term.
+            paddingBlock: "var(--composer-field-pad, 0.25rem)",
+            // Never under 16px on a phone (iOS zooms into a smaller field — task 89).
+            fontSize: FIELD_CHAT_FONT,
             fontFamily: "var(--chat-font-family, inherit)",
             color: "var(--chat-text-color, #e8e6e3)",
             // Collapsed height is the control diameter, so a field you have
@@ -271,7 +323,7 @@ export function ChatComposerField({
             // this ceiling; the ceiling is what actually animates.
             // Collapsed = exactly ONE natural line (the same expression the control
             // diameter is built from), so settling never squeezes the text.
-            maxHeight: expanded ? `calc(${CHAT_FONT} * 7)` : CTL_SIZE,
+            maxHeight: expanded ? `calc(${FIELD_CHAT_FONT} * 7)` : CTL_SIZE,
             // Scrollable ONLY when expanded. A real draft past the expanded
             // 7-line ceiling still has to scroll; collapsed, the field holds at
             // most one line, so there is nothing to scroll to and `auto` could
@@ -300,9 +352,10 @@ export function ChatComposerField({
             // rgb(78,78,80) on the field — 2.24:1, which fails AA outright. Of the
             // ladder's rungs, `faint` (1.78:1) is DARKER and the wrong direction;
             // `muted` lands at 3.84:1 and still reads clearly as a placeholder.
-            className="chat-input-placeholder absolute inset-0 px-4 py-1 leading-tight truncate text-muted pointer-events-none select-none"
+            className="chat-input-placeholder absolute inset-0 px-4 leading-tight truncate text-muted pointer-events-none select-none"
             style={{
-              fontSize: CHAT_FONT,
+              paddingBlock: "var(--composer-field-pad, 0.25rem)",
+              fontSize: FIELD_CHAT_FONT,
               fontFamily: "var(--chat-font-family, inherit)",
             }}
           >
@@ -314,8 +367,10 @@ export function ChatComposerField({
             the text's box. Everything that acts on the MESSAGE (tools, destination,
             attach) now lives outside — which is also what let the field's
             right-inset rules collapse from a four-way matrix to one. */}
+        {/* Steps aside while a note with a button shows (the field is empty then, so there is no
+            text to put an emote into): the button's label needs the room (task 83). */}
         <div
-          className="absolute right-2 top-1 bottom-1 flex items-center"
+          className={`absolute right-2 top-1 bottom-1 items-center ${!value && note?.action && !showEmotePicker ? "hidden" : "flex"}`}
           style={{ fontSize: CHAT_FONT }}
         >
           <button

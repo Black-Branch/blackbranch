@@ -51,9 +51,12 @@ test("pins: GET unpins and announces a pin whose message is no longer visible, b
 });
 
 test("a reply quotes only a visible message — and quotes nothing otherwise, whatever the client sent", () => {
-  const src = read("app/api/chat/send/route.ts");
-  assert.match(src, /SELECT m\.message FROM site\.chat_messages m WHERE m\.id = \$1 AND \$\{messageVisibleSql\("m"\)\}/);
-  assert.match(src, /quoteText = q\[0\] \? q\[0\]\.message\.slice\(0, 100\) : null;/);
+  // The quote's reads live in replyQuote.ts (run on the real schema in replyQuote.db.test.ts).
+  const src = read("app/lib/replyQuote.ts");
+  assert.match(src, /WHERE m\.id = \$1 AND \$\{messageVisibleSql\("m"\)\}`/);
+  assert.match(src, /WHERE cl\.id = \$1 AND cl\.platform = \$2 AND \$\{messageVisibleSql\("cl"\)\}`/);
+  assert.match(src, /if \(!r\) return NONE;/);
+  // chat/send quotes through it, whatever the browser sent: run in app/api/chat/send/replyQuote.test.ts.
 });
 
 test("history serves deleted rows to moderators only, through the rule", () => {
@@ -73,7 +76,7 @@ test("boards: the faces that SHOW message text (top messages, top emotes) read o
 });
 
 test("no public route re-implements the rule: every chat-content read outside mod routes uses messageVisibleSql", () => {
-  const paths = ["app/api/chat/pin/route.ts", "app/api/chat/vote/route.ts", "app/api/chat/send/route.ts", "app/api/chat/history/route.ts", "app/lib/boards.ts", "app/lib/messageVisibility.ts"];
+  const paths = ["app/api/chat/pin/route.ts", "app/api/chat/vote/route.ts", "app/lib/replyQuote.ts", "app/api/chat/history/route.ts", "app/lib/boards.ts", "app/lib/messageVisibility.ts"];
   // Anchor: the list is not empty, and it names every public reader the tests above pin one by one.
   const before = [...scanned];
   assert.ok(before.length >= 5, "the per-reader tests above scanned nothing — this sweep would be vacuous");

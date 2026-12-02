@@ -8,12 +8,17 @@
 // messages, the device-list changes, and the key counts (sent by the server on every sync).
 //
 // Two rules, applied at RustCrypto's own `receiveSyncChanges` (the one door those three use):
-//  1. A call that carries no key count (to-device or device-list only) is given the last counts
-//     the server reported. The crypto engine in use (18.5.0) reads a MISSING count as "the server
-//     holds none", so every sync that carried a to-device message would generate and upload 50
-//     more keys — a pile-up that grows the device's key set without bound.
-//     Before the first count is known, a count that asks for nothing stands in; the real count
-//     arrives later in the same sync (the SDK always processes key counts last).
+//  1. A call that carries no key count (to-device or device-list only) is given a count that asks
+//     for nothing: the last counts the server reported, with the one-time-key count raised to at
+//     least the engine's target. The crypto engine in use (18.5.0) reads a MISSING count as "the
+//     server holds none", so every sync that carried a to-device message would generate and upload
+//     50 more keys — a pile-up that grows the device's key set without bound.
+//     The last REPORTED count is not enough on its own: the engine also learns the count from its
+//     own upload's answer, which this door never sees. A device whose sync said "0" uploads 50; if
+//     the next sync brings a to-device message, replaying that "0" makes it upload 50 more.
+//     The real count still decides: it arrives later in the same sync (the SDK always processes key
+//     counts last), and a count below the target, the only kind that makes keys, always differs
+//     from the stand-in, so it is never skipped.
 //  2. A key-count-only call identical to the last one given to the engine is skipped: the engine
 //     would store the same numbers and decide the same thing. One still goes through every
 //     REFRESH_MS, so time-based upkeep (fallback-key expiry) keeps running.
@@ -63,6 +68,7 @@ function planSyncChanges(state: SyncDoorState, changes: SyncChanges, now: number
   const given = changes.oneTimeKeysCounts;
   const counts = new Map(state.counts ?? [[OTK, NOTHING_NEEDED]]);
   for (const [k, v] of given ?? []) counts.set(k, v);
+  if (!given?.has(OTK)) counts.set(OTK, Math.max(counts.get(OTK) ?? 0, NOTHING_NEEDED));
   const keyCountsOnly = !changes.events?.length && changes.devices === undefined;
   const fallback = changes.unusedFallbackKeys ? fallbackKey(changes.unusedFallbackKeys) : null;
   if (keyCountsOnly && given?.has(OTK) && sameCounts(counts, state.counts)

@@ -105,7 +105,7 @@ test("the relative-time buckets, read through the offline line", () => {
 test("presenceLine wording, every state", () => {
   assert.equal(presenceLine("community", null, NOW), "In the community");
   assert.equal(presenceLine("site", null, NOW), `On ${siteName()}`);
-  assert.equal(presenceLine("elsewhere", null, NOW), "Online on Matrix");
+  assert.equal(presenceLine("elsewhere", null, NOW), "Online in another app");
   assert.equal(presenceLine("away", null, NOW), "Away");
   assert.equal(presenceLine("dnd", null, NOW), "Do not disturb");
   assert.equal(presenceLine("offline", NOW - 3 * 86_400_000, NOW), "Offline · last seen 3 days ago");

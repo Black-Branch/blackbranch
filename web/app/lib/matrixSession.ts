@@ -24,7 +24,7 @@ import { oauthTokenRequest } from "@/app/lib/matrixOAuthClient";
 import { policyGatedSession, serverNameOf, normalizeServerName } from "@/app/lib/federatedSignInSwitch";
 import { refreshPathFor } from "@/app/lib/matrixRefreshPath";
 import {
-  loadSessionRow, endSession, resolveTokens, readRefreshAnswer, createSessionGetter, RevokedSessionError, SignedOutSessionError,
+  loadSessionRow, endSession, resolveTokens, readRefreshAnswer, createSessionGetter, RevokedSessionError, SignedOutSessionError, endedSessionResponse,
   type Query, type SessionRow, type ResolveDeps, type DeviceStatus, type FreshTokens,
 } from "@/app/lib/matrixSessionCore";
 import { upstreamDeps, sessionRefusals } from "@/app/lib/matrixSessionUpstream";
@@ -138,18 +138,8 @@ async function resolve(matrixId: string, sessionId: string): Promise<MatrixSessi
   };
 }
 
-/**
- * The 401 for a session that has ended, or null for anything else. `revoked` (confirmed: the
- * browser wipes this device's crypto store) carries the user and device so the wipe is scoped;
- * `signed_out` keeps the store and device id.
- */
-export function endedSessionResponse(e: unknown): Response | null {
-  if (e instanceof RevokedSessionError) {
-    return Response.json({ error: "session_expired", reason: "revoked", matrixId: e.matrixId, deviceId: e.deviceId }, { status: 401 });
-  }
-  if (e instanceof SignedOutSessionError) return Response.json({ error: "session_expired", reason: "signed_out" }, { status: 401 });
-  return null;
-}
+/** The 401 for a session that has ended (matrixSessionCore.ts, where its tests can run it). */
+export { endedSessionResponse };
 
 /**
  * Resolve the caller's Matrix session, refreshing the access token if needed.

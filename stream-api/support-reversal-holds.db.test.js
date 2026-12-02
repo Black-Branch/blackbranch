@@ -64,7 +64,7 @@ test('reversals that arrive before their credit, against real Postgres', async (
   const frames = [];
   const barAdds = [];
   const alert = createAlert({
-    broadcast: (f) => frames.push(f), bufferPush: () => {}, obs: null, tts: null, lights: null,
+    broadcast: (f) => frames.push(f), bufferPush: () => {}, obs: null, tts: null, outputs: null,
     supportBar: { add: (usd) => { barAdds.push(usd); return { deltaSeconds: 0 }; } },
     logSupport: recordSupport, logUnpriced: recordUnpriced, persistCard: async () => null,
   });

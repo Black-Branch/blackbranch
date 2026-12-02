@@ -107,6 +107,8 @@ function topFixture(opts: { kind?: "peek" | "task"; onClose?: () => void } = {})
   ));
   mount();
   const flushes: string[] = [];
+  /** The gesture clock, in ms: advanced by the test, never by the machine. */
+  const clock = { now: 1000 };
   const wire = () => {
     const panel = layer.querySelector('[role="dialog"]') as HTMLElement;
     Object.defineProperty(panel, "offsetHeight", {
@@ -114,14 +116,23 @@ function topFixture(opts: { kind?: "peek" | "task"; onClose?: () => void } = {})
       get: () => { flushes.push(`${panel.style.transition}|${panel.style.height}`); return parseFloat(panel.style.height) || (panel.dataset.size === "cap" ? CAP : 300); },
     });
     const foot = panel.querySelector(".chrome-window-foot") as HTMLElement;
+    // The gesture's clock is the EVENT's timeStamp (usePanelPull samples e.timeStamp; panelGesture's
+    // velocity divides by it), so each event carries a stamp from this fixture's own clock rather than
+    // the wall clock: a speed is then exactly what the test says, however busy the machine is. A
+    // jsdom event's timeStamp is an accessor on Event.prototype; an own property on the instance
+    // shadows it, and React's synthetic event reads it from the native event.
     const pointer = (type: string, clientY: number) =>
-      act(() => { foot.dispatchEvent(new dom.window.PointerEvent(type, { pointerId: 1, button: 0, clientY, clientX: 100, bubbles: true })); });
+      act(() => {
+        const e = new dom.window.PointerEvent(type, { pointerId: 1, button: 0, clientY, clientX: 100, bubbles: true });
+        Object.defineProperty(e, "timeStamp", { value: clock.now });
+        foot.dispatchEvent(e);
+      });
     /** Move there and pause, the way a finger about to lift does; the second move is the resting sample. */
-    const settleAt = async (y: number) => { pointer("pointermove", y); await sleep(100); pointer("pointermove", y); };
+    const settleAt = async (y: number) => { pointer("pointermove", y); clock.now += 100; await sleep(0); pointer("pointermove", y); };
     return { panel, pointer, settleAt };
   };
   return {
-    layer, flushes, wire,
+    layer, flushes, wire, clock,
     remount: () => { act(() => root.unmount()); return createRoot(host); },
     unmount: () => act(() => { root.unmount(); pane.remove(); host.remove(); }),
     root, mount,
@@ -146,23 +157,43 @@ test("a top window slides down as far as a bottom window slides up — the whole
   } finally { f.unmount(); }
 });
 
-test("a quick flick up from a parked size closes a top window", async () => {
+/** Park a top window at 240 (under its own 300, well above half of where it started), then pull it
+ *  60 px toward closed in four 15 px steps of `stepMs` each on the fixture's clock, and let go. */
+async function parkThenPullUp(stepMs: number) {
   let closed = 0;
   const f = topFixture({ onClose: () => { closed++; } });
   const { panel, pointer, settleAt } = f.wire();
   try {
     await sleep(300);
     pointer("pointerdown", 300);
-    await settleAt(240); // park at 240 — under its own size, well above half of where it started
+    await settleAt(240);
     pointer("pointerup", 240);
     assert.equal(panel.dataset.size, "free");
     assert.equal(panel.style.height, "240px");
     pointer("pointerdown", 240);
-    for (let i = 1; i <= 4; i++) { await sleep(12); pointer("pointermove", 240 - i * 15); }
+    for (let i = 1; i <= 4; i++) { f.clock.now += stepMs; pointer("pointermove", 240 - i * 15); }
     pointer("pointerup", 180);
     await sleep(300); // the exit's backstop
-    assert.equal(closed, 1, "a flick toward closed from the free range closes, as a flick down closes a bottom window");
+    return { closed, size: panel.dataset.size, height: panel.style.height };
   } finally { f.unmount(); }
+}
+// The speeds come from the release rule's own threshold: 15 px per step at twice FLICK_VY, and at
+// half of it. Four steps is 60 px — the whole tail sits inside VELOCITY_WINDOW_MS for the fast pull
+// (4 × 12.5 = 50 ms) and spans more than it for the slow one (4 × 50 = 200 ms), so both read the
+// speed the test set.
+const FAST_STEP_MS = 15 / (2 * FLICK_VY);
+const SLOW_STEP_MS = 15 / (FLICK_VY / 2);
+
+test("a quick flick up from a parked size closes a top window", async () => {
+  const r = await parkThenPullUp(FAST_STEP_MS);
+  assert.equal(r.closed, 1, "a flick toward closed from the free range closes, as a flick down closes a bottom window");
+});
+
+test("the same pull up, slow, does NOT close it: it parks where it was let go", async () => {
+  const r = await parkThenPullUp(SLOW_STEP_MS);
+  assert.equal(r.closed, 0, "a slow release is a position, not a flick");
+  assert.equal(r.size, "free");
+  assert.equal(r.height, "180px");
 });
 
 test("a top window let go just above its own size springs back to it", async () => {

@@ -33,8 +33,13 @@ const SIGNUP_REFUSED: Record<Extract<SignupDecision, { allowed: false }>["reason
 };
 const isSignupRefusal = (code: string): code is keyof typeof SIGNUP_REFUSED => Object.hasOwn(SIGNUP_REFUSED, code);
 
+// Theme tokens (bg-strong/text-on-accent), not bg-white/text-black, so the primary button follows the
+// active theme. Sign in and Create account share it: two equal ways in.
+const PRIMARY = "w-full px-6 py-3 bg-strong text-on-accent rounded font-semibold hover:bg-body transition disabled:opacity-50 disabled:cursor-not-allowed";
+
 export default function SignInForm({ options }: { options: SignInOptions }) {
   const fedLine = federatedLine(options.federated);
+  const line = signupLine(options.signup, siteName());
   const [mxid, setMxid] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [signinError, setSigninError] = useState<string | null>(null);
@@ -53,7 +58,9 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
     if (msg) Promise.resolve().then(() => setFederatedError(msg));
   }, []);
 
-  async function handleSignIn() {
+  // `create`: open the account server on its register screen (signInPrompt.ts) — the same
+  // authorization either way, so a new account comes back exactly as a sign-in does.
+  async function handleSignIn(create = false) {
     setSigningIn(true);
     setSigninError(null);
     try {
@@ -63,7 +70,7 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
       const res = await fetch("/api/auth/mas-initiate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId }),
+        body: JSON.stringify(create ? { deviceId, create: true } : { deviceId }),
       });
       if (!res.ok) {
         // 503 = the homeserver's sign-in discovery is down (mas-initiate) — say so, rather
@@ -174,32 +181,35 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
         <div className="flex flex-col gap-3 items-center w-full">
           <button
             type="button"
-            onClick={handleSignIn}
+            onClick={() => handleSignIn()}
             disabled={signingIn}
-            // Theme tokens (bg-strong/text-on-accent), not bg-white/text-black,
-            // so the primary button follows the active theme.
-            className="w-full px-6 py-3 bg-strong text-on-accent rounded font-semibold hover:bg-body transition disabled:opacity-50 disabled:cursor-not-allowed"
+            className={PRIMARY}
           >
             {signingIn ? "Connecting…" : "Sign in"}
           </button>
+          {/* Sign-up open: the second way in, equal to the first — it lands on the account
+              server's register screen instead of making a newcomer find it there. */}
+          {options.signup === "open" && (
+            <button type="button" onClick={() => handleSignIn(true)} disabled={signingIn} className={PRIMARY}>
+              Create account
+            </button>
+          )}
           {signinError && <p className="text-xs text-red-400">{signinError}</p>}
-          <p className="text-xs text-muted text-center" data-signup-line={options.signup}>
-            {signupLine(options.signup, siteName())}
-          </p>
+          {/* Nothing known about new accounts: nothing promised either way. */}
+          {line !== null && <p className="text-xs text-muted text-center" data-signup-line={options.signup}>{line}</p>}
           {/* A refused federated sign-in coming back while the box is hidden still says why. */}
           {fedLine === null && federatedError && <p className="text-xs text-red-400">{federatedError}</p>}
         </div>
 
-        {/* Sign-in with an account on another server: only when the site allows it. */}
-        {fedLine !== null && (<>
-        <div className="flex items-center gap-3 w-full">
-          <div className="flex-1 h-px bg-control" />
-          <span className="text-xs text-muted whitespace-nowrap">or use a Matrix account from another server</span>
-          <div className="flex-1 h-px bg-control" />
-        </div>
+        {/* Sign-in with an account on another server: only when the site allows it, and folded
+            under its own line — it is for people who already know they have one, not the first
+            thing a newcomer reads. A refusal coming back from it opens the fold. */}
+        {fedLine !== null && (
+        <details className="w-full group" data-federated={options.federated} open={federatedError !== null || undefined}>
+        <summary className="text-xs text-muted text-center cursor-pointer select-none hover:text-body-dim list-none">Have a Matrix account on another server?</summary>
 
         {/* External Matrix homeserver login */}
-        <div className="flex flex-col gap-3 w-full" data-federated={options.federated}>
+        <div className="flex flex-col gap-3 w-full mt-3">
           {fedLine && <p className="text-xs text-muted text-center">{fedLine}</p>}
           <input
             type="text"
@@ -223,7 +233,8 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
             {discovering ? "Connecting…" : "Continue"}
           </button>
         </div>
-        </>)}
+        </details>
+        )}
 
         <p className="text-xs text-muted text-center">
           By signing in you agree to our{" "}

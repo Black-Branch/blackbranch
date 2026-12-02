@@ -5,10 +5,13 @@ import { CaretDoubleRight, Columns, Plus } from "@phosphor-icons/react/dist/ssr"
 import { useKeyboardOpenDetection } from "@/app/lib/useKeyboardOpenDetection";
 import { useSetting } from "@/app/lib/useSetting";
 import { CHAT_CONSOLE } from "@/app/lib/plugins/chat";
-import { splitLeading, isPinnedTab, type SiteTabDef, type SiteTabKey } from "@/app/lib/tabRegistry";
+import { type SiteTabKey } from "@/app/lib/tabRegistry";
+import { isChatPaneKey, isFixedTab, tabLabel } from "@/app/lib/tabLayout";
+import type { SplitPair } from "@/app/lib/splitPair";
 import { FloatingPicker } from "@/app/components/FloatingPicker";
 import { fullToggleLabel } from "@/app/components/fullToggleLabel";
-import { Bar, BarButton, Panes, Sections, type TabItem } from "@/app/components/chrome";
+import { splitToggleLabel } from "@/app/components/splitToggleLabel";
+import { Bar, BarButton, Panes, Sections, type SectionsArrange, type TabItem } from "@/app/components/chrome";
 
 type ChatTabBarProps = {
   compactOverlay: boolean;
@@ -21,16 +24,25 @@ type ChatTabBarProps = {
   liveUnseen: boolean;
   matrixUnseen: boolean;
   setMatrixOpened: (v: boolean) => void;
-  narrow?: boolean;
-  /** Registry-armed content tabs shown in the bar (mobile). */
-  contentTabs: readonly SiteTabDef[];
+  /** The bar's tabs in the person's order (the tab layout's "phone" row, or
+   *  the computer's "side" group): Live, Matrix and any page tabs. */
+  rowKeys: readonly ChatTabKey[];
+  /** Drag / menu moves for this bar's tabs (ChatSidebar builds them from the layout); none in the pop-out. */
+  arrange?: SectionsArrange<ChatTabKey>;
   contentTab: SiteTabKey | null;
   setContentTab: (k: SiteTabKey | null) => void;
-  /** Registry tabs available but not armed — the + picker's contents. */
-  unarmedTabs: readonly SiteTabDef[];
+  /** What the + offers: page tabs armed nowhere (and, on a computer, those under the video). */
+  unarmedTabs: readonly { key: SiteTabKey; label: string }[];
   onArmTab: (k: SiteTabKey) => void;
   onCloseContentTab: (k: SiteTabKey) => void;
   splitAvailable: boolean;
+  /** The pair joined and shown (useChatSplitView), null/absent when apart. */
+  splitPair?: SplitPair | null;
+  /** The pair's names for the split toggle (joined), or the pair a press would make (apart); null =
+   *  nothing to join, so no toggle. Absent = Live and Community. */
+  splitNames?: readonly [string, string] | null;
+  /** The half the pair tab's click returns to (the one last touched). */
+  pairReturn?: ChatTabKey | null;
   onToggleFull?: () => void;
   isFull?: boolean;
   /** What `onToggleFull` actually does here, because the host rebinds it: on
@@ -86,9 +98,9 @@ export type ChatTabKey = "live" | "matrix" | SiteTabKey;
 // top of all of this.
 export function ChatTabBar({
   compactOverlay, onToggleCompact, compact, split, setSplitPref, tab, setTab, onFoldChat,
-  liveUnseen, matrixUnseen, setMatrixOpened, narrow,
-  contentTabs, contentTab, setContentTab, unarmedTabs, onArmTab, onCloseContentTab,
-  splitAvailable, onToggleFull, isFull, fullKind = "community", selectPane, progress, requestPane, mobileHidden,
+  liveUnseen, matrixUnseen, setMatrixOpened,
+  rowKeys, arrange, contentTab, setContentTab, unarmedTabs, onArmTab, onCloseContentTab,
+  splitAvailable, splitPair = null, splitNames, pairReturn = null, onToggleFull, isFull, fullKind = "community", selectPane, progress, requestPane, mobileHidden,
   standDown = false,
 }: ChatTabBarProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -115,22 +127,31 @@ export function ChatTabBar({
   // leave an empty `.chrome-bar-trail` plus the bar's own .5rem gap sitting at
   // the right edge. The conditions have to be summed HERE, where the slot is
   // decided, not inside it.
-  const hasTrailing = (!split && splitAvailable) || !!onToggleFull || !!onFoldChat || termButton;
+  const hasTrailing = splitAvailable || !!onToggleFull || !!onFoldChat || termButton;
 
-  // Leading tabs (Home) go BEFORE the pinned pair, the rest after it — the
-  // same split ChatSidebar builds `paneKeys` from, so index agrees.
-  const { leading: leadingTabs, rest: restTabs } = splitLeading(contentTabs);
-  const items: TabItem<ChatTabKey>[] = [
-    ...(narrow ? leadingTabs.map((t) => ({ key: t.key, label: t.label, closable: !isPinnedTab(t.key) })) : []),
-    { key: "live", label: "Live", dot: liveUnseen },
-    { key: "matrix", label: "Matrix", dot: matrixUnseen },
-    // Armed content tabs — mobile only (desktop hosts these in the bottom
-    // dock; the registry is what both hosts share). Peers of Live and Matrix,
-    // text only.
-    ...(narrow ? restTabs.map((t) => ({ key: t.key, label: t.label, closable: !isPinnedTab(t.key) })) : []),
-  ];
-  const value: ChatTabKey = contentTab ?? tab;
-  const select = (k: ChatTabKey) => {
+  // The items ARE `rowKeys`, in order — the same list ChatSidebar builds the
+  // pager's panes from, so pane index and tab index agree.
+  const dotOf = (k: ChatTabKey) => (k === "live" ? liveUnseen : k === "matrix" ? matrixUnseen : undefined);
+  const items: TabItem<ChatTabKey>[] = rowKeys.map((k) => ({ key: k, label: tabLabel(k), dot: dotOf(k), closable: !isFixedTab(k) }));
+  // Split view with other tabs in the side panel (a computer, a panel ≥ 640 px):
+  // the two pane headers cannot share the bar with other tabs, so the pair is
+  // ONE tab, "<A> · <B>" (task 84's "Live · Community", any pair since task 95),
+  // keyed by its left half; selecting it shows the pair.
+  const hasPageTabs = rowKeys.some((k) => !isChatPaneKey(k));
+  const splitItems: TabItem<ChatTabKey>[] = splitPair ? items
+    .filter((t) => t.key !== splitPair.right)
+    .map((t) => (t.key === splitPair.left
+      ? { key: t.key, label: `${tabLabel(splitPair.left)} · ${tabLabel(splitPair.right)}`, dot: dotOf(splitPair.left) || dotOf(splitPair.right) || undefined, closable: false }
+      : t)) : items;
+  const paneOf = (k: ChatTabKey) => ({ key: k, label: tabLabel(k), dot: dotOf(k), expandTitle: k === "live" ? "Expand live chat" : `Expand ${tabLabel(k)}` });
+  const current: ChatTabKey = contentTab ?? tab;
+  const onPair = !!splitPair && (current === splitPair.left || current === splitPair.right);
+  const value: ChatTabKey = onPair && splitPair ? splitPair.left : current;
+  const select = (picked: ChatTabKey) => {
+    // The pair tab: already on screen, nothing changes (the half last touched stays the active
+    // one); from another tab, it returns to the half last touched.
+    if (onPair && picked === splitPair?.left) return;
+    const k = splitPair && picked === splitPair.left ? (pairReturn ?? picked) : picked;
     // While the pager owns motion, a click is a SCROLL: the row slides to the
     // pane and its settle commits through `selectPane` — the same function the
     // fall-through below calls directly. One commit body, in ChatSidebar.
@@ -194,15 +215,14 @@ export function ChatTabBar({
         )
       }
       center={
-        split ? (
+        split && !hasPageTabs ? (
           <Panes
-            panes={[
-              { key: "live", label: "Live", dot: liveUnseen, expandTitle: "Expand live chat" },
-              { key: "matrix", label: "Matrix", dot: matrixUnseen, expandTitle: "Expand Matrix" },
-            ]}
+            // Only Live and Community share a bar with nothing else, so these are the pair, in the bar's order.
+            panes={[paneOf(rowKeys[0] ?? "live"), paneOf(rowKeys[1] ?? "matrix")]}
             firstWidth="var(--live-col-w, 50%)"
             label="Split panes"
             onExpand={(k) => {
+              if (!isChatPaneKey(k)) return;
               setContentTab(null);
               setSplitPref(false);
               setTab(k);
@@ -211,18 +231,19 @@ export function ChatTabBar({
           />
         ) : (
           <Sections
-            items={items}
+            items={split ? splitItems : items}
             value={value}
             onChange={select}
             progress={progress}
             label="Chat sections"
-            onClose={(k) => { if (k !== "live" && k !== "matrix") onCloseContentTab(k); }}
+            arrange={arrange}
+            onClose={(k) => { if (!isChatPaneKey(k)) onCloseContentTab(k); }}
             // The + scrolls WITH the tabs as their last item (a browser's tab
             // strip), not as a fixed button: on a 390px phone the strip then
             // has 274px, and Home, Live and Matrix (198px) sit whole before the
             // "›" box (the derivation: stripOverflow.test.ts). Its own 40×36
             // touch box; its old borrowed 44px area reached over the "›".
-            trail={narrow && unarmedTabs.length > 0 ? (
+            trail={unarmedTabs.length > 0 ? (
               <>
                 <BarButton size="touch"
                   ref={plusRef}
@@ -250,11 +271,17 @@ export function ChatTabBar({
       trailing={
         hasTrailing && (
           <>
-            {!split && splitAvailable && (
+            {/* The split toggle: apart, it puts the tab on screen beside the one looked at before it
+                (named in its label); joined, it stays (pressed) and un-joins them — reachable by
+                keyboard and touch like every BarButton, and remembered as the pair is (localStorage
+                `chat_split`, splitPair.ts). Un-joining shows the half last touched on its own; a pane
+                header still expands its own side. */}
+            {splitAvailable && splitNames !== null && (
               <BarButton size="touch"
                 icon={<Columns size={13} weight="bold" />}
-                label="Split view — live chat + Matrix"
-                onClick={() => setSplitPref(true)}
+                label={splitToggleLabel(split, splitNames)}
+                active={split}
+                onClick={() => setSplitPref(!split)}
               />
             )}
             {/* The host's one "give this panel the screen" toggle. Desktop: the

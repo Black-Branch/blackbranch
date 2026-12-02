@@ -21,7 +21,8 @@ import { deflateSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTANCE_KEYS } from "../config/instance-schema.mjs";
-import { renderHome, runRender, fakeHome } from "./scratch-home.mjs";
+import { renderHome, runRender, fakeHome, ended } from "./scratch-home.mjs";
+import { dockerScope } from "./docker-scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -40,11 +41,11 @@ const ENDS = {
   "compose.yaml": /\n {2}bridge-data:\n$/,
   "compose.public.yaml": /\n {10}- matrix\.\$\{BB_DOMAIN:\?\}\n$/,
   "compose.lab.yaml": /\n {6}- \.\/lab-ca:\/lab-ca:ro\n$/,
-  "install.sh": /\nexit 0\n$/,
+  "install.sh": /\nexit 0\n\} # end of the group opened at the top\n$/,
   "blackbranch": /\n {2}\*\) die "unknown command[^\n]*\nesac\n$/,
   "migrate.sh": /now at v\$head"; fi\n$/,
   ".env.example": /\nSIGNIN_OIDC_CLIENT_SECRET=\nSIGNIN_OIDC_NAME=\n$/,
-  "Dockerfile": /\nUSER node\nEXPOSE 3000\nCMD \["node", "server.js"\]\n$/,
+  "Dockerfile": /\nUSER 60790:60790\nEXPOSE 3000\nCMD \["node", "server.js"\]\n$/,
   "matrix/render.sh": /\n\thandle \{\n\t\trespond 404\n\t\}\nEOF\n\}\n$/,
   "matrix/bootstrap.mjs": /process\.stdout\.write\(`\$\{JSON\.stringify\(\{ hub, general, forum, created \}\)\}\\n`\);\n$/,
 };
@@ -67,13 +68,14 @@ test("the Compose file renders with every profile, and every service is pinned",
   const skip = needs(dockerCompose, "docker compose"); if (skip) return t.skip(skip);
   const cfg = composeConfig(path.join(here, ".env.example"), ["tunnel", "matrix", "discord"]);
   const names = Object.keys(cfg.services).sort();
-  assert.deepEqual(names, ["caddy", "cloudflared", "mas", "migrate", "ooye", "postgres", "stream-api", "stream-ingest", "synapse", "web"]);
+  assert.deepEqual(names, ["caddy", "cloudflared", "mas", "migrate", "ooye", "ooye-janitor", "postgres", "stream-api", "stream-ingest", "synapse", "web"]);
   for (const [name, s] of Object.entries(cfg.services)) {
     assert.ok(s.image, `${name}: no image`);
     if (s.build) {
       assert.match(s.image, /^blackbranch\/[a-z-]+:local$/, `${name}: a built image carries the local name`);
-      // The Discord bridge is built from its own folder (install/ooye/, upstream's source pinned there).
-      if (name === "ooye") assert.match(s.build.context, /\/install\/ooye$/, name);
+      // The Discord bridge is built from its own folder (install/ooye/, upstream's source pinned there);
+      // its media janitor is the same image (task 78), so it is built from the same folder.
+      if (name === "ooye" || name === "ooye-janitor") assert.match(s.build.context, /\/install\/ooye$/, name);
       else assert.equal(s.build.dockerfile, "install/Dockerfile", name);
     } else {
       assert.match(s.image, /^[a-z0-9./-]+:[A-Za-z0-9._-]+$/, `${name}: image must name a tag`);
@@ -183,6 +185,146 @@ test(".env.example, the .env install.sh writes and the Compose file agree on eve
   }
 });
 
+// A real install on the same machine (a lab box, a rehearsal) runs as Compose project `blackbranch`
+// from /opt/blackbranch: a scratch home that kept the example's names found ITS caddy and reloaded it
+// (2026-11-11, 31 failures in another task's run). Each scratch home is its own project, and the
+// render's own docker calls run in that home, under that name.
+test("scratch homes run under their own Compose project, never a real install's", () => {
+  const a = renderHome(), b = renderHome();
+  try {
+    const name = (h) => readFileSync(path.join(h, ".env"), "utf8").match(/^COMPOSE_PROJECT_NAME=(.*)$/m)?.[1];
+    const file = (h) => readFileSync(path.join(h, ".env"), "utf8").match(/^COMPOSE_FILE=(.*)$/m)?.[1];
+    assert.match(name(a), /^bbtest-[a-z0-9]+$/); assert.notEqual(name(a), name(b), "one project per home");
+    assert.equal(file(a), path.join(a, "compose.yaml"));
+    // The render's docker calls, seen by a stand-in on PATH: each runs in the home, whose .env names its own project.
+    const bin = path.join(a, "shim"); mkdirSync(bin);
+    writeFileSync(path.join(bin, "docker"), `#!/usr/bin/env bash\necho "$PWD|$*" >> "${path.join(a, "docker.log")}"\n`, { mode: 0o755 });
+    const r = spawnSync("bash", [path.join(here, "blackbranch"), "render"], { encoding: "utf8", env: { ...process.env, BB_HOME: a, PATH: `${bin}:/usr/bin:/bin` } });
+    assert.equal(r.status, 0, r.stderr);
+    const calls = readFileSync(path.join(a, "docker.log"), "utf8").trim().split("\n");
+    assert.ok(calls.some((c) => c.endsWith("|compose ps -q caddy")), "vacuity: render asked compose whether caddy runs");
+    for (const c of calls.filter((x) => x.includes("|compose "))) assert.equal(c.split("|")[0], a, `run outside the home: ${c}`);
+  } finally { rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true }); }
+});
+
+// The rendered door through a REAL caddy (task 72): open, everything reaches the apps; closed, every
+// name answers 503 + Retry-After; the update's key passes and a wrong or stale one does not; read-only
+// discovery passes; and no app behind the door — the site, the API, Synapse, MAS, the bridge page — ever
+// sees the key's header, nor does caddy's own log hold it. The apps are one stand-in caddy answering
+// with the header it was sent, under every upstream name.
+test("the front door, run: a real caddy closes and opens on the file alone, passes the update's key, and no app nor log ever sees the key", async (t) => {
+  const skip = needs(dockerCompose, "docker"); if (skip) return t.skip(skip);
+  const home = renderHome(`COMPOSE_PROFILES=tunnel,discord\nBB_TLS_MODE=tunnel\nDISCORD_BOT_TOKEN=MTAwMDAwMDAwMDAwMDAwMDAw.Gabcde.bot-token-for-the-test_0123\nDISCORD_CLIENT_SECRET=client-secret-for-the-test_0123\n`);
+  const tag = `bbdoor${path.basename(home).replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
+  const dk = (...a) => spawnSync("docker", a, { encoding: "utf8" });
+  const scope = dockerScope(t);
+  try {
+    mkdirSync(path.join(home, "results"), { mode: 0o755 });
+    const r = runRender(home); assert.equal(r.status, 0, r.stderr);
+    mkdirSync(path.join(home, "apps"));
+    writeFileSync(path.join(home, "apps/Caddyfile"), [":3000, :3001, :8008, :8080, :6693 {", '\trespond "app {http.request.port} saw door=[{header.X-Blackbranch-Door}] {path}" 200', "}", ""].join("\n"));
+    assert.equal(dk("network", "create", ...scope.labels, tag).status, 0);
+    assert.equal(dk("run", "-d", ...scope.labels, "--name", `${tag}-apps`, "--network", tag, ...["web", "stream-api", "synapse", "mas", "ooye"].flatMap((a) => ["--network-alias", a]),
+      "-v", `${path.join(home, "apps")}:/etc/caddy:ro`, "caddy:2.10.2-alpine").status, 0);
+    assert.equal(dk("run", "-d", ...scope.labels, "--name", `${tag}-door`, "--network", tag, "-p", "127.0.0.1::80",
+      "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "-v", `${path.join(home, "door")}:/door:ro`, "caddy:2.10.2-alpine").status, 0);
+    const port = dk("port", `${tag}-door`, "80/tcp").stdout.trim().split(":").pop();
+    const ask = (host, p, headers = {}, method = "GET") => {
+      const out = spawnSync("curl", ["-s", "-D", "-", "-X", method, "-H", `Host: ${host}`, ...Object.entries(headers).flatMap(([k, v]) => ["-H", `${k}: ${v}`]), `http://127.0.0.1:${port}${p}`], { encoding: "utf8" }).stdout;
+      return { status: Number(out.split(" ")[1]) || 0, retry: /\r\nretry-after: 120\r\n/i.test(out), head: out.split("\r\n\r\n")[0], body: out.split("\r\n\r\n").slice(1).join("\r\n\r\n") };
+    };
+    for (let i = 0; i < 100 && ask("example.test", "/").status !== 200; i++) await new Promise((s) => setTimeout(s, 100));
+    const paths = [["example.test", "/"], ["example.test", "/bridge/"], ["api.example.test", "/webhook/kofi"], ["matrix.example.test", "/_matrix/client/v3/sync"], ["matrix.example.test", "/auth/register"]];
+    const key = "5e".repeat(32);
+    for (const [h, p] of paths) {
+      const a = ask(h, p, { "X-Blackbranch-Door": key });
+      assert.equal(a.status, 200, `open: ${h}${p} reaches its app`); assert.match(a.body, /saw door=\[\] /, `open: ${h}${p}: the app never sees the header`);
+    }
+    writeFileSync(path.join(home, "door/key"), key, { mode: 0o600 }); writeFileSync(path.join(home, "door/closed"), "since=x\n");
+    for (const [h, p] of paths) {
+      const c = ask(h, p); // no key at all: a real caddy refuses it
+      assert.equal(c.status, 503, `closed, a request without the key is refused by the real caddy: ${h}${p}`); assert.ok(c.retry, `closed: ${h}${p} says when to come back`);
+      assert.equal(ask(h, p, { "X-Blackbranch-Door": "0".repeat(64) }).status, 503, `a wrong key: ${h}${p}`);
+      const k = ask(h, p, { "X-Blackbranch-Door": key });
+      assert.equal(k.status, 200, `the update's key passes: ${h}${p}`); assert.match(k.body, /saw door=\[\] /, `${h}${p}: the app behind the door never sees the key`);
+    }
+    assert.equal(ask("matrix.example.test", "/_matrix/client/versions").status, 200, "read-only discovery passes the closed door");
+    assert.equal(ask("matrix.example.test", "/_matrix/client/versions", {}).status, 200);
+    // The next update's key: the old one no longer passes; no reload anywhere.
+    writeFileSync(path.join(home, "door/key"), "7a".repeat(32), { mode: 0o600 });
+    assert.equal(ask("example.test", "/", { "X-Blackbranch-Door": key }).status, 503, "a key from an earlier update is dead");
+    // Closed with no key file (an update cut off between the two writes): nobody passes.
+    rmSync(path.join(home, "door/key"));
+    assert.equal(ask("example.test", "/", { "X-Blackbranch-Door": "" }).status, 503, "no key file: an empty header does not pass");
+    rmSync(path.join(home, "door/closed"));
+    assert.equal(ask("example.test", "/").status, 200, "open again");
+    // An OBS overlay reloaded while the door is closed (task 116): its page shows nothing on stream and
+    // loads itself again every 3 s, so the source is back by itself when the door opens. A person's page
+    // is the Updating page as before; the overlay's socket is kept out like every other request.
+    writeFileSync(path.join(home, "door/closed"), "since=x\n");
+    const overlays = [["api.example.test", "/overlay/alert"], ["api.example.test", "/overlay/poll"], ["example.test", "/overlay/chat"], ["example.test", "/overlay/rig"]];
+    for (const [h, p] of overlays) {
+      const o = ask(h, p);
+      assert.equal(o.status, 503, `closed: ${h}${p} is refused`); assert.ok(o.retry);
+      assert.match(o.head, /\r\ncontent-type: text\/html; charset=utf-8/i, `${h}${p}: a page, never JSON text on stream`);
+      assert.match(o.body, /<meta http-equiv="refresh" content="3">/, `${h}${p}: it loads itself again`);
+      assert.equal(o.body.replace(/<[^>]*>/g, "").trim(), "", `${h}${p}: nothing to read on stream`);
+      assert.equal(ask(h, p, { "X-Blackbranch-Door": key }).status, 503, `${h}${p}: no key file now, so the key does not pass`);
+    }
+    writeFileSync(path.join(home, "door/key"), key, { mode: 0o600 });
+    assert.equal(ask("api.example.test", "/overlay/alert", { "X-Blackbranch-Door": key }).status, 200, "the update's key passes the overlay door too");
+    rmSync(path.join(home, "door/key"));
+    assert.match(ask("example.test", "/").body, /Updating — back in a moment/, "a person's page is unchanged");
+    assert.match(ask("api.example.test", "/alert").body, /"error":"updating"/, "the API's other routes are unchanged");
+    assert.match(ask("example.test", "/overlayx").body, /Updating — back in a moment/, "only /overlay/* is an overlay's page");
+    assert.match(ask("api.example.test", "/overlay/alert", {}, "POST").body, /"error":"updating"/, "only a GET");
+    const upgrade = ask("api.example.test", "/?overlay=alert", { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": Buffer.from("sixteen byte key").toString("base64") });
+    assert.equal(upgrade.status, 503, "the overlay's socket is kept out while closed");
+    rmSync(path.join(home, "door/closed"));
+    for (const [h, p] of overlays) assert.equal(ask(h, p).status, 200, `open: ${h}${p} reaches its app`);
+    // The money journal (task 79): closed, with the money pass the updater writes while the services
+    // are up and keeping (door/money-pass), a POST to the four signed money webhooks reaches its app —
+    // on its own name only — and nothing else does.
+    const post = (host, p) => ask(host, p, { "X-HTTP-Method-Override": "x" }, "POST");
+    writeFileSync(path.join(home, "door/closed"), "since=x\n");
+    for (const [h, p] of [["api.example.test", "/webhook/kofi"], ["example.test", "/api/billing/webhook"]]) {
+      assert.equal(post(h, p).status, 503, `closed, no money pass (an updater that cannot replay, or the services are stopped): ${h}${p} is refused as before`);
+    }
+    writeFileSync(path.join(home, "door/journal"), "reads=1\n");
+    assert.equal(post("api.example.test", "/webhook/kofi").status, 503, "the journal's marker alone does not pass: the services may be stopped");
+    writeFileSync(path.join(home, "door/money-pass"), "");
+    for (const [h, p] of [["api.example.test", "/webhook/kofi"], ["api.example.test", "/webhook/patreon"], ["example.test", "/api/billing/webhook"], ["example.test", "/api/billing/paypal/webhook"]]) {
+      const m = post(h, p);
+      assert.equal(m.status, 200, `closed with the marker: a POST to ${h}${p} reaches its app`); assert.match(m.body, /saw door=\[\] /);
+    }
+    for (const [h, p, why] of [
+      ["api.example.test", "/webhook/kofi", "a GET of a money webhook"], ["example.test", "/", "the site"], ["api.example.test", "/alert", "any other API route"],
+      ["example.test", "/webhook/kofi", "the API's webhook path on the site's name"], ["api.example.test", "/api/billing/webhook", "the site's webhook path on the API's name"],
+      ["matrix.example.test", "/webhook/kofi", "the homeserver's name"], ["matrix.example.test", "/api/billing/webhook", "the homeserver's name"],
+      ["api.example.test", "/webhook/kofi/x", "a path under a webhook"], ["example.test", "/api/billing/webhookx", "a longer path"],
+    ]) {
+      const r = why.startsWith("a GET") ? ask(h, p) : post(h, p);
+      assert.equal(r.status, 503, `closed with the marker, still refused: ${why} (${h}${p})`); assert.ok(r.retry);
+    }
+    rmSync(path.join(home, "door/closed"));
+    assert.equal(post("api.example.test", "/alert").status, 200, "the door open: everything passes, the pass changes nothing");
+    rmSync(path.join(home, "door/journal"));
+    rmSync(path.join(home, "door/money-pass"));
+    // caddy's own log: a request with the key whose app is gone writes an error line with the request's headers.
+    dk("stop", `${tag}-apps`);
+    writeFileSync(path.join(home, "door/key"), key, { mode: 0o600 }); writeFileSync(path.join(home, "door/closed"), "since=x\n");
+    assert.equal(ask("api.example.test", "/x", { "X-Blackbranch-Door": key }).status, 502, "vacuity: an error line was written");
+    const logs = dk("logs", `${tag}-door`); const all = `${logs.stdout}${logs.stderr}`;
+    assert.match(all, /"logger":"http\.log\.error"/, "vacuity: the log holds the error line");
+    assert.ok(!all.includes(key), "caddy's log never holds the key");
+  } finally {
+    // caddy's image declares /data and /config: -v takes the containers' anonymous volumes with them.
+    dk("rm", "-fv", `${tag}-door`, `${tag}-apps`); dk("network", "rm", tag); scope.clean();
+    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "caddy:2.10.2-alpine", "-c", "rm -rf /h/door /h/apps"]);
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 function render(mode, extra = "") {
   const home = renderHome(`BB_TLS_MODE=${mode}\n${extra}`);
   try {
@@ -196,19 +338,80 @@ test("the router renders one routing table for each TLS mode", () => {
   const tunnel = render("tunnel"), direct = render("direct", "BB_ACME_EMAIL=ops@example.test\n"), lab = render("internal");
   for (const [name, c] of Object.entries({ tunnel, direct, lab })) {
     const scheme = name === "tunnel" ? "http://" : "";
-    for (const [host, up] of [["example.test", "web:3000"], ["api.example.test", "stream-api:3001"]]) {
-      assert.match(c, new RegExp(`\\n${scheme.replace("/", "\\/")}${host.replace(/\./g, "\\.")} \\{\\n\\timport upstream ${up}\\n\\}`), `${name}: ${host}`);
+    for (const [host, up, money] of [["example.test", "web:3000", "/api/billing/webhook /api/billing/paypal/webhook"], ["api.example.test", "stream-api:3001", "/webhook/kofi /webhook/patreon"]]) {
+      // The front door first (task 72) — with its one way through for the name's signed money webhooks
+      // (task 79) — then the name's routes in one catch-all handle that strips the door's header.
+      assert.match(c, new RegExp(`\\n${scheme.replace("/", "\\/")}${host.replace(/\./g, "\\.")} \\{\\n\\timport door_overlay\\n\\timport door_money (text/html|application/json) \`[^\`\\n]+\` ${money}\\n\\thandle \\{\\n\\t\\trequest_header -X-Blackbranch-Door\\n\\t\\timport upstream ${up}\\n\\t\\}\\n\\}`), `${name}: ${host}`);
     }
+    // The homeserver's name passes no money webhook.
+    assert.match(c, new RegExp(`\\n${scheme.replace("/", "\\/")}matrix\\.example\\.test \\{\\n\\timport door application/json \`[^\`\\n]+\`\\n\\thandle \\{`), `${name}: matrix`);
+    // door_money is door with exactly one more way through: a POST to the import's paths while door/money-pass is there.
+    assert.doesNotMatch(c, /handle_errors/, `${name}: an error handler would take caddy's own error lines away (the doctor sends people to them)`);
+    const snip = (n) => (c.match(new RegExp(`\\n\\(${n}\\) \\{\\n[\\s\\S]*?\\n\\}\\n`)) ?? [""])[0];
+    assert.equal(snip("door_money").replace(`\n\t\tnot {\n\t\t\tfile {\n\t\t\t\troot /door\n\t\t\t\ttry_files /money-pass\n\t\t\t}\n\t\t\tmethod POST\n\t\t\tpath {args[2:]}\n\t\t}`, "").replace("(door_money)", "(door)"), snip("door"), `${name}: door_money differs from door by more than its one pass`);
+    assert.ok(snip("door").length > 300, `${name}: vacuity: the door snippet was read`);
     assert.match(c, /import upstream synapse:8008/); assert.match(c, /import upstream mas:8080/);
     // Every upstream is reached through the one snippet, which overwrites the client address.
     assert.match(c, /\(upstream\) \{\n\treverse_proxy \{args\[0\]\} \{\n\t\theader_up CF-Connecting-IP \{client_ip\}\n\t\theader_up X-Forwarded-For \{client_ip\}\n\t\}\n\}/, name);
     assert.equal((c.match(/reverse_proxy /g) ?? []).length, 1, `${name}: a reverse_proxy outside the snippet`);
+    // The front door (task 72): closed while door/closed exists, unless the request carries root's key
+    // or is a read-only GET of a discovery document; then 503 + Retry-After. Imported first on every name.
+    assert.match(c, /\n\(door\) \{\n\t@bb_door_closed \{\n\t\tfile \{\n\t\t\troot \/door\n\t\t\ttry_files \/closed\n\t\t\}\n\t\tnot \{\n\t\t\tfile \{\n\t\t\t\troot \/door\n\t\t\t\ttry_files \/key\n\t\t\t\}\n\t\t\theader X-Blackbranch-Door \{file\.\/door\/key\}\n\t\t\}\n\t\tnot \{\n\t\t\tmethod GET HEAD\n\t\t\tpath \/_matrix\/client\/versions \/_matrix\/client\/\*\/auth_metadata \/\.well-known\/matrix\/\* \/auth\/\.well-known\/\*\n\t\t\}\n\t\}\n\thandle @bb_door_closed \{\n\t\theader Retry-After "120"\n\t\theader Cache-Control "no-store"\n\t\theader Content-Type "\{args\[0\]\}; charset=utf-8"\n\t\trespond "\{args\[1\]\}" 503\n\t\}\n\}\n/, name);
+    assert.equal((c.match(/\n\timport door(_money)? /g) ?? []).length, 3, `${name}: every name imports the door first`);
+    // An OBS overlay's page behind the closed door (task 116): the door of `door` for a GET of /overlay/*
+    // on the two names that serve overlays, answered with a page that shows nothing and loads itself again.
+    assert.equal((c.match(/\n\timport door_overlay\n\timport door_money /g) ?? []).length, 2, `${name}: the site and the API take the overlay door first`);
+    const overlayDoor = snip("door_overlay");
+    assert.match(overlayDoor, /^\n\(door_overlay\) \{\n\t@bb_door_overlay \{\n\t\tfile \{\n\t\t\troot \/door\n\t\t\ttry_files \/closed\n\t\t\}\n\t\tnot \{\n\t\t\tfile \{\n\t\t\t\troot \/door\n\t\t\t\ttry_files \/key\n\t\t\t\}\n\t\t\theader X-Blackbranch-Door \{file\.\/door\/key\}\n\t\t\}\n\t\tmethod GET HEAD\n\t\tpath \/overlay\/\*\n\t\}\n\thandle @bb_door_overlay \{\n\t\theader Retry-After "120"\n\t\theader Cache-Control "no-store"\n\t\theader Content-Type "text\/html; charset=utf-8"\n\t\trespond `[^`\n{}]+` 503\n\t\}\n\}\n$/, `${name}: the overlay door is the door (the file, the key) for a GET of /overlay/* only`);
+    assert.match(overlayDoor, /respond `<!doctype html>[^`]*<meta http-equiv="refresh" content="3">[^`]*<body style="margin:0;background:transparent"><\/body><\/html>` 503/, `${name}: a page with nothing on it, loaded again every 3 s`);
+    assert.equal((c.match(/\n\thandle \{\n\t\trequest_header -X-Blackbranch-Door\n/g) ?? []).length, 3, `${name}: every name strips the door's header before its routes`);
+    assert.match(c, /\n\tlog \{\n\t\tformat filter \{\n\t\t\twrap json\n\t\t\tfields \{\n\t\t\t\trequest>headers>X-Blackbranch-Door delete\n\t\t\t\}\n\t\t\}\n\t\}\n\}\n/, `${name}: caddy's own log drops the door's header`);
+    assert.doesNotMatch(c, /[0-9a-f]{64}/, `${name}: no key is rendered into the Caddyfile (it is made per update, in door/key)`);
+    assert.match(c, /Updating — back in a moment[\s\S]*sudo blackbranch update --reconcile/, `${name}: the page names the one command`);
   }
   assert.match(tunnel, /auto_https off/);
   assert.doesNotMatch(direct + lab, /trusted_proxies|client_ip_headers/, "direct and lab modes trust no proxy");
   assert.doesNotMatch(direct, /auto_https|local_certs/); assert.match(direct, /email ops@example\.test/);
   assert.match(lab, /local_certs/); assert.match(lab, /LAB MODE — NOT FOR PRODUCTION/);
   assert.doesNotMatch(direct + lab, /http:\/\//);
+  // Lab mode only: caddy's storage cleaner is off (its first-start race, below); the other modes keep it.
+  assert.match(lab, /\n\tstorage_clean_interval off\n/);
+  assert.doesNotMatch(direct + tunnel, /storage_clean_interval/);
+});
+
+// Lab mode's first start through a REAL caddy (task 94). CI run 44139103463: at caddy's first start its
+// storage cleaner (certmagic's CleanStorage, run once at start and then daily) listed the main name's
+// certificate folder in the instant between the obtain making it and saving into it, deleted it as
+// empty, and the save failed ("failed to create temp file") — the site answered a TLS error for 60 s,
+// caddy's retry. The local authority obtains in milliseconds, at the same moment the cleaner runs; a
+// public authority takes seconds, by which time the cleaner is done. So lab mode turns the cleaner off.
+// On fresh storage: the cleaner never runs, and every name has its certificate at once.
+test("lab mode, run: a real caddy's first start obtains all three names with its storage cleaner off", async (t) => {
+  const skip = needs(dockerCompose, "docker"); if (skip) return t.skip(skip);
+  const home = renderHome("BB_TLS_MODE=internal\n");
+  const name = `bblab${path.basename(home).replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
+  const dk = (...a) => spawnSync("docker", a, { encoding: "utf8", timeout: 60_000 });
+  const scope = dockerScope(t);
+  try {
+    const r = runRender(home); assert.equal(r.status, 0, r.stderr);
+    const v = dk("run", "--rm", ...scope.labels, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.10.2-alpine", "caddy", "validate", "--config", "/etc/caddy/Caddyfile");
+    assert.equal(v.status, 0, `caddy accepts the lab Caddyfile: ${v.stderr}`);
+    assert.equal(dk("run", "-d", ...scope.labels, "--name", name, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.10.2-alpine").status, 0);
+    let logs = "";
+    const end = Date.now() + 30_000;
+    while ((logs.match(/"certificate obtained successfully"/g) ?? []).length < 3) {
+      assert.ok(Date.now() < end, `caddy did not obtain the three lab certificates in 30 s:\n${logs}`);
+      assert.doesNotMatch(logs, /"will retry"/, `an obtain failed at first start:\n${logs}`);
+      await new Promise((s) => setTimeout(s, 100));
+      const l = dk("logs", name); logs = `${l.stdout}${l.stderr}`;
+    }
+    assert.match(logs, /"serving initial configuration"/, "vacuity: the log is caddy's start");
+    for (const n of ["example.test", "api.example.test", "matrix.example.test"]) assert.match(logs, new RegExp(`"certificate obtained successfully","identifier":"${n.replace(/\./g, "\\.")}"`), n);
+    assert.doesNotMatch(logs, /"cleaning storage unit"|deleting site folder|failed to create temp file|"will retry"/, "the cleaner never ran at first start");
+  } finally {
+    dk("rm", "-fv", name); scope.clean();
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("stream-api counts WebSocket viewers by the address caddy names: caddy has a fixed address, and stream-api trusts that one", (t) => {
@@ -482,14 +685,106 @@ test("host facts: setup.state.visited is read as page ids only; no list is null;
   } finally { rmSync(h.home, { recursive: true, force: true }); }
 });
 
+// Task 107 item 9: the one-line form ended "curl: (23) Failure writing output to destination, passed 16384 returned
+// 4096" after a finished install. bash reads a piped script as it runs it, and the bootstrap execs the release's
+// own installer at line ~220: the rest of this file stayed in curl, and on a pipe smaller than the file (one page
+// here, as on a box over its pipe-buffer limit) curl's write failed once the pipe's last reader went. The file is
+// one brace group: bash reads it whole before it runs any of it, so curl always delivers all of it.
+test("the one-line form: bash reads the whole installer before it runs any of it, through a pipe of one page", () => {
+  const py = [
+    "import fcntl, os, subprocess, sys",
+    "r, w = os.pipe()",
+    "fcntl.fcntl(w, 1031, 4096)  # F_SETPIPE_SZ: one page",
+    "p = subprocess.Popen(['bash', '-s', '--', '--domain', 'example.test'], stdin=r, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)",
+    "os.close(r)",
+    "data = open(sys.argv[1], 'rb').read(); sent = 0",
+    "try:",
+    "    while sent < len(data): sent += os.write(w, data[sent:])",
+    "except BrokenPipeError: pass",
+    "os.close(w); err = p.communicate()[1].decode()",
+    "print(sent, len(data), p.returncode); print(err.strip().splitlines()[-1] if err.strip() else '')",
+  ].join("\n");
+  const home = mkdtempSync(path.join(tmpdir(), "bb-pipe-"));
+  let r;
+  try { r = spawnSync("python3", ["-c", py, path.join(here, "install.sh")], { encoding: "utf8", timeout: 60_000, env: { ...process.env, BB_HOME: home } }); }
+  finally { rmSync(home, { recursive: true, force: true }); }
+  assert.equal(r.status, 0, r.stderr);
+  const [counts, last] = r.stdout.trim().split("\n");
+  const [sent, size, rc] = counts.split(" ").map(Number);
+  assert.ok(size > 16_384, `vacuity: the installer is larger than the pipe (${size} bytes)`);
+  assert.equal(sent, size, `the writer (curl's place) could deliver only ${sent} of ${size} bytes: bash stopped reading before the end`);
+  assert.equal(rc, 1, "piped by a non-root account it still stops at its first check");
+  assert.match(last ?? "", /run as root/);
+  const src = read("install.sh");
+  assert.match(src, /\n\{ # the whole installer is one group: bash reads all of it before it runs any \(the one-line form\)\n/);
+  assert.match(src, /\nexit 0\n\} # end of the group opened at the top\n$/, "the group closes at the file's last line");
+});
+
+// Task 107 item 7: a userns-remap or rootless Docker (docker info's SecurityOptions) is refused by the installer
+// before anything is installed, by `up` before anything starts, and is a fact the doctor reads.
+test("a userns-remap or rootless Docker: the installer and up say so first, and the doctor's facts carry it", async () => {
+  const inst = read("install.sh");
+  const fnSrc = /\ndocker_mode_problem\(\) \{\n[\s\S]*?\n\}\n/.exec(inst)?.[0];
+  assert.ok(fnSrc, "the installer's check is where this test reads it");
+  const bin = mkdtempSync(path.join(tmpdir(), "bb-dmode-"));
+  try {
+    const ask = async (opts) => {
+      writeFileSync(path.join(bin, "docker"), `#!/usr/bin/env bash\n[ "$*" = "info -f {{json .SecurityOptions}}" ] || exit 9\n${opts === null ? "exit 1" : `echo '${opts}'`}\n`, { mode: 0o755 });
+      const r = spawnSync("bash", ["-c", `${fnSrc}docker_mode_problem`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      return r.stdout.trim();
+    };
+    assert.equal(await ask('["name=seccomp,profile=builtin","name=cgroupns"]'), "", "the usual root daemon");
+    assert.match(await ask('["name=seccomp,profile=builtin","name=userns"]'), /^Docker on this server remaps user namespaces \(userns-remap in \/etc\/docker\/daemon\.json\)\. Black Branch does not support that yet: .* nothing was installed$/);
+    assert.match(await ask('["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'), /^Docker on this server runs rootless\. Black Branch does not support that yet: .* nothing was installed$/);
+    assert.equal(await ask(null), "", "a docker info that fails is left to the steps after it");
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+  assert.match(inst, /\ndocker_problem=\$\(docker_mode_problem\)\n\[ -z "\$docker_problem" \] \|\| die "\$docker_problem"\n/, "called, and it stops the install");
+  assert.ok(inst.indexOf("docker_problem=$(docker_mode_problem)") < inst.indexOf("say \"Writing"), "before .env is written");
+
+  const h = fakeHome("BB_TLS_MODE=internal");
+  try {
+    mkdirSync(path.join(h.home, "results"), { mode: 0o755 }); mkdirSync(path.join(h.home, "requests"));
+    writeFileSync(path.join(h.fake, "security-options"), '["name=seccomp,profile=builtin","name=userns"]\n');
+    const up = h.runWith({ BB_BIN_DIR: path.join(h.home, "bin"), BB_SYSTEMD_DIR: path.join(h.home, "systemd"), BB_HEALTH_WAIT: "1" }, "up");
+    assert.notEqual(up.status, 0);
+    assert.match(up.stderr, /Docker on this server remaps user namespaces .* then run this again — nothing was started/);
+    assert.doesNotMatch(readFileSync(path.join(h.fake, "calls"), "utf8"), /^compose /m, "nothing was started or built");
+    const facts = () => { writeFileSync(path.join(h.home, "requests/doctor.req"), ""); h.run("process-requests"); return JSON.parse(readFileSync(path.join(h.home, "results/doctor-host.json"), "utf8")).dockerMode; };
+    assert.equal(facts(), "userns");
+    writeFileSync(path.join(h.fake, "security-options"), '["name=rootless"]\n');
+    assert.equal(facts(), "rootless");
+    writeFileSync(path.join(h.fake, "security-options"), '["name=seccomp,profile=builtin"]\n');
+    assert.equal(facts(), "root");
+  } finally { rmSync(h.home, { recursive: true, force: true }); }
+});
+
+// Task 107 review L2: the boot unit restarts itself (Restart= on a oneshot unit), which systemd before 244 refuses
+// to load; the installer's own gate admits any Debian or Ubuntu, so it checks the version.
+test("the installer refuses a systemd older than 244; an unreadable version is left alone", () => {
+  const inst = read("install.sh");
+  const fnSrc = /\nsystemd_too_old\(\) \{\n[\s\S]*?\n\}\n/.exec(inst)?.[0];
+  assert.ok(fnSrc, "the check is where this test reads it");
+  const bin = mkdtempSync(path.join(tmpdir(), "bb-sd-"));
+  try {
+    const old = (out) => {
+      writeFileSync(path.join(bin, "systemctl"), `#!/bin/sh\n[ "$1" = --version ] || exit 9\n${out === null ? "exit 1" : `printf '%s\\n' '${out}' '+PAM +AUDIT'`}\n`, { mode: 0o755 });
+      return spawnSync("bash", ["-c", `${fnSrc}systemd_too_old`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).status === 0;
+    };
+    assert.equal(old("systemd 237 (237)"), true, "Ubuntu 18.04");
+    assert.equal(old("systemd 243"), true);
+    assert.equal(old("systemd 244 (244.3-1)"), false);
+    assert.equal(old("systemd 252 (252.39-1~deb12u1)"), false, "Debian 12");
+    assert.equal(old(null), false, "no answer: not refused here");
+    assert.equal(old("garbage"), false);
+  } finally { rmSync(bin, { recursive: true, force: true }); }
+  assert.match(inst, /\n! systemd_too_old \|\| die "systemd 244 or newer is needed .* nothing was installed"\n/);
+});
+
 // R1.7: two things the installer used to accept and then fail on later, each refused up front.
 test("the installer refuses Compose older than 2.20 and a server that cannot reach the image registry", async () => {
   const inst = read("install.sh");
   const fn = (name) => { const m = new RegExp(`\\n${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`).exec(inst); assert.ok(m, name); return m[0]; };
-  const sh = (body, env = {}) => new Promise((resolve) => {
-    const c = spawn("bash", ["-c", body], { env: { ...process.env, ...env } });
-    c.on("close", (code) => resolve(code));
-  });
+  const sh = (body, env = {}) => ended(spawn("bash", ["-c", body], { env: { ...process.env, ...env } }), "an installer function", 60_000);
   for (const [v, ok] of [["2.20.0", true], ["v2.29.1", true], ["5.6.0", true], ["3.0.0", true], ["2.19.9", false], ["v2.17.2", false], ["1.29.2", false], ["", false], ["garbage", false]]) {
     assert.equal(await sh(`${fn("compose_version_ok")}compose_version_ok "${v}"`) === 0, ok, `compose ${v || "(none)"}`);
   }
@@ -504,6 +799,64 @@ test("the installer refuses Compose older than 2.20 and a server that cannot rea
   // Both are called, each before anything is installed, with what to do.
   assert.match(inst, /\nipv4_out_ok \|\| die "this server cannot reach the image registry .* nothing was installed"\n/);
   assert.match(inst, /\ncompose_version_ok "\$compose_v" \\\n {2}\|\| die "Docker Compose \$\{compose_v:-of unknown version\} is too old: Black Branch needs 2\.20 or newer/);
+});
+
+// 2026-11-11: Ubuntu's mirror stopped resolving for ~3 h, and the installer's first package step failed
+// at once ("Temporary failure resolving 'security.ubuntu.com'"); an operator's install on that box would
+// have failed the same way. apt-get, dpkg and sleep are shims here: nothing real is reached, nothing waits.
+test("the package step retries an unreachable mirror with backoff, then names the mirror — apt shimmed", (t) => {
+  const inst = read("install.sh");
+  const fn = /\napt_install\(\) \{[^\n]*\n[\s\S]*?\n\}\n/.exec(inst)?.[0];
+  assert.ok(fn, "apt_install is defined in install.sh");
+  const dir = mkdtempSync(path.join(tmpdir(), "bb-apt-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "bin"), calls = path.join(dir, "calls"), failsLeft = path.join(dir, "fails-left");
+  mkdirSync(bin);
+  const shim = (name, body) => { writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`); chmodSync(path.join(bin, name), 0o755); };
+  shim("apt-get", `echo "apt-get $*" >> "${calls}"
+n=$(cat "${failsLeft}")
+if [ "$n" != 0 ]; then
+  if [ "$1" = install ]; then echo $((n - 1)) > "${failsLeft}"; echo "E: Failed to fetch http://mirror.invalid/zsh.deb  Temporary failure resolving 'mirror.invalid'" >&2; exit 100; fi
+  echo "W: Failed to fetch http://mirror.invalid/InRelease  Temporary failure resolving 'mirror.invalid'" >&2
+fi
+exit 0`);
+  shim("dpkg", `echo "dpkg $*" >> "${calls}"; [ "\${INSTALLED:-}" = all ]`);
+  shim("sleep", `echo "sleep $*" >> "${calls}"`);
+  const run = (fails, env = {}) => {
+    writeFileSync(failsLeft, `${fails}\n`); writeFileSync(calls, "");
+    const r = spawnSync("bash", ["-c", `set -euo pipefail
+info() { printf '   %s\\n' "$*"; }
+die() { printf 'install: %s\\n' "$*" >&2; exit 1; }
+${fn}apt_install curl rsync
+echo "after the package step"`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, ...env } });
+    return { ...r, calls: readFileSync(calls, "utf8").split("\n").filter((l) => !l.startsWith("dpkg ") && l) };
+  };
+  // Answers at once: one update, one install, no wait.
+  const ok = run(0);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(ok.calls, ["apt-get update -qq", "apt-get install -y -qq curl rsync"]);
+  // Two failures, then it answers: the wait doubles between tries, and the run carries on.
+  const retry = run(2);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(retry.calls, ["apt-get update -qq", "apt-get install -y -qq curl rsync", "sleep 15",
+    "apt-get update -qq", "apt-get install -y -qq curl rsync", "sleep 30", "apt-get update -qq", "apt-get install -y -qq curl rsync"]);
+  assert.match(retry.stdout, /the package mirror did not answer \(try 1 of 4\); trying again in 15 s\n[\s\S]*\(try 2 of 4\); trying again in 30 s\n[\s\S]*after the package step\n$/);
+  assert.match(retry.stderr, /Temporary failure resolving/, "apt's own error stays on screen");
+  // Never answers: four tries over 15 + 30 + 60 s, then one sentence that names the mirror and the next step.
+  const down = run(99);
+  assert.equal(down.status, 1);
+  assert.deepEqual(down.calls.filter((c) => c.startsWith("sleep")), ["sleep 15", "sleep 30", "sleep 60"]);
+  assert.equal(down.calls.filter((c) => c.startsWith("apt-get install")).length, 4);
+  assert.match(down.stderr, /\ninstall: could not install curl rsync: this box's package mirror did not answer after 4 tries over about 2 minutes \(apt's errors are above\)\. Check that the server can resolve and reach its apt sources — a mirror or DNS outage passes on its own — then run this again; nothing was installed\n$/);
+  assert.doesNotMatch(down.stdout, /after the package step/);
+  // Restart: the next run after that failure starts over and goes through once the mirror answers.
+  const again = run(0);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /after the package step\n$/);
+  // Nothing missing: no apt at all.
+  assert.deepEqual(run(99, { INSTALLED: "all" }).calls, []);
+  // The step the installer runs first is this one.
+  assert.match(inst, /\n\}\napt_install ca-certificates curl rsync openssl unattended-upgrades\n/);
 });
 
 // R1.5: the install's home is root's (750) and .env 600; a forgotten sudo used to read "no install".
@@ -566,9 +919,9 @@ test("ingest health: the readers' state on the bundle network, a node health che
   assert.doesNotMatch(web, /stream-ingest: \{ condition/);
   const docker = read("Dockerfile");
   const stage = docker.split("FROM base AS stream-ingest")[1].split(/\nFROM /)[0];
-  assert.match(stage, /\nENV PLAYWRIGHT_BROWSERS_PATH=\/ms-playwright\n/, "the browser where the node user can read it — not root's home");
+  assert.match(stage, /\nENV PLAYWRIGHT_BROWSERS_PATH=\/ms-playwright\n/, "the browser where the services' account can read it — not root's home");
   assert.match(stage, /npx --no-install playwright install --with-deps --only-shell chromium/, "the lockfile's Playwright installs its own browser revision, with its libraries");
-  assert.ok(stage.indexOf("playwright install") < stage.indexOf("USER node"), "installed as root, run as node");
+  assert.ok(stage.indexOf("playwright install") < stage.indexOf("USER 60790:60790"), "installed as root, run as the services' own account");
   const skip = needs(dockerCompose, "docker compose"); if (skip) return t.skip(skip);
   const cfg = composeConfig(path.join(here, ".env.example"), ["tunnel"]);
   assert.equal(cfg.services["stream-ingest"].environment.INGEST_HEALTH_PORT, undefined);
@@ -702,7 +1055,7 @@ test("setup link: one token, root-only, its sha256 in .env for the site; reprint
     assert.equal(existsSync(tokenFile), false);
     assert.doesNotMatch(r.stdout, /token=/);
   } finally { rmSync(h.home, { recursive: true, force: true }); }
-  assert.match(read("install.sh"), /\nBB_HOME="\$BB_HOME" \/usr\/local\/bin\/blackbranch setup-link \|\| true\nexit 0\n$/, "the installer prints it last");
+  assert.match(read("install.sh"), /\nBB_HOME="\$BB_HOME" \/usr\/local\/bin\/blackbranch setup-link \|\| true\nexit 0\n\} # end of the group opened at the top\n$/, "the installer prints it last");
   assert.match(read("blackbranch"), /\n {2}ensure_setup_token\n {2}recovery_sheet_sweep\n {2}cmd_render\n/, "up makes the token once the database answers");
 });
 
@@ -807,4 +1160,30 @@ test("the install README shows the short one-liner, and says it installs the bet
   assert.match(md, /curl -fsSL https:\/\/blackbranch\.app\/install\.sh \| sudo bash\n/);
   assert.doesNotMatch(md, /curl -fsSL https:\/\/blackbranch\.app\/install-beta\.sh/);
   assert.match(md, /until the first stable release/i);
+});
+
+// Task 113c (the docs writer, task 114): a release's images all arrive ready-made by digest, so nothing a
+// person reads says the server builds them. Only a checkout builds here, and only its own lines say so.
+test("help, the update's step lines and the README say a release's images arrive ready-made: none says the server builds them", () => {
+  const r = spawnSync("bash", [path.join(here, "blackbranch"), "help"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", BB_HOME: "/nonexistent" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /\bbuil(?:d|ds|ding|t)\b/i, "the help says nothing is built");
+  assert.match(r.stdout, /releases\/<release>\/ \(each release's source\)/);
+  const steps = [...read("blackbranch").matchAll(/^\s*(?:if [^\n]*then |elif [^\n]*then |else )?ustep (\d) "([^"]*)"/gm)];
+  assert.ok(steps.length >= 10, `the step lines were found (${steps.length})`);
+  for (const [, n, words] of steps) assert.doesNotMatch(words, /\bbuil(?:d|ds|ding|t)\b/i, `step ${n}: ${words}`);
+  assert.ok(steps.some(([, n, words]) => n === "4" && words === "fetching $U_VERSION's images by digest"), "step 4 says what it does");
+  const md = read("README.md");
+  for (const stale of [/builds the other apps'/, /the images and the site are built from it/, /built from it as at\s+install/, /build the release's own images/, /the build's base/, /`ooye` \(Out Of Your Element, built here/]) {
+    assert.doesNotMatch(md, stale);
+  }
+  assert.match(md, /pulls a release's images by digest \(installed from a checkout,\s+it builds the project's own images on the box instead\)/, "the installer's sentence names the checkout case");
+  // The public install guide: a release brings every image ready-made; only a clone builds (and builds them all).
+  const guide = readFileSync(path.join(here, "..", "docs/public/install.md"), "utf8");
+  for (const stale of [/builds the other apps'/, /builds the site's image on the server/, /builds that image itself/, /downloads the site's image \(from a clone: builds it\)/, /brings the site as one prebuilt image/]) {
+    assert.doesNotMatch(guide, stale);
+  }
+  assert.match(guide, /downloads every image by digest \(from a clone: builds the project's own images on the\s+server\)/);
+  // Vacuity anchor: the checkout's own line, which is true where it prints, is still there.
+  assert.match(read("blackbranch"), /say "Building the images of release \$\(release_tag\) from its source \(\$\{targets\[\*\]\}; a checkout/);
 });

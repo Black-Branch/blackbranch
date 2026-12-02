@@ -278,7 +278,7 @@ test("Community's DM draft (no chat column): opening makes nothing; the first li
   const opened: { roomId: string }[] = [];
   const m = await mount(React.createElement(DmDraftPane as never, { client: w.client, userId: w.CASEY, name: "casey", onOpened: (r: { roomId: string }) => opened.push(r) }));
   try {
-    assert.match(m.host.textContent ?? "", /This is the start of your conversation with casey\./);
+    assert.match(m.host.textContent ?? "", /No messages with casey yet/);
     assert.deepEqual(w.calls, [], "opening made no room and sent no request");
     await submitFrom(m.host, "hi casey");
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); });

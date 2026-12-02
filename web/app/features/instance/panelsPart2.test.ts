@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adminRail, adminItemFor, adminHref, adminSearch, adminPlacesFor, adminPlaceParts, SUBS } from "./adminLayout.ts";
-import { MOD_PLACES, MOD_TARGET_PLACE, modSearch, searchModPlaces } from "../moderation/modLayout.ts";
+import { modPlaces, MOD_TARGET_PLACE, modSearch, searchModPlaces } from "../moderation/modLayout.ts";
 import { adminPanels } from "../../lib/plugins/absent/admin.ts";
 import { stripComments } from "../../lib/testSource.ts";
 
@@ -14,7 +14,7 @@ const web = join(import.meta.dirname, "..", "..", "..");
 const read = (p: string) => readFileSync(join(web, p), "utf8");
 
 test("the Mod Panel's places, plus Bans, with Display · Automod queue · Slow mode · Purge as ONE place", () => {
-  assert.deepEqual(MOD_PLACES.map((p) => p.label),
+  assert.deepEqual(modPlaces().map((p) => p.label),
     ["Chat history", "Mod history", "Bans", "Reports", "Chat controls", "Lockdown", "Identity links"]);
   assert.equal(MOD_TARGET_PLACE, "bans", "a user card's shield opens Bans");
 });
@@ -22,10 +22,12 @@ test("the Mod Panel's places, plus Bans, with Display · Automod queue · Slow m
 test("nothing that moved to the Admin Panel is still in the Mod Panel", () => {
   const raw = read("app/features/moderation/ModPanel.tsx");
   const panel = stripComments(raw);
-  for (const gone of ["TimerSection", "BarSection", "EffectsSection", "BadgesSection", "SupportSection", "PaymentsSection", "plugins/mod", "MOD_PANEL_TABS"]) {
+  // A plugin's places came back on 2026-11-08 (task 30) through app/lib/plugins/mod.ts —
+  // modPluginPlaces.test.ts — not the retired MOD_PANEL_TABS.
+  for (const gone of ["TimerSection", "BarSection", "EffectsSection", "BadgesSection", "SupportSection", "PaymentsSection", "MOD_PANEL_TABS"]) {
     assert.ok(!panel.includes(gone), `ModPanel still renders ${gone}`);
   }
-  assert.match(raw, /\{shown === "identity" && <IdentitySection note=\{note\} \/>\}\s*<\/div>\s*<\/RailLayout>[\s\S]*?<ModUndoToast \/>\s*<\/div>\s*\);\s*\}\s*$/, "read to its end");
+  assert.match(raw, /\{shown === "identity" && <IdentitySection note=\{note\} \/>\}\s*\{pluginPlace && <pluginPlace\.Panel note=\{note\} \/>\}\s*<\/div>\s*<\/RailLayout>[\s\S]*?<ModUndoToast \/>\s*<\/div>\s*\);\s*\}\s*$/, "read to its end");
 });
 
 test("the moved places are in the Admin Panel, once each", () => {
@@ -35,7 +37,7 @@ test("the moved places are in the Admin Panel, once each", () => {
   }
   // Timer, Support bar and Effects are OBS's own places (nested under it).
   const util = adminRail([]).filter((x) => x.section === "utility");
-  assert.deepEqual(util.map((x) => [x.sub, x.depth]), [["obs", 0], ["timer", 1], ["bar", 1], ["effects", 1], ["tts", 0]]);
+  assert.deepEqual(util.map((x) => [x.sub, x.depth]), [["obs", 0], ["timer", 1], ["bar", 1], ["effects", 1], ["tts", 0], ["webhooks", 0], ["announce", 0], ["push", 0]]);
   const panel = stripComments(read("app/features/instance/AdminPanel.tsx"));
   for (const [cond, el] of [
     ['section === "payments" && sub === "history"', '<PaymentHistory onSetup={() => go("payments/connections")} />'],
@@ -48,7 +50,7 @@ test("the moved places are in the Admin Panel, once each", () => {
 });
 
 test("no label is in both panels", () => {
-  const mod = new Set(MOD_PLACES.map((p) => p.label.toLowerCase()));
+  const mod = new Set(modPlaces().map((p) => p.label.toLowerCase()));
   const plugin = [{ section: "ai", key: "behavior", label: "Bot behavior", after: "bot" }];
   const admin = adminRail(plugin);
   assert.ok(admin.length >= 20, `vacuity: ${admin.length} admin places`);
@@ -76,10 +78,10 @@ test("the owner plugin registers its bot controls through the seam, as AI → Ch
   assert.match(stripComments(read("app/features/instance/AdminPanel.tsx")), /import \{ ADMIN_PLUGIN_PANELS \} from "@\/app\/lib\/plugins\/admin";/);
 });
 
-test("URLs: a place is /admin/<section>?sub=<sub>; Doctor and Updates have none", () => {
+test("URLs: a place is /admin?at=<its id> (the old /admin/<section>?sub=<sub> still opens it); Doctor and Updates have no sub", () => {
   const rail = adminRail([]);
-  assert.equal(adminHref(adminItemFor(rail, "utility", "timer")), "/admin/utility?sub=timer");
-  assert.equal(adminHref(adminItemFor(rail, "doctor", null)), "/admin/doctor");
+  assert.equal(adminHref(adminItemFor(rail, "utility", "timer")), "/admin?at=timer");
+  assert.equal(adminHref(adminItemFor(rail, "doctor", null)), "/admin?at=doctor");
   assert.equal(adminItemFor(rail, "site", "nope").id, "site/general", "an unknown sub opens the section's first place");
   assert.deepEqual(SUBS.doctor, []);
 });
@@ -112,25 +114,30 @@ test("a place switch is client state + pushState, never a router navigation", ()
   assert.doesNotMatch(panel, /router\.push|useRouter/);
   assert.match(panel, /if \(syncUrl\) window\.history\.pushState\(null, "", adminHref\(it\)\);/);
   assert.match(panel, /window\.addEventListener\("popstate", onPop\);/);
-  assert.match(raw, /<KeyCards view=\{inst\} groups=\{groups\.filter\(\(g\) => !isSwitch\(g\)\)\} onChanged=\{loadInst\} note=\{note\} placeLabel=\{item\.label\} \/>\s*<\/>\s*\);\s*\}\s*$/, "read to its end");
+  // Re-pinned by task 88: the last cards carry the setup guides that sit inside them (rule 6).
+  assert.match(raw, /<KeyCards view=\{inst\} groups=\{cards\} onChanged=\{loadInst\} note=\{note\} guides=\{guides\.filter\(\(g\) => home\.get\(g\.list\)\)\} guideHome=\{\(list\) => home\.get\(list\) \?\? null\} \/>\s*<\/>\s*\);\s*\}\s*$/, "read to its end");
 });
 
 test("the pages render the same windows, never a bare page of links", () => {
   const admin = stripComments(read("app/(main)/admin/[section]/page.tsx"));
-  assert.match(admin, /return <AdminPopout section=\{section\} sub=\{typeof sub === "string" \? sub : undefined\} \/>;/);
+  assert.match(admin, /return <AdminPopout section=\{section\} sub=\{typeof sub === "string" \? sub : undefined\} at=\{isAddress\(at\) \? at : undefined\} \/>;/);
   assert.match(admin, /if \(!\(await requireAdmin\(\)\)\) redirect\("\/"\);/);
   assert.doesNotMatch(admin, /<Link|← Mod panel/);
   const pop = stripComments(read("app/(main)/admin/[section]/AdminPopout.tsx"));
   assert.match(pop, /<AdminWindow popout section=\{section\} sub=\{sub\}/);
   const win = stripComments(read("app/features/instance/AdminWindow.tsx"));
   // `ask` (#247): asking again for the same place — the Stream tab's settings jumps — moves the panel there.
-  assert.match(win, /<AdminPanel section=\{section\} initialSub=\{sub\} ask=\{ask\} syncUrl=\{popout\} onPlace=\{setHref\} onOpenMod=\{onOpenMod\} \/>/);
+  assert.match(win, /<AdminPanel section=\{section\} initialSub=\{sub\} at=\{at\} ask=\{ask\} syncUrl=\{popout\} onPlace=\{setHref\} onOpenMod=\{onOpenMod\} onLeave=\{popout \? undefined : onClose\} \/>/);
   assert.match(win, /title="Admin panel"/);
 });
 
 test("the profile card offers the Admin panel to admins only", () => {
   const card = stripComments(read("app/components/ProfileCardBody.tsx"));
-  assert.match(card, /\{badges\.isAdmin && \(\s*<Row onClick=\{onOpenAdmin\}/);
+  // The user-menu card: the badge's admin flag. Home's own card (task 102): the flag Home counts the
+  // row from (`sections.admin`), which is the page's own admin read (HomeTab ownPanels).
+  assert.match(card, /\{\(sections \? sections\.admin : badges\.isAdmin\) && \(\s*<Row onClick=\{onOpenAdmin\}/);
+  const tab = stripComments(read("app/features/home/HomeTab.tsx"));
+  assert.match(tab, /const ownPanels = \{ mod: view\.signedIn && home\.isMod, admin: view\.signedIn && home\.isAdmin \};/);
 });
 
 test("Mod history: shows 8, then 16, then pages of 16, with a search", () => {

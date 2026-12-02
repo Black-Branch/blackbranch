@@ -50,16 +50,19 @@ async function pick(el: Element, file: File) {
 const file = (type: string, bytes: number, name = "banner") => new dom.window.File([new Uint8Array(bytes)], name, { type }) as unknown as File;
 const writes = () => sent.filter((s) => s.url === "/api/admin/community/banner");
 
-test("with no banner the card says so and offers an upload, with the limits in plain words", async () => {
+// Re-pinned by task 101: no hint line with the limits; the picker takes only the three types and a
+// file over 2 MB is refused with its one line when it is picked.
+test("with no banner the card says so and offers an upload; no hint line", async () => {
   reset(null);
   const m = await mount();
   try {
     const c = card(m.el);
     assert.ok(c, "the Banner card");
     assert.equal(text(c!.querySelector("h2")), "Banner");
-    assert.match(text(c), /No banner yet/);
-    assert.match(text(c), /PNG, JPEG or WebP, up to 2 MB/);
-    assert.equal(c!.querySelector("img"), null);
+    assert.match(text(c), /No banner/);
+    assert.doesNotMatch(text(c), /the channel list shows/, "no explainer under the empty state (task 103)");
+    assert.doesNotMatch(text(c), /PNG, JPEG or WebP|16:9/);
+    assert.ok((c!.querySelector("img")) === null);
     assert.equal(c!.querySelector('input[type="file"]')!.getAttribute("accept"), "image/png,image/jpeg,image/webp");
     assert.ok(![...c!.querySelectorAll("button")].some((b) => text(b) === "Remove"), "nothing to remove");
   } finally { await m.done(); }

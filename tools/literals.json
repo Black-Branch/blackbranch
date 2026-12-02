@@ -40,6 +40,7 @@
         "@blackbranch\\.app$": "the project's own addresses",
         "\\.service$": "a systemd template unit (name@instance.service), not an address",
         "^git@": "an ssh git remote, not an address",
+        "^alexander@bumpern\\.de$": "restic's copyright line, which its BSD-2-Clause licence must carry verbatim with the binary (install/licences/restic-LICENSE)",
         "^(?:anton@korkork\\.com|astigma@astigmatic\\.com|cody@zone38\\.net|diner@fontdiner\\.com|impallari@gmail\\.com|luciano@latinotype\\.com|mail@iginomarini\\.com|peter\\.hull@oikoi\\.com|team@latofonts\\.com|vern@newtypography\\.co\\.uk|wmk69@o2\\.pl)$": "the font designers' addresses in the copyright notices of the fonts the site bundles (web/app/fonts/**/licenses/): the OFL and Apache licences require those notices to travel unchanged with every copy. Exactly these addresses; a new font's notice adds its own here, by hand"
       } },
     { "name": "live payment key",

@@ -12,6 +12,9 @@ import { streamApiFetch } from "@/app/lib/streamApi";
 import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 import { livenessOf } from "./streamLiveness.ts";
 import { communityAnswer, communitySnapshot } from "./communityLive.ts";
+import { instanceBool } from "./instanceConfigServer.ts";
+import { lastStreamVodId, withLastVod } from "./lastStreamVod.ts";
+import { cachedVods } from "./vods.ts";
 
 export type CommunityStatus = {
   /** The entry's identity in `communities` and in a send's `community`: its YouTube channel id, else
@@ -111,8 +114,12 @@ async function loadStreamStatus(): Promise<{ data: StreamStatus; cacheable: bool
 
     // Nobody else's page is read here: the refresher keeps the community slot in memory. The loop
     // playlist plays only while nobody is live, so only that answer pays for its query (v77).
-    const loadLoop = async () =>
-      (await pool.query<LoopVideo>(`SELECT video_id, title FROM site.community_loop_videos ORDER BY priority ASC`)).rows;
+    // With "Replay the last stream" on (community.replayLastVod), that stream's recording plays first.
+    // An empty title is the "YouTube gave none" marker (loopVideoTitles.ts): read as no title.
+    const loadLoop = async () => {
+      const rows = (await pool.query<LoopVideo>(`SELECT video_id, NULLIF(title, '') AS title FROM site.community_loop_videos ORDER BY priority ASC`)).rows;
+      return instanceBool("community.replayLastVod") ? withLastVod(rows, await lastStreamVodId(pool, cachedVods)) : rows;
+    };
     return { data: { live: false, ...liveness, ...(await communityAnswer(communitySnapshot(), loadLoop)) }, cacheable: true };
   } catch {
     // Threw (stream-api unreachable, DB down). Serve not-live, don't remember it.

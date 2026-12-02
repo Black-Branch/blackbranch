@@ -84,7 +84,7 @@ export function presenceLine(state: PresenceState, lastActive: number | null, no
   switch (state) {
     case "community": return "In the community";
     case "site": return `On ${siteName()}`;
-    case "elsewhere": return "Online on Matrix";
+    case "elsewhere": return "Online in another app";
     case "away": return "Away";
     case "dnd": return "Do not disturb";
     case "offline": return lastActive == null ? "Offline" : `Offline · last seen ${relativeAgo(lastActive, now)}`;

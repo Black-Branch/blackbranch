@@ -9,10 +9,16 @@ import { stripComments } from "../../../../lib/testSource.ts";
 
 const raw = readFileSync(new URL("./route.ts", import.meta.url), "utf8");
 const src = stripComments(raw);
+// The switch lives in the route's post-verification module since task 79 (the money hold's replay
+// applies a kept event through it).
+const applyRaw = readFileSync(new URL("../../../../lib/paypalWebhookApply.ts", import.meta.url), "utf8");
+const apply = stripComments(applyRaw);
 
 test("route.ts is whole — vacuity anchor for the assertions below", () => {
   assert.ok(raw.trimEnd().endsWith("}"), "webhook/route.ts truncated — pins below are vacuous");
   assert.match(src, /export async function POST\(/, "no POST handler found — wrong file or wrong shape");
+  assert.ok(applyRaw.trimEnd().endsWith("}"), "paypalWebhookApply.ts truncated — pins below are vacuous");
+  assert.match(apply, /export async function applyPaypalEvent\(event: PaypalEvent\)/);
 });
 
 test("runtime is nodejs", () => {
@@ -52,9 +58,9 @@ test("JSON.parse happens only AFTER verification succeeds", () => {
 
 test("all four wired event types have one case each, and an unhandled type is a 200 not an error", () => {
   for (const t of ["PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.REFUNDED", "CUSTOMER.DISPUTE.RESOLVED", "PAYMENT.CAPTURE.REVERSED"]) {
-    assert.match(src, new RegExp(`case "${t.replace(/\./g, "\\.")}":`), `missing case for ${t}`);
+    assert.match(apply, new RegExp(`case "${t.replace(/\./g, "\\.")}":`), `missing case for ${t}`);
   }
-  assert.match(src, /default:\s*break;/, "an unhandled-but-subscribed type must fall through to a 200, not throw");
+  assert.match(apply, /default:\s*break;/, "an unhandled-but-subscribed type must fall through to a 200, not throw");
 });
 
 test("each case calls its own handler, imported from paypalWebhookHandlers", () => {
@@ -65,30 +71,32 @@ test("each case calls its own handler, imported from paypalWebhookHandlers", () 
     ["PAYMENT.CAPTURE.REVERSED", "onCaptureReversed"],
   ];
   for (const [type, fn] of wiring) {
-    const caseAt = src.indexOf(`case "${type}":`);
+    const caseAt = apply.indexOf(`case "${type}":`);
     assert.ok(caseAt >= 0, `case "${type}" not found`);
-    const breakAt = src.indexOf("break;", caseAt);
+    const breakAt = apply.indexOf("break;", caseAt);
     assert.ok(breakAt > caseAt, `no break; found after case "${type}"`);
-    assert.ok(src.slice(caseAt, breakAt + 6).includes(`${fn}(event)`), `case "${type}" must call ${fn}(event)`);
+    assert.ok(apply.slice(caseAt, breakAt + 6).includes(`${fn}(event)`), `case "${type}" must call ${fn}(event)`);
   }
   assert.match(
-    src,
+    apply,
     /import \{ onCaptureCompleted, onCaptureRefunded, onDisputeResolved, onCaptureReversed \} from "@\/app\/lib\/paypalWebhookHandlers"/,
   );
 });
 
 test("a handler throw inside the switch answers 500 — never a swallowed error", () => {
-  const switchAt = src.indexOf("switch (event.event_type)");
-  const catchAt = src.indexOf("catch", switchAt);
-  assert.ok(catchAt > switchAt, "no try/catch found around the switch");
+  const callAt = src.indexOf("await applyPaypalEvent(event);");
+  assert.ok(callAt > 0 && src.lastIndexOf("try {", callAt) > src.indexOf("JSON.parse(raw)"), "the switch must run inside the route's own try");
+  const catchAt = src.indexOf("catch", callAt);
+  assert.ok(catchAt > callAt, "no try/catch found around the switch");
   assert.match(src.slice(catchAt, catchAt + 300), /status: 500/, "a handler throw must 500 so PayPal retries");
+  assert.doesNotMatch(apply, /catch/, "applyPaypalEvent must not swallow a handler's throw");
 });
 
 test("subscriptions (S3): every BILLING.SUBSCRIPTION.* type reads state through the adapter; each sale type has its own handler", () => {
   for (const t of ["CREATED", "ACTIVATED", "UPDATED", "EXPIRED", "CANCELLED", "SUSPENDED", "PAYMENT.FAILED"]) {
-    const at = src.indexOf(`case "BILLING.SUBSCRIPTION.${t}":`);
+    const at = apply.indexOf(`case "BILLING.SUBSCRIPTION.${t}":`);
     assert.ok(at > 0, `missing case for BILLING.SUBSCRIPTION.${t}`);
-    assert.ok(src.slice(at, src.indexOf("break;", at)).includes("onPaypalSubscriptionEvent(event)"), `BILLING.SUBSCRIPTION.${t} must reach the adapter`);
+    assert.ok(apply.slice(at, apply.indexOf("break;", at)).includes("onPaypalSubscriptionEvent(event)"), `BILLING.SUBSCRIPTION.${t} must reach the adapter`);
   }
   for (const [type, fn] of [
     ["PAYMENT.SALE.COMPLETED", "onPaypalSaleCompleted"],
@@ -96,14 +104,14 @@ test("subscriptions (S3): every BILLING.SUBSCRIPTION.* type reads state through 
     ["PAYMENT.SALE.REVERSED", "onPaypalSaleReversed"],
     ["CUSTOMER.DISPUTE.RESOLVED", "onPaypalSaleDisputeResolved"],
   ] as const) {
-    const at = src.indexOf(`case "${type}":`);
+    const at = apply.indexOf(`case "${type}":`);
     assert.ok(at > 0, `missing case for ${type}`);
-    assert.ok(src.slice(at, src.indexOf("break;", at)).includes(`${fn}(event)`), `case "${type}" must call ${fn}(event)`);
+    assert.ok(apply.slice(at, apply.indexOf("break;", at)).includes(`${fn}(event)`), `case "${type}" must call ${fn}(event)`);
   }
-  // Inside the try whose catch answers 500: a subscription handler's throw is redelivered.
-  const switchAt = src.indexOf("switch (event.event_type)");
-  const call = src.indexOf("onPaypalSubscriptionEvent(event)");
-  assert.ok(call > switchAt && call < src.indexOf("} catch (e) {", switchAt));
+  // Inside applyPaypalEvent, which the route calls inside the try whose catch answers 500: a
+  // subscription handler's throw is redelivered.
+  const fnAt = apply.indexOf("export async function applyPaypalEvent(");
+  assert.ok(apply.indexOf("onPaypalSubscriptionEvent(event)") > fnAt && fnAt >= 0);
 });
 
 test("attack: an unauthenticated POST cannot make the site call PayPal — the cheap header/cert check answers 400 before the body is read or verify is asked", () => {

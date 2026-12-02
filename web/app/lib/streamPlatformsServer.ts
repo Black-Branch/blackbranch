@@ -1,7 +1,7 @@
 // The Stream tab's Platforms section: one row per platform — set up or not, its embed switch, its
 // current title where a key the site already holds can READ it, and the platform's own page for
-// changing it. Nothing here writes to a platform: no token the site holds can. Server only (the
-// app tokens and the API key never leave it).
+// changing it. Nothing here writes to a platform — the Stream info card does, with the streamer's
+// own links (streamInfoServer.ts). Server only (the app tokens and the API key never leave it).
 import { instanceList, instanceString } from "./instanceConfigServer.ts";
 import { twitchAppToken, twitchBroadcasterId, twitchClientId } from "./twitch.ts";
 import { liveSourcesOn, type LiveSource } from "./playerSource.ts";
@@ -40,7 +40,7 @@ async function twitchTitle(): Promise<Title> {
 // Kick's public API takes an APP token (client credentials) — the same pair the site's Kick sign-in
 // uses, which web already holds. Cached until a minute before it expires.
 let kickToken: { value: string; expiresAt: number } | null = null;
-async function kickAppToken(): Promise<string | null> {
+export async function kickAppToken(): Promise<string | null> {
   if (kickToken && Date.now() < kickToken.expiresAt) return kickToken.value;
   const id = instanceString("kick.clientId");
   const secret = instanceString("kick.clientSecret");

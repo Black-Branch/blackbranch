@@ -24,10 +24,13 @@ import { staffMatrixIds } from "./staff.ts";
 import { columnEntitledSql } from "./subscriptions/entitlement.ts";
 
 // The staff accounts are CONFIGURED (instance keys streamer.matrixId + bot.matrixId) — the
-// test says which two they are.
-process.env.STREAMER_MATRIX_ID = "@casey:site.test";
-process.env.BOT_MATRIX_ID = "@helperbot:site.test";
+// test says which two they are: ids of THIS run only (task 118), so the staff rows the probe reads
+// are rows it wrote itself, never a neighbor file's that may be committed or removed meanwhile.
+const RUN = `${process.pid}${Date.now()}`;
+process.env.STREAMER_MATRIX_ID = `@casey${RUN}:site.test`;
+process.env.BOT_MATRIX_ID = `@helperbot${RUN}:site.test`;
 const STAFF_MATRIX_IDS = staffMatrixIds();
+assert.ok(STAFF_MATRIX_IDS.size === 2 && [...STAFF_MATRIX_IDS].every((id) => id.includes(RUN)), "premise: the staff are this run's own ids");
 const PATTERN = discordGhostPattern();
 assert.equal(PATTERN, "^@discord_[0-9]+:", "premise: the test build's bridge template is the real one");
 
@@ -79,9 +82,13 @@ function sqlStartingWith(head: string): string {
 }
 
 const DB_URL = process.env.SQL_PARSE_DATABASE_URL || "";
+/** The community query's LIMIT: larger than any table, with no count to go stale between reads. */
+const WHOLE_TABLE = Number.MAX_SAFE_INTEGER;
 
-test("against real Postgres: both recipient queries drop ghosts and staff, keep people",
-  { skip: DB_URL ? false : "SQL_PARSE_DATABASE_URL not set (CI sets it)" }, async () => {
+/** The probe: its rows written inside one transaction it rolls back, read through the two real
+ *  statements. `beforeCommunityReads` runs on another connection between the probe's own writes and
+ *  its community reads: what a neighbor file sharing the database may commit at that moment. */
+async function probeBothQueries(beforeCommunityReads?: () => Promise<void>) {
   const suggestSql = sqlStartingWith("SELECT matrix_id, display_name FROM site.users\n       WHERE (matrix_id ILIKE");
   const communitySql = sqlStartingWith("SELECT u.matrix_id FROM site.users u");
   const db = new Client({ connectionString: DB_URL });
@@ -90,14 +97,17 @@ test("against real Postgres: both recipient queries drop ghosts and staff, keep 
     await db.query("BEGIN");
     // Probe rows of THIS run only (the database may be a shared throwaway full of other people):
     // a ghost and a person no other row can match, found by their own prefix (suggest) and inside a
-    // window as large as the whole table (community) — so neither LIMIT can cut them off, and a
+    // window larger than any table (community) — so neither LIMIT can cut them off, and a
     // "not picked" below means "considered and excluded", never "fell outside the limit".
-    const tag = `${process.pid}${Date.now()}`;
+    // (Task 118: the window was once the table's count, taken before the read. Under read committed
+    // each statement sees the commits made since, so a neighbor file committing people in between
+    // pushed the person out of it.) No ON CONFLICT: every row here is new, or the insert fails loudly.
+    const tag = RUN;
     const ghost = `@discord_9${tag}:site.test`;
     const person = `@probe${tag}:site.test`;
     const ids = [ghost, person, ...STAFF_MATRIX_IDS];
     await db.query(
-      `INSERT INTO site.users (matrix_id, display_name) SELECT id, 'probe' FROM unnest($1::text[]) id ON CONFLICT DO NOTHING`,
+      `INSERT INTO site.users (matrix_id, display_name) SELECT id, 'probe' FROM unnest($1::text[]) id`,
       [ids],
     );
     // The SQL regex agrees with the JS one on every id.
@@ -116,9 +126,9 @@ test("against real Postgres: both recipient queries drop ghosts and staff, keep 
     assert.ok((await suggest(ghostPrefix, null)).includes(ghost), "vacuity: the ghost was never a candidate for the suggest query");
     assert.ok(!(await suggest(ghostPrefix, PATTERN)).includes(ghost), "a ghost must not be suggested");
 
-    const all = Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM site.users`)).rows[0]!.n) + 1;
+    await beforeCommunityReads?.();
     const community = async (pattern: string | null, staff: string[]) =>
-      (await db.query<{ matrix_id: string }>(communitySql, [null, all, staff, pattern, ["stripe", "paypal"]])).rows.map((r) => r.matrix_id);
+      (await db.query<{ matrix_id: string }>(communitySql, [null, WHOLE_TABLE, staff, pattern, ["stripe", "paypal"]])).rows.map((r) => r.matrix_id);
     const comIds = await community(PATTERN, [...STAFF_MATRIX_IDS]);
     assert.ok(comIds.includes(person), "a person must be eligible");
     assert.ok(!comIds.includes(ghost), "a ghost must never be picked");
@@ -136,4 +146,33 @@ test("against real Postgres: both recipient queries drop ghosts and staff, keep 
     await db.query("ROLLBACK").catch(() => {});
     await db.end();
   }
-});
+}
+
+const needsDb = { skip: DB_URL ? false : "SQL_PARSE_DATABASE_URL not set (CI sets it)" };
+
+test("against real Postgres: both recipient queries drop ghosts and staff, keep people", needsDb, () => probeBothQueries());
+
+// Task 118: the web suite runs its database files side by side on ONE database, and many of them
+// commit people into site.users (and their chat) while this probe runs. The forced interleaving: a
+// neighbor commits more people than the old window held (the committed rows, the probe's four and
+// one), each with a line of chat today (the community query puts them first), between the probe's
+// writes and its community reads: a window counted before the read then holds neighbors only.
+test("against real Postgres: a neighbor committing people with today's chat between the probe's writes and its reads changes nothing",
+  needsDb, async () => {
+    const other = new Client({ connectionString: DB_URL });
+    await other.connect();
+    const mark = `@t118n${process.pid}${Date.now()}x`;
+    try {
+      await probeBothQueries(async () => {
+        const n = Number((await other.query<{ n: string }>(`SELECT count(*) AS n FROM site.users`)).rows[0]!.n) + 5;
+        await other.query("BEGIN");
+        await other.query(`INSERT INTO site.users (matrix_id, display_name) SELECT $1 || g || ':site.test', 'neighbor' FROM generate_series(1, $2::int) g`, [mark, n]);
+        await other.query(`INSERT INTO site.chat_messages (matrix_id, message) SELECT $1 || g || ':site.test', 'hello' FROM generate_series(1, $2::int) g`, [mark, n]);
+        await other.query("COMMIT");
+      });
+    } finally {
+      // The neighbor's rows were committed: take them away again (their chat goes with them).
+      await other.query(`DELETE FROM site.users WHERE matrix_id LIKE $1 || '%'`, [mark]).catch(() => {});
+      await other.end();
+    }
+  });

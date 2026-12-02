@@ -21,6 +21,7 @@ import { MatchText } from "@/app/components/MatchText";
 import { DmActionsMenu } from "@/app/components/DmActionsMenu";
 import type { DmActions } from "@/app/lib/dmConversations";
 import { PresenceDot } from "@/app/components/PresenceDot";
+import { EncryptionSetupAsk } from "@/app/components/EncryptionSetupAsk";
 import { TimelineSkeleton } from "@/app/components/TimelineSkeleton";
 import { getActiveTarget } from "@/app/lib/chrome/windowLayer";
 import { MATRIX_READINESS_KEY, matrixHandle } from "@/app/lib/matrixHandle";
@@ -29,6 +30,7 @@ import { usePresence, presenceOf, userSnapshotOf } from "@/app/lib/usePresence";
 import { deriveState, presenceLine } from "@/app/lib/presenceState";
 import { useMinuteTick } from "@/app/lib/useSetting";
 import { requestOpenRoom, type DmPerson } from "@/app/lib/dm/bus";
+import { conversationStart } from "@/app/lib/dm/dmPlaceholder";
 import type { ReplyContext } from "@/app/lib/buildMatrixMessage";
 
 // The conversation reaches matrix-js-sdk VALUES (the Community row's reply fetch); this window is
@@ -97,7 +99,7 @@ function Draft({ name, onRequest }: { name: string; onRequest: () => void }) {
   const btn = "h-6 rounded-md px-2 text-xs font-semibold focus-visible:outline focus-visible:outline-edge-bright";
   return (
     <div className="flex flex-col items-start gap-2" data-dm-draft="">
-      <p className="text-sm text-body">This is the start of your conversation with {name}. Type below to send them a message request.</p>
+      <p className="text-sm text-body">{conversationStart(name)}</p>
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-body">Send {name} a message request?</span>
@@ -135,7 +137,7 @@ function PersonMark({ person, roomId, encrypted }: { person: DmPerson; roomId?: 
   );
 }
 
-export default function DmWindow({ convo, closeRef, autoDismissMs, onAccept, onDecline, onRequest, onStartPrivate, onBlock, onRetry, onDrop, onReply, onCancelReply, onPick, onClose, onOpenCard, typed, waiting, onSwitch, menuActions }: {
+export default function DmWindow({ convo, closeRef, autoDismissMs, onAccept, onDecline, onRequest, onStartPrivate, onBlock, onRetry, onDrop, onReply, onCancelReply, onPick, onClose, onOpenCard, typed, waiting, onSwitch, menuActions, setupEncryption = false }: {
   convo: Convo;
   closeRef: { current: (() => void) | null };
   autoDismissMs?: number;
@@ -163,6 +165,9 @@ export default function DmWindow({ convo, closeRef, autoDismissMs, onAccept, onD
   onSwitch?: () => void;
   /** The conversation's menu (Pin · Close · Leave), read when it opens; null when there is none. */
   menuActions?: () => DmActions | null;
+  /** This device is not set up for encryption (the app-wide verdict): an encrypted conversation
+   *  carries the encryption ask's one line (task 62; the full ask is the Community's). */
+  setupEncryption?: boolean;
 }) {
   const presentation = usePresentation();
   const name = convo.person.username;
@@ -233,6 +238,7 @@ export default function DmWindow({ convo, closeRef, autoDismissMs, onAccept, onD
             <span>{convo.caution}</span>
           </p>
         )}
+        {setupEncryption && convo.encrypted && <EncryptionSetupAsk compact />}
         {convo.partnerCaution && (
           <p role="note" className="text-xs text-red-400" data-dm-partner-caution="">{convo.partnerCaution}</p>
         )}

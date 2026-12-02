@@ -9,6 +9,7 @@
 // `data:image/png`. The extension decides both the served Content-Type and whether
 // stillFrame.ts draws a still first frame, so a wrong label would mis-serve or mis-still it.
 import { createHash } from "node:crypto";
+import { imageSize } from "./imageSize.ts";
 
 type Kind = { ext: string; type: string };
 const KINDS: Record<string, Kind> = {
@@ -51,12 +52,13 @@ export function parseDataImage(dataUrl: string): { bytes: Uint8Array; type: stri
 
 // The hash of a stored image never changes for a given string, and the snapshot hands back the
 // same strings for 15 s at a time — so hashing ~650 KB on every poll would be pure waste.
-const memo = new Map<string, { hash: string; ext: string } | null>();
-function described(dataUrl: string): { hash: string; ext: string } | null {
+const memo = new Map<string, { hash: string; ext: string; ar: number | null } | null>();
+function described(dataUrl: string): { hash: string; ext: string; ar: number | null } | null {
   const hit = memo.get(dataUrl);
   if (hit !== undefined) return hit;
   const img = parseDataImage(dataUrl);
-  const d = img ? { hash: createHash("sha256").update(dataUrl).digest("hex").slice(0, 16), ext: img.ext } : null;
+  const size = img ? imageSize(img.bytes) : null;
+  const d = img ? { hash: createHash("sha256").update(dataUrl).digest("hex").slice(0, 16), ext: img.ext, ar: size ? Math.round((size.w / size.h) * 1000) / 1000 : null } : null;
   if (memo.size > 500) memo.clear();
   memo.set(dataUrl, d);
   return d;
@@ -74,6 +76,12 @@ export function publicBadgeImageUrl(id: number, imageUrl: string): string {
   if (!imageUrl.startsWith("data:")) return imageUrl;
   const file = badgeImageFile(imageUrl);
   return file ? `/api/badges/image/${id}/${file}` : imageUrl;
+}
+
+/** A stored badge's width / height from its own header (memoised with its address), so the page
+ *  reserves its box before it loads; null for an outside URL or a header that does not say. */
+export function badgeImageAspect(imageUrl: string): number | null {
+  return imageUrl.startsWith("data:") ? (described(imageUrl)?.ar ?? null) : null;
 }
 
 /** A strong ETag over the exact body sent. */

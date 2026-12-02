@@ -80,6 +80,23 @@ export function mentionsAnyOf(text: string | null | undefined, names: ReadonlySe
 }
 
 /**
+ * The composer's candidates with an admin's nicknames as extra keys (ADR 0148): `@big` finds the
+ * person an admin calls "Big Pat", and what is written is still their real `name`, so nobody else
+ * ever reads the nickname. Hands back the SAME list when nobody has one.
+ */
+export function withNicknameKeys(people: readonly ChatPerson[], nickOf: (p: ChatPerson) => string | null): readonly ChatPerson[] {
+  let changed = false;
+  const out = people.map((p) => {
+    const nick = nickOf(p)?.toLowerCase();
+    if (!nick) return p;
+    const keys = [...new Set([...p.keys, nick, nick.replace(/\s+/g, "")])];
+    changed = true;
+    return { ...p, keys };
+  });
+  return changed ? out : people;
+}
+
+/**
  * Index the people visible in `messages`, newest first.
  *
  * `ownColor` overrides the colour for the viewer's own identity, matching the

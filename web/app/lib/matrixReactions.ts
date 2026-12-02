@@ -32,18 +32,30 @@ function groupKeyAndImage(content: Record<string, unknown>, key: string): { grou
   return { group, mxc };
 }
 
+/** One event as the aggregation reads it — a live MatrixEvent (aggregateReactions) or a raw event
+ *  the server-side forum reader fetched (forumReader.ts): ONE rule for both. */
+export type ReactionInput = { type: string; redacted: boolean; content: Record<string, unknown>; sender: string | null; id: string | null };
+
 // Recompute reactions from the raw (unfiltered) timeline events. Reaction events
 // (`m.reaction`, `m.annotation` rel) live in the same timeline as messages; we
 // scan them rather than lean on the SDK relations container so a single pass also
 // survives redactions (toggle-off) and late-decrypted reactions in E2EE rooms.
 export function aggregateReactions(events: MatrixEvent[], myUserId: string): ReactionsMap {
+  return aggregateReactionInputs(events.map((ev) => ({
+    type: ev.getType(), redacted: ev.isRedacted(), content: ev.getContent() as Record<string, unknown>,
+    sender: ev.getSender() ?? null, id: ev.getId() ?? null,
+  })), myUserId);
+}
+
+/** aggregateReactions over plain inputs; `myUserId` null = a signed-out reader (nothing is `mine`). */
+export function aggregateReactionInputs(events: readonly ReactionInput[], myUserId: string | null): ReactionsMap {
   const byTarget = new Map<string, Map<string, { count: number; mine: string | null; mxc: string | null; senders: string[] }>>();
 
   for (const ev of events) {
-    if (ev.getType() !== "m.reaction" || ev.isRedacted()) continue;
-    const content = ev.getContent() as Record<string, unknown>;
+    if (ev.type !== "m.reaction" || ev.redacted) continue;
+    const content = ev.content;
     const rel = content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string } | undefined;
-    if (rel?.rel_type !== "m.annotation" || !rel.event_id || !rel.key) continue;
+    if (rel?.rel_type !== "m.annotation" || !rel.event_id || typeof rel.key !== "string" || !rel.key) continue;
 
     const { group, mxc } = groupKeyAndImage(content, rel.key);
     let keys = byTarget.get(rel.event_id);
@@ -52,9 +64,9 @@ export function aggregateReactions(events: MatrixEvent[], myUserId: string): Rea
     if (!agg) { agg = { count: 0, mine: null, mxc: null, senders: [] }; keys.set(group, agg); }
     agg.count++;
     if (!agg.mxc && mxc) agg.mxc = mxc;
-    const sender = ev.getSender();
+    const sender = ev.sender;
     if (sender && !agg.senders.includes(sender)) agg.senders.push(sender);
-    if (sender === myUserId) agg.mine = ev.getId() ?? null;
+    if (myUserId !== null && sender === myUserId) agg.mine = ev.id;
   }
 
   const out: ReactionsMap = new Map();

@@ -42,7 +42,7 @@ import { AdminWindow, searchAdminPlaces } from "@/app/features/instance";
 import { useCardStack } from "@/app/lib/useCardStack";
 import { threadRootId } from "@/app/lib/matrixThreads";
 import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
-import { MODE2_AT, MODE3_AT, useContainerWidth, usePanelLayout } from "./panelLayout";
+import { panelModeFor, useContainerWidth, usePanelLayout } from "./panelLayout";
 import { useCommunityBootstrap } from "./useCommunityBootstrap";
 import { useDmConversations } from "./useDmConversations";
 import { earlierThan, type DmConversation } from "@/app/lib/dmConversations";
@@ -58,6 +58,7 @@ import { usePanePager } from "@/app/lib/chrome/usePanePager";
 import { useClientValue } from "@/app/lib/useClientState";
 import { Q_POINTER_COARSE } from "@/app/lib/deviceQueries";
 import { useModPowerSync } from "@/app/lib/useModPowerSync";
+import { useCommunityOrder } from "@/app/lib/communityAnswer";
 import { useSiteBanSync } from "@/app/lib/siteBanSync";
 import { useSiteMod } from "@/app/lib/useSiteMod";
 
@@ -74,6 +75,22 @@ const COMMUNITY_BOOT = [MATRIX_READINESS_KEY, EMOTES_READINESS_KEY] as const;
 // timeline / member children keep exactly the flex context they have off the pager.
 const MX_PANE_SLOT = "w-full shrink-0 snap-start snap-always flex min-h-0 min-w-0";
 
+/** The signed-out line: a visitor needs the sign-in path, not a boot sequence. One spelling for
+ *  the two places it can show (the centre on a computer, the directory on a phone). */
+function CommunitySignIn() {
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-8 text-center">
+      <p className="text-muted text-sm">Sign in to join the community.</p>
+      <a
+        href="/auth/signin"
+        className="text-sm font-medium text-strong bg-surface-2 hover:bg-surface-3 border border-edge rounded px-4 py-2 transition-colors"
+      >
+        Sign in
+      </a>
+    </div>
+  );
+}
+
 // ─── width-driven capacity model ──────────────────────────────────────────────
 //
 // The open room (timeline) is the anchor; the directory (left) and member list
@@ -87,16 +104,17 @@ function UnifiedLayout({
   pageChrome = false,
   hideUserMenu = false,
 }: {
+  /** The full page (/community, where a notification lands): its own background, its own keyboard
+   *  lift, and the rail's way back to the front page. */
   pageChrome?: boolean;
   hideUserMenu?: boolean;
 }) {
   const { client, status, retry } = useMatrixClient();
-  const [containerRef, width] = useContainerWidth();
+  const [containerRef, mode] = useContainerWidth(panelModeFor);
   // Embedded (`layout="sidebar"`) this tree lives INSIDE the stream
   // chat panel, which already lifts — `enabled: pageChrome` is what prevents
   // the double lift.
   useKeyboardLift(containerRef, pageChrome);
-  const mode = width >= MODE3_AT ? 3 : width >= MODE2_AT ? 2 : 1;
   const compact = mode === 1;
 
   // Adjustable, persisted side-panel widths + the drag-to-resize divider.
@@ -210,7 +228,10 @@ function UnifiedLayout({
   // receives it. `rooms` (bumped by the refresh effect) is the change driver.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `rooms` is the deliberate change driver: getDmRoomIds(client) reads mutable client state the rule can't see
   const dmRoomIds = useMemo(() => getDmRoomIds(client), [client, rooms]);
-  const nav = useMemo(() => buildNav(rooms, myUserId, dmRoomIds), [rooms, myUserId, dmRoomIds]);
+  // The Admin Panel's channel order where it knows a room (task 84 — a bridged room's own link
+  // cannot carry it); the links' `order` for the rest.
+  const panelOrder = useCommunityOrder();
+  const nav = useMemo(() => buildNav(rooms, myUserId, dmRoomIds, panelOrder), [rooms, myUserId, dmRoomIds, panelOrder]);
   const servers = useMemo(() => buildServers(nav), [nav]);
   // Last-visited channel for a space, falling back to its first — the
   // `mx-lastch:` memory openRoom writes. ONE rule for both consumers (the
@@ -661,6 +682,9 @@ function UnifiedLayout({
       hideUserButton={hideUserMenu}
       conversations={conversations}
       onOpenConversation={openConversation}
+      // The full page only: inside the stream page's chat column (and the /chat app) the stream is
+      // already beside it, and a tap there must never take that window to the site.
+      homeHref={pageChrome ? "/" : undefined}
     />
   );
   // The DIRECTORY boots too. On a phone
@@ -670,10 +694,12 @@ function UnifiedLayout({
   // list for the whole boot and think the panel is empty. `!showTimeline` is
   // also what keeps exactly ONE sequence on screen: in modes 2/3 the centre
   // owns it and this is false.
-  // `notoken` is not a loading state — the centre's sign-in CTA is the funnel,
-  // so a signed-out visitor keeps the directory; a second CTA
-  // here would just compete with it.
+  // `notoken` is not a loading state: a signed-out visitor gets the sign-in line instead. In modes 2/3
+  // the centre says it; in mode 1 (a phone) the centre does not render with nothing selected, so the
+  // directory says it — the same `!showTimeline` keeps it to one copy (task 62: a phone used to show
+  // an empty "Direct Messages" list).
   const directoryBooting = showDirectory && !showTimeline && status !== "ready" && status !== "notoken";
+  const directorySignIn = showDirectory && !showTimeline && status === "notoken";
   const channelColEl = (
     <ChannelColumn
       mode={activeId === "home" ? "home" : "space"}
@@ -688,7 +714,8 @@ function UnifiedLayout({
       onSelect={handleSelect}
       onAcceptInvite={acceptInvite}
       onRejectInvite={rejectInvite}
-      boot={directoryBooting ? <BootSequence keys={COMMUNITY_BOOT} label="Joining the community" onRetry={retry} /> : null}
+      boot={directoryBooting ? <BootSequence keys={COMMUNITY_BOOT} label="Joining the community" onRetry={retry} />
+        : directorySignIn ? <CommunitySignIn /> : null}
       serverRooms={serverRooms}
     />
   );
@@ -945,15 +972,7 @@ function UnifiedLayout({
               sign-in path, not a boot sequence. Every other non-ready status
               boots through BootSequence, whose failed stage carries the retry. */}
           {status === "notoken" ? (
-            <div className="flex flex-col items-center gap-3 px-6 text-center">
-              <p className="text-muted text-sm">Sign in to join the community.</p>
-              <a
-                href="/auth/signin"
-                className="text-sm font-medium text-strong bg-surface-2 hover:bg-surface-3 border border-edge rounded px-4 py-2 transition-colors"
-              >
-                Sign in
-              </a>
-            </div>
+            <CommunitySignIn />
           ) : status !== "ready" ? (
             // `error`, `loading` and the pre-start `idle` all show the boot
             // sequence: the stages say WHICH step is running or failed, and

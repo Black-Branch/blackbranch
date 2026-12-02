@@ -1,19 +1,20 @@
 import { NATIVE_SQL } from "./nativePlatform.ts";
 // The fields of stream-api's /user/lookup that GET /api/user/[id] may hand to anyone. That route is
-// public (no sign-in), and the lookup also carries what no stranger should read — the exact
-// lifetime support total, whatever a site plugin adds (its bot's free-text read on the person),
+// public (no sign-in), and the lookup may carry what no stranger should read —
+// whatever a site plugin adds (its bot's free-text read on the person),
 // and the AI scoring read on the person (camp / temperament and its rank, the intelligence, word
 // count and regularity tiers, average words — never public). So the route copies
 // the fields a card renders, by name, and nothing else: a field stream-api adds later stays private
 // until it is listed here.
 
 const PUBLIC_PROFILE_FIELDS = [
-  "name", "karma", "activity", "streams", "isMember", "subTier", "supportTier",
+  "name", "karma", "activity", "streams", "isMember", "subTier",
 ] as const;
 
-// Never forwarded, whatever an installed plugin declares: the exact lifetime support total and the
+// Never forwarded, whatever an installed plugin declares: a lifetime support total or a tier ranked
+// from one (the site neither shows nor ranks people by what they have paid in total), and the
 // canonical id (which stays on the server).
-const NEVER_FORWARDED: ReadonlySet<string> = new Set(["support", "canonicalId"]);
+const NEVER_FORWARDED: ReadonlySet<string> = new Set(["support", "supportTier", "canonicalId"]);
 
 /** The card's fields of a lookup: the product's fixed list, plus the fields the INSTALLED plugin
  *  declares (`pluginFields`, app/lib/plugins/profile.ts pluginProfileFields — empty on an install
@@ -31,8 +32,7 @@ export function publicProfileFields(lookup: Record<string, unknown>, pluginField
 // whether or not the person has linked anything. Showing merged stats only when nothing is linked
 // (and nothing otherwise) published the link as one bit: a card with no stats meant "linked".
 // Same formulas as stream-api's aggregates (karma = the last 100 scored lines, default 0.5;
-// membership and tier from the newest line); the support tier is a percentile over whole people,
-// so it has no one-identity value and stays with the merged view.
+// membership and tier from the newest line).
 
 /** $1 = the canonical, $2 = the platform (lower case), or NULL for the site's own lines. */
 export const IDENTITY_STATS_SQL = `WITH l AS (

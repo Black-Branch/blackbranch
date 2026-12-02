@@ -16,12 +16,13 @@ import { cardReplyContext, type ChatMsg } from "@/app/lib/chatMsg";
 import { localpart } from "@/app/lib/matrixDisplay";
 import { NATIVE_PLATFORM } from "@/app/lib/nativePlatform";
 import { onOpenRoomRequest, requestDm } from "@/app/lib/dm/bus";
-import { AnnounceHost, DmHost } from "@/app/features/dm";
+import { AnnounceHost, DmHost, DmTabSlot } from "@/app/features/dm";
 import { userCardPopoutUrl } from "@/app/lib/avatarSrc";
 import { useNarrowViewport, narrowViewportNow } from "@/app/lib/useNarrowViewport";
 import { useWindowDock } from "@/app/lib/chrome/windowDock";
 import { OPEN_HOME_EVENT, OPEN_LIVE_EVENT } from "@/app/lib/visitFold";
 import { OPEN_FORUM_THREAD_EVENT, readThreadDetail, type ThreadRef } from "@/app/lib/forumLinks";
+import { OPEN_STREAM_TAB_EVENT } from "@/app/lib/streamTabLink";
 import UserCard from "@/app/components/UserCard";
 import UserMenu from "@/app/components/UserMenu";
 import nextDynamic from "next/dynamic";
@@ -40,10 +41,13 @@ const MatrixPanel = nextDynamic(() => import("@/app/components/MatrixPanel"), {
 import FeedPanel from "@/app/components/FeedPanel";
 import VodList from "@/app/components/VodList";
 import { type Vod } from "@/app/lib/vods";
+import { armFlagKey, isSiteTabKey, type SiteTabKey } from "@/app/lib/tabRegistry";
 import {
-  CHATBAR_DEFAULT_ARMED, readArmed, writeArmed, armTab, closeTab, partitionTabs,
-  splitLeading, armFlagKey, armOnce, type SiteTabKey,
-} from "@/app/lib/tabRegistry";
+  armOnceIn, canPlace, closeIn, groupOf, isFixedTab, isTabKey, nudgeTab, placeTab, scopeOf, shownIn,
+  unarmedIn,
+} from "@/app/lib/tabLayout";
+import { useTabLayout, tabHostFor, OPEN_NEWS_STORY_EVENT } from "@/app/lib/useTabLayout";
+import type { SectionsArrange } from "@/app/components/chrome";
 import { HomeTab } from "@/app/features/home";
 import type { HomePayload } from "@/app/lib/homePayload";
 import type { RssItem } from "@/app/lib/rssServer";
@@ -94,7 +98,7 @@ import { ChatTabBar, type ChatTabKey } from "./ChatTabBar";
 import { usePanePager } from "@/app/lib/chrome/usePanePager";
 import { createBarScrollReveal, BAR_AUTO_HIDE_MS } from "@/app/lib/chrome/barScrollReveal";
 import { Bar, Window, WindowLayerTarget } from "@/app/components/chrome";
-import { setActivePane as setWindowLayerPane, useAnyWindowOpen } from "@/app/lib/chrome/windowLayer";
+import { usePublishActivePane, useAnyWindowOpen } from "@/app/lib/chrome/windowLayer";
 import { scrollChatByKey } from "@/app/lib/chatScrollKeys";
 import AutomodHoldBar from "@/app/components/AutomodHoldBar";
 import { FoldedTabControl } from "@/app/components/FoldedTabControl";
@@ -210,60 +214,67 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     ro.observe(el);
     return () => ro.disconnect();
   }, [compactOverlay]);
-  // Mobile content tabs — registry-armed (cycle 6b): News by default, VODs
-  // armable via the + picker; ✕ closes one out. Live + Matrix stay pinned this
-  // cycle (unpinning Matrix means reworking the split-view plumbing — the
-  // registry supports it later; see the cycle-6 plan). The ARMED set persists
-  // (chat_armed); `contentTab` is session-local exactly like newsActive was.
-  //
-  // Declared ABOVE useChatSplitView because an open content tab COVERS the
-  // live/matrix pair, and the split hook needs to know that to keep its unseen
-  // dots honest (see below).
-  const [chatArmedRaw, setChatArmedRaw] = useLocalStorageString("chat_armed");
-  const armed = readArmed(chatArmedRaw, CHATBAR_DEFAULT_ARMED);
-  // A one-time arm — same rule as the dock.
+  // The bar's tabs come from the one tab layout (tabLayout.ts): on a phone the
+  // "phone" row (every tab, in the person's order), on a computer the "side"
+  // group — Live, Matrix and any page tab moved here from under the video. A
+  // page tab open here (`contentTab`, session-local) COVERS the live/matrix
+  // pair. Declared ABOVE useChatSplitView because the split hook needs to know
+  // that to keep its unseen dots honest (see below).
+  const { layout, hadStored, update: updateLayout } = useTabLayout();
+  const group = narrow ? "phone" : "side";
+  const scope = scopeOf(group);
+  // The one-time arms, on the phone row (the flags keep their old ":chat" names).
   const [homeArmFlag, setHomeArmFlag] = useLocalStorageString(armFlagKey("home", "chat"));
   useEffect(() => {
     if (homeArmFlag === "1") return;
-    const next = armOnce(chatArmedRaw, homeArmFlag, CHATBAR_DEFAULT_ARMED, "home");
-    if (next !== null) setChatArmedRaw(next);
+    if (armOnceIn(layout, hadStored, homeArmFlag, "phone", "home")) updateLayout((l) => armOnceIn(l, true, null, "phone", "home") ?? l);
     setHomeArmFlag("1");
-  }, [homeArmFlag, chatArmedRaw, setChatArmedRaw, setHomeArmFlag]);
+  }, [homeArmFlag, layout, hadStored, updateLayout, setHomeArmFlag]);
   // The Stream tab: armed once, for an admin only.
   const [streamArmFlag, setStreamArmFlag] = useLocalStorageString(armFlagKey("stream", "chat"));
   useEffect(() => {
     if (!isAdmin || streamArmFlag === "1") return;
-    const next = armOnce(chatArmedRaw, streamArmFlag, CHATBAR_DEFAULT_ARMED, "stream");
-    if (next !== null) setChatArmedRaw(next);
+    if (armOnceIn(layout, hadStored, streamArmFlag, "phone", "stream")) updateLayout((l) => armOnceIn(l, true, null, "phone", "stream") ?? l);
     setStreamArmFlag("1");
-  }, [isAdmin, streamArmFlag, chatArmedRaw, setChatArmedRaw, setStreamArmFlag]);
+  }, [isAdmin, streamArmFlag, layout, hadStored, updateLayout, setStreamArmFlag]);
   // Readiness is exhaustive over SiteTabKey (tabRegistry.ts) — a new registry
   // tab does not compile here until this host answers for it. VODs needs BOTH
   // a list and a picker: the popout renders this sidebar with neither. Home
   // has nothing to do in a 420px popout either.
   const newsHasItems = (useSyncExternalStore(subscribeHomeStore, readHomeStore, () => null)?.news?.length ?? 0) > 0;
-  const { shown: shownContent, tabs: contentTabs, unarmed: unarmedTabs } =
-    partitionTabs(armed, {
-      home: !isPopout,
-      forums: !isPopout,
-      // Hidden until a feed has items (§0): read from the remembered Home body.
-      news: newsHasItems,
-      vods: vods.length > 0 && !!onPickVod,
-      stream: isAdmin && !isPopout,
-    });
+  const ready = {
+    home: !isPopout,
+    forums: !isPopout,
+    // Hidden until a feed has items (§0): read from the remembered Home body.
+    news: newsHasItems,
+    vods: vods.length > 0 && !!onPickVod,
+    stream: isAdmin && !isPopout,
+  };
+  // THE single ordered key list of this bar — the pager's panes and the bar's
+  // tabs are both built from it, so pane index and tab index agree by
+  // construction (`progress` is a fractional index read against both).
+  const rowKeys: ChatTabKey[] = shownIn(layout, group, ready);
+  const shownContent = rowKeys.filter(isSiteTabKey);
+  // The + offers what is armed nowhere in this scope. The side panel never
+  // empties (Live and Matrix are fixed), so unlike the row under the video it
+  // does not list the other row's tabs: a computer's side bar keeps today's
+  // look until a tab is closed somewhere.
+  const unarmedTabs = unarmedIn(layout, scope, ready).map((t) => ({ key: t.key, label: t.label }));
   const [contentTab, setContentTab] = useState<SiteTabKey | null>(null);
-  // The buttons are mobile-only, and a selection whose tab was closed or lost
-  // its data would strand the panel. Render-time adjusts (no effect pass).
-  if (!narrow && contentTab !== null) setContentTab(null);
+  // A selection whose tab was closed, moved away or lost its data would strand
+  // the panel. Render-time adjust (no effect pass).
   if (contentTab !== null && !shownContent.includes(contentTab)) setContentTab(null);
 
-  // Tabs + responsive split layout + per-tab unseen dots (see useChatSplitView).
+  // Tabs + the split (any two of this bar's tabs side by side) + per-tab unseen dots (see useChatSplitView).
   const {
-    asideRef, tab, setTab, split, splitAvailable, setSplitPref,
+    asideRef, tab, setTab, split, splitPair, splitAvailable, setSplitPref, splitNames, pairReturn,
+    onScreen, pairOnScreen, besideItem, touchProps, slotStyle,
     matrixVisible, liveVisible, matrixOpened, setMatrixOpened,
     liveUnseen, matrixUnseen, markLiveUnseen,
-    liveColRef, liveColStyle, liveColW, dividerHandlers,
-  } = useChatSplitView(contentTab !== null);
+    liveColW, dividerHandlers,
+  } = useChatSplitView(rowKeys, contentTab);
+  // The page tabs on screen off the pager: the one picked, or the page-tab halves of the split.
+  const deskContent = onScreen.filter(isSiteTabKey);
 
   // ── Pager: on narrow the middle is ONE snap row and this
   // hook is its brain. Committed state (tab/contentTab) is the source of truth
@@ -277,10 +288,10 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   // The window layer follows what the user is looking at — a panel window
   // opens in this pane and stays with it. Cleared on unmount: with
   // no active pane, panel windows fall back to full-viewport shapes.
-  useEffect(() => {
-    setWindowLayerPane(activePane);
-    return () => setWindowLayerPane(null);
-  }, [activePane]);
+  // Published in render AND a layout effect (usePublishActivePane): a window that mounts in the
+  // same flush as a pane change — a return address opening the account card while the visit rule
+  // turns the phone to Home — must open in the new pane, not off screen in the old one.
+  usePublishActivePane(activePane);
   // The ONE commit path, by construction rather than by convention: a swipe
   // settles into it (usePanePager's onCommit), a click while the pager owns
   // motion reaches it through requestPane's scroll, and a click when it does
@@ -299,20 +310,13 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     const pane = paneForGreeting(pagerOn, activePane);
     if (pane) selectPane(pane);
   }
-  // THE single ordered key list — leading content tabs (Home), live, matrix,
-  // then the rest of the armed content tabs. The row below renders its
-  // children in exactly that order and ChatTabBar's `items` is built from the
-  // same splitLeading call, so pane index and tab index agree by construction
-  // rather than by two arrays staying in step — which matters because
-  // `progress` is a fractional index read against both.
-  // Deliberately not memoized: `partitionTabs` hands back a fresh
-  // `contentTabs` array every render, so a `[contentTabs]` memo would never
-  // hit — and it does not need to, because usePanePager keys its effects on
-  // the JOINED key signature, not on this array's identity.
-  const { leading: leadingTabs, rest: restTabs } = splitLeading(contentTabs);
-  const paneKeys: ChatTabKey[] = [
-    ...leadingTabs.map((t) => t.key), "live", "matrix", ...restTabs.map((t) => t.key),
-  ];
+  // The pager's panes are the bar's tabs, in the bar's order. Deliberately not
+  // memoized: usePanePager keys its effects on the JOINED key signature, not on
+  // this array's identity. The row places each pane by CSS `order`
+  // (`paneOrder`), so its DOM — and the live column's and Matrix's keyed slots,
+  // which hold a half-typed draft — never moves when tabs are re-ordered.
+  const paneKeys = rowKeys;
+  const paneOrder = (k: ChatTabKey) => ({ order: paneKeys.indexOf(k) });
   // ── The compact bar's phone-browser reveal ─────────────────────────────────
   // Between pages the bar stays hidden: a reveal on pager motion would
   // re-appear (and visibly flicker) the bar on every pane swipe. The reveal
@@ -511,25 +515,77 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     onCommit: selectPane,
   });
 
-  const onArmTab = (k: SiteTabKey) => { setChatArmedRaw(writeArmed(armTab(armed, k))); setContentTab(k); };
+  // Arming here (or taking a tab from under the video) opens it here.
+  const onArmTab = (k: SiteTabKey) => {
+    updateLayout((l) => (groupOf(l, k, scope) === group ? l : placeTab(l, k, group, null)));
+    setContentTab(k);
+  };
+  const armed = layout[group];
   // The thread deep link — this host claims it on narrow viewports;
   // the dock claims it on desktop. Same latest-value-ref pattern as selectPane
   // below: arm/open reads the current armed list, the subscription is once.
   const [pendingThread, setPendingThread] = useState<ThreadRef | null>(null);
   const openForumsRef = useRef<() => void>(() => {});
   useEffect(() => { openForumsRef.current = () => (armed.includes("forums") ? selectPane("forums") : onArmTab("forums")); });
+  // "Open the Stream tab" (the Admin Panel's Announcements page): this host claims it on a phone,
+  // where it owns the tab (an admin's, outside a pop-out); the dock claims it on desktop.
+  const openStreamRef = useRef<() => void>(() => {});
+  const streamAllowedRef = useRef(false);
+  useEffect(() => {
+    streamAllowedRef.current = isAdmin && !isPopout;
+    openStreamRef.current = () => (armed.includes("stream") ? selectPane("stream") : onArmTab("stream"));
+  });
   const consumeThread = useCallback(() => setPendingThread(null), []);
   // A headline from Home opens the News tab ON that story — the
   // same once-consumed handoff as pendingThread.
   const [pendingStory, setPendingStory] = useState<RssItem | null>(null);
   const consumeStory = useCallback(() => setPendingStory(null), []);
+  // News may live under the video (a computer): then the story goes to that host.
+  const openNewsHereRef = useRef<(item: RssItem) => void>(() => {});
+  useEffect(() => {
+    openNewsHereRef.current = (item) => {
+      setPendingStory(item);
+      if (armed.includes("news")) selectPane("news"); else onArmTab("news");
+    };
+  });
   const openNewsOn = (item: RssItem) => {
-    setPendingStory(item);
-    if (armed.includes("news")) selectPane("news"); else onArmTab("news");
+    if (tabHostFor("news") === "chat") openNewsHereRef.current(item);
+    else window.dispatchEvent(new CustomEvent(OPEN_NEWS_STORY_EVENT, { detail: item }));
   };
+  useLayoutEffect(() => {
+    const onStory = (e: Event) => {
+      if (tabHostFor("news") === "chat" && e instanceof CustomEvent) openNewsHereRef.current(e.detail as RssItem);
+    };
+    window.addEventListener(OPEN_NEWS_STORY_EVENT, onStory);
+    return () => window.removeEventListener(OPEN_NEWS_STORY_EVENT, onStory);
+  }, []);
   const onCloseContentTab = (k: SiteTabKey) => {
-    setChatArmedRaw(writeArmed(closeTab(armed, k)));
+    updateLayout((l) => closeIn(l, k, scope));
     if (contentTab === k) setContentTab(null); // back to the live/matrix pair
+  };
+  // Drag a tab within this bar, or in from under the video (a computer); the
+  // menu offers the same moves. The chat pair stays in the side panel on a
+  // computer (canPlace), so its menu has no "Move under the video".
+  const tabArrange: SectionsArrange<ChatTabKey> = {
+    zone: group,
+    // A drag stays inside its scope: the phone row takes only its own tabs, the side panel the computer's.
+    accepts: (k, from) => isTabKey(k) && canPlace(k, group) && (from === "phone") === !!narrow,
+    onDrop: (k, from, before) => {
+      if (!isTabKey(k)) return;
+      updateLayout((l) => placeTab(l, k, group, before));
+      if (from !== group && isSiteTabKey(k)) setContentTab(k);
+    },
+    menu: (k) => {
+      const i = rowKeys.indexOf(k);
+      return [
+        ...(i > 0 ? [{ label: "Move left", run: () => updateLayout((l) => nudgeTab(l, k, -1, group, rowKeys)) }] : []),
+        ...(i >= 0 && i < rowKeys.length - 1 ? [{ label: "Move right", run: () => updateLayout((l) => nudgeTab(l, k, 1, group, rowKeys)) }] : []),
+        ...(!narrow && canPlace(k, "under") ? [{ label: "Move under the video", run: () => updateLayout((l) => placeTab(l, k, "under", null)) }] : []),
+        // "Open beside <the tab on screen>" (a computer's side panel wide enough to split).
+        ...(() => { const b = narrow ? null : besideItem(k, selectPane); return b ? [b] : []; })(),
+        ...(isSiteTabKey(k) && !isFixedTab(k) ? [{ label: "Close tab", run: () => onCloseContentTab(k) }] : []),
+      ];
+    },
   };
   // The feed's "Suggest" button switches the panel to Matrix (MatrixView then opens
   // the New Post modal in the Content forum — see contentSuggest/MatrixView).
@@ -558,21 +614,34 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   // whose setters are stable, so that is the right function too.
   const selectPaneRef = useRef(selectPane);
   useEffect(() => { selectPaneRef.current = selectPane; });
+  // On a computer the live edge brings a side panel showing a page tab back to the chat pair.
+  const contentTabRef = useRef(contentTab);
+  useEffect(() => { contentTabRef.current = contentTab; });
   useLayoutEffect(() => {
     const onOpenHome = () => { if (narrowViewportNow()) selectPaneRef.current("home"); };
-    const onOpenLive = () => { if (narrowViewportNow()) selectPaneRef.current("live"); };
+    const onOpenLive = () => {
+      if (narrowViewportNow()) selectPaneRef.current("live");
+      else if (contentTabRef.current !== null) setContentTab(null);
+    };
     const onThread = (e: Event) => {
-      if (!narrowViewportNow()) return;
+      if (tabHostFor("forums") !== "chat") return;
       const ref = readThreadDetail(e);
       if (!ref) return;
       claimEvent(e);
       setPendingThread(ref);
       openForumsRef.current();
     };
+    const onStreamTab = (e: Event) => {
+      if (tabHostFor("stream") !== "chat" || !streamAllowedRef.current) return;
+      claimEvent(e);
+      openStreamRef.current();
+    };
     window.addEventListener(OPEN_HOME_EVENT, onOpenHome);
     window.addEventListener(OPEN_LIVE_EVENT, onOpenLive);
     window.addEventListener(OPEN_FORUM_THREAD_EVENT, onThread);
+    window.addEventListener(OPEN_STREAM_TAB_EVENT, onStreamTab);
     return () => {
+      window.removeEventListener(OPEN_STREAM_TAB_EVENT, onStreamTab);
       window.removeEventListener(OPEN_HOME_EVENT, onOpenHome);
       window.removeEventListener(OPEN_LIVE_EVENT, onOpenLive);
       window.removeEventListener(OPEN_FORUM_THREAD_EVENT, onThread);
@@ -609,6 +678,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
         transcript: transcript.slice(-40).map((m) => ({ role: m.role, text: m.text.slice(0, 500) })),
       });
       if (!res.ok) throw new Error("failed");
+      // The ticket's number, so the desk's line names it (the route answers { ok, id }).
+      const d = (await res.json().catch(() => null)) as { id?: unknown } | null;
+      return Number(d?.id) || null;
     },
     onFreeText: async (text, history) => {
       const res = await postJson("/api/support/message", {
@@ -786,10 +858,13 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     nudgeChecked.current = true;
     let cancelled = false;
     let settled = false;
-    getJson<{ link_account?: { show: boolean; offerNever: boolean } }>("/api/nudges")
+    getJson<{ link_account?: { show: boolean; offerNever: boolean }; spoken?: boolean }>("/api/nudges")
       .then((d) => {
         settled = true;
         if (cancelled) return;
+        // A newcomer's first message box is theirs: neither opener points it at the help desk
+        // before they have said something (task 62). The next load after their first line greets.
+        if (d.spoken !== true) return;
         if (d.link_account?.show) setGreeting({ kind: "link", offerNever: d.link_account.offerNever });
         else if (!lsGet("support_greeted")) setGreeting({ kind: "first" });
       })
@@ -916,8 +991,8 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
 
   // ── Pager panes ─────────────────────────────────────────────────────────────
   // Every pane body is built ONCE and handed to whichever skin the middle is
-  // wearing, so each of them — and the refs inside the live column (liveColRef,
-  // scrollRef, composerRef) — exists exactly once in the tree. Building the
+  // wearing, so each of them — and the refs inside the live column (scrollRef,
+  // composerRef) — exists exactly once in the tree. Building the
   // element is not mounting it: React only runs a component when the element is
   // rendered, so a slot that renders nothing costs nothing (this is what keeps
   // MatrixPanel's dynamic chunk and the feed poll off the desktop path).
@@ -927,7 +1002,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
       // ChatInput draft survive a rotation across 767px — see the middle's own
       // note. It is load-bearing state plumbing, not list bookkeeping.
       key="live"
-      ref={liveColRef}
+      // The DM tabs publish their width here (--dm-tabs-w, DmTabs.tsx) and the pinned line starts
+      // past it, so neither covers the other (k, 2026-11-17).
+      data-live-col=""
       // Under the pager this element IS the pane slot (no wrapper — a wrapper
       // would be an extra tree level on one side of the flip and would remount
       // everything below it). At rest every non-active pane is inert; off the
@@ -942,11 +1019,17 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
         pagerOn
           ? `${PANE_SLOT} relative`
           : liveVisible
-            ? `relative flex flex-col min-h-0 ${split ? "shrink-0" : "flex-1 min-w-0"}`
+            ? "relative flex flex-col min-h-0 flex-1 min-w-0"
             : "hidden"
       }
-      style={split ? liveColStyle : undefined}
+      // Off the pager, a half of the split takes its place in the row (slotStyle: the left one the
+      // divider's width), and a press or a key inside it makes it the half last touched.
+      style={pagerOn ? paneOrder("live") : slotStyle("live")}
+      {...(pagerOn ? {} : touchProps("live", selectPane))}
     >
+      {/* The DM tabs hang here (DmHost portals them in): above the message area, so outside the
+          window layer — a DM window never covers its own tab. Empty while there is no tab. */}
+      <DmTabSlot />
       {/* Messages — the relative wrapper hosts the jump-to-bottom pill and
           the pinned banner, which OVERLAYS the list (absolute) so messages
           scroll behind its frosted glass; the scroll area pads its top by
@@ -955,6 +1038,7 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
           typing bar is revealed, so the chat slides up with it. */}
       <div
         className={`chat-msg-area relative flex-1 min-h-0 flex flex-col ${compactOverlay ? "transition-transform duration-(--anim-default) anim-ease" : ""}`}
+        data-ink="panel"
         // The panel BODY tint = the message area only (the space where messages
         // are read). Not the aside, not the pane row: the tab strip and the
         // typing bar are see-through bars, and any body tint behind them would
@@ -982,11 +1066,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
           // `overflow-y-auto` with `overflow-x` unset computes to `auto` per
           // spec, so this element would be a horizontal scroller — and
           // `no-scrollbar` would hide the bar, so the whole conversation would
-          // slide sideways on a swipe. A boosted sticker reaches 4.2em × 4.0 =
-          // 16.8em and deliberately carries `max-width: none` (a boosted
-          // sticker may grow past the row rather than be squeezed narrower).
-          // Both stay true: it still grows, it just gets cropped at the column
-          // edge instead of dragging the column with it.
+          // slide sideways on a swipe. A boosted sticker is bounded by its row
+          // (stickerFit.ts), so it no longer reaches past the column; the clip
+          // stays for anything else wider than the row.
           // `clip`, not `hidden` — `hidden` makes this a scroll container
           // in its own right, which is what we are removing.
           // `overscroll-y-contain`, NOT the bare `overscroll-contain`. Per spec
@@ -1299,8 +1381,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     </div>
   );
 
+  // The live composer's account button is on screen beside Community: Community hides its own.
   const matrixPanelEl = (
-    <MatrixPanel hideUserMenu={split && isSignedIn} />
+    <MatrixPanel hideUserMenu={liveVisible && matrixVisible && isSignedIn} />
   );
 
   const newsPaneEl = (
@@ -1315,20 +1398,21 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   );
   const forumsPaneEl = (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
-      <ForumsTab active={activePane === "forums"} signedIn={isSignedIn} openThread={pendingThread} onThreadConsumed={consumeThread} />
+      <ForumsTab active={onScreen.includes("forums")} signedIn={isSignedIn} openThread={pendingThread} onThreadConsumed={consumeThread} />
     </div>
   );
   const streamPaneEl = (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
-      <StreamTab active={activePane === "stream"} />
+      <StreamTab active={onScreen.includes("stream")} />
     </div>
   );
   const homePaneEl = (
     <div className="flex flex-col flex-1 min-h-0 min-w-0">
       <HomeTab
-        active={activePane === "home"}
+        active={onScreen.includes("home")}
         initial={homeInitial ?? null}
         signedIn={isSignedIn}
+        signedInAs={userId ?? null}
         variant="grid"
         selectedVodId={selectedVodId}
         onPickVod={onPickVod ?? (() => {})}
@@ -1373,14 +1457,18 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
         liveUnseen={liveUnseen}
         matrixUnseen={matrixUnseen}
         setMatrixOpened={setMatrixOpened}
-        narrow={narrow}
-        contentTabs={contentTabs}
+        rowKeys={rowKeys}
+        // The pop-out /chat window keeps its plain Live · Matrix pair: nothing there moves.
+        arrange={isPopout ? undefined : tabArrange}
         contentTab={contentTab}
         setContentTab={setContentTab}
         unarmedTabs={unarmedTabs}
         onArmTab={onArmTab}
         onCloseContentTab={onCloseContentTab}
         splitAvailable={splitAvailable}
+        splitPair={splitPair}
+        splitNames={splitNames}
+        pairReturn={pairReturn}
         onToggleFull={onToggleFull}
         onFoldChat={onFoldChat}
         isFull={isFull}
@@ -1432,26 +1520,19 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
         className={
           pagerOn
             ? "flex flex-1 min-h-0 overflow-x-auto overflow-y-hidden snap-x snap-mandatory overscroll-x-contain no-scrollbar"
-            : `flex flex-1 min-h-0 ${contentTab !== null ? "hidden" : ""}`
+            : "flex flex-1 min-h-0"
         }
       >
-        {/* Leading content panes (Home) — before the pinned pair, in `paneKeys`
-            order. Same literal guards as the trailing map below. */}
-        {pagerOn && leadingTabs.map(({ key: k }) => (
-          <div key={k} inert={k !== activePane} className={`${PANE_SLOT} relative`}>
-            {k === "home" && paneMounted("home") && homePaneEl}
-            <WindowLayerTarget pane={k} />
-          </div>
-        ))}
         {/* ── Live chat column — the first pinned pane; off the pager, locked to
              the left side of the split. Carries key="live" (see the note above). ── */}
         {liveColumnEl}
 
         {/* ── Split divider — a plain line; drag to resize the live column ── */}
-        {!pagerOn && split && (
+        {!pagerOn && pairOnScreen && (
           <div
             key="divider"
             className="w-1 shrink-0 cursor-col-resize flex justify-center group/divider touch-none"
+            style={{ order: 1 }}
             {...dividerHandlers}
           >
             <div className="w-px h-full bg-surface-3 group-hover/divider:bg-surface-5 transition-colors" />
@@ -1476,7 +1557,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
               : matrixVisible ? "flex flex-col flex-1 min-h-0 min-w-0" : "hidden"
           }
           // Community's reading area carries the same body tint.
-          style={{ background: "var(--panel-tint-body)" }}
+          data-ink="panel"
+          style={{ background: "var(--panel-tint-body)", ...(pagerOn ? paneOrder("matrix") : slotStyle("matrix")) }}
+          {...(pagerOn ? {} : touchProps("matrix", selectPane))}
         >
           {matrixOpened ? matrixPanelEl : null}
         </div>
@@ -1485,9 +1568,10 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
             a content pane renders while it is the committed tab OR while a live
             pager motion holds it within one pane of the viewport. Still a
             literal per-key guard, so adding a registry tab cannot forget this
-            host. Same `contentTabs` list, same order, as the bar's items. */}
-        {pagerOn && restTabs.map(({ key: k }) => (
-          <div key={k} inert={k !== activePane} className={`${PANE_SLOT} relative`}>
+            host. Placed by `order` among the live and Matrix panes (paneKeys). */}
+        {pagerOn && shownContent.map((k) => (
+          <div key={k} inert={k !== activePane} className={`${PANE_SLOT} relative`} style={paneOrder(k)}>
+            {k === "home" && paneMounted("home") && homePaneEl}
             {k === "forums" && paneMounted("forums") && forumsPaneEl}
             {k === "news" && paneMounted("news") && newsPaneEl}
             {k === "vods" && paneMounted("vods") && vodsPaneEl}
@@ -1495,22 +1579,25 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
             <WindowLayerTarget pane={k} />
           </div>
         ))}
-      </div>
 
-      {/* Armed content tabs, OFF the pager — literal per-key guards,
-          UNMOUNTED when inactive (the registry contract's at-rest half: render
-          only when active — what keeps polls dead and, structurally, what
-          protects the Matrix lazy-start when a community tab arrives).
-          Not desktop-only: narrow (<768px) and split (a panel ≥640px) overlap
-          in a 640–767px band, and a content tab open there must still render —
-          the pager yields to the split pair, so this is where it renders.
-          `!pagerOn` is what keeps it from being a SECOND mount of the same pane
-          while the row already holds one. */}
-      {!pagerOn && contentTab === "home" && homePaneEl}
-      {!pagerOn && contentTab === "forums" && forumsPaneEl}
-      {!pagerOn && contentTab === "news" && newsPaneEl}
-      {!pagerOn && contentTab === "vods" && vodsPaneEl}
-      {!pagerOn && contentTab === "stream" && isAdmin && streamPaneEl}
+        {/* Page tabs OFF the pager — in this row, beside or instead of the live and Community
+            columns (which hide when off screen), never over it: so a tab that joins or leaves a
+            split keeps its mount (an open forum thread survives Split). Literal per-key guards,
+            UNMOUNTED when off screen (the registry contract's at-rest half: what keeps polls dead
+            and, structurally, what protects the Matrix lazy-start when a community tab arrives).
+            Not desktop-only: narrow (<768px) and split (a panel ≥640px) overlap in a 640–767px
+            band, and a page tab open there renders here — the pager yields to the split. `!pagerOn`
+            is what keeps it from being a SECOND mount of the same pane while the pager row holds one. */}
+        {!pagerOn && deskContent.map((k) => (
+          <div key={k} className="flex flex-col flex-1 min-h-0 min-w-0" style={slotStyle(k)} {...touchProps(k, selectPane)}>
+            {k === "home" && homePaneEl}
+            {k === "forums" && forumsPaneEl}
+            {k === "news" && newsPaneEl}
+            {k === "vods" && vodsPaneEl}
+            {k === "stream" && isAdmin && streamPaneEl}
+          </div>
+        ))}
+      </div>
 
       <FoldedTabControl
         asideRef={asideRef}
@@ -1522,10 +1609,16 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
         liveUnseen={liveUnseen}
         matrixUnseen={matrixUnseen}
         splitAvailable={splitAvailable}
+        splitPair={splitPair}
+        splitNames={splitNames}
         onToggleFull={onToggleFull}
         isFull={isFull}
         fullKind={fullKind}
         onLeaveContentTab={() => setContentTab(null)}
+        // A computer: the pill offers the side panel's page tabs too (a phone keeps the pair).
+        rowKeys={narrow ? undefined : rowKeys}
+        contentTab={narrow ? null : contentTab}
+        onOpenContentTab={selectPane}
         compact={compact}
         onToggleCompact={onToggleCompact}
       />

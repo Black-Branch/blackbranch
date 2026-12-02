@@ -29,8 +29,7 @@ const webRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (p: string) => readFileSync(join(webRoot, p), "utf8");
 
 // The site manifest is GENERATED: app/manifest.ts. These checks read what it produces for an
-// install. (The terminal's own manifest and the shortcut to it are this install's plugin:
-// app/(owner)/_terminal/pwa.test.ts.)
+// install. (A site plugin's shortcuts come in through app/lib/plugins/site.ts.)
 process.env.INSTALL_VALUES = JSON.stringify({ "site.name": "Example Stream" });
 const siteManifest = (await import("../manifest.ts")).default() as unknown as Record<string, unknown>;
 

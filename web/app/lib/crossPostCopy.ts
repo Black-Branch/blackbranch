@@ -4,16 +4,26 @@
 // Linking is private (the link is shown only where the person shows it). Posting is
 // not: while an account is linked, the chat box's default destination posts every
 // message to it too, and a message posted on a platform carries the person's name
-// there. The linking panel, About and the legal page carry the same pair, word for
-// word, so the three can never describe two different products.
+// there. About and the legal page print the pair below from here, so the two can never
+// describe two different products. The Linked accounts panel says the same facts in its
+// own short lines (task 104: the switch's name, a posting line, a moderators line).
 //
 // `.ts` extensions: node --test imports this.
 import { platformLabel } from "./platforms.ts";
 import { siteName } from "./siteName.ts";
-import { FOLLOWERS_ONLY, SUBSCRIBERS_ONLY, BANNED_THERE } from "./sendDelivery.ts";
+import { FOLLOWERS_ONLY, SUBSCRIBERS_ONLY, BANNED_THERE, NEEDS_RECONNECT, NO_CHAT_PERMISSION, type FollowTarget } from "./sendDelivery.ts";
 
+/** What a dead link's Reconnect button does: opens the account card at Linked accounts IN PLACE
+ *  (the user-menu hub's claimable event — the UserMenu beside the composer hosts it), where that
+ *  row says "Disconnected by <platform>" beside its own Reconnect. Not an address: the old
+ *  `/settings/accounts` only redirects to the front page, and an in-place panel leaves the chat
+ *  the person is typing in where it is. */
+export const OPEN_LINKED_ACCOUNTS_EVENT = "bb:open-linked-accounts";
+
+/** The linking sentence About and the legal page print. */
 export const LINKING_IS_PRIVATE =
   "Linking an account is private: the link itself is shown only where you choose to show it.";
+/** The posting sentence About and the legal page print. */
 export const POSTING_IS_SEPARATE =
   "Posting is separate: while an account is linked, your messages here are also posted to that platform unless you pick a different destination in the chat box, and a message posted there carries your name there.";
 
@@ -38,13 +48,18 @@ export function linkedBanner(platform: string, opts: { crossPost: boolean; store
 /**
  * The ONE note a persistent refusal earns per session (platformRefusals.ts): the
  * platform's state and the fix. The line itself is already up here, so nothing
- * in it says "not sent". `reason` is the route's phrase (sendDelivery.ts).
+ * in it says "not sent". `reason` is the route's phrase (sendDelivery.ts). Followers-only is k's
+ * wording (ADR 0151): "Kick only lets followers chat here — Follow <streamer> on Kick, then send again."
  */
-function refusalNote(platform: string, reason: string): string {
+function refusalNote(platform: string, reason: string, follow?: FollowTarget): string {
   const label = platformLabel(platform);
-  if (reason === FOLLOWERS_ONLY) return `${label} is followers-only. Follow on ${label} to post there, or change Send to.`;
+  if (reason === FOLLOWERS_ONLY) {
+    return `${label} only lets followers chat here — Follow ${follow?.name ? `${follow.name} ` : ""}on ${label}, then send again.`;
+  }
   if (reason === SUBSCRIBERS_ONLY) return `${label} is subscribers-only. Subscribe on ${label} to post there, or change Send to.`;
   if (reason === BANNED_THERE) return `You're banned on ${label}, so your messages post here only. Change Send to to stop trying ${label}.`;
+  if (reason === NEEDS_RECONNECT) return `Your ${label} link stopped working — reconnect it to post there again.`;
+  if (reason === NO_CHAT_PERMISSION) return `${label} won't let your account post in this chat, so your messages post here only. Change Send to to stop trying ${label}.`;
   return `${label} won't take your messages (${reason}). Fix it on ${label} to post there, or change Send to.`;
 }
 
@@ -54,12 +69,20 @@ function refusalNote(platform: string, reason: string): string {
  * that fits its field (ChatComposerField `note.forms`) — never a cut sentence —
  * and keeps the full one in the title and for screen readers.
  */
-export function refusalNoteForms(platform: string, reason: string): string[] {
+export function refusalNoteForms(platform: string, reason: string, follow?: FollowTarget): string[] {
   const label = platformLabel(platform);
-  const long = refusalNote(platform, reason);
-  if (reason === FOLLOWERS_ONLY) return [long, `${label} is followers-only — tap Send to`, `Follow on ${label}`];
+  const long = refusalNote(platform, reason, follow);
+  // With a Follow button beside it (a channel page to open), the short forms need not carry the fix.
+  if (reason === FOLLOWERS_ONLY) {
+    return follow?.url
+      ? [long, `${label} only lets followers chat here`, `${label}: followers only`]
+      : [long, `${label}: followers only — tap Send to`, `Follow on ${label}`];
+  }
   if (reason === SUBSCRIBERS_ONLY) return [long, `${label} is subscribers-only — tap Send to`, `Subscribe on ${label}`];
   if (reason === BANNED_THERE) return [long, `Banned on ${label} — change Send to`, `Banned on ${label}`];
+  // The Reconnect button sits beside these: the short forms need not carry the fix.
+  if (reason === NEEDS_RECONNECT) return [long, `Your ${label} link stopped working`, `${label} link stopped`];
+  if (reason === NO_CHAT_PERMISSION) return [long, `${label} won't let you chat there — tap Send to`, `No chat on ${label}`];
   return [long, `${label} refused — tap Send to`, `Fix it on ${label}`];
 }
 
@@ -75,5 +98,8 @@ export function unreachableNoteForms(platform: string): string[] {
 
 /** The platform's state as the Send-to menu shows it beside the name: "Kick: followers-only". */
 export function refusalState(reason: string): string {
-  return reason === BANNED_THERE ? "banned" : reason;
+  if (reason === BANNED_THERE) return "banned";
+  if (reason === NEEDS_RECONNECT) return "reconnect needed";
+  if (reason === NO_CHAT_PERMISSION) return "no permission";
+  return reason;
 }

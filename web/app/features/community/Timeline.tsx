@@ -39,6 +39,8 @@ import { setRoomOnScreen } from "@/app/lib/dm/bus";
 import { elementOnScreen } from "@/app/lib/onScreen";
 import { useSyncHealth } from "@/app/lib/syncHealth";
 import { PinnedMessages } from "./PinnedMessages";
+import { RoomSearch } from "./RoomSearch";
+import { roomTopic } from "@/app/lib/roomTopic";
 import { buildMatrixMessage } from "@/app/lib/buildMatrixMessage";
 import { useMatrixEditComposer } from "./useMatrixEditComposer";
 import { useTypingSender, useTypingUsers } from "@/app/lib/useTyping";
@@ -52,12 +54,13 @@ import {
 } from "@/app/lib/matrixRooms";
 import { getMemberDisplayName } from "@/app/lib/matrixDisplay";
 import { senderLabel } from "@/app/lib/discordSender";
-import { Chats, Users, PushPin, BellSimple, BellSimpleSlash } from "@phosphor-icons/react/dist/ssr";
+import { Chats, Users, PushPin, BellSimple, BellSimpleSlash, MagnifyingGlass } from "@phosphor-icons/react/dist/ssr";
 import { NotificationMenu } from "./NotificationMenu";
 import { EarlierConversation } from "./EarlierConversation";
 import { pingDm } from "@/app/lib/dm/api";
 import { useNotificationSetting, type PushClient } from "@/app/lib/useNotificationSetting";
 import type { AvatarStep } from "@/app/lib/avatarSize";
+import { NickName } from "@/app/lib/adminNicknames";
 
 // ─── unified timeline ─────────────────────────────────────────────────────────
 
@@ -158,6 +161,10 @@ export function MatrixTimeline({
   // switch closes it.
   const [pinsOpen, setPinsOpen] = useState(false);
   const closePins = useCallback(() => setPinsOpen(false), []);
+  // The room search panel, from the header's search button; it shares the pins panel's place, so
+  // opening one closes the other, and a room switch closes it.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
   // Notification bell — position of the menu it opens, or null
   // when closed. `useNotificationSetting` is the same hook the menu itself
   // uses: it listens for the client's `accountData` event (m.push_rules) and
@@ -179,6 +186,7 @@ export function MatrixTimeline({
   if (pinsKey !== room.roomId) {
     setPinsKey(room.roomId);
     setPinsOpen(false);
+    setSearchOpen(false);
   }
 
   // The "New" line: the reader's read marker EVENT ID as it was when this
@@ -341,11 +349,8 @@ export function MatrixTimeline({
       console.error("[Matrix] failed to enable encryption:", e);
     }
   }
-  const topic = !compact
-    ? (room.currentState
-        .getStateEvents("m.room.topic")[0]
-        ?.getContent()?.topic as string | undefined)
-    : undefined;
+  // The room's own topic, never a bridge's bookkeeping (lib/roomTopic.ts).
+  const topic = !compact ? roomTopic(room) : null;
 
   const replyToSender = replyTo
     ? senderLabel(getMemberDisplayName(room, replyTo.getSender() ?? ""), replyTo.getSender() ?? "").label
@@ -376,13 +381,15 @@ export function MatrixTimeline({
             />
           )}
           <span
-            className={`truncate flex-1 ${
+            // With a topic beside it the name keeps its width (up to half the bar) and the topic
+            // truncates; a long topic once squeezed the name out of the bar.
+            className={`truncate min-w-0 ${topic ? "shrink-0 max-w-[50%]" : "flex-1"} ${
               compact
                 ? "text-sm font-medium text-body"
                 : "font-semibold text-heading"
             }`}
           >
-            {label}
+            {dmPeer ? <NickName name={label} matrixId={dmPeer} /> : label}
           </span>
           {encrypted && (
             <span className="text-muted text-xs shrink-0" title="End-to-end encrypted">
@@ -390,7 +397,7 @@ export function MatrixTimeline({
             </span>
           )}
           {topic && (
-            <span className="text-muted text-xs ml-2 truncate hidden md:block">— {topic}</span>
+            <span data-room-topic="" title={topic} className="text-muted text-xs ml-2 truncate min-w-0 flex-1">— {topic}</span>
           )}
           <BarButton
             size="touch"
@@ -413,7 +420,7 @@ export function MatrixTimeline({
           />
           <BarButton
             size="touch"
-            onClick={() => setPinsOpen((o) => !o)}
+            onClick={() => { setSearchOpen(false); setPinsOpen((o) => !o); }}
             label={`${pinnedIds.length} pinned messages`}
             expanded={pinsOpen}
             active={pinsOpen}
@@ -437,10 +444,19 @@ export function MatrixTimeline({
               icon={<Users size={15} weight="bold" />}
             />
           )}
+          <BarButton
+            size="touch"
+            onClick={() => { setPinsOpen(false); setSearchOpen((o) => !o); }}
+            label="Search this room"
+            expanded={searchOpen}
+            active={searchOpen}
+            icon={<MagnifyingGlass size={15} weight="bold" />}
+          />
         </>
       } />
 
-      {isDM && client && (
+      {/* Every encrypted conversation, not only DMs: a private room needs this device set up too. */}
+      {(isDM || encrypted) && client && (
         <EncryptionBanner encrypted={encrypted} verdict={encryptionVerdict} onEnable={enableEncryption} />
       )}
 
@@ -542,6 +558,7 @@ export function MatrixTimeline({
           </div>
         </div>
         <PinnedMessages client={client} room={room} ids={pinnedIds} canPin={mayPin} onJump={jumpToEvent} onUnpin={unpinId} open={pinsOpen} onClose={closePins} />
+        <RoomSearch client={client} room={room} open={searchOpen} onClose={closeSearch} onJump={jumpToEvent} />
         {bellAt && (
           <NotificationMenu room={room} serverRooms={serverRooms} x={bellAt.x} y={bellAt.y}
             onClose={() => setBellAt(null)} anchorRef={bellRef} />

@@ -11,7 +11,7 @@
 //   - a label touching either fade band that cannot show three characters clear
 //     of it — measured on its GLYPHS — is covered completely by a hard mask stop;
 //   - the chat bar's "+" is the list's last item, so at 390 px Home, Live and
-//     Matrix are whole at rest;
+//     Community are whole at rest;
 //   - the "‹"/"›" are 40 px touch boxes laid OVER the strip's faded edges.
 //
 // jsdom has no layout: this checks the real chrome.css, drives a mounted strip
@@ -39,15 +39,15 @@ const style = dom.window.document.createElement("style");
 style.textContent = cssAtRuleBodies(css, "@layer components").join("\n");
 dom.window.document.head.appendChild(style);
 
-// The pair at 390 px, default tabs: Home · Live · Matrix · Stream and the "+", in a 274 px strip
+// The pair at 390 px, default tabs: Home · Live · Community · Stream and the "+", in a 274 px strip
 // (362 bar − 44 lead − 44 trail; the derivation is in stripOverflow.test.ts).
 type Key = "home" | "live" | "matrix" | "stream";
-const NAMES: Record<Key, string> = { home: "Home", live: "Live", matrix: "Matrix", stream: "Stream" };
+const NAMES: Record<Key, string> = { home: "Home", live: "Live", matrix: "Community", stream: "Stream" };
 const KEYS: Key[] = ["home", "live", "matrix", "stream"];
-const TAB_W: Record<Key, number> = { home: 69, live: 57, matrix: 72, stream: 79 };
+const TAB_W: Record<Key, number> = { home: 61, live: 49, matrix: 100, stream: 71 };
 // Glyph edges from each tab's left (measured: a Range per character, 14 px Geist).
 const GLYPHS: Record<Key, number[]> = {
-  home: [14, 24, 33, 45, 54], live: [14, 21, 25, 33, 42], matrix: [14, 26, 33, 39, 45, 48, 57], stream: [14, 23, 29, 34, 43, 51, 64],
+  home: [10, 20, 29, 41, 50], live: [10, 17, 21, 29, 38], matrix: [10, 20, 30, 42, 56, 64, 72, 74, 80, 88], stream: [10, 19, 25, 30, 39, 47, 60],
 };
 const DOT = 14; // an unread dot: .5rem + the .375rem gap
 const CW = 274, PLUS_W = 40;
@@ -150,7 +150,7 @@ test("the + scrolls with the tabs as the list's last item, outside the tablist",
   await m.unmount();
 });
 
-test("at rest on the default phone: Home, Live and Matrix whole and clear of the ›; Stream peeks with three clear letters; nothing hidden", async () => {
+test("at rest on the default phone: Home, Live and Community whole and clear of the ›; Stream, which cannot show three clear letters, is covered; nothing hidden", async () => {
   const m = await mount("home");
   assert.equal(m.wrap.dataset.more, "end");
   const list = m.scroller.getBoundingClientRect();
@@ -159,38 +159,38 @@ test("at rest on the default phone: Home, Live and Matrix whole and clear of the
     assert.ok(r.left >= list.left && r.right <= list.right - 40, `${t.textContent} is whole, clear of the › box`);
   }
   for (const t of m.tabs) assert.ok(shown(t), `${t.textContent} is shown`);
-  // "Str" ends at 232, before the band at 234: the standard ramp ("Strea›").
-  assert.deepEqual(m.stops(), { "start-t": "20px", "start-o": "40px", "end-t": "20px", "end-o": "40px" });
+  // Stream's label starts at 220 and "Str" would end at 240, past the band at 234: one hard stop from 220.
+  assert.deepEqual(m.stops(), { "start-t": "20px", "start-o": "40px", "end-t": "54px", "end-o": "54px" });
   await m.unmount();
 });
 
-test("two unread dots (Live and Matrix, both lit during a stream): Stream's label starts inside the ramp and is covered from its first letter", async () => {
+test("two unread dots (Live and Community, both lit during a stream): Stream's label starts inside the ramp and is covered from its first letter", async () => {
   const m = await mount("home", ["live", "matrix"]);
   assert.equal(m.tabs[1]!.querySelector(".chrome-tab-dot") !== null && m.tabs[2]!.querySelector(".chrome-tab-dot") !== null, true, "the real dot markup");
-  // Stream's label: 226 + 14 = 240 — inside 234…254. The old rule left "S›"; now 274 − 240 = 34 px is transparent.
-  assert.equal(m.stops()["end-t"], "34px");
-  assert.equal(m.stops()["end-o"], "34px", "one hard stop: the whole sliver, not a ramp over it");
-  // Matrix (140…226) and its dot stay clear: the stop is at 240, past them.
+  // Stream's label: 238 + 10 = 248 — inside 234…254. The old rule left "S›"; now 274 − 248 = 26 px is transparent.
+  assert.equal(m.stops()["end-t"], "26px");
+  assert.equal(m.stops()["end-o"], "26px", "one hard stop: the whole sliver, not a ramp over it");
+  // Community's label (134…212) and its dot stay clear: the stop is at 248, past them.
   await m.unmount();
 });
 
-test("one unread dot: Stream's first three letters would cross the band, so it is covered from 226", async () => {
+test("one unread dot: Stream's label starts on the band, so it is covered from 234", async () => {
   const m = await mount("home", ["live"]);
-  assert.equal(m.stops()["end-o"], `${CW - 226}px`);
+  assert.equal(m.stops()["end-o"], `${CW - 234}px`);
   await m.unmount();
 });
 
 test("the start side mirrored: at Live's rest Home's tail beside the ‹ is covered through its last letter", async () => {
   const m = await mount("home");
-  await m.scroll(29);
+  await m.scroll(21);
   assert.equal(m.wrap.dataset.more, "both");
-  // Home's glyphs end at 54: 25 px in, under the 20→40 ramp ("‹e"). Covered: 0…25 transparent.
-  assert.equal(m.stops()["start-t"], "25px");
-  assert.equal(m.stops()["start-o"], "25px");
+  // Home's glyphs end at 50: 29 px in, under the 20→40 ramp ("‹e"). Covered: 0…29 transparent.
+  assert.equal(m.stops()["start-t"], "29px");
+  assert.equal(m.stops()["start-o"], "29px");
   await m.scroll(max());
-  // At the end (43): Home's glyphs end 11 px in (already transparent) and Live's last three start 47 px in,
-  // clear of the band — the standard fade. (The five-tab end, where Live's tail WOULD show, is in stripOverflow.test.ts.)
-  assert.equal(m.stops()["start-o"], "40px");
+  // At the end (47): Home's glyphs end 3 px in (already transparent); Live's label sits 24…52 px in and its
+  // last three letters start 31 px in, inside the band — covered through its last letter, 0…52 transparent.
+  assert.equal(m.stops()["start-o"], "52px");
   assert.equal(m.stops()["end-o"], "40px", "and no end fade to move at the end");
   await m.unmount();
 });
@@ -233,7 +233,7 @@ test("the selected tab is scrolled into full view when it changes", async () => 
   await m.render("home");
   assert.equal(geo.scrollLeft, 0, "back to Home: the start");
   await m.render("matrix");
-  assert.equal(geo.scrollLeft, 0, "Matrix is already whole at the start: no move");
+  assert.equal(geo.scrollLeft, 0, "Community is already whole at the start: no move");
   await m.unmount();
 });
 
@@ -269,5 +269,5 @@ test("wiring: the selection effect reveals through revealTarget, the chevrons pa
   assert.match(src, /const page = \(dir: 1 \| -1\) => \{[\s\S]*?pageTarget\(spansOf\(list, items\(list\)\), [\s\S]*?list\.scrollTo\(\{ left: /, "a chevron press pages to a rest position");
   assert.doesNotMatch(src, /scrollBy\(/, "no fixed-width page step left behind");
   // Vacuity anchor at the END of the scanned file: the strip's real tail.
-  assert.match(src, /\{trail && <div className="chrome-sections-trail">\{trail\}<\/div>\}\s*<\/div>\s*<button[^>]*chrome-more-start[\s\S]*?<\/button>\s*<button[^>]*chrome-more-end[\s\S]*?<\/button>\s*<\/div>\s*\);\s*\}\s*$/, "the scan read Sections.tsx to its end");
+  assert.match(src, /\{trail && <div className="chrome-sections-trail">\{trail\}<\/div>\}\s*<\/div>\s*<button[^>]*chrome-more-start[\s\S]*?<\/button>\s*<button[^>]*chrome-more-end[\s\S]*?<\/button>\s*\{arrange && <div ref=\{markerRef\}[\s\S]*?<\/ContextMenu>\s*\)\}\s*<\/div>\s*\);\s*\}\s*$/, "the scan read Sections.tsx to its end");
 });

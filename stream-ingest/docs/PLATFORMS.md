@@ -149,7 +149,7 @@ API to map `displayName -> authorChannelId`, attaching that channelId as `userId
 - **Best-effort by design:** a brand-new chatter's *first* message may post before
   the backfill has seen them (`userId` empty, same as before); recurring chatters
   resolve within a poll or two. Last-writer-wins on duplicate display names.
-- **Disable:** unset `YOUTUBE_API_KEY` → resolver is inert, behaviour reverts to
+- **Disable:** unset `YOUTUBE_API_KEY` → resolver is inert, behavior reverts to
   username-only.
 - **Alternative (still valid for high assurance):** resolve identity at OAuth
   link-time (the linked user proves their channelId once) — complementary, not

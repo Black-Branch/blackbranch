@@ -28,7 +28,7 @@ export function contentSecurityPolicy(o: CspOrigins = {}): string {
   "img-src 'self' https: data: blob:",
   // media elements are governed by media-src (not connect-src), so it must be
   // listed here too.
-  // · the API origin (install key site.apiOrigin) serves the radio audio and the rig page's clips
+  // · the API origin (install key site.apiOrigin) serves the rig page's clips
   //   to the <audio> element.
   // · stream.place is the in-house player's COMPATIBILITY (HLS) path: Safari/iOS
   //   sets video.src straight to the playlist, and without this origin the

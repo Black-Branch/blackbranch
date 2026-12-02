@@ -139,9 +139,9 @@ test('resume plays ONLY when liveness paused it', async () => {
     'control(\'play\') must fire exactly once on resume');
 });
 
-test('scene-paused timer is untouched by liveness in both directions', async () => {
+test('a hand-paused timer is untouched by liveness in both directions', async () => {
   const t = nightTimer({ gapSec: 5000, elapsedSec: 3600, durationSec: 25200, running: true });
-  t.control('pause'); // simulates the OBS pre-show scene pause — NOT liveness
+  t.control('pause'); // a hand pause (the Mod Panel) — NOT liveness
   const pausedGap = t.snapshot().remainingSec;
   const pausedElapsed = t.snapshot().night.elapsedSec;
 
@@ -163,7 +163,7 @@ test('scene-paused timer is untouched by liveness in both directions', async () 
   await nl.__test.tick();
   nowFn.advance(500_000);
   await nl.__test.tick();
-  assert.equal(pauseCalls.length, 0, 'a scene-paused timer must never be pauseRetroactive-d');
+  assert.equal(pauseCalls.length, 0, 'a hand-paused timer must never be pauseRetroactive-d');
 
   // And live again — must not resume it either; liveness never paused it.
   live = true;
@@ -171,10 +171,10 @@ test('scene-paused timer is untouched by liveness in both directions', async () 
   assert.equal(controlCalls.filter((a) => a[0] === 'play').length, 0,
     'liveness did not pause it, so liveness must not resume it');
 
-  assert.equal(t.snapshot().running, false, 'the scene pause must still hold');
+  assert.equal(t.snapshot().running, false, 'the hand pause must still hold');
   assert.equal(t.snapshot().remainingSec, pausedGap, 'liveness must not have moved the gap');
   assert.equal(t.snapshot().night.elapsedSec, pausedElapsed, 'liveness must not have moved the ember');
-  assert.equal(getLiveCalls, 0, 'a scene-paused, never-liveness-paused timer needs no liveness read at all');
+  assert.equal(getLiveCalls, 0, 'a hand-paused, never-liveness-paused timer needs no liveness read at all');
 });
 
 test('getLive() throwing is UNKNOWN: no action, and the pending debounce is cleared', async () => {
@@ -264,15 +264,14 @@ test('a night ending clears the liveness-paused flag — it does not resume the 
 //
 // `tick()` reads `timer.snapshot()`, then `await`s `getLive()` — a real DB
 // round trip in production. Anything can happen to the timer during that
-// suspension: in particular, OBS can switch to the pre-show scene and scene-pause
-// it. A tick that decided "still running, sustained outage, fire the pause"
-// using a snapshot taken BEFORE the await would fire on a timer that is no
-// longer running by the time it actually acts — wrongly claiming liveness
-// ownership over what is really a scene pause (and later resuming OVER
-// the pre-show scene), and asking timer.js to refund wall-clock time against an
-// `elapsedSec` that has sat frozen since the scene pause landed.
+// suspension: in particular, a mod can press Pause. A tick that decided "still
+// running, sustained outage, fire the pause" using a snapshot taken BEFORE the
+// await would fire on a timer that is no longer running by the time it actually
+// acts — wrongly claiming liveness ownership over what is really a hand pause
+// (and later resuming OVER it), and asking timer.js to refund wall-clock time
+// against an `elapsedSec` that has sat frozen since the hand pause landed.
 
-test('a scene-pause landing DURING an in-flight getLive() must not fire a retroactive pause, claim ownership, or later resume over the scene', async () => {
+test('a hand pause landing DURING an in-flight getLive() must not fire a retroactive pause, claim ownership, or later resume over it', async () => {
   const t = nightTimer({ gapSec: 5000, elapsedSec: 3600, durationSec: 25200 });
   const pauseCalls = spyOn(t, 'pauseRetroactive');
   const controlCalls = spyOn(t, 'control');
@@ -284,7 +283,7 @@ test('a scene-pause landing DURING an in-flight getLive() must not fire a retroa
     getLive: async () => {
       if (raceOnNextCall) {
         // The race: by the time this promise resolves, the REAL timer has
-        // already been paused by something else (the scene handler) — a
+        // already been paused by something else (a mod's hand pause) — a
         // `timer.snapshot()` taken before this call started is now stale.
         raceOnNextCall = false; // one-shot: only this tick's poll races
         t.control('pause');
@@ -307,34 +306,35 @@ test('a scene-pause landing DURING an in-flight getLive() must not fire a retroa
   await nl.__test.tick();     // getLive() pauses the timer mid-call, THEN resolves not-live
 
   assert.equal(pauseCalls.length, 0,
-    'a timer a scene paused mid-poll must never be pauseRetroactive-d — it was not a sustained LIVENESS outage');
-  assert.equal(t.snapshot().running, false, 'the scene pause itself must still hold');
+    'a timer paused by hand mid-poll must never be pauseRetroactive-d — it was not a sustained LIVENESS outage');
+  assert.equal(t.snapshot().running, false, 'the hand pause itself must still hold');
   assert.equal(t.snapshot().remainingSec, gapBefore,
-    'no fabricated refund — the scene pause froze the clock; control(\'pause\') alone moved nothing further');
+    'no fabricated refund — the hand pause froze the clock; control(\'pause\') alone moved nothing further');
   assert.equal(t.snapshot().night.elapsedSec, elapsedBefore);
 
   // And liveness must not believe it now owns this pause: recovery must not
-  // play OVER the pre-show scene.
+  // play OVER the owner's pause.
   live = true;
   await nl.__test.tick();
   assert.equal(controlCalls.filter((a) => a[0] === 'play').length, 0,
-    'liveness never paused this timer — the scene did — so liveness must not resume it');
-  assert.equal(t.snapshot().running, false, 'the scene pause must still hold after liveness sees "live" again');
+    'liveness never paused this timer — a mod did — so liveness must not resume it');
+  assert.equal(t.snapshot().running, false, 'the hand pause must still hold after liveness sees "live" again');
 });
 
 // ── The SECOND outage against the same anchor ───────────────────────────────
 //
 // `lastLiveMs` comes from the liveness source, and while the stream is STILL
 // down it never moves — it is, by construction, the same instant on every poll
-// of the outage. So anything that resumes the clock mid-outage (a scene flip
-// back off the pre-show scene, a mod hitting play, an OBS scene sync at startup,
-// a restart) sets up a SECOND sustained-outage decision that hands
+// of the outage. So anything that resumes the clock mid-outage (a mod hitting
+// play) sets up a SECOND sustained-outage decision that hands
 // `pauseRetroactive` the very same anchor it was already paid against — and
 // the refund would be paid twice. The ember would roll backward past truth:
 // fabricated funded time, on the number the whole night is sold in.
 //
 // So the module remembers: the moment THIS module last paused is a floor under
-// every later anchor, because nothing before it can still be owed.
+// every later anchor, because nothing before it can still be owed. (timer.js
+// also bounds every refund by how long the clock ran since it last started;
+// that bound is saved, so it holds across a restart — timer-restart.test.js.)
 
 test('a second sustained outage must not refund the SAME stretch again (resume-while-down, then re-pause)', async () => {
   const t = nightTimer({ gapSec: 5000, elapsedSec: 3600, durationSec: 25200 });
@@ -589,11 +589,11 @@ test('a NEW night disarms: the previous night\'s proof of life does not carry ov
 // ── Edge cases of the arming rule ───────────────────────────────────────────
 
 test('F-4: disarming must not drop pause OWNERSHIP — a night liveness paused is resumed when the stream returns, even after a new night', async () => {
-  // Liveness paused night #1 mid-outage. The streamer, still off-air, opens night #2
-  // (startNight leaves `running` as-is: false). One not-live tick disarms
-  // (night #2 was never live). Then the stream comes back: the watchdog is
-  // the one holding the pause, so it must release it — or the fuse sits
-  // frozen for the rest of the stream until an OBS scene flip.
+  // Liveness paused night #1 mid-outage. The night's start instant then moves past the DB's
+  // last proof of life (set directly below; a real startNight would also start the clock, since
+  // task 110). One not-live tick disarms. Then the stream comes back: the watchdog is the one
+  // holding the pause (timer.pauseOwner() === 'liveness'), so it must release it — or the fuse
+  // sits frozen for the rest of the stream until someone presses Play.
   const t = nightTimer({ gapSec: 6600, elapsedSec: 600, durationSec: 25200, seedSec: 7200 });
   const pauseCalls = spyOn(t, 'pauseRetroactive');
   const nowFn = fakeClock();
@@ -660,7 +660,7 @@ test('F-5: a night with NO start instant is DISARMED, never armed against yester
 
 test('F-6: a drop inside the night\'s first minute IS protected — the DB anchor is read with the poller\'s own granularity', async () => {
   // The streamer opens the night while live; the newest viewer snapshot is 40s older than
-  // the night (the poller writes one a minute); the stream drops before this
+  // the night (the poller posts one a minute); the stream drops before this
   // process ever reads live. Without the 90s allowance the watchdog could
   // never arm for the whole outage.
   const t = nightTimer({ gapSec: 7200, elapsedSec: 0, durationSec: 25200, seedSec: 7200 });

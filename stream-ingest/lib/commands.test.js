@@ -103,10 +103,11 @@ test('a lookup is never asked without a platform (a bare-name lookup is the merg
   assert.equal(asked, 0);
 });
 
-test('a merged answer (the person shows their links) keeps the scoring labels and the preferred name', async () => {
+test('a merged answer (the person shows their links) keeps the scoring labels and the preferred name, and never a support tier', async () => {
+  // Task 81 (k, 2026-11-11): no lifetime support tier in public chat, even from a stream-api that still sends one.
   const lookup = async () => ({ scope: 'merged', name: 'CaseySite', temperamentLabel: 'Warm', labelRank: 4, intelligenceTier: 'Smart', regularityTier: 'Constant', wordCountTier: 'Writer', supportTier: 'Patron' });
   assert.equal(await commands.handleKarmaCommand({ message: '!rank gadget_tw', platform: 'twitch' }, { lookup }),
-    '@CaseySite — Warm (4th) · Smart · Constant · Writer · Patron');
+    '@CaseySite — Warm (4th) · Smart · Constant · Writer');
 });
 
 test('no record: 404 answers with the name as typed; a bare !rank stays silent', async () => {

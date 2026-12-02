@@ -17,9 +17,16 @@ test("no product tier is danger-coloured", () => {
   assert.notEqual(pillRole("Dumb"), "danger");
 });
 
-test("every support tier shares one role", () => {
-  const roles = ["Supporter", "Contributor", "Patron", "Blessing"].map(pillRole);
-  assert.deepEqual(new Set(roles), new Set(["support"]), "support tiers must read as one idea");
+// Task 81 (k, 2026-11-11): the card shows no support tier — it was a rank of people by their
+// lifetime support total. A lookup that still carries one (an older stream-api) draws no pill.
+test("a support tier is never a pill, even when a lookup still carries one", () => {
+  for (const supportTier of ["Supporter", "Contributor", "Patron", "Blessing", "None"]) {
+    const chips = tierChips({ regularityTier: "Constant", supportTier } as Parameters<typeof tierChips>[0], null);
+    assert.deepEqual(chips.map((c) => c.text), ["Constant"], `the card drew a ${supportTier} pill`);
+  }
+  for (const label of ["Supporter", "Contributor", "Patron", "Blessing"]) {
+    assert.equal(pillRole(label), "neutral", `${label} still has a tone of its own`);
+  }
 });
 
 test("the whole live vocabulary is mapped", () => {
@@ -30,7 +37,6 @@ test("the whole live vocabulary is mapped", () => {
     "Smart", "Average", "Dumb",
     "Constant", "Consistent", "Familiar", "Stranger",
     "Writer", "Chatter", "Reactor",
-    "Blessing", "Patron", "Contributor", "Supporter",
   ];
   const unmapped = vocabulary.filter((v) => pillRole(v) === "neutral" &&
     !["Average", "Familiar", "Stranger", "Chatter", "Reactor"].includes(v));
@@ -43,20 +49,18 @@ test("an unknown tier degrades to neutral instead of throwing", () => {
   assert.ok(pillClasses(pillRole("Ascended")).length > 0);
 });
 
-test("chips keep their display order and omit an empty support tier", () => {
+test("chips keep their display order", () => {
   const tiers = {
     regularityTier: "Constant",
     intelligenceTier: "Dumb",
     wordCountTier: "Chatter",
-    supportTier: "Patron",
   };
   // The plugin's descriptor sits second, after regularity (app/lib/plugins/profile.ts), in the
   // plugin's own tone; every other pill takes its tone from the product's map.
   const text = (cs: { text: string }[]) => cs.map((c) => c.text);
   const chips = tierChips(tiers, { value: "Gadget", role: "info" });
-  assert.deepEqual(text(chips), ["Constant", "Gadget", "Dumb", "Chatter", "Patron"]);
-  assert.deepEqual(chips.map((c) => c.role), ["positive", "info", "caution", "neutral", "support"]);
-  assert.deepEqual(tierChips({ supportTier: "None" }, null), [], '"None" support is not a pill');
+  assert.deepEqual(text(chips), ["Constant", "Gadget", "Dumb", "Chatter"]);
+  assert.deepEqual(chips.map((c) => c.role), ["positive", "info", "caution", "neutral"]);
 });
 
 test("without a plugin descriptor the card has only the stream's own tiers", () => {

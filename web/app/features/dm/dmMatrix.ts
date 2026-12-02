@@ -71,7 +71,8 @@ export async function openConversation(client: MatrixClient, userId: string): Pr
   return findDmRoom(client, userId);
 }
 
-export type Arrival = { partner: string; roomId: string; invite: boolean };
+/** `ts`: the line's time, when the arrival is a line (a DM tab closed after it stays closed). */
+export type Arrival = { partner: string; roomId: string; invite: boolean; ts?: number };
 
 /** New invites and new messages from others, from now on. */
 export function watchArrivals(client: MatrixClient, fn: (a: Arrival) => void): () => void {
@@ -85,7 +86,7 @@ export function watchArrivals(client: MatrixClient, fn: (a: Arrival) => void): (
   const offMessages = onDmMessage(client, null, (room, line) => {
     if (line.fromId === me) return;
     const partner = dmRooms(client).find((d) => d.room.roomId === room.roomId)?.userId ?? line.fromId;
-    fn({ partner, roomId: room.roomId, invite: false });
+    fn({ partner, roomId: room.roomId, invite: false, ts: line.ts });
   });
   return () => {
     client.off(MY_MEMBERSHIP as never, onMembership as never);
@@ -111,7 +112,7 @@ export function recentArrivals(client: MatrixClient, now = Date.now()): Arrival[
       out.push({ partner: userId, roomId: room.roomId, invite: false, ts: last.ts });
     }
   }
-  return out.sort((a, b) => b.ts - a.ts).map((a) => ({ partner: a.partner, roomId: a.roomId, invite: a.invite }));
+  return out.sort((a, b) => b.ts - a.ts).map((a) => ({ partner: a.partner, roomId: a.roomId, invite: a.invite, ...(a.invite ? {} : { ts: a.ts }) }));
 }
 
 /** Send one line from the bound chat box — its content built by buildMatrixMessage (emotes,

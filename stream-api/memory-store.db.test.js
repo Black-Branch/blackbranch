@@ -29,6 +29,8 @@ function fakeConfig(values, { loaded = true } = {}) {
     get: (k) => (k in v ? v[k] : null),
     snapshot: () => ({ state: { loaded } }),
     writeInternal: async (key, value, by) => { writes.push({ key, value, by }); v[key] = value; return { status: 200, body: { ok: true } }; },
+    forced: () => ({ readers: ['stream-api', 'stream-ingest'], forced: {} }),
+    stored: (k) => (k in v ? v[k] : undefined),
   };
 }
 

@@ -81,11 +81,12 @@ test("restart: what the routes saved is what a new reader reads (real Postgres, 
     await ok(await patchRoleResponse(req({ label: "Regulars", colour: "#33AA55", hoist: false }, "PATCH"), "level37", deps));
     await ok(await patchRoleResponse(req({ label: "Moderator" }, "PATCH"), "mod", deps));
 
-    // Refused saves leave nothing: a channel in the hidden supporters space, an encrypted public one.
+    // Refused saves leave nothing: a channel in the hidden supporters space, one kept for zero days.
+    // (An encrypted channel everyone can see is allowed since ADR 0155, so it is no longer the refusal here.)
     const count = async () => (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM site.community_rooms WHERE name LIKE '${P}%'`)).rows[0]!.n;
     const before = await count();
     assert.equal((await createRoomResponse(room(`${P}bad`, { spaceId: gate }), deps)).status, 400);
-    assert.equal((await createRoomResponse(room(`${P}bad`, { encrypted: true }), deps)).status, 400);
+    assert.equal((await createRoomResponse(room(`${P}bad`, { retentionDays: 0 }), deps)).status, 400);
     assert.equal((await deleteSpaceResponse(String(stream), deps)).status, 409, "a category holding a channel stays");
     assert.equal(await count(), before);
     assert.equal(asked, 12, "each of the 12 saves asked the host once; no refusal did");

@@ -1,6 +1,7 @@
 import { getMatrixSession, endedSessionResponse } from "@/app/lib/matrixSession";
 import { homeserverFetch } from "@/app/lib/homeserverFetch";
 import { readJsonCapped } from "@/app/lib/boundedBody";
+import { siteOwnDevices } from "@/app/lib/announce/announceSnapshot";
 // homeserverFetch, never a raw fetch: `mx.homeserver` is per-user stored state, so for an
 // outside account it is a user-influenced URL carrying a Bearer token and goes through the
 // SSRF-pinned safeFetch. This install's own homeserver is trusted and may sit on a private address.
@@ -20,7 +21,8 @@ export async function GET() {
     // deadline over this read is homeserverFetch's default.
     const data = (await readJsonCapped(res, 256 * 1024)) as { devices?: unknown } | null;
     if (!data) return Response.json({ error: "homeserver_error" }, { status: 502 });
-    return Response.json({ devices: data.devices ?? [], accountUrl: mx.accountUrl, homeserver: mx.homeserver });
+    // siteDevices: the site's own announcements session of THIS account (Settings spares only it).
+    return Response.json({ devices: data.devices ?? [], accountUrl: mx.accountUrl, homeserver: mx.homeserver, siteDevices: siteOwnDevices(mx.matrixId) });
   } catch (e) {
     const ended = endedSessionResponse(e);
     if (ended) return ended;

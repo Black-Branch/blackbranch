@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 // The window-layer registry. Panes register
 // the element a panel window portals into — the pane's body-region layer, an
 // absolutely-positioned clipped overlay whose bottom edge IS the composer's
@@ -28,8 +28,35 @@ export function registerPaneTarget(pane: string, el: HTMLElement): () => void {
   };
 }
 
+/** Set the active pane now. The product's one caller is usePublishActivePane (this file).
+ *  @test-only exported so the window render tests set a pane without a host component. */
 export function setActivePane(pane: string | null): void {
   active = pane;
+}
+
+/**
+ * The pane host's one way to say which pane is on screen (ChatSidebar). Published DURING RENDER as
+ * well as in a layout effect, because a panel window captures its pane in its own first render:
+ *   · render — the host renders before the windows inside it, so a window that mounts in the SAME
+ *     render as a pane change opens in the new pane. The case that needs it: a return address (an
+ *     add of a way to sign in, a platform link) opens the account card on mount, in the same flush
+ *     as the phone's visit rule turning the pager to Home; published in a passive effect, the card
+ *     still read Live and opened in the Live pane, off screen beside Home;
+ *   · layout effect — when the committed pane changes, the committed one is published again (a
+ *     render of another pane that React started and threw away in between cannot outlast it).
+ *     LIMIT, known: a thrown-away render that is followed by NO commit and no render of this host
+ *     leaves its pane published until the host renders again. That needs a concurrent render
+ *     (a transition) of the host; the chat and chrome code start none. If one is ever added here,
+ *     publish from the commit only and pass the pane to the window by context instead;
+ *   · cleanup — with the host gone, no active pane (panel windows fall back to full-viewport shapes).
+ * Idempotent (a module value set to the same string), so StrictMode's double render is harmless.
+ */
+export function usePublishActivePane(pane: string | null): void {
+  setActivePane(pane);
+  useLayoutEffect(() => {
+    setActivePane(pane);
+    return () => setActivePane(null);
+  }, [pane]);
 }
 
 export function getActiveTarget(): HTMLElement | null {

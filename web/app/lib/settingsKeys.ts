@@ -7,18 +7,20 @@
 // (chatWidth, panelMode, dismissedPinId, recentEmotes, welcomeSeen) is
 // deliberately excluded — it shouldn't follow you across devices.
 //
-// `chatUsernameColor` is sync-only (no ChatSettings control — it's set from the
-// profile color picker and read by ChatMessage), so it's appended explicitly.
+// Your name colour (`chatUsernameColor`) is NOT here (#245): it is the account's
+// (site.users.username_color, /api/me/color), and a copy in each device class's blob went stale —
+// on 2026-11-11 34 synced copies differed from the account's. /api/me/settings GET hands back the
+// account's colour and accountSettings.ts writes it locally; a PUT drops a copy an older tab sends.
 //
 // All values are stored as strings (their localStorage form) inside the JSONB blob.
 import { ENTRIES, SETTING_KEYS, settingGet } from "./settingsRegistry";
 import { migrateSettingsBlob, SETTINGS_VERSION_KEY } from "./settingsMigrate";
+import { lookOnly } from "./lookSides";
 
 const SETTINGS_KEYS: string[] = [
   // Registry entries flagged `deviceLocal` are excluded — they shouldn't follow
   // the account across devices (e.g. auto-suggest emotes: off desktop, on mobile).
   ...SETTING_KEYS.filter((k) => !ENTRIES[k].deviceLocal).map((k) => ENTRIES[k].ls),
-  "chatUsernameColor",
   // The layout stamp (settingsMigrate.ts) rides with the blob so a converted
   // account is never converted twice.
   SETTINGS_VERSION_KEY,
@@ -44,14 +46,22 @@ export function sanitizeSettingsBlob(incoming: Record<string, unknown>): Record<
   return clean;
 }
 
-// The ls names of Behavior settings — never part of a saved look.
-const BEHAVIOR_LS = new Set(SETTING_KEYS.filter((k) => ENTRIES[k].behavior).map((k) => ENTRIES[k].ls));
-
-/** collectLocalSettings() without Behavior: what a preset slot saves. */
+/** What a preset slot saves from this device: the look only (lookSides.ts lookOnly). */
 export function collectLookSettings(): Record<string, string> {
-  const out = collectLocalSettings();
-  for (const k of Object.keys(out)) if (BEHAVIOR_LS.has(k)) delete out[k];
-  return out;
+  return lookOnly(collectLocalSettings());
+}
+
+/**
+ * A look sent to /api/me/presets or /api/house-looks → what may be stored: converted, the look's
+ * keys only (both sides of a phone-value setting kept), each value capped. A look sent by a tab
+ * still running older code loses its name colour, Low power and Behavior here.
+ */
+export function sanitizeLookBlob(incoming: Record<string, unknown>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, s] of Object.entries(lookOnly(migrateSettingsBlob(incoming)))) {
+    if (s.length <= 256) clean[k] = s;
+  }
+  return clean;
 }
 
 // Read the persisted settings out of localStorage into a plain object.

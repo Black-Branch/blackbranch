@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { Pool } from "pg";
-import { unlinkPlatformAccount, UNLINK_WHILE_BANNED, type UnlinkDeps } from "./platformUnlink.ts";
+import { unlinkPlatformAccount, transactionOn, UNLINK_WHILE_BANNED, type UnlinkDeps } from "./platformUnlink.ts";
 import { claimPlatformAccount } from "./platformAccountLink.ts";
 import { stripComments } from "./testSource.ts";
 
@@ -30,8 +30,8 @@ const hex = (n: number) => (process.pid.toString(16) + Date.now().toString(16) +
 // anything is touched; the person can unlink when the ban ends.
 test("unlink is refused while a site ban runs, before anything is changed", async () => {
   const calls: string[] = [];
-  const deps = (banned: boolean | "throws"): UnlinkDeps => ({
-    query: async (sql: string) => {
+  const deps = (banned: boolean | "throws"): UnlinkDeps => {
+    const query: UnlinkDeps["query"] = async (sql: string) => {
       if (/FROM site\.bans/.test(sql)) {
         calls.push("ban?");
         if (banned === "throws") throw new Error("db down");
@@ -40,11 +40,15 @@ test("unlink is refused while a site ban runs, before anything is changed", asyn
       calls.push(sql.trim().split(/\s+/).slice(0, 2).join(" "));
       if (/SELECT id FROM/.test(sql)) return { rows: [{ id: "tw-1" }] };
       return { rows: [] };
-    },
+    };
+    return {
+    query,
+    transaction: async (fn) => fn(query),
     streamUnlink: async () => { calls.push("streamUnlink"); return 200; },
     revoke: async () => { calls.push("revoke"); },
     decrypt: (v) => v,
-  });
+    };
+  };
   const refused = await unlinkPlatformAccount("@casey:site.test", "twitch", deps(true));
   assert.deepEqual(refused, { ok: false, status: 409, error: UNLINK_WHILE_BANNED });
   assert.deepEqual(calls, ["ban?"], "a banned person's unlink changed something");
@@ -57,12 +61,34 @@ test("unlink is refused while a site ban runs, before anything is changed", asyn
   // Not banned (or the ban has ended): the unlink goes on — and a retry the same way.
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await unlinkPlatformAccount("@casey:site.test", "twitch", deps(false)), { ok: true });
-    assert.ok(calls.includes("streamUnlink") && calls.at(-1) === "DELETE FROM", "the unlink did not run");
+    // The removals record the unlink as they delete (site.prelink_marks, v180): `WITH gone AS (DELETE …)`.
+    assert.ok(calls.includes("streamUnlink") && calls.at(-1) === "WITH gone", "the unlink did not run");
     calls.length = 0;
   }
   // The person reads why.
   const panel = stripComments(readFileSync(join(WEB, "app/components/AccountLinkPanel.tsx"), "utf8"));
   assert.match(panel, /res\.status === 409/, "the Linked accounts panel does not say why an unlink was refused");
+});
+
+// Round 12 (task 71): a caller that asked the refusal ITSELF before it wrote anything (Patreon's mark,
+// subscriptions/patreon.ts) and is now carrying an ACCEPTED unlink to its end says so, and the ban is
+// not asked again — a ban placed after acceptance must not leave the unlink half done. stream-api
+// carries an active ban onto the identity it separates (identity.js, the 'carried' mark).
+test("a caller that asked the refusal itself (refusalAsked) is not refused again: the accepted unlink finishes", async () => {
+  const calls: string[] = [];
+  const query: UnlinkDeps["query"] = async (sql: string) => {
+    if (/FROM site\.bans/.test(sql)) { calls.push("ban?"); return { rows: [{ one: 1 }] }; }
+    calls.push(sql.trim().split(/\s+/).slice(0, 2).join(" "));
+    if (/SELECT id FROM/.test(sql)) return { rows: [{ id: "u-1" }] };
+    return { rows: [] };
+  };
+  const out = await unlinkPlatformAccount("@casey:site.test", "patreon", {
+    query, transaction: async (fn) => fn(query), streamUnlink: async () => { calls.push("streamUnlink"); return 200; },
+    revoke: async () => {}, decrypt: (v) => v, refusalAsked: true,
+  });
+  assert.deepEqual(out, { ok: true });
+  assert.ok(!calls.includes("ban?"), "an accepted unlink was asked about the ban again");
+  assert.ok(calls.includes("streamUnlink") && calls.at(-1) === "WITH gone", "the accepted unlink did not finish");
 });
 
 type Res = { statusCode: number; body: { canonicalId?: string } | null };
@@ -71,6 +97,21 @@ type Identity = {
   gatherIdentity: (m: string) => Promise<string[]>;
   mergeCanonicals: (ids: string[]) => Promise<{ survivor: string | null }>;
 };
+
+test("an unlink a caller says is no longer wanted (stillWanted false, under the locks) removes nothing and says so", async () => {
+  const writes: string[] = [];
+  const query: UnlinkDeps["query"] = async (sql: string) => {
+    if (/^\s*(WITH|DELETE|INSERT|UPDATE)/i.test(sql)) writes.push(sql.trim().split(/\s+/).slice(0, 3).join(" "));
+    if (/SELECT id FROM/.test(sql)) return { rows: [{ id: "u-1" }] };
+    return { rows: [] };
+  };
+  const out = await unlinkPlatformAccount("@casey:site.test", "patreon", {
+    query, transaction: async (fn) => fn(query), streamUnlink: async () => 200, revoke: async () => {}, decrypt: (v) => v,
+    stillWanted: async () => false,
+  });
+  assert.deepEqual(out, { ok: false, status: 409, error: "Linked again meanwhile — nothing was unlinked." });
+  assert.deepEqual(writes, [], "an overtaken unlink removed rows");
+});
 
 test("unlink separates the stream identity: fresh + marked; another account's link never merges two people", { skip }, async (t) => {
   const pool = new Pool({ connectionString: DB_URL, max: 4 });
@@ -116,6 +157,7 @@ test("unlink separates the stream identity: fresh + marked; another account's li
   const revoked: string[] = [];
   const deps: UnlinkDeps = {
     query: (sql, params) => pool.query(sql, params),
+    transaction: transactionOn(pool),
     // stream-api's real handler, as the route's streamApiFetch reaches it.
     streamUnlink: async (body) => {
       const res: Res & { status(c: number): unknown; json(b: unknown): unknown } = {

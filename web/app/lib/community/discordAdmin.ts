@@ -52,6 +52,9 @@ export type DiscordDeps = {
   /** Has an apply run that started at or after `iso` finished? */
   runFinishedSince: (iso: string) => Promise<boolean>;
   bridgeState: () => Promise<BridgeState>;
+  /** The bridge is reached through its door on another machine (discordDoor.ts): every links read is
+   *  fresh, and the bot and the import are set up on that machine, not here. */
+  liveLinks?: boolean;
   sleep?: (ms: number) => Promise<void>;
   /** How long a press waits for the host, and for the run that seats the bot. */
   waits?: { hostMs: number; runMs: number; stepMs: number };
@@ -64,11 +67,12 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
 const refuse = (status: number, error: string) => reply({ error }, status);
 const WAITS = { hostMs: 20_000, runMs: 60_000, stepMs: 1_000 };
 
-const NO_HOST = "This install cannot ask its server to reach the Discord bridge (it is not the bundle).";
+const NO_HOST = "This install cannot reach the Discord bridge: it is not the bundle, and no bridge on another machine is set up in Site › Discord › Bridge.";
 const NO_HUB = "The community has no main space yet: finish the community setup first.";
 const LINKS_UNKNOWN = "The site cannot read what the Discord bridge has linked right now, so nothing was changed. Press Check again, then try once more.";
 const SEE_EVERYONE = "Only a channel everyone in the community can see can be linked: the bridge opens a linked room to the whole community.";
-const POST_EVERYONE = "Only a channel everyone in the community can post in can be linked: who may post in a linked room follows the Discord channel.";
+const MIRROR_CHANNEL = "That Discord channel is the forum mirror's (Forum, below): the bridge must not link it too.";
+const POST_EVERYONE ="Only a channel everyone in the community can post in can be linked: who may post in a linked room follows the Discord channel.";
 
 async function body(req: Request): Promise<Record<string, unknown> | null> {
   const b = (await req.json().catch(() => null)) as unknown;
@@ -137,7 +141,63 @@ export type DiscordView = {
   linksAt: string | null;
   /** The bridge's links could be read: false = unknown (every room then shows its wish only). */
   linksKnown: boolean;
+  /** Links the bridge holds for the panel's rooms that their rows do not name yet (made outside the
+   *  panel): a refresh records them. */
+  unrecorded: number;
+  /** Rooms the bridge links to Discord that the panel will not take as linked: only a room everyone may
+   *  see and post in can be linked here (Link's own rule), so these are said, never recorded. */
+  restricted: string[];
+  /** The bridge is on another machine, reached through its door. */
+  remote: boolean;
 };
+
+type RecordRow = { id: number; name: string; see_rule: string; post_rule: string; matrix_room_id: string | null; discord_channel_id: string | null; encrypted: boolean; archived: boolean };
+type ToRecord = { id: number; name: string; channelId: string };
+
+/** The bridge's own links of the community's Discord server whose room is a panel row that names no
+ *  channel yet (a link made outside the panel): `record`, each with the channel to write on that row,
+ *  only for a row Link itself would link (everyone sees and posts, not archived, not encrypted);
+ *  `restricted`, the other rows such a link names, to be said and left unwritten. Never a row that
+ *  names another channel, or a channel another row names.
+ *  @test-only exported for its own test; the view and the refresh are its callers */
+export function linksToRecord(rows: RecordRow[], links: BridgeLinks | null, hubRoomId: string | null): { record: ToRecord[]; restricted: ToRecord[] } {
+  const guild = links ? linkedGuildOf(links, hubRoomId) : null;
+  const out = { record: [] as ToRecord[], restricted: [] as ToRecord[] };
+  if (!links || !guild) return out;
+  const named = new Set(rows.map((r) => r.discord_channel_id).filter(Boolean));
+  for (const l of links.links) {
+    if (l.guildId !== guild.guildId || named.has(l.channelId)) continue;
+    const row = rows.find((r) => r.matrix_room_id === l.roomId);
+    if (!row || row.discord_channel_id) continue;
+    const entry = { id: Number(row.id), name: row.name, channelId: l.channelId };
+    if (row.encrypted || row.archived || row.see_rule !== "everyone" || row.post_rule !== "everyone") { out.restricted.push(entry); continue; }
+    named.add(l.channelId);
+    out.record.push(entry);
+  }
+  return out;
+}
+
+/** The one write of a recorded link: Link's own rule again in the WHERE (a row narrowed since the read
+ *  is never written), and only while the row and the channel are still free.
+ *  @test-only exported so the test reads the rule in the statement; recordLinks is its caller */
+export const RECORD_SQL = `UPDATE site.community_rooms SET discord_channel_id = $2, updated_at = now()
+  WHERE id = $1 AND discord_channel_id IS NULL AND see_rule = 'everyone' AND post_rule = 'everyone' AND NOT archived AND NOT encrypted
+    AND NOT EXISTS (SELECT 1 FROM site.community_rooms o WHERE o.discord_channel_id = $2) RETURNING id`;
+
+/** Write each linkable such link on its row, and log it; → how many, and the rooms left unwritten. */
+async function recordLinks(deps: DiscordDeps, links: BridgeLinks | null): Promise<{ n: number; restricted: string[] }> {
+  const rows = (await deps.pool.query<RoomRowLite>(ROOMS_SQL)).rows;
+  const plan = linksToRecord(rows, links, await deps.hubRoomId());
+  let n = 0;
+  for (const r of plan.record) {
+    const done = await deps.pool.query<{ id: number }>(RECORD_SQL, [r.id, r.channelId]).catch(() => ({ rows: [] }));
+    if (!done.rows.length) continue;
+    n++;
+    log(deps, `recorded #${r.name}'s link to Discord channel ${r.channelId} (the bridge already held it)`);
+  }
+  for (const r of plan.restricted) log(deps, `left #${r.name}'s link to Discord channel ${r.channelId} unrecorded: only a room everyone can see and post in is linked here`);
+  return { n, restricted: plan.restricted.map((r) => r.name) };
+}
 
 type RoomRowLite = { id: number; name: string; see_rule: string; post_rule: string; archived: boolean; matrix_room_id: string | null; discord_channel_id: string | null; encrypted: boolean; discord_import_id?: string | null };
 const ROOMS_SQL = `SELECT id, name, see_rule, post_rule, archived, matrix_room_id, discord_channel_id, encrypted, discord_import_id
@@ -149,8 +209,11 @@ export async function discordViewResponse(deps: DiscordDeps): Promise<Response> 
       deps.bridgeState(), deps.hubRoomId(), deps.links(), deps.hostAnswer().catch(() => null), deps.pool.query<RoomRowLite>(ROOMS_SQL),
     ]);
     const guild = links ? linkedGuildOf(links, hub) : null;
+    const linksAt = deps.liveLinks && links ? new Date().toISOString() : answer?.at ?? null;
     const view: DiscordView = {
-      bridge, canCall: deps.canCall, guildId: guild?.guildId ?? null, linksAt: answer?.at ?? null, linksKnown: !!links,
+      bridge, canCall: deps.canCall, guildId: guild?.guildId ?? null, linksAt, linksKnown: !!links,
+      ...(() => { const p = linksToRecord(rooms.rows, links, hub); return { unrecorded: p.record.length, restricted: p.restricted.map((r) => r.name) }; })(),
+      remote: !!deps.liveLinks,
       rooms: rooms.rows.filter((r) => !r.encrypted).map((r) => ({
         id: Number(r.id), name: r.name, see: r.see_rule, post: r.post_rule, archived: r.archived, made: !!r.matrix_room_id,
         channelId: r.discord_channel_id,
@@ -165,10 +228,15 @@ export async function discordViewResponse(deps: DiscordDeps): Promise<Response> 
   }
 }
 
-/** POST …/discord/refresh — ask the host to read the bridge's links again. */
+/** POST …/discord/refresh — read the bridge's links again, and record on the panel's rows the links
+ *  the bridge holds that they do not name yet. */
 export async function discordRefreshResponse(deps: DiscordDeps): Promise<Response> {
+  if (!deps.canCall) return refuse(409, NO_HOST);
   const r = await hostDoes(deps, "discord-links");
-  return r.ok ? reply({ ok: true }) : refuse(409, r.words);
+  if (!r.ok) return refuse(409, r.words);
+  const { n, restricted } = await recordLinks(deps, await deps.links());
+  const said = restricted.length ? ` The bridge also links ${restricted.map((x) => `#${x}`).join(", ")}, which not everyone can see and post in: those are not taken as linked here.` : "";
+  return reply({ ok: true, recorded: n, words: `${n ? `Recorded ${n} link${n === 1 ? "" : "s"} the bridge already held.` : "Read from the bridge."}${said}` });
 }
 
 // ── The Discord server ────────────────────────────────────────────────────────────────────────
@@ -267,6 +335,9 @@ export async function linkRoomResponse(req: Request, deps: DiscordDeps): Promise
   if (row.post_rule !== "everyone") return refuse(409, POST_EVERYONE);
   if (!row.matrix_room_id) return refuse(409, "The server has not made this room yet. Try again after its next run.");
   if (row.discord_channel_id && row.discord_channel_id !== channelId) return refuse(409, "This room is linked to another channel. Unlink it first.");
+  // The forum mirror's channel stays unlinked in the bridge: linked, the bridge would make a room per
+  // Discord post and answer every site post with an error notice (forumMirror/mirror.ts).
+  if ((await deps.pool.query(`SELECT 1 FROM site.forum_mirror WHERE discord_channel_id = $1`, [channelId])).rows.length) return refuse(409, MIRROR_CHANNEL);
   const links = await deps.links();
   if (!links) return refuse(409, LINKS_UNKNOWN);
   const guild = linkedGuildOf(links, await deps.hubRoomId());

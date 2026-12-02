@@ -5,10 +5,13 @@ import { Spinner } from "../Spinner";
 import { BootSequence } from "@/app/components/chrome";
 import { MATRIX_READINESS_KEY } from "@/app/lib/MatrixClientContext";
 import { FRESH_DEVICE_ACTION } from "@/app/lib/matrixDeviceKeys";
+import { SETUP_ENCRYPTION } from "@/app/lib/encryptionWords";
+import { StateLabel } from "../SettingRows";
 
 const MATRIX_BOOT = [MATRIX_READINESS_KEY] as const;
-/** What every "Start fresh" costs, said before it runs. */
-const RESET_COST = "Messages older than this can't be read on new devices.";
+/** What every "Start fresh" costs, said before it runs (task 104 fix 1: both consequences, and no
+ *  "this" that points at a sentence no longer there). */
+const RESET_COST = "Starting fresh: your other devices need verifying again, and messages from before the reset can't be read on new devices.";
 
 type Props = Pick<
   MatrixSettingsState,
@@ -75,10 +78,10 @@ function KeyDisplay({
       <p className="text-xs text-green-400 font-medium">
         {isNew ? "Encryption set up!" : "New recovery key generated"}
       </p>
-      <p className="text-3xs text-secondary leading-relaxed">
-        {isNew
-          ? "Save this recovery key somewhere safe (a password manager is ideal). It's the only way to verify a new browser or phone and restore your encrypted history — if you lose it and lose your verified devices, that history is gone for good."
-          : "Save this recovery key in your password manager. Your existing verifications are unchanged."}
+      {/* The one line where the key is first shown (task 101 review B): it is shown once, and
+          losing it loses the encrypted history. The rest is the wiki's. */}
+      <p className="text-3xs text-secondary leading-relaxed" data-key-once>
+        You see this key once: save it, or old DMs can&apos;t be read on a new device.
       </p>
       <div className="bg-scrim border border-edge rounded-lg px-2.5 py-2 font-mono text-3xs break-all leading-relaxed relative">
         {keyVisible ? (
@@ -147,9 +150,9 @@ export function EncryptionSection(p: Props) {
           <div className="space-y-2">
             {!p.setupError ? (
               <>
-                <p className="text-3xs text-secondary leading-relaxed">
-                  This makes a new recovery key and stops the old one working. Your message history
-                  and device verifications are <span className="text-body">kept</span>.
+                {/* The one consequence before Generate (task 104 "stays"): the old key stops working. */}
+                <p className="text-3xs text-secondary leading-relaxed" data-rotate-cost="">
+                  Your old recovery key stops working.
                 </p>
                 <div className="flex gap-1.5">
                   <button
@@ -186,9 +189,7 @@ export function EncryptionSection(p: Props) {
             {/* The account's secret storage (server state), never this device's local backup
                 state: a device that had not loaded the backup was offered "Generate". */}
             {p.fourSExists === false && (
-              <p className="text-3xs text-yellow-400/80 mt-1 leading-relaxed">
-                No recovery key saved — you won&apos;t be able to verify a new browser without one.
-              </p>
+              <span className="mt-1 inline-flex" data-no-recovery-key=""><StateLabel tone="warn">No recovery key</StateLabel></span>
             )}
             <button
               onClick={() => p.setShowSetupFlow(true)}
@@ -207,8 +208,7 @@ export function EncryptionSection(p: Props) {
           <div className="space-y-2">
             <p className="text-xs text-yellow-300 font-medium">One more step</p>
             <p className="text-3xs text-secondary leading-relaxed">
-              For your security, replacing encryption keys needs your approval on your account
-              page. Approve it there, then come back and try again.
+              Approve the reset on your account page, then try again.
             </p>
             <div className="flex gap-1.5">
               <a
@@ -249,16 +249,13 @@ export function EncryptionSection(p: Props) {
             {!p.setupError ? (
               p.flowState === "setup" ? (
                 <>
-                  <p className="text-3xs text-secondary leading-relaxed">
-                    This will create new cross-signing keys and a recovery key for your account.
-                  </p>
                   <div className="flex gap-1.5">
                     <button
                       onClick={() => p.generateAndSetupEncryption(false)}
                       disabled={p.setupStep === "generating"}
                       className="flex-1 text-xs py-1.5 rounded-lg bg-yellow-400/20 hover:bg-yellow-400/30 border border-yellow-400/30 text-yellow-200 transition-colors disabled:opacity-40"
                     >
-                      {p.setupStep === "generating" ? "Setting up…" : "Set up encryption"}
+                      {p.setupStep === "generating" ? "Setting up…" : SETUP_ENCRYPTION}
                     </button>
                     <button
                       onClick={() => { p.setShowSetupFlow(false); p.setSetupError(null); }}
@@ -269,16 +266,12 @@ export function EncryptionSection(p: Props) {
                   </div>
                 </>
               ) : (
-                // Reached from "Lost your recovery key?" — the account HAS an
+                // Reached from "No key? Start fresh" — the account HAS an
                 // identity, so the honest offer is the reset with its cost
                 // stated, never a "set up" that would hit the second-identity
                 // guard and error its way here.
                 <>
-                  <p className="text-3xs text-secondary leading-relaxed">
-                    Without your recovery key this device can&apos;t restore the old encryption.
-                    Starting fresh replaces your encryption keys, and your other devices will need
-                    verifying again. {RESET_COST}
-                  </p>
+                  <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
                   <div className="flex gap-1.5">
                     <button
                       onClick={() => { p.setSetupError(null); p.generateAndSetupEncryption(true); }}
@@ -299,10 +292,7 @@ export function EncryptionSection(p: Props) {
             ) : (
               <>
                 <p className="text-3xs text-yellow-400/80">{p.setupError}</p>
-                <p className="text-3xs text-secondary leading-relaxed">
-                  If you have it saved, enter your recovery key instead. Or start fresh — this will
-                  replace your old encryption keys. {RESET_COST}
-                </p>
+                <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
                 <div className="flex gap-1.5">
                   <button
                     onClick={() => {
@@ -340,10 +330,7 @@ export function EncryptionSection(p: Props) {
               <span className="text-yellow-400 text-sm">⚠</span>
               <p className="text-xs text-yellow-300 font-medium">Encryption needs a reset</p>
             </div>
-            <p className="text-3xs text-secondary leading-relaxed">
-              A previous encryption setup didn&apos;t complete, so your saved recovery key can&apos;t
-              work. Start fresh to create new keys. {RESET_COST}
-            </p>
+            <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
             {p.setupError && <p className="text-3xs text-yellow-400/80">{p.setupError}</p>}
             <button
               onClick={() => { p.setSetupError(null); p.generateAndSetupEncryption(true); }}
@@ -368,11 +355,6 @@ export function EncryptionSection(p: Props) {
                     {p.flowState === "setup" ? "Encryption not set up" : "Device not verified"}
                   </p>
                 </div>
-                <p className="text-3xs text-secondary leading-relaxed">
-                  {p.flowState === "setup"
-                    ? "Encryption isn't set up on this account yet."
-                    : "Paste your recovery key to verify this browser session and restore encrypted messages — or verify from one of your other devices."}
-                </p>
 
                 {/* A restore whose verification never landed. Rendered HERE,
                     outside the key-entry panel: applyRecoveryKey closes that
@@ -408,7 +390,7 @@ export function EncryptionSection(p: Props) {
                           onClick={() => { p.setRestoreError(null); p.setShowSetupFlow(true); }}
                           className="w-full text-3xs text-muted hover:text-secondary transition-colors"
                         >
-                          Lost your recovery key? Start fresh →
+                          No key? Start fresh →
                         </button>
                       </>
                     )}
@@ -417,7 +399,7 @@ export function EncryptionSection(p: Props) {
                         onClick={() => p.setShowSetupFlow(true)}
                         className="w-full text-xs px-2.5 py-1.5 rounded-lg bg-yellow-400/10 hover:bg-yellow-400/20 border border-yellow-400/30 text-yellow-300 transition-colors"
                       >
-                        Set up encryption →
+                        {SETUP_ENCRYPTION} →
                       </button>
                     )}
                   </div>
@@ -435,7 +417,7 @@ export function EncryptionSection(p: Props) {
                         placeholder="EsT6 2bX9 ..."
                         autoComplete="off"
                         spellCheck={false}
-                        className="w-full bg-surface-2 border border-edge rounded-lg text-xs text-strong placeholder-faint px-2.5 py-2 pr-12 outline-none focus:border-edge-strong font-mono"
+                        className="w-full bg-surface-2 border border-edge rounded-lg text-xs text-strong placeholder:text-muted px-2.5 py-2 pr-12 outline-none focus:border-edge-strong font-mono"
                       />
                       <button
                         type="button"

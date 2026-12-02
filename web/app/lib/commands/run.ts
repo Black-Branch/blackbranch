@@ -12,7 +12,10 @@ import { NATIVE_PLATFORM } from "../nativePlatform.ts";
 import { requestDm } from "../dm/bus.ts";
 import { ANNOUNCE_MAX, resolveDmName, sendAnnouncement } from "../dm/api.ts";
 import { purgeRequest, windowLabel, PURGE_MAX_MINUTES } from "../modRequests.ts";
+import { readRefusal, actionDone, purgeDone, actedOn, chosenTarget } from "../modQuickActions.ts";
+import { trackPropagation, offerChoices, type FanOut } from "../modPropagation.ts";
 import { DM_BANNED } from "../dm/banGate.ts";
+import { bugFiledNotice } from "../support/ticketNumber.ts";
 
 // Executing a parsed `/` command.
 //
@@ -72,6 +75,41 @@ export function createCommandRunner({ setSendError, showNotice, support }: RunDe
     }
   }
 
+  type ModAnswer = FanOut & { applied?: boolean; kept?: string; who?: string };
+  type Target = ReturnType<typeof chosenTarget>;
+
+  /** A moderation request by a typed name (the server finds the person, modTargetName.ts). A
+   *  refusal says the server's own words. Several people → one button each in the result box
+   *  (modPropagation.ts offerChoices); a press sends the same command for that person, by id, and
+   *  `then` hears the answer with the label pressed. A permanent ban by a pick asks nothing more:
+   *  the typed command never asks. */
+  async function modAct(url: string, build: (t: Target) => object, target: Target, what: string,
+    then: (d: ModAnswer, picked: string | null) => void, method: "POST" | "DELETE" = "POST", picked: string | null = null): Promise<void> {
+    try {
+      const res = await postJson(url, build(target), method);
+      if (!res.ok) {
+        const r = await readRefusal(res, `${what}: refused (${res.status}).`);
+        if (r.choices?.length) {
+          setSendError(null);
+          offerChoices(r.error, r.choices, (c) => { void modAct(url, build, chosenTarget(c, ""), what, then, method, c.label); });
+          return;
+        }
+        setSendError(r.error);
+        return;
+      }
+      const d = (await res.json().catch(() => ({}))) as ModAnswer;
+      // The latest press's result replaces an earlier refusal's words.
+      setSendError(null);
+      if (d.applied === false) {
+        setSendError(d.kept === "permanent" ? "Kept the existing permanent ban." : "Kept the existing longer timeout.");
+        return;
+      }
+      then(d, picked);
+    } catch {
+      setSendError(`${what}: the site could not be reached. Try again.`);
+    }
+  }
+
   async function runEmotes(action: "refresh" | "check", force: boolean): Promise<void> {
     try {
       const res = await postJson("/api/mod/emotes", { action, force });
@@ -94,31 +132,32 @@ export function createCommandRunner({ setSendError, showNotice, support }: RunDe
   /** Handlers receive the positional argument values, already rest-joined. */
   const HANDLERS: Record<HandlerKey, (a: string[]) => Promise<void>> = {
     // ─── moderation ──────────────────────────────────────────────────────────
+    // The name goes as typed: the server finds the person whatever the capitals, by site name or a
+    // platform name, and names the choices when several match. The result — what was done, to whom,
+    // and what each platform did — is said in ONE place, the result box (modPropagation.ts); a
+    // refusal at the place of the press (task 112: it used to show twice on a phone).
     ban: async ([user, reason]) => {
-      if (await modFetch("/api/mod/ban",
-        { targetId: resolveMatrixId(user!), reason: reason?.trim() || undefined }, "Ban failed")) {
-        showNotice(`✓ Banned ${user}`);
-      }
+      await modAct("/api/mod/ban", (t) => ({ ...t, reason: reason?.trim() || undefined }), { name: user! }, "Ban", (d, picked) => {
+        trackPropagation(actedOn(actionDone(null), d.who ?? picked, user!), d);
+      });
     },
     unban: async ([user]) => {
-      if (await modFetch("/api/mod/ban", { targetId: resolveMatrixId(user!) }, "Unban failed", "DELETE")) {
-        showNotice(`✓ Unbanned ${user}`);
-      }
+      await modAct("/api/mod/ban", (t) => t, { name: user! }, "Unban", (d, picked) => {
+        trackPropagation(actedOn("Unbanned", d.who ?? picked, user!), d);
+      }, "DELETE");
     },
     timeout: async ([user, dur, reason]) => {
       const mins = durationToMinutes(dur ?? "") ?? 10;
-      if (await modFetch("/api/mod/ban",
-        { targetId: resolveMatrixId(user!), durationMinutes: mins, reason: reason?.trim() || undefined },
-        "Timeout failed")) {
-        showNotice(`✓ Timed out ${user} (${mins}m)`);
-      }
+      await modAct("/api/mod/ban", (t) => ({ ...t, durationMinutes: mins, reason: reason?.trim() || undefined }), { name: user! }, "Timeout", (d, picked) => {
+        trackPropagation(actedOn(actionDone(mins), d.who ?? picked, user!), d);
+      });
     },
     purge: async ([user, since]) => {
       const mins = Math.min(durationToMinutes(since ?? "") ?? PURGE_MAX_MINUTES, PURGE_MAX_MINUTES);
-      if (await modFetch("/api/mod/purge",
-        purgeRequest({ targetId: resolveMatrixId(user!) }, mins), "Purge failed")) {
-        showNotice(`✓ Purged ${user}'s messages from the last ${windowLabel(mins)}`);
-      }
+      await modAct("/api/mod/purge", (t) => purgeRequest(t, mins), { name: user! }, "Purge", (d, picked) => {
+        const whose = d.who ?? picked ?? user!;
+        trackPropagation(actedOn(`${purgeDone(d.purged)} from the last ${windowLabel(mins)}`, whose, user!), { ...d, platforms: [] });
+      });
     },
     slowmode: async ([first, second, forDur]) => {
       const a = (first ?? "").trim();
@@ -491,7 +530,8 @@ export function createCommandRunner({ setSendError, showNotice, support }: RunDe
             : "Couldn't file the bug — try again.");
           return;
         }
-        showNotice("✓ Bug filed — thank you. The mods will see it.");
+        const filed = (await res.json().catch(() => null)) as { id?: unknown } | null;
+        showNotice(bugFiledNotice(Number(filed?.id) || null));
       } catch { setSendError("Couldn't file the bug — try again."); }
     },
 
@@ -528,7 +568,7 @@ export function createCommandRunner({ setSendError, showNotice, support }: RunDe
               const p = [e.youtube_channel_id && "YT", e.twitch_login && "Twitch"].filter(Boolean).join("+");
               return `#${e.priority} ${e.display_name}${p ? ` (${p})` : ""}`;
             }).join("\n")
-          : "Community rotation is empty");
+          : "The Featured rotation is empty");
       } catch (e) {
         setSendError(e instanceof HttpError ? e.message : "Couldn't list embeds");
       }

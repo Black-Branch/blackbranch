@@ -14,6 +14,7 @@ export type PageKey =
   | "security"
   | "accounts"
   | "privacy"
+  | "notifications"
   | "appearance"
   | "support"
   | "store";
@@ -24,7 +25,8 @@ export const PAGES: Record<PageKey, CardPage> = {
   security: { key: "security", title: "Devices & Security" },
   accounts: { key: "accounts", title: "Linked accounts" },
   privacy: { key: "privacy", title: "Privacy" },
-  appearance: { key: "appearance", title: "Chat appearance" },
+  notifications: { key: "notifications", title: "Notifications" },
+  appearance: { key: "appearance", title: "Settings" },
   support: { key: "support", title: "Support" },
   store: { key: "store", title: currencyTitle() },
 };

@@ -9,6 +9,7 @@ import { fitMediaBox, MEDIA_BOX_W } from "@/app/lib/mediaFit";
 import { attachmentName } from "@/app/lib/mediaInfo";
 import { blobMediaType } from "@/app/lib/mediaHeaders";
 import { videoPlaybackMode } from "@/app/lib/videoPlayback";
+import type { BridgedGif } from "@/app/lib/bridgedGif";
 import { pushDismissLayer } from "@/app/lib/chrome/dismissStack";
 
 // ─── Lightbox ────────────────────────────────────────────────────────────────
@@ -341,7 +342,10 @@ function LoopClip({ src, name, info }: { src: string; name: string; info: Record
     if (v.paused) v.play().catch(() => {});
     else v.pause();
   };
-  const fit = fitMediaBox(info?.w, info?.h);
+  // An event with no dimensions (a bridged GIF sent as a link) takes the file's own once it loads,
+  // so it is not letterboxed in the placeholder box.
+  const [own, setOwn] = useState<{ w: number; h: number } | null>(null);
+  const fit = fitMediaBox(info?.w ?? own?.w, info?.h ?? own?.h);
   return (
     <video
       ref={ref}
@@ -353,12 +357,33 @@ function LoopClip({ src, name, info }: { src: string; name: string; info: Record
       title={name}
       aria-label={name}
       onClick={toggle}
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        if (v.videoWidth > 0 && v.videoHeight > 0) setOwn({ w: v.videoWidth, h: v.videoHeight });
+      }}
       className="rounded-lg mt-1 block bg-surface-1 img-shadow-chat cursor-pointer"
       style={
         fit
           ? { width: fit.width, aspectRatio: fit.aspect, maxWidth: "100%", height: "auto" }
           : { width: `min(${MEDIA_BOX_W}px, 100%)`, aspectRatio: "16 / 9" }
       }
+    />
+  );
+}
+
+// A Discord GIF the bridge sent as a link (bridgedGif.ts): the same loop an uploaded one gets, or
+// the picture for a .gif — from the site's GIF route, never the GIF host. The title names it.
+export function MatrixBridgedGif({ gif }: { gif: BridgedGif }) {
+  const name = gif.title || "GIF";
+  if (gif.kind === "video") return <LoopClip src={gif.src} name={name} info={undefined} />;
+  return (
+    <img
+      src={gif.src}
+      alt={name}
+      title={name}
+      data-bridged-gif=""
+      className="rounded-lg mt-1 block img-shadow-chat"
+      style={{ maxWidth: `min(${MEDIA_BOX_W}px, 100%)`, maxHeight: "26rem", width: "auto", height: "auto" }}
     />
   );
 }

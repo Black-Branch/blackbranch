@@ -61,28 +61,110 @@ test('a snapshot carrying a well-formed id writes it onto the open session', asy
   assert.equal(h.queries.length, 2, 'the snapshot INSERT and the session UPDATE, nothing else');
 });
 
-test('the id is validated at the trust boundary: junk, "", or absent → NULL (the site then falls back to the channel form)', async () => {
+test('the id is validated at the trust boundary: junk, "", or absent is never written to the session row', async () => {
   for (const bad of [undefined, '', 'not-an-id', 'dQw4w9WgXcQ<script>', 12345]) {
     const h = harness(null);
     await h.post('/viewer-snapshot', { streamId: 's1', ytVideoId: bad });
-    assert.deepEqual(sessionUpdate(h)?.params, ['s1', null], `ytVideoId=${JSON.stringify(bad)}`);
+    assert.equal(sessionUpdate(h), undefined, `ytVideoId=${JSON.stringify(bad)} reached the row`);
   }
 });
 
-test('/stream/current returns the stored id while live, null when the column is empty', async () => {
-  for (const stored of [VALID_ID, null]) {
-    const pool = {
-      query: async (sql) => {
-        if (/FROM stream\.sessions/.test(sql)) return { rows: [{ stream_id: 's1', started_at: new Date(), yt_video_id: stored }] };
-        if (/FROM stream\.viewer_snapshots/.test(sql)) return { rows: [{ twitch: 1, youtube: 1, kick: null, streamplace: null, total: 2, fresh: true }] };
-        return { rows: [], rowCount: 1 };
-      },
-    };
-    const lc = createLifecycle({ pool, broadcast: () => {}, onStreamStart: null });
-    const state = await lc.liveState();
-    assert.equal(state.live, true);
-    assert.equal(state.ytVideoId, stored, 'the id the row holds is the id the site gets');
+// ── The session's YouTube record (task 91) ──
+// The column is the stream's YouTube broadcast: what "replay the last stream" plays once it is over.
+// It used to be rewritten by every snapshot, so whenever YouTube ended before Twitch and Kick (15 of
+// the 18 sessions before 2026-11-19) the snapshots that followed blanked it and the ended row held
+// nothing. The LIVE id the site embeds is a different fact: it goes null the moment a snapshot says
+// YouTube is off — kept in memory, never by erasing the record.
+
+// A pool that answers liveState()'s two SELECTs from a little in-memory row.
+function livePool({ stored = null, youtube = 1 } = {}) {
+  const row = { stream_id: 's1', started_at: new Date(), yt_video_id: stored };
+  const writes = [];
+  const pool = {
+    query: async (sql, params) => {
+      if (/FROM stream\.sessions/.test(sql)) return { rows: [{ ...row }] };
+      if (/FROM stream\.viewer_snapshots/.test(sql)) return { rows: [{ twitch: 1, youtube, kick: null, streamplace: null, total: 2, fresh: true }] };
+      if (/UPDATE stream\.sessions SET yt_video_id/.test(sql)) { writes.push(params); if (params[0] === row.stream_id) row.yt_video_id = params[1]; }
+      return { rows: [], rowCount: 1 };
+    },
+  };
+  return { pool, row, writes };
+}
+function routesOf(lc) {
+  const routes = {};
+  lc.registerLifecycleRoutes(
+    { post: (p, ...h) => { routes[p] = h[h.length - 1]; }, get: (p, ...h) => { routes[p] = h[h.length - 1]; } },
+    { requireInternal: (req, res, next) => next(), wrap: (fn) => fn },
+  );
+  return (path, body) => routes[path]({ body }, { status() { return this; }, json() { return this; } });
+}
+
+test('YouTube ending before the other platforms keeps the stream\'s recorded id; the live id goes null at once', async () => {
+  const db = livePool();
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  const post = routesOf(lc);
+  await post('/viewer-snapshot', { streamId: 's1', twitch: 9, ytVideoId: VALID_ID });
+  assert.equal(db.row.yt_video_id, VALID_ID, 'YouTube confirmed: the id is on the session');
+  assert.equal((await lc.liveState()).ytVideoId, VALID_ID, 'and the site embeds it');
+  // YouTube is confirmed off; Twitch goes on for another hour.
+  for (let i = 0; i < 3; i++) await post('/viewer-snapshot', { streamId: 's1', twitch: 9, ytVideoId: null });
+  assert.equal(db.row.yt_video_id, VALID_ID, 'the record of the stream\'s broadcast was erased');
+  assert.ok(!db.writes.some((w) => w[1] === null), 'a snapshot without an id wrote NULL over the record');
+  assert.equal((await lc.liveState()).ytVideoId, null, 'the site must not embed an ended broadcast');
+});
+
+test('YouTube confirmed AFTER the session opened: the first snapshot carrying the id writes it', async () => {
+  const db = livePool();
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  const post = routesOf(lc);
+  await post('/viewer-snapshot', { streamId: 's1', twitch: 9, ytVideoId: null });
+  assert.equal(db.row.yt_video_id, null);
+  await post('/viewer-snapshot', { streamId: 's1', twitch: 9, youtube: 3, ytVideoId: VALID_ID });
+  assert.equal(db.row.yt_video_id, VALID_ID);
+});
+
+test('YouTube restarting on a new broadcast: the record is the newest broadcast, and the site follows it', async () => {
+  const db = livePool();
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  const post = routesOf(lc);
+  const SECOND = 'aB3_dE5-gH7';
+  await post('/viewer-snapshot', { streamId: 's1', ytVideoId: VALID_ID });
+  await post('/viewer-snapshot', { streamId: 's1', ytVideoId: null });
+  await post('/viewer-snapshot', { streamId: 's1', ytVideoId: SECOND });
+  assert.equal(db.row.yt_video_id, SECOND);
+  assert.equal((await lc.liveState()).ytVideoId, SECOND);
+});
+
+test('retry: the same snapshot twice changes nothing', async () => {
+  const db = livePool();
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  const post = routesOf(lc);
+  for (let i = 0; i < 2; i++) await post('/viewer-snapshot', { streamId: 's1', ytVideoId: VALID_ID });
+  for (let i = 0; i < 2; i++) await post('/viewer-snapshot', { streamId: 's1', ytVideoId: null });
+  assert.equal(db.row.yt_video_id, VALID_ID);
+  assert.equal((await lc.liveState()).ytVideoId, null);
+});
+
+test('restart: before its first snapshot a new process serves the record only while the last stored snapshot still counted YouTube', async () => {
+  // The site's player is keyed on the id: a restart that served null for a minute would swap a live
+  // embed to the channel form and back. The last stored snapshot is the evidence a new process has.
+  for (const [youtube, want] of [[14, VALID_ID], [null, null]]) {
+    const db = livePool({ stored: VALID_ID, youtube });
+    const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+    assert.equal((await lc.liveState()).ytVideoId, want, `last snapshot youtube=${youtube}`);
   }
+  // Once it has seen a snapshot, that snapshot decides, whatever the stored count says.
+  const db = livePool({ stored: VALID_ID, youtube: 14 });
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  await routesOf(lc)('/viewer-snapshot', { streamId: 's1', ytVideoId: null });
+  assert.equal((await lc.liveState()).ytVideoId, null);
+});
+
+test('a snapshot for another stream id does not decide this session\'s live id', async () => {
+  const db = livePool({ stored: VALID_ID, youtube: 14 });
+  const lc = createLifecycle({ pool: db.pool, broadcast: () => {} });
+  await routesOf(lc)('/viewer-snapshot', { streamId: 'older', ytVideoId: null });
+  assert.equal((await lc.liveState()).ytVideoId, VALID_ID);
 });
 
 test('the session SELECT asks for yt_video_id — a column the row must carry or the field is silently undefined', async () => {

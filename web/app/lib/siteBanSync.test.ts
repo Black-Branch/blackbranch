@@ -134,7 +134,7 @@ test("the community runs the sync for site mods only, and a ban from this tab re
   assert.match(view, /useModPowerSync\([^;]*, syncRooms, myUserId\);/);
   assert.match(view, /moderationSyncRooms\(resolvedServer, rooms, myUserId, dmRoomIds\)/);
   const quick = read("./modQuickActions.ts");
-  assert.match(quick, /trackPropagation\(what, d\);\s*siteBansChanged\(\);/);
+  assert.match(quick, /const line = trackPropagation\(who \? actedOn\(actionDone\(minutes\), who, ""\) : actionDone\(minutes\), d\);\s*siteBansChanged\(\);/);
   assert.match(quick, /export function siteBansChanged\(\): void \{/);
 });
 

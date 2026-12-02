@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { CHAT_FONT } from "@/app/lib/chatFont";
+import { CHAT_FONT, FIELD_CHAT_FONT } from "@/app/lib/chatFont";
 import { useOutsideClick } from "@/app/lib/useOutsideClick";
 import type { PostSort } from "@/app/lib/matrixForum";
 import { MagnifyingGlass, Plus } from "@phosphor-icons/react/dist/ssr";
@@ -48,7 +48,9 @@ export function ForumToolbar({
 
   return (
     <>
-      <div className="flex items-center gap-2 px-3 py-2 shrink-0 min-w-0">
+      {/* `data-forum-toolbar`: the row the Forums tab's selector measures itself against (forumPicker.ts);
+          `data-toolbar-fill`: the part that stretches, counted at its minimum. */}
+      <div data-forum-toolbar="" className="flex items-center gap-2 px-3 py-2 shrink-0 min-w-0">
         {leading}
         {/* Sort dropdown */}
         <div className="relative shrink-0" ref={sortRef}>
@@ -87,7 +89,9 @@ export function ForumToolbar({
 
         {/* Search — full field when open, icon button when collapsed */}
         {showSearchField ? (
-          <div className="flex-1 min-w-0 flex items-center gap-2 rounded-lg bg-surface-1 border border-edge px-3 py-2 focus-within:border-edge-strong transition-colors">
+          // With the Forums tab's selector in the row, the field keeps 128 px the pills may not take;
+          // alone (a forum's own page) it may shrink as before.
+          <div data-toolbar-fill="" className={`flex-1 ${leading ? "min-w-32" : "min-w-0"} flex items-center gap-2 rounded-lg bg-surface-1 border border-edge px-3 py-2 focus-within:border-edge-strong transition-colors`}>
             <MagnifyingGlass size={14} weight="bold" className="text-muted shrink-0" />
             <input
               value={query}
@@ -95,7 +99,7 @@ export function ForumToolbar({
               autoFocus={tight}
               placeholder="Search posts…"
               className="bg-transparent outline-none flex-1 min-w-0 text-body placeholder:text-muted"
-              style={{ fontSize: CHAT_FONT }}
+              style={{ fontSize: FIELD_CHAT_FONT }}
             />
             {tight && (
               <button
@@ -110,7 +114,7 @@ export function ForumToolbar({
           </div>
         ) : (
           <>
-            <div className="flex-1 min-w-0" />
+            <div data-toolbar-fill="" className="flex-1 min-w-0" />
             <button
               type="button"
               onClick={() => setSearchOpen(true)}

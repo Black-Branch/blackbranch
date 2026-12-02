@@ -2,27 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  splitHint, pendingRestarts, desiredSwitch, currentValue, currentList, listAdd, listRemove, draftOf, hostApplyState,
+  pendingRestarts, desiredSwitch, currentValue, currentList, listAdd, listRemove, draftOf, hostApplyState,
 } from "./keyRowText.ts";
 import { INSTANCE_KEYS } from "../../lib/instanceSchema.generated.mjs";
 import { isHostRendered } from "../../lib/hostRequests.ts";
 
-test("the hint is the first sentence; the rest goes behind Details", () => {
-  assert.deepEqual(splitHint("What a viewer reads as the name of this site. Page titles, the sign-in page."),
-    { hint: "What a viewer reads as the name of this site.", rest: "Page titles, the sign-in page." });
-});
-
-test("one sentence: all hint, no rest", () => {
-  assert.deepEqual(splitHint("The bot's Matrix account."), { hint: "The bot's Matrix account.", rest: "" });
-});
-
-test("abbreviations and decimals do not cut the hint short", () => {
-  assert.equal(splitHint("Wait e.g. a minute or 1.5 s before retrying. Then stop.").hint, "Wait e.g. a minute or 1.5 s before retrying.");
-});
-
-test("an empty description is an empty hint", () => {
-  assert.deepEqual(splitHint(undefined), { hint: "", rest: "" });
-});
+// splitHint's four tests went with it (task 101): no row shows a hint line any more.
 
 const sw = (key: string, label: string, web: boolean | undefined, api: boolean, known = true) => ({
   key, label, kind: "bool", tier: "instance", reload: "restart",
@@ -39,7 +24,7 @@ test("pending restart: nothing when every service agrees, a service not reportin
 });
 
 test("pending restart: a switch only the chat service reads compares with the SAVED value, not its own report", () => {
-  assert.deepEqual(pendingRestarts([sw("modules.meter", "Meter", undefined, true)]), [], "nothing saved, nothing pending");
+  assert.deepEqual(pendingRestarts([sw("modules.lights", "Lights", undefined, true)]), [], "nothing saved, nothing pending");
   assert.deepEqual(pendingRestarts([{ ...sw("modules.obs", "OBS", undefined, false), stored: { display: true } }]),
     [{ service: "stream-api", labels: ["OBS"] }], "saved on, still running off");
 });
@@ -66,7 +51,7 @@ test("pending restart: any restart setting, not only a switch — a channel, a c
 test("the restart set is the SCHEMA's: every reload:'restart' setting a service reads goes pending when it runs an old value", () => {
   // Derived, never a hand list: a new restart setting is covered the day it is declared.
   const restartKeys = INSTANCE_KEYS.filter((e) => e.reload === "restart" && e.tier !== "install" && !isHostRendered(e.key) && e.packages.some((p) => p !== "web"));
-  assert.ok(restartKeys.length >= 6, `vacuity: ${restartKeys.length} restart settings`);
+  assert.ok(restartKeys.length >= 5, `vacuity: ${restartKeys.length} restart settings`);
   const ids = restartKeys.map((e) => e.key);
   // The platform channels apply live since the ingest reconciles on every settings load.
   for (const sample of ["tts.enabled", "streamlabs.socketToken", "obs.password", "modules.obs"]) {

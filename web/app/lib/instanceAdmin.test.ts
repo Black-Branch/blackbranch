@@ -97,6 +97,22 @@ test("stream-api unreachable: its half and stream-ingest's are shown as NOT repo
   assert.ok(ant.packages.every((x) => x.known === false));
 });
 
+// Second review, item 1: inside stream-api's grace window, a key stream-ingest reads that its report
+// does not name yet cannot be saved; the row says so instead of offering a control that can only fail.
+test("inside stream-api's grace window, a key stream-ingest has not reported is marked not changeable yet", () => {
+  const snap = (grace: boolean, keys: Record<string, unknown> | null): StreamApiSnapshot => ({
+    state: { loaded: true, loadedAt: "2026-10-06T12:00:00.000Z", failingSince: null, masterKey: "ok" }, values: {}, meta: {}, secrets: {}, self: {},
+    ...(keys ? { reports: { "stream-ingest": { at: "2026-10-06T12:00:00.000Z", state: null, keys: keys as never } } } : {}),
+    ingestGrace: grace,
+  });
+  const notYet = (v: ReturnType<typeof buildInstanceView>, k: string) => v.keys.find((x) => x.key === k)!.notYet;
+  assert.equal(notYet(buildInstanceView(snap(true, null)), "anthropic.apiKey"), true, "stream-ingest reads it, no report, window open");
+  assert.equal(notYet(buildInstanceView(snap(true, null)), "streamer.displayName"), false, "a key stream-ingest does not read");
+  assert.equal(notYet(buildInstanceView(snap(false, null)), "anthropic.apiKey"), false, "after the window: saved like any other");
+  assert.equal(notYet(buildInstanceView(snap(true, { "anthropic.apiKey": { source: "unset", envName: null, display: null, error: null } })), "anthropic.apiKey"), false, "reported: decided");
+  assert.equal(notYet(buildInstanceView(null), "anthropic.apiKey"), false, "stream-api unreachable: not this state");
+});
+
 test("same-origin: Sec-Fetch-Site decides when present; else Origin must be the site's; else refused", () => {
   const h = (o: Record<string, string>) => new Headers(o);
   assert.equal(sameOriginRequest(h({ "sec-fetch-site": "same-origin" })), true);

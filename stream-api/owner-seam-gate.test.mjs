@@ -16,7 +16,7 @@ test("a product file importing the owner folder is a violation, in every spellin
   const files = [
     f("stream-api/plugins.js", "require(path.join(dir, './owner/index.js'));"),
     f("stream-api/a.js", "const x = require('./owner/lights');"),
-    f("stream-api/b.js", "const y = require(`./owner/meter.js`);"),
+    f("stream-api/b.js", "const y = require(`./owner/lights.js`);"),
     f("stream-api/sub/c.js", "require('../owner');"),
   ];
   const r = checkSeam("stream-api", files);

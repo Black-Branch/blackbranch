@@ -32,7 +32,7 @@ const ENV: FeedEnv = {
 };
 
 type Row = Record<string, unknown>;
-type Fixture = { users?: Row[]; supporters?: Row[]; bans?: Row[]; spaces?: Row[] };
+type Fixture = { users?: Row[]; supporters?: Row[]; bans?: Row[]; spaces?: Row[]; decisions?: Row[] };
 
 /** A db whose every read is recorded; each table answers its fixture rows. */
 function fakeDb(f: Fixture = {}) {
@@ -48,6 +48,7 @@ function fakeDb(f: Fixture = {}) {
       if (/FROM site\.bans/.test(sql)) return rows(f.bans ?? []);
       if (/gift_subscriptions/.test(sql)) return rows(f.supporters ?? []);
       if (/FROM site\.users/.test(sql)) return rows(f.users ?? []);
+      if (/FROM site\.mod_log/.test(sql)) return rows(f.decisions ?? []);
       throw new Error(`unexpected query: ${sql}`);
     },
   };
@@ -100,6 +101,17 @@ test("people: the hidden accounts never get a level, whatever their flags", asyn
 test("hidden ids: no forum reader = the service account alone", async () => {
   const feed = await buildDesiredFeed(fakeDb(), { ...ENV, readerUserId: null });
   assert.deepEqual(feed.hiddenUserIds, ["@blackbranch:example.test"]);
+});
+
+test("announcer: the feed names the announcements account and its room only while set; a site-banned account is not seated", async () => {
+  const seat = { userId: "@announce:example.test", roomId: "!alerts:example.test", ping: false };
+  assert.deepEqual((await buildDesiredFeed(fakeDb(), { ...ENV, announcer: { ...seat, ping: true } })).announcer, { ...seat, ping: true }, "the ping travels: the seat depends on it");
+  assert.deepEqual((await buildDesiredFeed(fakeDb(), { ...ENV, announcer: seat })).announcer, seat);
+  assert.ok(!("announcer" in (await buildDesiredFeed(fakeDb(), ENV))), "absent while the module is off or unset");
+  assert.ok(!("announcer" in (await buildDesiredFeed(fakeDb(), { ...ENV, announcer: null }))));
+  assert.ok(!("announcer" in (await buildDesiredFeed(fakeDb(), { ...ENV, announcer: { ...seat, userId: "not an id" } }))));
+  const banned = await buildDesiredFeed(fakeDb({ bans: [{ matrix_id: seat.userId, expires_at: null }] }), { ...ENV, announcer: seat });
+  assert.ok(!("announcer" in banned));
 });
 
 test("feed_carries_the_site_ban_reason: the marker the reconciler writes on, and reads off, the site's room bans", async () => {
@@ -251,6 +263,40 @@ test("a permanent ban outranks a live timeout: banned only, no level", async () 
   assert.equal(levelOf(feed.people, "@mo:example.test"), undefined);
 });
 
+test("feedEnv: the announcements account, its room and whether the ping is on, while the module is on and it posts as a separate account", () => {
+  const keys = ["INSTALL_VALUES", "MODULE_ANNOUNCE", "ANNOUNCE_ACCOUNT_ID", "ANNOUNCE_ROOM_ID", "ANNOUNCE_PING", "ANNOUNCE_AS"];
+  const saved = keys.map((k) => process.env[k]);
+  process.env.INSTALL_VALUES = JSON.stringify({ "matrix.serverName": "example.test" });
+  process.env.ANNOUNCE_ACCOUNT_ID = "@announce:example.test";
+  process.env.ANNOUNCE_ROOM_ID = "!alerts:example.test";
+  try {
+    process.env.MODULE_ANNOUNCE = "1";
+    process.env.ANNOUNCE_AS = "account";
+    for (const [ping, want] of [["1", true], ["0", false]] as const) {
+      process.env.ANNOUNCE_PING = ping;
+      assert.deepEqual(feedEnv().announcer, { userId: "@announce:example.test", roomId: "!alerts:example.test", ping: want }, `ANNOUNCE_PING=${ping}`);
+    }
+    // Posting as the owner's own account: no seat at all — the runs never touch the owner's power
+    // level for it (a typed separate-account id left behind is not seated either).
+    process.env.ANNOUNCE_PING = "1";
+    process.env.ANNOUNCE_AS = "me";
+    assert.equal(feedEnv().announcer, null, "Post as: Me — no seat");
+    // Unset, with the separate account typed (a site from before the choice): it keeps its seat.
+    delete process.env.ANNOUNCE_AS;
+    assert.deepEqual(feedEnv().announcer, { userId: "@announce:example.test", roomId: "!alerts:example.test", ping: true }, "unset + a typed account = that account");
+    // Unset, nothing typed: Me, the default, seats nobody.
+    const typed = process.env.ANNOUNCE_ACCOUNT_ID;
+    delete process.env.ANNOUNCE_ACCOUNT_ID;
+    assert.equal(feedEnv().announcer, null, "Me is the default");
+    process.env.ANNOUNCE_ACCOUNT_ID = typed;
+    process.env.ANNOUNCE_AS = "account";
+    process.env.MODULE_ANNOUNCE = "0";
+    assert.equal(feedEnv().announcer, null, "the module off: no seat");
+  } finally {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+  }
+});
+
 test("feedEnv: the service account's name comes from the schema's product default when unset (one source)", () => {
   const saved = process.env.INSTALL_VALUES;
   process.env.INSTALL_VALUES = JSON.stringify({ "matrix.serverName": "example.test" });
@@ -273,7 +319,9 @@ test("supporters: the list the entitlement query returned, read through columnEn
   assert.ok(sourcesParam, "the supporters query has no sources parameter");
   assert.ok(read.sql.includes(columnEntitledSql("u.matrix_id", `$${sourcesParam[1]}`)), "the supporters query does not read the one entitlement predicate");
   assert.deepEqual(read.params?.[Number(sourcesParam[1]) - 1], ["stripe"], "the sources that count are the parameter");
-  assert.doesNotMatch(read.sql, /provider_status|period_end/, "paidThrough's trial exclusion has no place in 'entitled now'");
+  // The fragment carries the one trial rule (a trial is not a payment); no clause of the query's own beside it.
+  assert.doesNotMatch(read.sql.replace(columnEntitledSql("u.matrix_id", `$${sourcesParam[1]}`), ""), /provider_status|period_end/,
+    "a paid-through rule of the query's own has no place in 'entitled now'");
 });
 
 test("supporters: the staff accounts are comp Supporters (as the site's own entitlement says), once each", async () => {
@@ -297,9 +345,30 @@ test("the feed carries the desired state, the server name and the install settin
   assert.equal(feed.putBack, false);
   assert.equal(feed.retentionCapDays, 30);
   assert.deepEqual(Object.keys(feed).sort(), [
-    "banned", "bridgeBots", "bridgeUserPatterns", "discordBot", "discordSpaceLinked", "hiddenUserIds", "hubRoomId", "people", "putBack", "retentionCapDays", "roles", "rooms",
+    "adoptRooms", "banned", "bridgeBots", "bridgeUserPatterns", "discordBot", "discordSpaceLinked", "hiddenUserIds", "hubRoomId", "liftBans", "people", "putBack", "retentionCapDays", "roles", "rooms",
     "serverName", "serviceUserId", "siteBanReason", "spaces", "supporters", "timedOut",
   ]);
+});
+
+test("the owner's decisions on the Community page reach the reconciler (task 85): each Unban by its ban event, each Adopt by its room; Keep and Leave out are not in the feed", async () => {
+  const decisions: Row[] = [
+    { id: 1, action: "community_ban_lifted", target_id: "@g:example.test", reason: "unban · !general:example.test · $ban1" },
+    { id: 2, action: "community_ban_kept", target_id: "@g:example.test", reason: "kept · !tech:example.test · $ban2" },
+    { id: 3, action: "community_room_adopted", target_id: "!stray:example.test", reason: "adopt" },
+    { id: 4, action: "community_room_left_out", target_id: "!other:example.test", reason: "left out" },
+  ];
+  const feed = await buildDesiredFeed(fakeDb({ decisions }), ENV);
+  assert.deepEqual(feed.liftBans, [{ roomId: "!general:example.test", userId: "@g:example.test", eventId: "$ban1" }]);
+  assert.deepEqual(feed.adoptRooms, ["!stray:example.test"]);
+  // The decisions cannot be read: the feed still goes out, with nothing lifted or imported on a guess.
+  const broken = fakeDb();
+  const q = broken.query;
+  broken.query = (async (sql: string, params?: unknown[]) => { if (/FROM site\.mod_log/.test(sql)) throw new Error("down"); return q(sql, params); }) as typeof broken.query;
+  const err = console.error; console.error = () => {};
+  try {
+    const f2 = await buildDesiredFeed(broken, ENV);
+    assert.deepEqual([f2.liftBans, f2.adoptRooms], [[], []]);
+  } finally { console.error = err; }
 });
 
 test("restart: the feed holds no process state — the same rows give the same feed, a changed row a changed feed", async () => {

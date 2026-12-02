@@ -7,6 +7,7 @@ import { deceptiveLinkHost } from "@/app/lib/linkGuard";
 import { linkLabelText, type MxNode, type MxAttrs } from "@/app/lib/matrixHtml";
 import type { EmoteMap } from "@/app/lib/useEmotes";
 import { senderLabel } from "@/app/lib/discordSender";
+import { useAdminNickname } from "@/app/lib/adminNicknames";
 
 // Renders the allowlisted tree from app/lib/matrixHtml.ts.
 //
@@ -87,17 +88,22 @@ function Anchor({ attrs, nodes, emotes }: { attrs: MxAttrs; nodes: MxNode[]; emo
   // carries the real mxid in `title`, so there is no link target for the
   // guard to check.
   const pillUser = attrs.href ? USER_PILL.exec(attrs.href) : null;
-  if (pillUser) {
-    // decodeURIComponent throws on a lone "%" — and this mxid comes from a
-    // formatted_body an authenticated attacker fully controls (any logged-in
-    // user can PUT one, per matrixHtml.test.ts's header), so a malformed one
-    // must not take the render down.
-    let title = pillUser[1]!;
+  // decodeURIComponent throws on a lone "%" — and this mxid comes from a
+  // formatted_body an authenticated attacker fully controls (any logged-in
+  // user can PUT one, per matrixHtml.test.ts's header), so a malformed one
+  // must not take the render down.
+  let title = pillUser?.[1] ?? null;
+  if (title) {
     try {
       title = decodeURIComponent(title);
     } catch {
       /* keep the raw (still-safe) mxid as the title */
     }
+  }
+  // An admin's nickname for the mentioned person takes the label's place (ADR 0148); the real
+  // Matrix id stays the title.
+  const nick = useAdminNickname({ matrixId: title });
+  if (pillUser && title) {
     // A bridged Discord mention's anchor text is a single text node carrying
     // the ghost's own "(Discord)" suffix — the same thing every other name
     // renderer strips via senderLabel, so this one must too. Anything richer
@@ -106,7 +112,7 @@ function Anchor({ attrs, nodes, emotes }: { attrs: MxAttrs; nodes: MxNode[]; emo
     const label = onlyChild?.t === "text" ? senderLabel(onlyChild.text, title).label : null;
     return (
       <span className="rounded-md bg-accent/20 px-1 text-heading" title={title}>
-        @{label !== null ? label : renderNodes(nodes, emotes)}
+        @{nick ?? (label !== null ? label : renderNodes(nodes, emotes))}
       </span>
     );
   }

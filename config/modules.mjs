@@ -64,26 +64,40 @@ export const MODULES = [
       },
       {
         id: 'pause', title: 'Pause the timer on a scene', need: 'optional',
-        explain: 'The stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. The rig page tells the site which scene is on, so its page permission must be at least "Read access to user information". Type the name exactly as OBS shows it.',
+        explain: 'With no night running, the stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. A night ignores scenes: it ends at the time it was given. The rig page tells the site which scene is on, so its page permission must be at least "Read access to user information". Type the name exactly as OBS shows it.',
         links: [], paste: [], fields: ['timer.pauseScene'], test: null,
       },
     ],
   },
   {
-    id: 'lights', label: 'Room lights', kind: 'owner', defaultOn: false, packages: ['stream-api'],
-    description: 'Flashes Home Assistant lights on alerts and runs a resting colour wash. Off: Home Assistant is never called.',
-    api: { files: ['lights.js'] }, settings: ['homeassistant.url', 'homeassistant.token'], doneTest: ['boot:off'],
+    id: 'webhooks', label: 'Webhooks', kind: 'module', defaultOn: false, packages: ['stream-api'],
+    description: 'Sends your alerts (subs, gifts, tips, cheers, stream start and end, the timer running low) to addresses you choose, as signed HTTP POSTs: lights in Home Assistant, an alert box, any tool that takes a webhook. Off: nothing is sent, and the endpoints you added are kept.',
+    api: { files: ['webhook-out.js'] }, settings: [], doneTest: ['boot:off'],
+    setup: [
+      {
+        id: 'endpoint', title: 'Add an endpoint', need: 'optional',
+        explain: 'Admin Panel → Utility → Webhooks: add the address your tool gives you (https only; never this server itself, loopback or link-local — a server on your home network is fine), tick the events it should get and copy the signing secret, which is shown once. "Send a test" sends one signed test event, and the page lists the last 50 deliveries. Each request carries X-BlackBranch-Signature (t=<time>,v1=<HMAC-SHA256 of "<time>.<body>" with the secret), X-BlackBranch-Event and X-BlackBranch-Delivery. A failed delivery is tried 4 more times over about an hour. The Webhooks page of the docs has the payload and a Home Assistant example.',
+        links: [{ label: 'Docs: webhooks', url: 'https://blackbranch.app/docs/webhooks/' }],
+        paste: [], fields: [], test: null,
+      },
+    ],
   },
   {
-    id: 'meter', label: 'Support meter', kind: 'owner', defaultOn: false, packages: ['stream-api'],
-    description: 'The pace meter on the stream bar, read from a finance snapshot table outside this platform. Off: no meter, and money events are not sent to it.',
-    api: { files: ['meter.js'] }, settings: [], doneTest: ['boot:off'],
+    id: 'announce', label: 'Go-live announcements', kind: 'module', defaultOn: false, packages: ['web'],
+    description: 'Posts one line in a room of your community when the stream goes live (the title, the platforms that are up, the site\'s link), under your own account (one press, nothing to copy) or a separate account, with an @room ping if you want one. An admin can post an announcement there too. When the Discord bridge links that room to a Discord channel, the line reaches Discord as well and the ping arrives as @everyone. Off: nothing is posted.',
+    api: { files: [] }, settings: ['announce.roomId', 'announce.template', 'announce.onGoLive', 'announce.ping', 'announce.as', 'announce.meSession', 'announce.accountId', 'announce.matrixToken'], doneTest: [],
+    setup: [
+      {
+        id: 'account', title: 'Who it posts as', need: 'optional',
+        explain: 'By default the posts carry your own name and picture: on Admin Panel → Utility → Announcements, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as "Announcements (…)" in your devices, until Stop using my account). Only for A separate account: make one on your community\'s server, make a lasting sign-in for it there with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied out of a chat app stops working after five minutes), type its id and paste that token below; the community\'s runs give it only the power to post (by hand: 40, not a mod\'s 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab\'s Announcement card.',
+        links: [], paste: [], fields: ['announce.accountId', 'announce.matrixToken'], test: null,
+      },
+    ],
   },
   {
-    id: 'radio', label: 'Radio', kind: 'owner', defaultOn: false, packages: ['web', 'stream-api'],
-    description: 'The music station that plays when nobody is live, with its library and generated DJ segments. Off: the player has no Radio tab and never names the station, the radio\'s addresses answer "not found", and nothing is refreshed or generated.',
-    api: { files: ['radio.js', 'radio-dj.js', 'radio-art.js', 'radio-zip.js'] }, settings: [], doneTest: ['boot:off'], servesMedia: true,
-    helpdesk: { on: 'Radio: when nobody is live, the player has a Radio tab that plays music.' },
+    id: 'push', label: 'Notifications on devices', kind: 'module', defaultOn: true, packages: ['web'],
+    description: 'Lets each signed-in person turn on notifications on their phone or computer, in Settings, for the stream going live and for an admin\'s announcement. They arrive with the site closed (on an iPhone, once the site is on the Home Screen). Nobody gets one without pressing the button on their own device. The site makes its own push keys and sends straight to each browser\'s push service; the message is encrypted to the device. Off: nothing is sent and the card says notifications are off on this site.',
+    api: { files: [] }, settings: ['push.vapidKey', 'push.extraHosts', 'push.ownAddress'], doneTest: [],
   },
   // ── Platform and payment modules ─────────────────────────────────────────────────────────
   {
@@ -143,8 +157,8 @@ export const MODULES = [
       },
       {
         id: 'price', title: 'The supporter subscription\'s price', need: 'optional',
-        explain: 'Subscriptions need a monthly Price in Stripe. Product catalogue → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.',
-        links: [{ label: 'Stripe: product catalogue', url: 'https://dashboard.stripe.com/products' }],
+        explain: 'Subscriptions need a monthly Price in Stripe. Product catalog → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.',
+        links: [{ label: 'Stripe: product catalog', url: 'https://dashboard.stripe.com/products' }],
         paste: [], fields: ['stripe.supporterPriceId'], test: null,
       },
       {

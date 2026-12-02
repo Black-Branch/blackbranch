@@ -112,6 +112,8 @@ test("the keys are bare URLs — no cookie, header or account ever part of one",
 test("what is NOT a picture of these kinds passes untouched: Matrix media, other APIs, BTTV", async () => {
   const sw = boot();
   assert.equal(await sw.request("/api/matrix/media/thumbnail/site.example/abc?width=96"), null, "DM media must never be stored by the worker");
+  assert.equal(await sw.request("/api/matrix/media/gif?u=https%3A%2F%2Fstatic.klipy.com%2Fa.mp4", "video"), null,
+    "a bridged GIF is the browser's HTTP cache's (a day, private), never the worker's");
   assert.equal(await sw.request("/api/me", ""), null);
   assert.equal(await sw.request("/api/avatar/upload"), null);
   assert.equal(await sw.request("https://cdn.betterttv.net/emote/abc/2x.webp"), null);
@@ -290,6 +292,6 @@ test("a malformed or foreign message changes nothing", async () => {
 
 // Vacuity anchor: the scanned worker ends where it should.
 test("vacuity anchor: sw.js was read whole", () => {
-  assert.match(SRC.slice(-600), /\}\s*$/);
+  assert.match(SRC.slice(-600), /\}\)?;?\s*$/);
   assert.ok(SRC.includes('addEventListener("message"'), "the worker has no message handler");
 });

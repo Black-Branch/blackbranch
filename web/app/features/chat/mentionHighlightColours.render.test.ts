@@ -173,8 +173,8 @@ test("the menu puts both colours in one Colours group with a preview", async () 
   assert.equal(sec.tab, "colours");
   assert.deepEqual(sec.items.map((i) => i.key), ["mentionColor", "highlightColor"]);
   assert.equal(sec.preview, "mentionColours");
-  assert.equal(ENTRIES.mentionColor.control.label, "Mention colour");
-  assert.equal(ENTRIES.highlightColor.control.label, "Highlight colour");
+  assert.equal(ENTRIES.mentionColor.control.label, "Mention color");
+  assert.equal(ENTRIES.highlightColor.control.label, "Highlight color");
   // The /chat window shows mentions and highlights too.
   assert.ok(WINDOW_ONLY_KEYS.has("mentionColor") && WINDOW_ONLY_KEYS.has("highlightColor"));
 });

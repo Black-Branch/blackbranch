@@ -1,15 +1,15 @@
 import { requireUser } from "@/app/lib/authGuard";
 import pool from "@/lib/db";
-import { sanitizeSettingsBlob } from "@/app/lib/settingsKeys";
+import { sanitizeLookBlob } from "@/app/lib/settingsKeys";
 import { migrateSettingsBlob } from "@/app/lib/settingsMigrate";
 import { NextRequest } from "next/server";
 
 // Account-roaming preset slots (site.setting_presets, migrate-v79). Unlike the
 // per-device-class active config in /api/me/settings, presets are a single
 // list shared across every device on the account — save on desktop, apply on
-// phone. Each slot is a whole-config snapshot (same shape as the active blob),
-// so the 256-char/value cap doesn't apply per-key here; the whole blob is
-// capped instead (see PUT).
+// phone. Each slot is a look (app/lib/lookSides.ts): the look settings, with a computer and a
+// phone value of each size setting; each value is capped like the active blob's and the whole
+// blob too (see PUT).
 
 const MAX_SLOT = 4;
 const MAX_NAME_LEN = 40;
@@ -56,9 +56,9 @@ export async function PUT(req: NextRequest) {
     return new Response("Bad Request", { status: 400 });
   }
 
-  // Same whitelist-and-coerce policy as /api/me/settings (shared helper), plus
-  // a whole-blob cap since this is a full snapshot.
-  const clean = sanitizeSettingsBlob(incoming as Record<string, unknown>);
+  // A look's keys only (both device sides of a phone-value setting kept; never Behavior, Low power,
+  // the phone switches or a name colour — lookSides.ts), plus a whole-blob cap.
+  const clean = sanitizeLookBlob(incoming as Record<string, unknown>);
   if (JSON.stringify(clean).length > MAX_BLOB_LEN) {
     return new Response("Bad Request", { status: 400 });
   }

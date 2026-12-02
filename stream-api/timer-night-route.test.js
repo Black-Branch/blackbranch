@@ -3,7 +3,7 @@
 // timer.js's startNight/extendNight/endNight own the lifecycle and the
 // money→time math (timer.test.js's night section pins that). This file is
 // only the route: does it call the right timer method with the right shape,
-// does it thread meter.requiredCentsPerDay() and the zone (site.timeZone, else TIMER_TZ) through, does a
+// does it thread the typed price and the zone (site.timeZone, else TIMER_TZ) through, does a
 // NightConfigError (by `.code`, not by class — timer.js deliberately does not
 // export it) become a 400 while anything else escapes to `wrap`'s 500, and is
 // requireInternal actually wired.
@@ -19,7 +19,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createMoney } = require('./money.js');
 
-function harness({ timerOverrides = {}, meterOverrides = {} } = {}) {
+function harness({ timerOverrides = {} } = {}) {
   const calls = [];
   const log = (fn, x) => { calls.push({ fn, ...x }); };
   const timer = {
@@ -30,10 +30,6 @@ function harness({ timerOverrides = {}, meterOverrides = {} } = {}) {
     extendNight(hours) { log('extendNight', { hours }); return { type: 'timerState', night: { active: true } }; },
     endNight() { log('endNight', {}); return { type: 'timerState', night: { active: false } }; },
     ...timerOverrides,
-  };
-  const meter = {
-    requiredCentsPerDay() { return 27000; },
-    ...meterOverrides,
   };
   // The sponsor pool is night-scoped state (sponsors.js): a new night, or a
   // stream reset, must rebuild it from the ledger rather than carry last
@@ -52,7 +48,7 @@ function harness({ timerOverrides = {}, meterOverrides = {} } = {}) {
     economics: { stripeNet: (usd) => usd, formatUSD: (u) => `$${u.toFixed(2)}` },
     alert: { buildEventCard: () => ({}), fireStreamEffects: async () => ({}), dispatch: async () => {} },
     supportBar: { add: () => ({ deltaSeconds: 0 }), reset: () => { log('supportBar.reset', {}); } },
-    timer, meter, sponsors,
+    timer, sponsors,
     tts: { speak: () => {} },
     sounds: { play: async () => true, manifest: () => ({}) },
     cleanForTTS: (t) => t,
@@ -109,7 +105,7 @@ test('start: 200 + the night snapshot from timer.startNight', async () => {
   assert.equal(res.body.night.active, true);
 });
 
-test('start: passes endLocal/seedSec/priceCents through, and folds in the meter\'s required$/day', async () => {
+test('start: passes endLocal/seedSec/priceCents through, and no daily-need floor (ADR 0152)', async () => {
   const h = harness();
   await h.post({ action: 'start', end: '4am', seedSec: 3600, priceCents: 500 });
   const call = h.calls.find((c) => c.fn === 'startNight');
@@ -117,16 +113,9 @@ test('start: passes endLocal/seedSec/priceCents through, and folds in the meter\
   assert.equal(call.opts.endLocal, '4am');
   assert.equal(call.opts.seedSec, 3600);
   assert.equal(call.opts.priceCents, 500);
-  assert.equal(call.opts.requiredCentsPerDay, 27000);
-});
-
-test('start: a null meter snapshot (no read yet) becomes requiredCentsPerDay 0, not null', async () => {
-  // startNight's own default param only fires on `undefined` — a bare `null`
-  // would sail past it and hit night-math with a non-number.
-  const h = harness({ meterOverrides: { requiredCentsPerDay() { return null; } } });
-  await h.post({ action: 'start', end: '4am' });
-  const call = h.calls.find((c) => c.fn === 'startNight');
-  assert.equal(call.opts.requiredCentsPerDay, 0);
+  // Left out, so startNight's own default (0) applies: the price is the typed one, else the
+  // per-hour floor over the whole clock.
+  assert.equal('requiredCentsPerDay' in call.opts, false);
 });
 
 test('start: TIMER_TZ threads through as tz; unset stays undefined (startNight\'s system-zone default)', async () => {

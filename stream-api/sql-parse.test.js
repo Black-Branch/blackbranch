@@ -17,15 +17,6 @@
 // package against it. CI does the replay; see the `sql-parse` job in
 // .github/workflows/ci.yml.
 //
-// owner/meter.js also reads fin.meter_snapshot, a table owned by an external
-// project (its own migrations) — not by anything in this repo's migrations/.
-// migrations/replay-into.sh only knows this repo's own schema.sql +
-// migrate-v*.sql, so this test loads migrations/external/*.sql itself (see
-// below) as an external-schema CONTRACT STUB before preparing anything. That
-// directory is a deliberate side door: it is never touched by
-// replay-into.sh's migrate-v*.sql glob or any migration applier, and it never
-// runs against prod.
-//
 // Run locally:
 //   docker run -d --name sqlprobe -e POSTGRES_PASSWORD=probe -e POSTGRES_DB=stream \
 //     -p 55432:5432 pgvector/pgvector:pg18
@@ -109,18 +100,6 @@ test('every static SQL statement parses against the real schema', async (t) => {
   const client = new Client({ connectionString: URL });
   await client.connect();
   try {
-    // Load external-schema contract stubs BEFORE the rollback-only transaction
-    // below: this DDL needs to actually stick around for the PREPAREs to see
-    // it, and on a throwaway single-use database there is nothing to clean up
-    // (see migrations/external/fin-meter-snapshot.sql for what/why).
-    const externalDir = path.join(DIR, '..', 'migrations', 'external');
-    // The only stub is for an owner module's read (the meter), so a tree without owner folders — the
-    // public repo — has neither the folder nor anything that needs it.
-    const stubs = fs.existsSync(externalDir) ? fs.readdirSync(externalDir).filter((n) => n.endsWith('.sql')).sort() : [];
-    for (const f of stubs) {
-      await client.query(fs.readFileSync(path.join(externalDir, f), 'utf8'));
-    }
-
     // PREPARE is session state; a transaction that always rolls back leaves the
     // throwaway database exactly as it was found. Nothing here executes.
     await client.query('BEGIN');

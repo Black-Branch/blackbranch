@@ -73,8 +73,11 @@ test("the route deletes only the session's own account, same-origin, with no tar
 test("every refusal comes before the first write, in deleteAccount itself", () => {
   const src = read("app/lib/accountDeletion.ts");
   const fn = src.slice(src.indexOf("export async function deleteAccount"));
-  const firstWrite = fn.indexOf("INSERT INTO site.account_deletions");
+  // The first write is the deletion attempt's start (startAttempt: the account_deletions row, under the
+  // viewer lock — config/deletion-in-progress.mjs).
+  const firstWrite = fn.indexOf("const attempt = await startAttempt(matrixId);");
   assert.ok(firstWrite > 0);
+  assert.match(src, /const START_ATTEMPT_SQL = `INSERT INTO site\.account_deletions/);
   // The last admin too (A2-07): deleting them would leave the site with no admin and no way to get one.
   for (const guard of ["confirmsName(typedName, matrixId)", "if (!check.fresh)", "if (check.activeSubscription)", "if (check.lastAdmin) return { ok: false, status: 409, error: LAST_ADMIN_DELETE };"]) {
     const at = fn.indexOf(guard);
@@ -88,7 +91,12 @@ test("every refusal comes before the first write, in deleteAccount itself", () =
   const tx = fn.slice(fn.indexOf('await client.query("BEGIN");'));
   const guard = tx.indexOf('if (await releaseAdminInTx((sql, params) => client.query(sql, params), matrixId) === "last") {');
   assert.ok(guard > 0 && guard < tx.indexOf("readCredentials(client") && guard < tx.indexOf("eraseSiteData(client"), "the guard runs first in the transaction");
-  assert.match(tx.slice(guard, guard + 300), /await client\.query\("ROLLBACK"\);\s*return \{ ok: false, status: 409, error: LAST_ADMIN_DELETE \};/);
+  // Before even that: a superseded attempt (a newer request took over) stops and erases nothing
+  // (patreon.test.ts finding 5 runs isCurrentAttempt on Postgres).
+  assert.match(tx, /^await client\.query\("BEGIN"\);\s*(?:\/\/[^\n]*\n\s*)*await client\.query\(lockTimeoutSql\(\)\);\s*(?:\/\/[^\n]*\n\s*)?if \(!\(await isCurrentAttempt\(client, matrixId, attempt\)\)\) \{\s*await client\.query\("ROLLBACK"\);\s*return \{ ok: false, status: 409, error: SUPERSEDED \};/,
+    "the site transaction does not first ask whether its attempt is still the current one");
+  assert.ok(tx.indexOf("await client.query(FINISH_ATTEMPT_SQL, [matrixId, attempt]);") > tx.indexOf("eraseSiteData(client"), "the attempt ends done only after the site erase");
+  assert.match(tx.slice(guard, guard + 300), /await client\.query\("ROLLBACK"\);\s*(?:\/\/[^\n]*\n\s*)?await endAttempt\(matrixId, attempt, "failed:last-admin", client\);\s*return \{ ok: false, status: 409, error: LAST_ADMIN_DELETE \};/);
   const ui = read("app/components/DeleteAccount.tsx");
   assert.ok(ui.indexOf("check.lastAdmin ?") > 0 && ui.indexOf("check.lastAdmin ?") < ui.indexOf("<form"), "the screen says it before offering the form");
 });
@@ -117,7 +125,9 @@ test("freshness is the session's own SIGN-IN time: set only by the sign-in callb
 
 test("nothing but an active subscription blocks a deletion — an open report, hold, mark or ban never does", () => {
   const lib = read("app/lib/accountDeletion.ts");
-  const fn = lib.slice(lib.indexOf("export async function deleteAccount"), lib.indexOf("INSERT INTO site.account_deletions"));
+  const fromDelete = lib.slice(lib.indexOf("export async function deleteAccount"));
+  const fn = fromDelete.slice(0, fromDelete.indexOf("const attempt = await startAttempt(matrixId);"));
+  assert.ok(fn.length > 200, "vacuity: the refusals before the first write were not found");
   const refusals = fn.match(/return \{ ok: false/g) ?? [];
   // The fourth, accepted in A2-07: the site's only admin (the site would be left with no admin).
   assert.equal(refusals.length, 4, "a refusal was added beyond the name, the fresh sign-in, the subscription and the last admin");
@@ -133,7 +143,14 @@ test("nothing but an active subscription blocks a deletion — an open report, h
 test("the erase never touches the moderation record: bans, mod log, reports, review rows, slow mode", () => {
   const fn = read("app/lib/accountDeletion.ts");
   const erase = fn.slice(fn.indexOf("export async function eraseSiteData"), fn.indexOf("export type DeletionResult"));
-  for (const t of ["site.bans", "site.mod_log", "site.reports", "site.automod_held", "site.user_marks", "site.platform_mod_actions", "site.user_slow_mode", "site.coin_ledger", "site.payment_events"]) {
+  // One exception, on the mod log: an admin's nickname for them (ADR 0148) is blanked from the
+  // reason of their nickname rows — the rows themselves stay (that an admin acted is the record).
+  const blank = /UPDATE site\.mod_log SET reason = NULL\s+WHERE action IN \('nickname_set', 'nickname_cleared'\)/;
+  assert.match(erase, blank, "the erase keeps a deleted person's nickname in the Mod history");
+  const rest = erase.replace(blank, "");
+  assert.doesNotMatch(rest, /site\.mod_log/, "the erase touches the mod log beyond the nickname text");
+  assert.doesNotMatch(erase, /DELETE FROM site\.mod_log/, "the erase deletes mod log rows");
+  for (const t of ["site.bans", "site.reports", "site.automod_held", "site.user_marks", "site.platform_mod_actions", "site.user_slow_mode", "site.coin_ledger", "site.payment_events"]) {
     assert.ok(!erase.includes(t), `the erase touches ${t}`);
   }
   assert.match(erase, /DELETE FROM site\.accounts WHERE matrix_id = \$1/, "vacuity: the erase body was read");
@@ -154,10 +171,12 @@ test("the site erase on a real Postgres: removed, tombstoned, kept — and nobod
     await db.query(`DELETE FROM site.pinned_messages WHERE message_id IN (SELECT id FROM site.chat_messages WHERE matrix_id IN ($1, $2))`, [me, other]);
     await db.query(`DELETE FROM site.chat_messages WHERE matrix_id IN ($1, $2)`, [me, other]);
     await db.query(`DELETE FROM site.coin_earn_upvotes WHERE recipient IN ($1, $2) OR voter IN ($1, $2)`, [me, other]);
-    for (const tbl of ["bans", "donations", "coin_ledger", "coin_wallets", "user_sessions", "user_settings", "badge_slots", "message_votes", "platform_links", "accounts", "user_marks"]) {
+    for (const tbl of ["bans", "donations", "coin_ledger", "coin_wallets", "push_subscriptions", "user_sessions", "user_settings", "badge_slots", "message_votes", "platform_links", "accounts", "user_marks"]) {
       const col = tbl === "message_votes" ? "voter_matrix_id" : "matrix_id";
       await db.query(`DELETE FROM site.${tbl} WHERE ${col} IN ($1, $2)`, [me, other]);
     }
+    await db.query(`DELETE FROM site.admin_nicknames WHERE matrix_id IN ($1, $2) OR canonical_id = 'dddddddd0d01'`, [me, other]);
+    await db.query(`DELETE FROM site.mod_log WHERE target_id IN ($1, $2, 'dddddddd0d01') AND action LIKE 'nickname_%'`, [me, other]);
     await db.query(`DELETE FROM site.mod_log WHERE target_id = $1 AND reason = 'deltest'`, [me]);
     await db.query(`DELETE FROM site.users WHERE matrix_id IN ($1, $2)`, [me, other]);
   };
@@ -172,6 +191,10 @@ test("the site erase on a real Postgres: removed, tombstoned, kept — and nobod
     await db.query(`UPDATE site.pinned_messages SET active = FALSE WHERE active`);
     await db.query(`INSERT INTO site.pinned_messages (platform, message_id, username, message, active) VALUES ('native', $1, 'Me Myself', 'my secret line', true)`, [mine]);
     await db.query(`INSERT INTO site.user_sessions (session_id, matrix_id, mx_device_id) VALUES (gen_random_uuid(), $1, 'D1'), (gen_random_uuid(), $2, 'D2')`, [me, other]);
+    // A device each that gets notifications (v182).
+    await db.query(`INSERT INTO site.push_subscriptions (matrix_id, session_id, endpoint, p256dh, auth, server_key)
+      SELECT matrix_id, session_id, 'https://push.example.test/' || mx_device_id, repeat('B', 87), repeat('a', 22), repeat('K', 87)
+        FROM site.user_sessions WHERE matrix_id IN ($1, $2)`, [me, other]);
     await db.query(`INSERT INTO site.mod_log (action, target_id, performed_by, reason) VALUES ('ban', $1, $2, 'deltest')`, [me, other]);
     await db.query(`INSERT INTO site.user_settings (matrix_id, settings) VALUES ($1, '{}'::jsonb)`, [me]);
     await db.query(`INSERT INTO site.platform_links (matrix_id, platform, platform_id, canonical_id) VALUES ($1, 'twitch', 'tw-del-1', 'deltestcanon')`, [me]);
@@ -179,6 +202,14 @@ test("the site erase on a real Postgres: removed, tombstoned, kept — and nobod
     await db.query(`INSERT INTO site.message_votes (platform, message_id, voter_matrix_id, vote) VALUES ('native', '1', $1, 1)`, [me]);
     await db.query(`INSERT INTO site.coin_earn_upvotes (recipient, voter, stream_id, paid) VALUES ($2, $1, 1, 1), ($1, $2, 1, 1), ($2, '@deltest-third:x', 1, 1)`, [me, other]);
     await db.query(`INSERT INTO site.user_marks (matrix_id, reason, source, created_by, cleared_at, cleared_by) VALUES ($1, 'x', 'automod', 'automod', now(), 'mod')`, [me]);
+    // An admin's nickname for them (ADR 0148), on the account and on a linked platform identity.
+    await db.query(`INSERT INTO site.platform_links (matrix_id, platform, platform_id, canonical_id) VALUES ($1, 'kick', 'kk-del-1', 'dddddddd0d01')`, [me]);
+    await db.query(`INSERT INTO site.admin_nicknames (matrix_id, nickname, set_by) VALUES ($1, 'Mine', $2), ($2, 'Theirs', $1)`, [me, other]);
+    await db.query(`INSERT INTO site.admin_nicknames (canonical_id, nickname, set_by) VALUES ('dddddddd0d01', 'Old', $1)`, [other]);
+    // …and the Mod history rows that setting them wrote, the nickname in the reason.
+    await db.query(`INSERT INTO site.mod_log (action, target_id, performed_by, reason) VALUES
+      ('nickname_set', $1, $2, 'Mine'), ('nickname_cleared', $1, $2, 'cleared'), ('nickname_set', 'dddddddd0d01', $2, 'Old'),
+      ('nickname_set', $2, $1, 'Theirs')`, [me, other]);
 
     await db.query("BEGIN");
     const n = await eraseSiteData(db, me);
@@ -199,12 +230,22 @@ test("the site erase on a real Postgres: removed, tombstoned, kept — and nobod
     assert.equal(Number((await db.query(`SELECT balance FROM site.coin_wallets WHERE matrix_id = $1`, [me])).rows[0].balance), 0);
     assert.deepEqual((await db.query(`SELECT delta::int, kind FROM site.coin_ledger WHERE matrix_id = $1`, [me])).rows, [{ delta: -420, kind: "forfeit" }], "the forfeit is not in the ledger");
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.user_marks WHERE matrix_id = $1`, [me])).rows[0].n, 1, "a (cleared) mark — moderation history — was deleted");
-    for (const [tbl, col] of [["user_sessions", "matrix_id"], ["user_settings", "matrix_id"], ["platform_links", "matrix_id"], ["accounts", "matrix_id"], ["message_votes", "voter_matrix_id"]]) {
+    assert.equal(n.pushDevices, 1, "the erase did not count their notification device");
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.push_subscriptions WHERE matrix_id = $1`, [other])).rows[0].n, 1, "someone else's notification device was removed");
+    for (const [tbl, col] of [["push_subscriptions", "matrix_id"], ["user_sessions", "matrix_id"], ["user_settings", "matrix_id"], ["platform_links", "matrix_id"], ["accounts", "matrix_id"], ["message_votes", "voter_matrix_id"]]) {
       assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.${tbl} WHERE ${col} = $1`, [me])).rows[0].n, 0, `site.${tbl} still holds their rows`);
     }
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.coin_earn_upvotes WHERE voter = $1 OR recipient = $1`, [me])).rows[0].n, 0, "their upvote tallies (given or received) were kept");
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.coin_earn_upvotes WHERE recipient = $1`, [other])).rows[0].n, 1, "someone else's upvote tally was removed");
     assert.equal(n.pointsForfeited, 420);
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM site.admin_nicknames WHERE matrix_id = $1 OR canonical_id = 'dddddddd0d01'`, [me])).rows[0].n, 0, "a deleted account kept an admin's nickname");
+    const nickRows = (await db.query(`SELECT action, reason FROM site.mod_log WHERE target_id IN ($1, 'dddddddd0d01') AND action LIKE 'nickname_%' ORDER BY id`, [me])).rows;
+    assert.deepEqual(nickRows, [
+      { action: "nickname_set", reason: null }, { action: "nickname_cleared", reason: null }, { action: "nickname_set", reason: null },
+    ], "a deleted person's nickname is still in the Mod history (or the rows that an admin acted were removed)");
+    assert.equal((await db.query(`SELECT reason FROM site.mod_log WHERE target_id = $1 AND action = 'nickname_set'`, [other])).rows[0]?.reason, "Theirs",
+      "someone else's nickname row was blanked");
+    assert.equal((await db.query(`SELECT nickname FROM site.admin_nicknames WHERE matrix_id = $1`, [other])).rows[0]?.nickname, "Theirs", "someone else's nickname was removed");
     const them = (await db.query(`SELECT display_name, email, bio FROM site.users WHERE matrix_id = $1`, [other])).rows[0];
     assert.deepEqual(them, { display_name: "Other", email: "o@x", bio: "their bio" }, "someone else's profile changed");
     assert.equal(Number((await db.query(`SELECT balance FROM site.coin_wallets WHERE matrix_id = $1`, [other])).rows[0].balance), 99);
@@ -298,7 +339,9 @@ test("the tombstone UPDATE writes exactly the declared reset columns, and every 
   assert.deepEqual(set, [...DELETION_DECLARATION.resetColumns].sort());
   for (const k of DELETION_DECLARATION.erased) {
     const t = k.split(".")[0]!;
-    assert.ok(erase.includes(`site.${t} `) || erase.includes(`site.${t}\n`) || t === "coin_earn_upvotes" && erase.includes("site.coin_earn_upvotes"), `site.${t} is declared erased but the erase never names it`);
+    assert.ok(erase.includes(`site.${t} `) || erase.includes(`site.${t}\n`) || t === "coin_earn_upvotes" && erase.includes("site.coin_earn_upvotes")
+      // The owed credits' payloads: erased through the one helper owe() also uses (ledgerCredits.ts).
+      || t === "ledger_credits" && erase.includes("n.ledgerCredits = await eraseFromLedgerCredits(client, matrixId);"), `site.${t} is declared erased but the erase never names it`);
   }
 });
 
@@ -323,7 +366,7 @@ test("nothing is revoked until the erase commits: a stream-api outage leaves the
   assert.ok(at('"/account/erase"') < at("readCredentials(client, matrixId)"), "credentials touched before the stream side answered");
   assert.ok(at("readCredentials(client, matrixId)") < at("eraseSiteData(client, matrixId, keep)"), "credentials read after their rows were deleted");
   assert.ok(at('await client.query("COMMIT")') < at("revokeAtIssuers(credentials)"), "credentials revoked before the erase committed");
-  assert.ok(at('if (!res?.ok) return { ok: false, status: 502') < at("revokeAtIssuers(credentials)"));
+  assert.ok(at('if (!res?.ok) { await endAttempt(matrixId, attempt, "failed:stream"); return { ok: false, status: 502') < at("revokeAtIssuers(credentials)"));
   assert.doesNotMatch(lib, /nothing was deleted yet/, "the 502 claims nothing changed (the stream side may have run in part)");
   assert.match(lib, /your account was not deleted and you are still signed in/);
   const rc = lib.slice(lib.indexOf("async function readCredentials"), lib.indexOf("export type DeletionResult"));
@@ -352,8 +395,8 @@ test("a deleted account cannot sign in again: both callbacks ask before their fi
   }
   const mas = readWhole("app/api/auth/mas-callback/route.ts");
   const branch = mas.slice(mas.indexOf("await accountDeletedForSignIn(matrixId)"), mas.indexOf("checkSignupAllowed("));
-  assert.match(branch, /oauthRevoke\(tokens\.access_token, "access_token"\)/, "the session MAS just opened for a deleted account stays live");
-  assert.match(branch, /oauthRevoke\(tokens\.refresh_token, "refresh_token"\)/);
+  // Both tokens, through the one helper the raid-switch refusal uses too (signinRefusal.test.ts runs it).
+  assert.match(branch, /await revokeIssued\(tokens, oauthRevoke\);/, "the session MAS just opened for a deleted account stays live");
   const page = readWhole("app/(main)/auth/deleted/page.tsx");
   assert.match(page, /This account was deleted/);
 });
@@ -432,5 +475,75 @@ test("with an open report and an active ban: deleted anyway — the words kept f
     await db.query("ROLLBACK").catch(() => {});
     await clean();
     await db.end();
+  }
+});
+
+test("the deletion's header and its confirm screen say the same about the forum mirror's copies on Discord", () => {
+  // The header is a comment, so it is read RAW here (the comment is the thing under test).
+  const raw = readFileSync(join(webRoot, "app/lib/accountDeletion.ts"), "utf8");
+  const header = raw.slice(0, raw.indexOf("\nimport "));
+  const lib = read("app/lib/accountDeletion.ts");
+  const removes = header.slice(header.indexOf("// REMOVES:"), header.indexOf("// KEEPS"));
+  const keeps = header.slice(header.indexOf("// KEEPS"), header.indexOf("// The account row itself"));
+  assert.match(removes, /copies the forum mirror\s*\/\/ published on Discord/);
+  // Task 78: their reactions the mirror carried go too (the bot's, where no one else's stands on it).
+  assert.match(removes, /their forum posts, comments\s*\/\/ and reactions/);
+  assert.match(keeps, /a mirrored post's TITLE and other people's replies under it stay/);
+  assert.match(keeps, /What they posted on Discord itself, mirrored into the site, is their Discord account's/);
+  const ui = read("app/components/DeleteAccount.tsx");
+  const list = (name: string) => ui.slice(ui.indexOf(`const ${name} = [`), ui.indexOf("];", ui.indexOf(`const ${name} = [`)));
+  // Task 104: the screen says it in short items, one per fact of the header above, each checked here
+  // against the header's own words (fix 1: every fact the code keeps, and the ban's linked accounts).
+  assert.match(list("REMOVED"), /"The forum mirror's copies of your posts on Discord"/);
+  assert.match(list("KEPT"), /"Where the bridge cannot remove whole posts: your post titles and others' replies on Discord"/);
+  assert.match(list("KEPT"), /"Your Discord posts mirrored here \(they go when you remove them on Discord\)"/);
+  // Seat round 3: the removal cannot always be made by the bridge — said, with who finishes it.
+  assert.match(keeps, /a copy the bridge can no longer find or prove its own waits for an admin to remove by hand/);
+  assert.match(list("KEPT"), /"A Discord copy the site can no longer find, until an admin removes it"/);
+  // The rest of KEEPS: payment records, stripped; moderation records, and an active ban holding the
+  // platform links on the tombstone; the words of messages a case depends on, mods only.
+  const whole = raw.slice(0, raw.indexOf("\nimport "));
+  assert.match(whole, /payment records the law requires — amount, date,\s*\/\/ processor ids — with the name and message stripped/);
+  assert.match(list("KEPT"), /"Payment records the law requires, without your name or message"/);
+  assert.match(whole, /with an active ban their platform links stay on the tombstone/);
+  assert.match(list("KEPT"), /"Moderation records; an active ban stays, with its linked platform accounts"/);
+  assert.match(list("REMOVED"), /"Linked platform accounts \(kept with an active ban\)"/);
+  assert.match(whole, /their messages keep their TEXT \(rows marked deleted = mods-only/);
+  assert.match(list("KEPT"), /"Your messages' words, for moderators only, while a case about you is open"/);
+  assert.equal((list("KEPT").match(/^\s*"/gm) ?? []).length, 6, "six kept facts, each checked above");
+  // And the erase really queues those removals (the step the header promises).
+  assert.match(lib, /\["forumMirrorRemovals", ERASE_REMOVALS_SQL\]/);
+  assert.ok(lib.indexOf('["forumMirrorRemovals"') < lib.indexOf('["forumMirrorItems"'), "queued before the author is cleared from the records");
+});
+
+// P2: the site erase takes the account's viewer lock FIRST, so a Patreon membership write in flight for
+// that person (observe, which holds the same lock) finishes before the erase deletes anything.
+test("the site erase waits for the account's viewer lock (a membership write in flight finishes first)", async (t) => {
+  const url = process.env.SQL_PARSE_DATABASE_URL || "";
+  if (!url) {
+    assert.ok(!process.env.CI, "SQL_PARSE_DATABASE_URL must be set in CI");
+    t.skip("SQL_PARSE_DATABASE_URL not set");
+    return;
+  }
+  const me = "@deltest-viewerlock:x";
+  const writer = new Client({ connectionString: url });
+  const eraser = new Client({ connectionString: url });
+  await writer.connect();
+  await eraser.connect();
+  try {
+    await writer.query("BEGIN");
+    await writer.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`billing:viewer:${me}`]);
+    await eraser.query("BEGIN");
+    let done = false;
+    const erasing = eraseSiteData(eraser, me).then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(done, false, "the site erase did not wait for the viewer lock");
+    await writer.query("COMMIT");
+    await erasing;
+    assert.equal(done, true);
+    await eraser.query("ROLLBACK");
+  } finally {
+    await writer.end();
+    await eraser.end();
   }
 });

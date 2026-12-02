@@ -6,9 +6,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { communityRunFacts, clockOf } from "./runFacts.ts";
 
-type Row = { mode: string; started_at: Date; finished_at: Date | null; ok: boolean | null; put_back: number; left_as_is: number; warns: unknown };
+type Row = { mode: string; started_at: Date; finished_at: Date | null; ok: boolean | null; put_back: number; left_as_is: number; left_bans?: number; warns: unknown };
 
-function fakeDb(latest: Row | null, finished: Row | null, fail = 0) {
+function fakeDb(latest: Row | null, finished: Row | null, fail = 0, outside: { drift?: unknown; decisions?: unknown[]; fail?: boolean } = {}) {
   const calls: string[] = [];
   let failing = fail;
   return {
@@ -16,6 +16,9 @@ function fakeDb(latest: Row | null, finished: Row | null, fail = 0) {
     query: async <R extends object>(sql: string): Promise<{ rows: R[] }> => {
       calls.push(sql);
       if (failing > 0) { failing--; throw new Error("connection terminated"); }
+      // Made outside the site (task 85): the newest finished run's list and the decisions on it.
+      if (/^\s*SELECT drift FROM/.test(sql)) return { rows: (outside.drift ? [{ drift: outside.drift }] : []) as R[] };
+      if (/FROM site\.mod_log/.test(sql)) { if (outside.fail) throw new Error("mod_log unreadable"); return { rows: (outside.decisions ?? []) as R[] }; }
       if (/finished_at IS NOT NULL/.test(sql)) return { rows: (finished ? [finished] : []) as R[] };
       return { rows: (latest ? [latest] : []) as R[] };
     },
@@ -30,6 +33,7 @@ test("the newest run and the newest finished one, as the doctor reads them", asy
   assert.deepEqual(f, {
     latest: { mode: "apply", startedAt: "2026-10-10T00:05:00.000Z", finishedAt: null, ok: null, putBack: 0, left: 0, warns: {}, clock: "00:05 UTC" },
     lastFinished: { mode: "apply", startedAt: "2026-10-09T23:50:00.000Z", finishedAt: "2026-10-09T23:51:00.000Z", ok: true, putBack: 3, left: 0, warns: {}, clock: "23:51 UTC" },
+    outside: { banAccounts: 0, banRooms: 0, rooms: 0 },
   });
   // Every statement only reads, and none carries the run's error text or its entries out.
   for (const sql of db.calls) {
@@ -58,8 +62,31 @@ test("the clock is the site's own zone; unset (or a zone the runtime does not kn
 });
 
 test("no runs yet: both null; a database that did not answer: null facts (the rows go grey, never red)", async () => {
-  assert.deepEqual(await communityRunFacts(fakeDb(null, null), { timeZone: null }), { latest: null, lastFinished: null });
+  assert.deepEqual(await communityRunFacts(fakeDb(null, null), { timeZone: null }), { latest: null, lastFinished: null, outside: { banAccounts: 0, banRooms: 0, rooms: 0 } });
   assert.equal(await communityRunFacts(fakeDb(row(), row(), 1), { timeZone: null }), null);
+});
+
+test("Made outside the site (task 85): bans made by hand are counted under `outside`, never in `left`; decided ones are not counted; unreadable decisions put them back in `left`", async () => {
+  const drift = [
+    { kind: "ban", roomId: "!a:example.test", userId: "@g:example.test", label: "#a", eventId: "$1" },
+    { kind: "ban", roomId: "!b:example.test", userId: "@g:example.test", label: "#b", eventId: "$2" },
+    { kind: "ban", roomId: "!a:example.test", userId: "@h:example.test", label: "#a", eventId: "$3" },
+    { op: "warn", code: "not_in_panel", roomId: "!c:example.test", label: "!c:example.test" },
+  ];
+  const finished = row({ mode: "report", left_as_is: 1, left_bans: 3 });
+  let f = await communityRunFacts(fakeDb(finished, finished, 0, { drift }), { timeZone: null });
+  assert.deepEqual(f?.outside, { banAccounts: 2, banRooms: 3, rooms: 1 });
+  assert.equal(f?.lastFinished?.left, 1, "the one other thing left as it is");
+  const decisions = [
+    { id: 1, action: "community_ban_kept", target_id: "@g:example.test", reason: "kept · !a:example.test · $1" },
+    { id: 2, action: "community_ban_kept", target_id: "@g:example.test", reason: "kept · !b:example.test · $2" },
+    { id: 3, action: "community_room_left_out", target_id: "!c:example.test", reason: "left out" },
+  ];
+  f = await communityRunFacts(fakeDb(finished, finished, 0, { drift, decisions }), { timeZone: null });
+  assert.deepEqual(f?.outside, { banAccounts: 1, banRooms: 1, rooms: 0 });
+  f = await communityRunFacts(fakeDb(finished, finished, 0, { drift, fail: true }), { timeZone: null });
+  assert.equal(f?.outside, null);
+  assert.equal(f?.lastFinished?.left, 4, "nothing is hidden when the decisions cannot be read");
 });
 
 test("retry: the same log read twice gives the same facts", async () => {

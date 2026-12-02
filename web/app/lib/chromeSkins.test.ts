@@ -93,7 +93,7 @@ test("Sections renders through useTabList, adopts an enclosing Band, and owns no
   assert.match(chromeCss, /@media \(pointer: coarse\)\s*\{[^}]*\.chrome-tab-close::after\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/, "the ✕ has a 24×24 coarse-pointer hit area");
   // Overflow: the tab loop closes the tablist, the trailing slot closes the scroller, then the two pointer-only chevrons and
   // the wrapper that carries data-more close the file.
-  assert.match(src, /<\/button>\s*\)\)\}\s*<\/div>\s*\{trail && <div className="chrome-sections-trail">\{trail\}<\/div>\}\s*<\/div>\s*<button[^>]*chrome-more-start[\s\S]*?<\/button>\s*<button[^>]*chrome-more-end[\s\S]*?<\/button>\s*<\/div>\s*\);\s*\}\s*$/, "vacuity anchor: the strip's real tail at the END of the file");
+  assert.match(src, /<\/button>\s*\)\)\}\s*<\/div>\s*\{trail && <div className="chrome-sections-trail">\{trail\}<\/div>\}\s*<\/div>\s*<button[^>]*chrome-more-start[\s\S]*?<\/button>\s*<button[^>]*chrome-more-end[\s\S]*?<\/button>\s*\{arrange && <div ref=\{markerRef\}[\s\S]*?<\/ContextMenu>\s*\)\}\s*<\/div>\s*\);\s*\}\s*$/, "vacuity anchor: the strip's real tail at the END of the file");
 });
 
 test("Band owns exactly one shade and both caps, paints them itself, and provides the context", () => {
@@ -144,7 +144,7 @@ test("Segmented drives its thumb with custom properties, so the move is transfor
 test("index.ts is the only door and exports every skin", () => {
   const src = read("components/chrome/index.ts");
   for (const name of ["Sections", "Segmented", "Chips", "Rail"]) {
-    assert.match(src, new RegExp(`export \\{ ${name}(, type \\w+)? \\} from "\\./${name}"`), `${name} missing from the index`);
+    assert.match(src, new RegExp(`export \\{ ${name}(, type \\w+)* \\} from "\\./${name}"`), `${name} missing from the index`);
   }
   assert.match(src, /export \{ RailLayout \} from "\.\/RailLayout"/, "RailLayout missing from the index (F5)");
   assert.match(src, /export type \{ TabItem \} from "@\/app\/lib\/chrome\/useTabList"/);
@@ -173,7 +173,7 @@ test("the Mod and Admin panels are a Rail with a search above it, like the accou
     assert.doesNotMatch(src, /<Sections\b/, `${rel}: no band strip`);
     assert.doesNotMatch(src, /role="tab/, `${rel}: no hand-rolled tab`);
   }
-  assert.match(read("features/moderation/ModPanel.tsx"), /\{shown === "identity" && <IdentitySection note=\{note\} \/>\}\s*<\/div>\s*<\/RailLayout>[\s\S]*?<ModUndoToast \/>\s*<\/div>\s*\);\s*\}\s*$/, "ModPanel read to its end");
+  assert.match(read("features/moderation/ModPanel.tsx"), /\{shown === "identity" && <IdentitySection note=\{note\} \/>\}\s*\{pluginPlace && <pluginPlace\.Panel note=\{note\} \/>\}\s*<\/div>\s*<\/RailLayout>[\s\S]*?<ModUndoToast \/>\s*<\/div>\s*\);\s*\}\s*$/, "ModPanel read to its end");
 });
 
 test("EmotePicker filters with Chips (keepFocus preserved); ReactionPicker switches with Segmented", () => {
@@ -207,7 +207,13 @@ test("the chrome grid is two HEIGHT tokens, defined once and registered as <leng
   assert.match(css, /:root \{[^}]*--composer-ctl:\s*calc\(var\(--composer-line\) \+ 0\.5rem \+ 2px\);/,
     "the third term's input is declared on :root, not on some other selector");
   assert.equal((css.match(/--chrome-top-h:/g) ?? []).length, 1, "the top token is defined ONCE");
-  assert.equal((css.match(/--chrome-bottom-h:/g) ?? []).length, 1, "the bottom token is defined ONCE");
+  // Once for the site. The one other declaration is the community composer's on a phone (task 41,
+  // ROADMAP 24a): its bar is its 44px controls plus 2px a side, inside the community's phone scope
+  // only — the live chat and every desktop bar keep the token above (communityRhythm.render.test.ts).
+  const phoneScope = /@media \(max-width: 607px\) \{\s*\.mx-scope \{[^}]*\}\s*\}/.exec(css)?.[0] ?? "";
+  assert.match(phoneScope, /--chrome-bottom-h: calc\(var\(--composer-ctl\) \+ 4px\);/, "the community's phone scope");
+  assert.equal((css.replace(phoneScope, "").match(/--chrome-bottom-h:/g) ?? []).length, 1, "the bottom token is defined ONCE outside it");
+  assert.equal((phoneScope.match(/--chrome-bottom-h:/g) ?? []).length, 1);
   // Registered, so getComputedStyle() hands JS the RESOLVED px (readChromePx)
   assert.match(css, /@property --chrome-top-h \{\s*syntax:\s*"<length>";\s*inherits:\s*true;\s*initial-value:\s*36px;\s*\}/);
   assert.match(css, /@property --chrome-bottom-h \{\s*syntax:\s*"<length>";\s*inherits:\s*true;\s*initial-value:\s*48px;\s*\}/);
@@ -343,7 +349,9 @@ test("the video top bar is a Bar (no seam, overlay + hidden from barVisibility) 
   const css = stripCssComments(readFileSync(path.join(here, "..", "globals.css"), "utf8"));
   assert.match(css, /\.bb-video-col\s*\{[^}]*--video-chrome:\s*calc\(var\(--chrome-top-h\) \+ var\(--chrome-bottom-h\) \+ 2 \* var\(--frame-width, 2px\)\)/);
   assert.doesNotMatch(css, /var\(--video-chrome, 88px\)/, "a fallback would hide a missing definition");
-  assert.equal((css.match(/var\(--video-chrome\)/g) ?? []).length, 3, "the three attached/radio consumers read the sum");
+  // One consumer: the attached video's available height (the radio's two left with it, ADR 0146).
+  assert.equal((css.match(/var\(--video-chrome\)/g) ?? []).length, 1, "the attached consumer reads the sum");
+  assert.match(css, /\.player-attached \.player-box \{[^}]*--video-avail: calc\(100cqh - var\(--video-chrome\)/, "…and it is the attached box");
 });
 
 test("the video bottom bar is a one-row Bar", () => {
@@ -354,7 +362,7 @@ test("the video bottom bar is a one-row Bar", () => {
 });
 
 test("ChatTabBar's Live/Matrix and FoldedTabControl's pill render Sections from the index", () => {
-  assert.match(read("features/chat/ChatTabBar.tsx"), /<Sections\s+items=\{items\}\s+value=\{value\}\s+onChange=\{select\}/);
+  assert.match(read("features/chat/ChatTabBar.tsx"), /<Sections\s+items=\{split \? splitItems : items\}\s+value=\{value\}\s+onChange=\{select\}/);
   assert.match(read("components/FoldedTabControl.tsx"), /<Sections\s+density="floating"/);
 });
 
@@ -371,7 +379,7 @@ test("the seven Matrix panel headers (six files) are top Bars named mx-header; .
   let bars = 0;
   for (const f of files) {
     const src = read(`features/community/${f}.tsx`);
-    assert.match(src, /import \{ Bar(?:, BarButton)?(?:, WindowLayerTarget)?(?:, BootSequence)? \} from "@\/app\/components\/chrome"/, `${f}: imports the index`);
+    assert.match(src, /import \{ Bar(?:, BarButton)?(?:, WindowLayerTarget)?(?:, BootSequence)?(?:, FoldRegion)? \} from "@\/app\/components\/chrome"/, `${f}: imports the index`);
     assert.doesNotMatch(src, /mx-panel-header/, `${f}: the header class is gone`);
     bars += (src.match(/<Bar\s+slot="top"\s+name="mx-header"/g) ?? []).length;
   }

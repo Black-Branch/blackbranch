@@ -8,7 +8,7 @@
 // Run: node --test app/lib/giftCheckout.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "./testSource.ts";
 import { giftTrialEnd, giftSubscribeNotes, GIFT_TRIAL_MIN_LEAD_MS } from "./supportStatus.ts";
@@ -37,7 +37,7 @@ test("no gift, or one ending inside Stripe's 48-hour floor → no trial (billed 
   assert.equal(giftTrialEnd(justFar, NOW), Math.floor(justFar.getTime() / 1000));
 });
 
-test("a trialing subscription still entitles — the record never reads as ended", () => {
+test("a trialing subscription is a live one — the record never reads as ended (it entitles only once paid: entitlement.ts)", () => {
   assert.equal(normaliseStripeStatus("trialing"), "active");
 });
 
@@ -162,4 +162,29 @@ test("checkout cancels a trial that ends without a card, and keeps collecting on
   const src = stripComments(raw);
   assert.match(src, /\.\.\.\(trialEnd\s*\? \{ trial_end: trialEnd, trial_settings: \{ end_behavior: \{ missing_payment_method: "cancel" \} \} \}\s*: \{\}\)/);
   assert.doesNotMatch(src, /payment_method_collection/, "the default (always) saves a card even for a trial");
+});
+
+// Security read S5: a trial entitles nothing (subscriptions/entitlement.ts), because the ONLY trial
+// this product makes is the gift's — and the gift entitles while it stands. A new way to start a
+// trial (a free-trial offer, a plan with trial days) must come back to that rule: this goes red.
+test("the gift checkout is the only place a Stripe trial is made", () => {
+  const root = join(import.meta.dirname, "..");
+  const hits: string[] = [];
+  let read = 0;
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) { if (e.name !== "node_modules") walk(p); continue; }
+      if (!/\.(ts|tsx|mjs|js)$/.test(e.name) || /\.test\.|\.fixture\./.test(e.name)) continue;
+      read++;
+      const n = (stripComments(readFileSync(p, "utf8")).match(/\btrial_(?:end|period_days|from_plan)\s*:/g) ?? []).length;
+      for (let i = 0; i < n; i++) hits.push(p.slice(root.length + 1));
+    }
+  };
+  walk(root);
+  assert.ok(read > 500, `vacuity: the walk read the app (${read} files)`);
+  assert.deepEqual(hits, ["api/billing/checkout/route.ts"]);
+  const route = stripComments(readFileSync(join(root, "api", "billing", "checkout", "route.ts"), "utf8"));
+  assert.match(route, /const trialEnd = giftTrialEnd\(gift\.rows\[0\]\?\.gift_expires \?\? null\);/, "its trial is the gift's end");
+  assert.match(route, /return Response\.json\(\{ clientSecret: opened\.session\.client_secret \}\);\s*\}\s*$/, "END of the route read");
 });

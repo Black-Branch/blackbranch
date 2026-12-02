@@ -16,6 +16,6 @@ Nothing else is vendored: `platforms/kick.js` is a self-contained Pusher client 
 To update: re-clone the repo, copy the files, re-apply the marked local extensions, and bump the
 commit hash above. Keep any further change a marked local extension, so upstream diffs still apply.
 
-Licence: upstream Social Stream Ninja is GPL-3.0, and this file stays GPL-3.0. The rest of the
-project is AGPL-3.0; the two licences' section 13 permits combining them, each part keeping its
-own licence.
+License: upstream Social Stream Ninja is GPL-3.0, and this file stays GPL-3.0. The rest of the
+project is AGPL-3.0; the two licenses' section 13 permits combining them, each part keeping its
+own license.

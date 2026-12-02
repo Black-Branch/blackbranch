@@ -5,9 +5,11 @@
 // 1 = allowed (the whitelist), 3 = held for a mod (the blacklist); 4 (destroy) stays code-only.
 // Also the AI automod switch, which a mod may flip (/api/mod/automod/enabled).
 
+import { Fold } from "@/app/components/chrome";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { Toggle } from "@/app/components/SettingsControls";
+import { SettingRow, StateLabel } from "@/app/components/SettingRows";
 import { card, h2, btn, input, timeAgo, shortName } from "../shared";
 
 type Override = {
@@ -64,10 +66,10 @@ export default function WordListSection({ note }: { note: (m: string) => void })
   return (
     <section className={card} aria-label="Word lists">
       <h2 className={h2}>AI automod and word lists</h2>
-      <div className="mb-3 flex items-center gap-2 text-sm text-body">
-        <Toggle on={ai === true} onToggle={() => void flipAi()} disabled={busy || ai === null} label="AI automod" />
-        <span>AI automod {ai === null ? "(state unknown)" : ai ? "on" : "off"}</span>
-        <span className="text-xs text-muted">— checks each message with the AI; risky site messages wait here, risky platform messages are flagged.</span>
+      <div className="mb-3">
+        <SettingRow layout="line" name="AI automod" control={
+          <Toggle on={ai === true} onToggle={() => void flipAi()} disabled={busy || ai === null} label="AI automod" />
+        } state={ai === null ? <StateLabel>Not read</StateLabel> : undefined} />
       </div>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(3); }}>
         <select value={kind} onChange={(e) => setKind(e.target.value as "word" | "host")} aria-label="Word or link"
@@ -75,17 +77,15 @@ export default function WordListSection({ note }: { note: (m: string) => void })
           <option value="word">word</option>
           <option value="host">link host</option>
         </select>
-        <input className={input} value={term} onChange={(e) => setTerm(e.target.value)} placeholder={kind === "word" ? "a word (3+ letters)" : "example.com"} aria-label="Term" />
+        <input className={input} value={term} onChange={(e) => setTerm(e.target.value)} placeholder={kind === "word" ? "a word" : "example.com"} aria-label="Term" />
         <button type="submit" className={btn} disabled={busy || !term.trim()}>Blacklist (hold)</button>
         <button type="button" className={btn} disabled={busy || !term.trim()} onClick={() => void add(1)}>Whitelist (allow)</button>
       </form>
       {/* The lists fold, closed by default. */}
       {rows === null ? <p className="mt-2 text-xs text-muted">Loading…</p> : (
-        <details className="mt-3">
-        <summary className="cursor-pointer select-none text-xs text-secondary hover:text-strong">
-          Blacklist and whitelist — {listed(3).length} held, {listed(1).length} allowed
-        </summary>
-        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3">
+        <Fold size="xs" summary={`Blacklist and whitelist — ${listed(3).length} held, ${listed(1).length} allowed`}>
+        <div className="grid gap-3 sm:grid-cols-2">
           {([3, 1] as const).map((sev) => (
             <div key={sev}>
               <div className="mb-1 text-xs font-medium text-secondary">{sev === 1 ? "Whitelist — allowed" : "Blacklist — held for a mod"}</div>
@@ -104,7 +104,8 @@ export default function WordListSection({ note }: { note: (m: string) => void })
             </div>
           ))}
         </div>
-        </details>
+        </Fold>
+        </div>
       )}
     </section>
   );

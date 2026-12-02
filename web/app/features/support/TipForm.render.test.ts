@@ -168,7 +168,7 @@ test("the card submit carries announce, and a quiet draft carries no message or 
   act(() => { announceSwitch(m.host)!.click(); });
   const buy = [...m.host.querySelectorAll("button")].find((b) => /Buy 500 points/.test(b.textContent ?? ""))!;
   act(() => { buy.click(); });
-  assert.deepEqual(seen.at(-1), { amount: 5, message: "", displayName: "", anonymous: false, announce: false });
+  assert.deepEqual(seen.at(-1), { amount: 5, message: "", displayName: "", anonymous: false, announce: false, hideStyling: false });
   m.unmount();
 });
 

@@ -72,16 +72,18 @@ export type MountedHook<T> = {
   unmount: () => Promise<void>;
 };
 
-/** Mount `useHook` in a throwaway React root and return a live handle to it. */
-export async function mountHook<T>(useHook: () => T): Promise<MountedHook<T>> {
+/** Mount `useHook` in a throwaway React root and return a live handle to it. `wrapper` is a
+ *  provider the hook reads its context from. */
+export async function mountHook<T>(useHook: () => T, opts?: { wrapper?: (p: { children: React.ReactNode }) => React.ReactNode }): Promise<MountedHook<T>> {
   const ref: { current: T | null } = { current: null };
   function Probe() {
     ref.current = useHook();
     return null;
   }
   const root = createRoot(dom.window.document.createElement("div"));
+  const Wrap = opts?.wrapper;
   await act(async () => {
-    root.render(React.createElement(Probe));
+    root.render(Wrap ? React.createElement(Wrap, null, React.createElement(Probe)) : React.createElement(Probe));
   });
   return {
     get current() {

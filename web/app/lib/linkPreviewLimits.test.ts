@@ -35,7 +35,9 @@ test("the row renders cards ONLY through previewCandidates, on every body path",
   const src = readFileSync(join(webRoot, "app/components/MatrixMessageRow.tsx"), "utf8");
   assert.match(src.slice(-300), /export const MatrixMessageRow = memo\(MatrixMessageRowImpl, rowPropsEqual\);\s*$/);
   const row = stripComments(src);
-  assert.match(row, /const cards = previewCandidates\(previewUrls, fromDiscord && !!htmlTree && treeHasEmbed\(htmlTree\.nodes\)\);/);
+  // Task 100: the row's cards come from rowPreviewCards (messageRowParts.tsx), which feeds
+  // previewCandidates; linkPreviewSources.test.ts runs it on the bridge's real shapes.
+  assert.match(row, /const cards = rowPreviewCards\(previewUrls, \{ fromDiscord, msgtype: dc\.msgtype, htmlTree \}\);/);
   assert.match(row, /\{cards\.map\(\(url\) => <LinkPreview key=\{url\} url=\{url\} \/>\)\}/);
   assert.equal((row.match(/<LinkPreview /g) ?? []).length, 1, "one render site, fed by the capped list");
   assert.doesNotMatch(row, /previewUrls\.map\(/, "the uncapped list must never reach LinkPreview");

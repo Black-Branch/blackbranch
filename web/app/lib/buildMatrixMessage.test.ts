@@ -108,11 +108,12 @@ test("MatrixMessageRow builds link previews from real anchors AND bare URLs in t
   const { fileURLToPath } = await import("node:url");
   const { stripComments } = await import("./testSource.ts");
   const src = stripComments(
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../components/MatrixMessageRow.tsx"), "utf8")
+    // The row's body is the shared parts' messageBody (the Forums tab renders through it too).
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../components/messageRowParts.tsx"), "utf8")
   );
   assert.match(
     src,
-    /uniqueUrls\(\[\.\.\.treeHrefs\(htmlTree\.nodes\), \.\.\.extractUrls\(treeText\(htmlTree\.nodes\)\)\]\)/,
+    /uniqueUrls\(\[\.\.\.treeHrefs\(a\.htmlTree\.nodes\), \.\.\.extractUrls\(treeText\(a\.htmlTree\.nodes\)\)\]\)/,
     "a bare URL that only exists in the rendered text because a pill forced formatted_body must still get a preview card"
   );
 });
@@ -183,4 +184,38 @@ test("an edit to markdown carries the formatting in m.new_content", () => {
 // Vacuity anchor at the END: the builder really branches on its inputs.
 test("a reply and a plain message differ", () => {
   assert.notEqual(buildMatrixMessage("x", {}, REPLY).formatted_body, buildMatrixMessage("x", {}).formatted_body);
+});
+
+// Editing a picture's caption keeps the picture (Matrix spec, "Event replacements": m.new_content is the
+// full new content; Element edits a media caption by replacing body with the same msgtype/url/info). The
+// old payload was a plain m.text — every edit-aware client, the Forums tab and the mirror then showed
+// the caption with the picture gone.
+test("buildEditContent of a captioned picture: m.new_content keeps msgtype, url, info and filename, with the new caption", () => {
+  const original = { msgtype: "m.image", body: "old caption", filename: "board.png", url: "mxc://site.test/Pic1", info: { w: 800, h: 500, mimetype: "image/png", size: 10 } };
+  const e = buildEditContent("new caption", {}, "$pic", [], original);
+  const nc = e["m.new_content"] as Record<string, unknown>;
+  assert.equal(nc.msgtype, "m.image");
+  assert.equal(nc.url, "mxc://site.test/Pic1");
+  assert.deepEqual(nc.info, original.info);
+  assert.equal(nc.filename, "board.png");
+  assert.equal(nc.body, "new caption");
+  assert.equal(e.msgtype, "m.image", "the fallback a plain client shows is the picture too");
+  assert.equal(e.url, "mxc://site.test/Pic1");
+  assert.equal(e.body, "* new caption");
+  assert.deepEqual(e["m.relates_to"], { rel_type: "m.replace", event_id: "$pic" });
+});
+
+test("buildEditContent of a picture whose body was its file name: the caption is new, the filename stays", () => {
+  const original = { msgtype: "m.file", body: "notes.pdf", url: "mxc://site.test/F1", info: { mimetype: "application/pdf" } };
+  const nc = buildEditContent("read this first", {}, "$f", [], original)["m.new_content"] as Record<string, unknown>;
+  assert.equal(nc.msgtype, "m.file");
+  assert.equal(nc.filename, "notes.pdf", "the file keeps its name when its body becomes a caption");
+  assert.equal(nc.body, "read this first");
+});
+
+test("buildEditContent of text, with or without the original, is the plain text edit it always was", () => {
+  const plain = buildEditContent("fixed", {}, "$t");
+  const withOriginal = buildEditContent("fixed", {}, "$t", [], { msgtype: "m.text", body: "fxed" });
+  assert.deepEqual(withOriginal, plain);
+  assert.equal((plain["m.new_content"] as Record<string, unknown>).msgtype, "m.text");
 });

@@ -1,12 +1,17 @@
 // Shared plumbing for the per-platform moderation modules: the audit trail
 // (site.platform_mod_actions), identity-graph resolution of a target's platform
 // user id, and capable-token selection (acting mod's own token when its stored
-// scope grant covers the action, else the broadcaster's token as fallback).
+// scope grant covers the action, else the streamer's token for the configured
+// channel as fallback; the choice itself is tokenPick.ts).
 
 import pool from "@/lib/db";
-import { getAccessToken } from "@/app/lib/platformTokens";
+import { getAccessToken, linkedAccounts } from "@/app/lib/platformTokens";
+import { twitchBroadcasterId } from "@/app/lib/twitch";
+import { createTokenPicker, type CapableToken, type Refused } from "./tokenPick";
 import { instanceString } from "@/app/lib/instanceConfigServer";
 import { NATIVE_SQL } from "@/app/lib/nativePlatform";
+
+export type { CapableToken } from "./tokenPick";
 
 export type PlatformModAction = "ban" | "timeout" | "unban" | "delete" | "purge" | "slowmode";
 
@@ -27,8 +32,25 @@ export type ActionRecord = {
   batchId?: string | null;     // groups a purge's fan-out rows
 };
 
-// Append-only — logging must never break a mod action.
+/** Answers that are not a platform refusing or failing: nothing to reach there, or nothing to do. */
+const QUIET_DETAIL = /^(unsupported|no_messages|already_banned|waiting_for_stream|waiting_sending|waiting_send_out|waiting_ban_cancelled|waiting_cancelled|unban_more_left|target_no_\w+|\w+_unset)$/;
+
+/** Our own short codes (no_capable_token, youtube_unreachable, target_no_kick_id …). */
+const OUR_CODE = /^[a-z][a-z0-9_]{0,47}$/;
+
+/** One server log line for an attempt a platform refused or that failed (modRefusal.ts's twin): the
+ *  moderator and the target as ids, the platform's status, and a short code of OURS — never anything
+ *  the platform sent (its words stay in the row's detail, read by moderators only):
+ *  `code=platform_answer` when the platform answered (its status says how), else our own refusal. */
+function logPlatformFailure(r: ActionRecord): void {
+  if (r.ok || QUIET_DETAIL.test(r.detail ?? "")) return;
+  const code = r.status != null ? "platform_answer" : OUR_CODE.test(r.detail ?? "") ? r.detail : "failed";
+  console.warn(`[mod-platform] action=${r.action} platform=${r.platform} by=${r.performedBy} target=${r.targetId ?? "-"} status=${r.status ?? "-"} via=${r.actedVia ?? "-"} code=${code}`);
+}
+
+// Append-only — logging must never break a mod action, and a failed write is said loudly.
 export async function record(r: ActionRecord): Promise<void> {
+  logPlatformFailure(r);
   try {
     await pool.query(
       `INSERT INTO site.platform_mod_actions
@@ -43,8 +65,8 @@ export async function record(r: ActionRecord): Promise<void> {
         r.actedVia ?? null, r.platformRef ?? null, r.batchId ?? null,
       ]
     );
-  } catch {
-    // swallow — audit logging is best-effort
+  } catch (e) {
+    console.error(`[mod-platform] audit write failed action=${r.action} platform=${r.platform} target=${r.targetId ?? "-"}: ${(e as Error)?.message ?? e}`);
   }
 }
 
@@ -79,94 +101,54 @@ export async function targetPlatformId(target: string, platform: string): Promis
   return viaCanonical.rows[0]?.platform_id ?? null;
 }
 
-// The broadcaster's site identity — the fallback actor when the acting mod's own
-// link can't perform a platform action. Instance key streamer.matrixId (env
-// STREAMER_MATRIX_ID, alias BROADCASTER_MATRIX_ID). Fail-closed: unset means no
-// fallback, never a guessed identity.
-function broadcasterMatrixId(): string | null {
-  return instanceString("streamer.matrixId");
-}
-
-function scopeGrants(scope: string | null, needed: string): boolean {
-  if (!scope) return false;
-  return scope.split(/[\s,]+/).includes(needed);
-}
-
-type ScopedAccount = { provider_account_id: string; scope: string | null };
-
-async function loadScopedAccount(matrixId: string, platform: string): Promise<ScopedAccount | null> {
-  const { rows } = await pool.query<ScopedAccount>(
-    `SELECT provider_account_id, scope FROM site.accounts
-     WHERE matrix_id = $1 AND provider = $2 AND type = 'oauth' LIMIT 1`,
-    [matrixId, platform]
-  );
-  return rows[0] ?? null;
-}
-
-export type CapableToken = {
-  token: string;
-  /** Platform user id of the account the token belongs to (Helix moderator_id). */
-  actorPlatformId: string;
-  actedVia: "self" | "broadcaster";
-};
-
-/**
- * Pick the token to act with: the mod's own linked account if its STORED scope
- * grant covers `neededScope` (links predating a scope addition degrade to the
- * fallback instead of guaranteed 401s), else the broadcaster's account under the
- * same scope test. Returns null when no capable token exists — callers record a
- * `no_capable_token` skip.
- */
-export async function getCapableToken(
-  modMatrixId: string,
-  platform: string,
-  neededScope: string
-): Promise<CapableToken | null> {
-  const own = await loadScopedAccount(modMatrixId, platform);
-  if (own && scopeGrants(own.scope, neededScope)) {
-    const token = await getAccessToken(modMatrixId, platform);
-    if (token) return { token, actorPlatformId: own.provider_account_id, actedVia: "self" };
-  }
-  return getBroadcasterToken(platform, neededScope, modMatrixId);
-}
-
-/**
- * Availability probe: WHO could perform an action needing `neededScope` —
- * "self" (the mod's own link grants it), "broadcaster" (fallback token grants
- * it), or null (nobody). Same scope test as getCapableToken but WITHOUT
- * decrypting/refreshing any token, so it's cheap enough for read endpoints
- * (the mod panel / UserCard availability view). A token that later fails to
- * refresh still surfaces at action time — this is a best-effort preview.
- */
-export async function capabilityFor(
-  modMatrixId: string,
-  platform: string,
-  neededScope: string
-): Promise<"self" | "broadcaster" | null> {
-  const own = await loadScopedAccount(modMatrixId, platform);
-  if (own && scopeGrants(own.scope, neededScope)) return "self";
-  const bmx = broadcasterMatrixId();
-  if (!bmx || bmx === modMatrixId) return null;
-  const acct = await loadScopedAccount(bmx, platform);
-  if (acct && scopeGrants(acct.scope, neededScope)) return "broadcaster";
+// The fallback actor is the streamer's site identity (instance key streamer.matrixId, env
+// STREAMER_MATRIX_ID, alias BROADCASTER_MATRIX_ID), acting as the configured channel's own link.
+// Fail-closed: unset means no fallback, never a guessed identity.
+function homeChannelAccount(platform: string): string | null {
+  if (platform === "twitch") return twitchBroadcasterId();
+  if (platform === "kick") return instanceString("platform.kick.userId");
+  if (platform === "youtube") return instanceString("platform.youtube.channelId");
   return null;
 }
 
+const picker = createTokenPicker({
+  links: linkedAccounts,
+  token: getAccessToken,
+  streamer: () => instanceString("streamer.matrixId"),
+  channel: homeChannelAccount,
+});
+
 /**
- * The broadcaster's token alone (used directly for the YouTube per-target-403
- * retry). `skipIfSameAs` avoids a pointless second attempt when the acting mod
- * IS the broadcaster.
+ * Pick the token to act with: the mod's own linked account if its STORED scope grant covers
+ * `neededScope` (links predating a scope addition degrade to the fallback instead of guaranteed
+ * 401s), else the streamer's link for the configured channel under the same scope test. The link
+ * whose scope was checked is the one whose token is used (tokenPick.ts). With none, `refused`
+ * says why; callers record it as the row's detail.
+ */
+export function getCapableToken(modMatrixId: string, platform: string, neededScope: string): Promise<CapableToken | Refused> {
+  return picker.capable(modMatrixId, platform, neededScope);
+}
+
+/**
+ * Availability probe: WHO could perform an action needing `neededScope` ("self", "broadcaster",
+ * or null for nobody). The same choice as getCapableToken but WITHOUT decrypting/refreshing any
+ * token, so it's cheap enough for read endpoints (the mod panel / UserCard availability view). A
+ * token that later fails to refresh still surfaces at action time: this is a best-effort preview.
+ */
+export function capabilityFor(modMatrixId: string, platform: string, neededScope: string): Promise<"self" | "broadcaster" | null> {
+  return picker.capability(modMatrixId, platform, neededScope);
+}
+
+/**
+ * The streamer's token alone, for the configured channel (the YouTube per-target-403 retry, the
+ * Twitch AutoMod queue). `skipIfSameAs` avoids a pointless second attempt when the acting mod IS
+ * the streamer.
  */
 export async function getBroadcasterToken(
   platform: string,
   neededScope: string,
   skipIfSameAs?: string
 ): Promise<CapableToken | null> {
-  const bmx = broadcasterMatrixId();
-  if (!bmx || bmx === skipIfSameAs) return null;
-  const acct = await loadScopedAccount(bmx, platform);
-  if (!acct || !scopeGrants(acct.scope, neededScope)) return null;
-  const token = await getAccessToken(bmx, platform);
-  if (!token) return null;
-  return { token, actorPlatformId: acct.provider_account_id, actedVia: "broadcaster" };
+  const r = await picker.broadcaster(platform, neededScope, skipIfSameAs);
+  return "refused" in r ? null : r;
 }

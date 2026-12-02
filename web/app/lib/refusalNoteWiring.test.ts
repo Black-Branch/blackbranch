@@ -15,8 +15,12 @@ const ROW = read("../features/chat/ChatMessage.tsx");
 
 test("ChatInput: the one note sits in the field, the menu retries and shows state", () => {
   assert.match(INPUT, /const refusal = useRefusalNote\(\);/);
-  assert.match(INPUT, /note=\{refusal \? \{ text: refusal\.text, forms: refusal\.forms, onDismiss: \(\) => dismissRefusalNote\(refusal\.id\) \} : null\}/);
-  assert.match(INPUT, /<SendToButton[^>]*onRetry=\{retryDestination\}[^>]*refusals=\{refusalStates\}/);
+  assert.match(INPUT, /note=\{refusal \? \{\s*text: refusal\.text, forms: refusal\.forms, onDismiss: \(\) => dismissRefusalNote\(refusal\.id\),/);
+  // Followers-only's Follow link (ADR 0151) re-picks the platform, like the menu does; a dead link's
+  // Reconnect opens Linked accounts in place (refusalAction, run in deadLink.test.ts).
+  assert.match(INPUT, /\.\.\.\(refusal\.action \? \{ action: refusalAction\(refusal\.action, refusal\.platform\) \} : \{\}\),\s*\} : att\.fieldNote\}/);
+  // Send-to's states: the refusals, and the platforms that cannot take a line now (task 89).
+  assert.match(INPUT, /<SendToButton[^>]*onRetry=\{retryDestination\}[^>]*refusals=\{sendToStates\(refusalStates, lineReach\)\}/);
   assert.match(INPUT, /const refusalStates = useSkippedPlatforms\(\);/);
   // A transient note and the "couldn't reach" line go away on their own; a persistent one waits for the ✕.
   assert.match(INPUT, /if \(!refusal \|\| refusal\.kind === "persistent"\) return;/);

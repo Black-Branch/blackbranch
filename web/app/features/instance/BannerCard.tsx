@@ -64,15 +64,12 @@ export default function BannerCard({ bannerMxc, saved, note }: {
           <button type="button" className={btn} disabled={busy} onClick={() => void send({ method: "DELETE" }, "Banner removed.")}>Remove</button>
         )}
       </div>
-      <p className="mt-1 text-xs text-muted">
-        A wide picture at the top of the channel list, behind the community&apos;s name. PNG, JPEG or WebP, up to 2 MB; a 16:9 picture fits best.
-      </p>
       {src ? (
         <div className="mt-2 w-full max-w-sm overflow-hidden rounded-lg border border-edge bg-surface-2" style={{ aspectRatio: "16 / 9" }}>
           <img key={src} src={src} alt="The community's banner" className="h-full w-full object-cover" onError={(e) => onScaledError(e.currentTarget, bannerMxc)} />
         </div>
       ) : (
-        <p className="mt-2 text-xs text-body-dim">No banner yet: the channel list shows the community&apos;s name on its own.</p>
+        <p className="mt-2 text-xs text-body-dim">No banner</p>
       )}
     </section>
   );

@@ -6,10 +6,10 @@ import { readFileSync } from "node:fs";
 import { stripComments } from "./testSource.ts";
 import { HANDLED_EVENTS } from "./stripeWebhookEvents.ts";
 
-const src = stripComments(readFileSync(new URL("../api/billing/webhook/route.ts", import.meta.url), "utf8"));
+const src = stripComments(readFileSync(new URL("./stripeWebhookApply.ts", import.meta.url), "utf8"));
 const caseStrings = (s: string) => [...s.matchAll(/case "([a-z_.]+)":/g)].map((m) => m[1]!);
 
-test("HANDLED_EVENTS is exactly the set of case strings in webhook/route.ts", () => {
+test("HANDLED_EVENTS is exactly the set of case strings in the webhook's switch (stripeWebhookApply.ts)", () => {
   assert.deepEqual([...new Set(caseStrings(src))].sort(), [...new Set(HANDLED_EVENTS)].sort());
 });
 

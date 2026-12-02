@@ -185,3 +185,21 @@ test("without serveStaleForMs a degraded load is served at once (unchanged behav
   t += 5_001;
   assert.equal((await cache.get()).n, -1);
 });
+
+test("INVALIDATE DURING A LOAD: the load that started before it is never stored; the next get() reads anew", async () => {
+  let n = 0;
+  let release: (v: string) => void = () => {};
+  const c = createTtlCache<string>({ ttlMs: 60_000, load: async () => {
+    n += 1;
+    if (n === 1) return { data: await new Promise<string>((r) => { release = r; }), cacheable: true };
+    return { data: "after", cacheable: true };
+  } });
+  const first = c.get();
+  await new Promise((r) => setTimeout(r, 0));
+  c.invalidate(); // e.g. a redaction landed while the first read was in flight
+  release("before");
+  assert.equal(await first, "before", "whoever waited gets that read's answer");
+  assert.equal(c.peek(), null, "but it is not remembered as fresh");
+  assert.equal(await c.get(), "after");
+  assert.equal(n, 2);
+});

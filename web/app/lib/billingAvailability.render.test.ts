@@ -110,7 +110,8 @@ for (const combo of Object.keys(COMBOS) as (keyof typeof COMBOS)[]) {
     served = COMBOS[combo];
     const m = await mount("donate");
     assertPayButtons(m.host, combo, "/donate");
-    const usdLine = text(m.host).includes("switch the payment box to US dollars");
+    // Task 105: one short money line, "Outside the US? Switch the payment box to US dollars to skip the conversion fee."
+    const usdLine = text(m.host).includes("Switch the payment box to US dollars to skip the conversion fee.");
     assert.equal(usdLine, combo === "stripe" || combo === "both", "the US-dollars line is about Stripe's payment box");
     if (combo === "paypal") {
       assert.ok(m.host.querySelector("textarea"), "the message box still feeds the PayPal order");

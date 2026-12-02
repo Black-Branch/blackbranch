@@ -9,7 +9,7 @@ import type { ForumPostView } from "../../lib/forumModel.ts";
 const p = (id: string, o: Partial<ForumPostView>): ForumPostView => ({
   roomId: "!r", roomName: "Content", id, sender: "@a:site.test", senderName: "alice", senderAvatar: null,
   title: `Title ${id}`, preview: `Preview ${id}`, body: "", formatted: null, tags: ["ideas"], thumbnail: null,
-  replyCount: 2, lastTs: 1788746815623, postedTs: 1788735930619, score: 3, myVote: null, pinned: false, ...o,
+  replyCount: 2, lastTs: 1788746815623, postedTs: 1788735930619, score: 3, myVote: null, pinned: false, removed: false, ...o,
 });
 const noop = () => {};
 const html = (posts: ForumPostView[], extra: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(PostList, {

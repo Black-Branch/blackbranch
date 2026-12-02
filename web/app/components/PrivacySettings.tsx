@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Toggle } from "./SettingsControls";
+import { SettingRow } from "./SettingRows";
 import DeleteAccount from "./DeleteAccount";
 
 // The account card's Privacy page. One setting: whether the bot may keep
@@ -40,26 +41,21 @@ export default function PrivacySettings() {
 
   return (
     <div className="p-3 space-y-2">
-      <div className="flex items-start gap-3 px-1">
-        <div className="min-w-0 flex-1">
-          <p className="text-sm text-body">Let the bot remember my messages</p>
-          <p className="mt-1 text-xs text-muted leading-relaxed">
-            On: the chat bot may keep a memory of your messages to recall later and to get to know you.
-            Off: it stops, and what it already remembers about you is deleted right away — for this account
-            and the platform accounts linked to it. The bot still sees recent chat while it is on screen,
-            the way everyone in chat does; that is not memory.
-          </p>
-        </div>
-        <Toggle
-          on={remember === true}
-          onToggle={() => void toggle()}
-          label="Let the bot remember my messages"
-          disabled={remember === null || busy}
-        />
+      <div className="px-1">
+        <SettingRow layout="line" name="Let the bot remember my messages" control={
+          <Toggle
+            on={remember === true}
+            onToggle={() => void toggle()}
+            label="Let the bot remember my messages"
+            disabled={remember === null || busy}
+          />
+        } />
+        {/* The one consequence, before the switch is pressed (task 104 "stays"): Off deletes. */}
+        <p className="text-xs text-secondary" data-memory-off-deletes="">Off deletes what it remembers about you.</p>
       </div>
       {note && <p role="status" className="px-1 text-xs text-secondary">{note}</p>}
-      <p className="px-1 text-xs text-muted">
-        More in <a href="/legal#privacy" className="underline hover:text-secondary">Terms &amp; Privacy</a>.
+      <p className="px-1 text-xs">
+        <a href="/legal#privacy" className="text-muted underline hover:text-secondary">Terms &amp; Privacy</a>
       </p>
       <DeleteAccount />
     </div>

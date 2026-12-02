@@ -55,7 +55,9 @@ const PRIVATE = existsSync(join(REPO, 'tools', 'public-export.sh'));
 test('each backend declares a lint script, and check:all calls it', () => {
   for (const name of BACKENDS) {
     const scripts = pkg(name).scripts || {};
-    assert.equal(scripts.lint, 'eslint', `${name}: expected a plain \`eslint\` lint script`);
+    // `--max-warnings 0`: a bare `eslint` exits 0 on a warning, and the standard is zero of them
+    // (2026-11-11 — an unused variable went through check:all and CI green; web's twin pin is ciGates.test.ts).
+    assert.equal(scripts.lint, 'eslint --max-warnings 0', `${name}: expected \`eslint --max-warnings 0\` as the lint script`);
     assert.ok(scripts['check:all'], `${name}: no check:all script — CI has nothing to call`);
     assert.match(scripts['check:all'], /\blint\b/,
       `${name}: check:all exists but does not run lint, so CI would run a green no-op`);

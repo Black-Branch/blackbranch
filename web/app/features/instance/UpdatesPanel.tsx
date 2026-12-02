@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJsonOrThrow } from "@/app/lib/http";
 import type { UpdatesView } from "@/app/lib/updates/updatesServer";
 import { DoctorRowItem } from "./DoctorPanel";
+import { StateLabel } from "@/app/components/SettingRows";
 import { card, h2, h3, btn, chip, ago } from "./parts";
 
 const POLL_MS = 3_000;
@@ -68,17 +69,18 @@ export default function UpdatesPanel() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className={h2}>Updates</h2>
-            <p className="mt-0.5 text-xs text-muted">
+            {/* What is installed and when the feed was read, as values (task 103). */}
+            <p className="mt-0.5 text-xs text-muted" data-updates-current>
               {view.bundle
                 ? <>
                     {/* "local" = a box installed from a copy that carries no release name. */}
                     {check?.current && check.current !== "local"
                       ? <>Release <span className="font-mono text-body">{check.current}</span></>
-                      : <>A release with no name (installed from a copy, not from the update channel)</>}
-                    {" "}on the <span className="text-body">{check?.channel ?? "stable"}</span> channel.{" "}
-                    {check?.readAt ? <>The update feed was read {ago(check.readAt)}.</> : <>The update feed has not been read yet.</>}
+                      : <>Release with no name</>}
+                    {" · "}<span className="text-body">{check?.channel ?? "stable"}</span> channel{" · "}
+                    {check?.readAt ? <>feed read {ago(check.readAt)}</> : <>feed not read yet</>}
                   </>
-                : <>This site is not a bundle install: it is updated by its own deploy, not by the update channel.</>}
+                : <StateLabel>Not a bundle install</StateLabel>}
             </p>
           </div>
           {view.bundle && <button type="button" className={btn} disabled={busy !== null || running} onClick={() => act("check")}>{busy === "check" ? "Checking…" : "Check now"}</button>}
@@ -86,6 +88,10 @@ export default function UpdatesPanel() {
         <ul className="mt-3 space-y-2.5">
           {view.rows.map((r) => <DoctorRowItem key={r.id} r={r} />)}
         </ul>
+        {/* The money kept while the site showed "Updating" (task 79): how many, and that each was added once. */}
+        {view.money && (
+          <p data-money-kept className={`mt-2 text-xs break-words ${view.money.tone === "warn" ? "text-amber-300" : view.money.tone === "ok" ? "text-body-dim" : "text-muted"}`}>{view.money.text}</p>
+        )}
         {view.note && <p className="mt-2 text-xs text-amber-300 break-words">{view.note}</p>}
         {error && !away && <p className="mt-2 text-xs text-red-300 break-words">{error}</p>}
       </section>
@@ -94,9 +100,8 @@ export default function UpdatesPanel() {
         <section className={card} aria-label="Update in progress" role="status">
           <h3 className={h3}>Updating{state?.to ? ` to ${state.to}` : ""}</h3>
           {away
-            ? <p className="mt-1 text-xs text-body-dim">The site is restarting for the update — this page keeps asking.</p>
+            ? <p className="mt-1 text-xs text-body-dim">Restarting…</p>
             : <p className="mt-1 text-xs text-body-dim break-words">Step {state?.step ?? "?"} of {state?.steps ?? "?"}: {state?.words}</p>}
-          <p className="mt-1 text-2xs text-muted">The site is down for a few minutes near the end. If the new release fails its health check, the box goes back to {state?.from || "the release before"} and its data from just before the update.</p>
         </section>
       )}
 
@@ -113,20 +118,13 @@ export default function UpdatesPanel() {
               </button>
             )}
           </div>
-          {view.live === true && !check?.refused && (
-            <p className="mt-2 text-xs text-amber-300" data-live-hold>The stream is live: an update takes the site down for a few minutes, so Apply waits until the stream ends.</p>
-          )}
+          {/* Apply is off while the stream is live: the reason is a state beside it (task 103). */}
+          {view.live === true && !check?.refused && <p className="mt-2" data-live-hold><StateLabel tone="warn">Stream is live</StateLabel></p>}
           {avail.notes && <p className="mt-2 text-xs text-body-dim break-words whitespace-pre-line">{avail.notes}</p>}
           {last && last.to === avail.version && (last.result === "rolled-back" || last.result === "rollback-failed") && (
-            <p className="mt-2 text-xs text-amber-300 break-words">This release failed its health check on this box {ago(last.at)}: applying it again will most likely go back again. The nightly check does not retry it.</p>
+            <p className="mt-2 text-xs text-amber-300 break-words" data-failed-here>This release failed its health check here {ago(last.at)}.</p>
           )}
-          <p className="mt-2 text-2xs text-muted break-words">
-            {check?.refused
-              ? <>It cannot be applied on this box: {check.refused}</>
-              : avail.security
-                ? <>A security release applies itself at the quiet hour (Admin Panel → Site → Site, card Running the site), never while the stream is live. Apply it now to not wait.</>
-                : <>A feature release waits for you. A backup is made first; the site is down for a few minutes; if the new release fails its health check the box goes back to this one and its data.</>}
-          </p>
+          {check?.refused && <p className="mt-2 text-2xs text-muted break-words">It cannot be applied on this box: {check.refused}</p>}
         </section>
       )}
 
@@ -139,6 +137,7 @@ export default function UpdatesPanel() {
             <span className="text-muted">{ago(last.at)}</span>
           </p>
           {last.message && <p className="mt-1 text-xs text-body-dim break-words">{last.message}</p>}
+
           {(last.health || last.rollbackHealth) && (
             <p className="mt-1 text-2xs text-muted break-words">
               Health check of {last.to}: {healthWords(last.health)}.

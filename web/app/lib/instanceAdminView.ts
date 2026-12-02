@@ -27,6 +27,8 @@ export type StreamApiSnapshot = {
   self?: Record<string, PkgStatus>;
   reports?: Record<string, { at: string; state: { loaded: boolean; loadedAt: string | null; failingSince: string | null } | null; keys: Record<string, PkgStatus> }>;
   tests?: { key: string; package: string; testedAt: string; ok: boolean; detail: string; source: string | null; last4: string | null }[];
+  /** stream-api's grace window for stream-ingest's first report is open (instance-config.js). */
+  ingestGrace?: boolean;
 };
 type PkgStatus = { source: string; envName: string | null; display: unknown; error: string | null };
 
@@ -47,6 +49,9 @@ export type InstanceView = {
     packages: { package: Pkg; known: boolean; source: string | null; envName: string | null; display: unknown; error: string | null; envOverrides: boolean }[];
     tests: { package: string; testedAt: string; ok: boolean; detail: string }[];
     disagree: boolean;
+    /** stream-ingest reads it and has not reported it yet, inside stream-api's grace window after a
+     *  start: a save would be refused with "try again", so the row offers none (second review). */
+    notYet: boolean;
   }[];
   /** bot.name as stream-ingest (which runs the bot and the help desk) resolves it — edited on
    *  the AI page, shown read-only here beside the bot's account. null = unset ("Bot"). */
@@ -123,6 +128,7 @@ export function buildInstanceView(s: StreamApiSnapshot | null, botSpeakOn: Insta
       stored, packages,
       tests: (s?.tests ?? []).filter((t) => t.key === e.key).map((t) => ({ package: t.package, testedAt: t.testedAt, ok: t.ok, detail: t.detail })),
       disagree: new Set(shown).size > 1,
+      notYet: !!s?.ingestGrace && e.packages.includes("stream-ingest") && e.env.length > 0 && e.tier !== "install" && !ingest?.keys?.[e.key],
     };
   });
   const ingestName = ingest?.keys?.["bot.name"]?.display;

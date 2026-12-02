@@ -32,8 +32,7 @@ type Action =
   // forwarded whole), but the fields ARE enumerated below and the browser
   // speaks HOURS and DOLLARS — the proxy owns the unit translation to
   // stream-api's `seedSec`/`priceCents`. The panel sets the target directly,
-  // at start or mid-night, because the meter's required-$/day can be wrong
-  // with no time to fix `fin`.
+  // at start or mid-night, when the computed price is not the night's goal.
   | { action: "night"; night: NightCommand };
 
 export type NightCommand = {
@@ -44,7 +43,7 @@ export type NightCommand = {
   hours?: number;
   /**
    * The night's target income, whole-night, in DOLLARS. On `start` it
-   * overrides the meter-derived price for that night; as `target` it
+   * overrides the computed price for that night; as `target` it
    * re-prices the RUNNING night — same U curve, new total.
    */
   targetUsd?: number;

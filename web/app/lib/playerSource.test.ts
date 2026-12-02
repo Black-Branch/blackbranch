@@ -7,7 +7,7 @@ import {
   KICK_EMBED_CAPTION, type PlayerState,
 } from "./playerSource.ts";
 
-// A registered fallback, as this install's plugin registers the radio (app/(owner)/player.ts).
+// A registered fallback, as an install's plugin would register one (app/lib/plugins/player.ts).
 const FB = ["radio"] as const;
 
 const st = (o: Partial<PlayerState> = {}): PlayerState =>

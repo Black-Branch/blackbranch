@@ -35,7 +35,16 @@ export function canonicalFromMatrixSql(matrixIdExpr: string): string {
       WHERE matrix_id = ${matrixIdExpr} ORDER BY canonical_id LIMIT 1))`;
 }
 
-export type CanonicalQuery = (sql: string, params: unknown[]) => Promise<{ rows: { canonical: string | null }[] }>;
+/**
+ * Every (account, canonical) link as a FROM item with columns `matrix_id`, `canonical_id`: an
+ * account's own native identity and each linked platform identity, from the same two tables.
+ * For the readers that need every pair at once rather than one account's pick (admin nicknames
+ * answering under every id a person is known by — adminNicknameServer.ts, accountDeletion.ts).
+ */
+export const LINK_PAIRS_SQL = `(SELECT matrix_id, canonical_id FROM site.platform_links
+    UNION SELECT platform_id, canonical FROM stream.links WHERE platform IN ${NATIVE_SQL})`;
+
+export type CanonicalQuery =(sql: string, params: unknown[]) => Promise<{ rows: { canonical: string | null }[] }>;
 
 /** The ONE preferred canonical for a Matrix id (canonicalFromMatrixSql), or null. A failed read
  *  is null: callers use it for display, where "no stream identity" is the safe answer. */

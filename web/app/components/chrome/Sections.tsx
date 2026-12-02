@@ -58,13 +58,37 @@
 // horizontal pane scroller. When present the cap and hole follow it instead
 // of `value`; clicks still call onChange.
 
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { CaretLeft, CaretRight, X } from "@phosphor-icons/react/dist/ssr";
 import { useTabList, type TabItem } from "@/app/lib/chrome/useTabList";
 import { interpolateBox, type Box } from "@/app/lib/chrome/indicatorBox";
 import { BandContext } from "@/app/lib/chrome/bandContext";
 import { fadeCovers, overflowEdges, pageTarget, revealTarget, PEEK_MIN_CHARS, STRIP_EDGE_PX, type LabelSpan, type TabSpan } from "@/app/lib/chrome/stripOverflow";
+import { useTabArrange } from "@/app/lib/chrome/useTabArrange";
+import { ContextMenu, MenuItem } from "@/app/components/ContextMenu";
 import { Band } from "./Band";
+
+/** One row of a tab's menu (Sections `arrange`). */
+export type TabMenuAction = {
+  label: string;
+  run: () => void;
+  /** Drawn but cannot run; the sentence is why, shown under the label (a split a tab refuses). */
+  disabled?: string;
+};
+
+/**
+ * Tabs the person can re-order and move between rows. `zone` names this row
+ * as a drop target; a drag from any arranged row asks `accepts` and lands in
+ * `onDrop` with the key it would go before (null = the end). `menu` lists a
+ * tab's moves (Move left / right, to the other row, Close) — the same moves
+ * as a drag, for the keyboard and for a screen reader.
+ */
+export type SectionsArrange<K extends string> = {
+  zone: string;
+  accepts: (key: string, from: string) => boolean;
+  onDrop: (key: string, from: string, before: K | null) => void;
+  menu: (key: K) => readonly TabMenuAction[];
+};
 
 export type SectionsProps<K extends string> = {
   items: readonly TabItem<K>[];
@@ -79,6 +103,8 @@ export type SectionsProps<K extends string> = {
   onClose?: (key: K) => void;
   /** A control that scrolls WITH the tabs, after the last one (the chat bar's "+" on a phone). */
   trail?: ReactNode;
+  /** Drag to re-order / move between rows, and a menu per tab (right-click, a touch hold, Shift+F10). */
+  arrange?: SectionsArrange<K>;
 };
 
 /** The strip's items in order: its tabs, then the trailing control's slot when there is one. */
@@ -130,7 +156,7 @@ export function Sections<K extends string>(props: SectionsProps<K>) {
 }
 
 function Strip<K extends string>({
-  items: tabItems, value, onChange, label, density = "band", progress, onClose, trail,
+  items: tabItems, value, onChange, label, density = "band", progress, onClose, trail, arrange,
 }: SectionsProps<K>) {
   // Floating density renders no Band and adopts none: a folded chat pill that
   // happened to sit inside a Bar's Band would otherwise punch that bar's hole.
@@ -151,6 +177,16 @@ function Strip<K extends string>({
   // (a consumer mapping items inline would otherwise re-run this every render).
   // The trailing slot is part of the set: its arrival changes the scroll width.
   const keySig = tabItems.map((t) => t.key).join("|") + (trail ? "|+trail" : "");
+  const markerRef = useRef<HTMLDivElement>(null);
+  const arr = useTabArrange<K>({
+    zone: arrange ? {
+      name: arrange.zone,
+      accepts: arrange.accepts,
+      drop: (key, from, index) => arrange.onDrop(key, from, tabItems[index]?.key ?? null),
+    } : null,
+    wrapRef, listRef, markerRef, keySig,
+  });
+  const menuActions = arr.menu && arrange ? arrange.menu(arr.menu.key) : [];
 
   // Effect A: wire the passive listeners once per key set.
   useLayoutEffect(() => {
@@ -269,11 +305,21 @@ function Strip<K extends string>({
   };
 
   return (
-    <div ref={wrapRef} className="chrome-sections-wrap">
+    <div ref={wrapRef} className={`chrome-sections-wrap${arrange ? " chrome-sections-zone" : ""}`} data-tab-zone={arrange?.zone}>
       <div ref={listRef} className={`chrome-sections chrome-sections-${density}`}>
         <div {...listProps} className="chrome-sections-tabs">
           {tabItems.map((t, i) => (
-            <button key={t.key} {...tabProps(i)} className="chrome-tab">
+            <button
+              key={t.key}
+              {...tabProps(i)}
+              className="chrome-tab"
+              {...(arrange ? {
+                "aria-haspopup": "menu" as const,
+                onPointerDown: (e: PointerEvent<HTMLElement>) => arr.onPointerDown(e, t.key, t.label),
+                onContextMenu: (e: MouseEvent) => arr.onContextMenu(e, t.key),
+                onKeyDown: (e: KeyboardEvent<HTMLElement>) => arr.onKeyDown(e, t.key),
+              } : {})}
+            >
               <span className="chrome-tab-label" data-l={t.label}><span>{t.label}</span></span>
               {t.dot && <span aria-hidden className="chrome-tab-dot" />}
               {t.dot && <span className="sr-only">unread</span>}
@@ -302,6 +348,23 @@ function Strip<K extends string>({
       <button type="button" tabIndex={-1} aria-hidden className="chrome-more chrome-more-end" onClick={() => page(1)}>
         <CaretRight size={12} weight="bold" />
       </button>
+      {arrange && <div ref={markerRef} aria-hidden className="chrome-drop-marker" />}
+      {arr.menu && menuActions.length > 0 && (
+        <ContextMenu x={arr.menu.x} y={arr.menu.y} onClose={arr.closeMenu}>
+          {menuActions.map((a) => (
+            a.disabled ? (
+              <MenuItem key={a.label} disabled onClick={() => {}}>
+                <span className="flex flex-col">
+                  <span>{a.label}</span>
+                  <span className="text-xs">{a.disabled}</span>
+                </span>
+              </MenuItem>
+            ) : (
+              <MenuItem key={a.label} onClick={() => { arr.closeMenu(); a.run(); }}>{a.label}</MenuItem>
+            )
+          ))}
+        </ContextMenu>
+      )}
     </div>
   );
 }

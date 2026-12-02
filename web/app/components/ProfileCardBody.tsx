@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
+import { useOverflowMark } from "./overflowMark";
 import PlatformIcon from "./PlatformIcon";
 import PointsIcon from "./PointsIcon";
 import { CreditBadge } from "./UserCard";
 import { formatCoinsShort, earnedParenthetical } from "@/app/lib/coins";
-import { currencyTitle } from "@/app/lib/currency";
+import { currencyTitle, scoreName } from "@/app/lib/currency";
 import { useEarnedBalance, useCoinBalance } from "@/app/lib/useCoinBalance";
 import { usernameColor } from "@/app/lib/avatarColor";
 import { useImgFallback } from "@/app/lib/useImgFallback";
@@ -25,9 +26,10 @@ import {
   readProfileCard,
   currentAvatarVersion,
 } from "@/app/lib/profileCardPrefetch";
-import { Brain, PaintBrushBroad, ShieldStar, SignOut, Crown, Plugs, PlugsConnected, CaretRight, CaretDown, GearSix } from "@phosphor-icons/react/dist/ssr";
+import { Bell, Brain, SlidersHorizontal, ShieldStar, SignOut, Crown, Plugs, PlugsConnected, CaretRight, CaretDown, GearSix } from "@phosphor-icons/react/dist/ssr";
 import { dispatchClaimable } from "@/app/lib/claimableEvent";
 import { settingsFoldLabel } from "@/app/lib/profileCardFold";
+import { SETUP_ENCRYPTION } from "@/app/lib/encryptionWords";
 import { profileDescriptor, profileRead } from "@/app/lib/plugins/profile";
 
 // The card's picture on its banner: the avatar scale's xl step.
@@ -54,21 +56,38 @@ const CARD_PIC = avatarStyle("xl");
  * than a menu. Anything variable (the linked-platform glyphs) belongs on the
  * RIGHT, where its width costs nothing.
  */
+/** Home's own card: each row keeps to one line (its counted height, cardRows.ts). */
+const OneLineRows = createContext(false);
+
+/** A row's words on one line, ending in an ellipsis: each run of text (and each plain span of it)
+ *  truncates; a right-hand cluster (ml-auto: the platform marks, a balance) keeps its size. */
+function oneLineWords(children: ReactNode): ReactNode {
+  return Children.map(children, (c) => {
+    if (typeof c === "string" || typeof c === "number") return <span className="min-w-0 truncate">{c}</span>;
+    if (!isValidElement<{ children?: ReactNode; className?: string }>(c)) return c;
+    if (c.type === Fragment) return oneLineWords(c.props.children);
+    if (c.type === "span" && !(c.props.className ?? "").includes("ml-auto")) return cloneElement(c, { className: `${c.props.className ?? ""} min-w-0 truncate`.trim() });
+    if (c.type === "span") return cloneElement(c, { className: `${c.props.className} shrink-0` });
+    return c;
+  });
+}
+
 function Row({ icon, onClick, children }: {
   icon?: React.ReactNode;
   onClick: () => void;
   children: React.ReactNode;
 }) {
+  const oneLine = useContext(OneLineRows);
   return (
     <button
       type="button"
       onClick={onClick}
-      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-surface-1 text-xs text-secondary hover:text-strong transition-colors text-left"
+      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-surface-1 text-xs text-secondary hover:text-strong transition-colors text-left${oneLine ? " whitespace-nowrap overflow-hidden" : ""}`}
     >
       {icon !== undefined && (
         <span className="w-3.5 flex items-center justify-center shrink-0">{icon}</span>
       )}
-      {children}
+      {oneLine ? oneLineWords(children) : children}
     </button>
   );
 }
@@ -79,7 +98,7 @@ export default function ProfileCardBody({
   onNavigate,
   onOpenMod,
   onOpenAdmin = () => { dispatchClaimable("bb:open-adminpanel"); },
-  avatarVer = currentAvatarVersion(), foldRows = false }: {
+  avatarVer = currentAvatarVersion(), foldRows = false, sections, onFold, onLines }: {
   matrixId: string;
   canonicalId?: string | null;
   onNavigate: (key: PageKey) => void;
@@ -93,6 +112,20 @@ export default function ProfileCardBody({
   /** Home\'s own card: the account rows sit behind one "Settings ›"
    *  row that opens them in place. The user-menu card never sets it. */
   foldRows?: boolean;
+  /** Home's own card (task 102): which sections show — stats, status, the account open, half (its
+   *  first row) or not at all — each folded by its own control (onFold: the switch and whether it
+   *  is now folded). Every part has one height there, the one Home counts (cardRows.ts): the name on
+   *  one line, the bio and the plugin's read line one clamped line each (counted whether or not
+   *  they exist: the page cannot know at first paint), one row of pills, the status choices two by
+   *  two; the card fills its cell and its banner takes what is left. The user-menu card never
+   *  sets it. */
+  sections?: { stats: boolean; status: boolean; account: "open" | "half" | "none";
+    /** The Mod panel and Admin panel rows: drawn from the same two flags Home counts them from. */
+    mod: boolean; admin: boolean };
+  onFold?: (key: "t" | "s" | "a", folded: boolean) => void;
+  /** Home: told what the card draws once its data is in (a bio line, a read line) — Home counts the
+   *  card's rows from it (features/home/useOwnFacts.ts). */
+  onLines?: (lines: { bio: boolean; read: boolean }) => void;
 }) {
   // The loaded card batch (me/pronouns/color/style/stats/credit/links) as ONE
   // state object — it loads as one unit (profileCardPrefetch), so it renders
@@ -103,8 +136,24 @@ export default function ProfileCardBody({
   // to reset: a new version is a new URL, so it is worth another try automatically.
   const { ok: avatarOk, ref: avatarRef, onError: onAvatarError } = useImgFallback(avatarVer);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
-  const [rowsOpen, setRowsOpen] = useState(false);
+  const [rowsOpenHere, setRowsOpen] = useState(false);
+  const rowsOpen = sections ? sections.account === "open" : rowsOpenHere;
+  const home = !!sections;
+  /** A section's fold on Home: ONE element in both states (focus stays on it across a fold). */
+  const fold = (key: "t" | "s", word: string, open: boolean) => (
+    <button
+      type="button"
+      data-me-fold={key}
+      aria-label={`${open ? "Fold" : "Open"} ${word}`}
+      aria-expanded={open}
+      onClick={() => onFold?.(key, open)}
+      className="absolute top-2 right-2 z-10 h-6 w-6 inline-flex items-center justify-center rounded text-muted hover:text-strong hover:bg-surface-2 outline-none focus-visible:ring-1 focus-visible:ring-edge-bright"
+    >
+      <CaretDown size={12} weight="bold" className={open ? "" : "-rotate-90"} aria-hidden />
+    </button>
+  );
 
+  const nameOver = useOverflowMark(), pillsOver = useOverflowMark();
   const badges = useBadges();
   const coinBalance = useCoinBalance(true);
   const earnedPoints = useEarnedBalance(true);
@@ -130,6 +179,8 @@ export default function ProfileCardBody({
   const descriptor = stats?.found ? profileDescriptor(stats) : null;
   const read = stats?.found ? profileRead(stats) : null;
   const credit = data?.credit ?? null;
+  const hasBio = !!me?.bio, hasRead = !!read, loaded = data !== null;
+  useEffect(() => { if (loaded) onLines?.({ bio: hasBio, read: hasRead }); }, [loaded, hasBio, hasRead, onLines]);
   const linkedPlatforms = data?.linkedPlatforms ?? [];
   const bannerMxc = data?.me?.bannerMxc ?? null;
 
@@ -144,12 +195,33 @@ export default function ProfileCardBody({
     ? new Date(me.memberSince).toLocaleDateString(undefined, { month: "short", year: "numeric" })
     : null;
 
+  // The stat pills (the public stream profile), drawn in either shape of the card.
+  const pills = (
+    <>
+      {credit !== null && (
+        <Pill label={scoreName()} title={`${scoreName()}: the up and down votes on your messages`}>
+          <CreditBadge credit={credit} className="text-2xs" />
+        </Pill>
+      )}
+      {stats?.found && (
+        <>
+          {stats.isMember && <Pill>{stats.subTier ?? "Member"}</Pill>}
+          {descriptor && <Pill label={descriptor.label}>{descriptor.value}</Pill>}
+          {stats.intelligenceTier && <Pill label="Int">{stats.intelligenceTier}</Pill>}
+          <Pill label="Messages">{stats.activity ?? 0}</Pill>
+          <Pill label="Streams">{stats.streams ?? 0}</Pill>
+        </>
+      )}
+    </>
+  );
+
   return (
-    <div className="pb-2">
+    <div className={home ? "pb-2 flex-1 flex flex-col" : "pb-2"}>
       {/* ── Banner + avatar (shared card language) ── */}
       <CardBanner
         displayName={displayName}
         bannerMxc={bannerMxc}
+        grow={home}
         avatar={
           avatarOk ? (
             <img
@@ -173,57 +245,71 @@ export default function ProfileCardBody({
             uploaded, and beside the pfp it would look like an avatar control.
             `gap-3` rather than a margin so the wrap keeps the spacing — a long
             styled name (Elegant runs wide) drops the button to its own line. */}
-        <div className="flex items-center gap-3 flex-wrap">
-          <StyledName name={displayName} color={nameColor} style={style} badges={ownBadges} fit={1} />
+        <div className={`flex items-center gap-3 ${home ? "flex-nowrap" : "flex-wrap"}`}>
+          {home
+            ? <div ref={nameOver} className="min-w-0 h-[calc(var(--text-sm)*2.3143)] flex items-center overflow-hidden whitespace-nowrap data-over:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)]"><StyledName name={displayName} color={nameColor} style={style} badges={ownBadges} fit={1} fitHeight /></div>
+            : <StyledName name={displayName} color={nameColor} style={style} badges={ownBadges} fit={1} />}
           <button
             type="button"
             onClick={() => onNavigate("edit")}
             className="px-2 py-1 rounded-md bg-surface-2 hover:bg-surface-3 text-2xs text-body transition-colors shrink-0"
           >
-            ✎ Edit Profile
+            ✎ Edit profile
           </button>
         </div>
-        <p className="text-2xs text-muted mt-0.5">
+        <p className={`text-2xs text-muted mt-0.5${home ? " truncate" : ""}`}>
           {formatMxid(matrixId)}
           {pronouns && <> · {pronouns}</>}
           {memberSince && <> · member since {memberSince}</>}
         </p>
-        {me?.bio && <p className="text-xs text-body mt-1 break-words">{me.bio}</p>}
+        {/* Home's own card: one clamped line (the height cardRows.ts counts for it). */}
+        {me?.bio && <p className={`text-xs text-body mt-1 break-words${home ? " line-clamp-1" : ""}`}>{me.bio}</p>}
       </div>
 
-      {/* ── Stat pills (public stream profile) ── */}
-      {(credit !== null || stats?.found) && (
-        <div className="px-4 pt-2.5 flex flex-wrap gap-1.5">
-          {credit !== null && (
-            <Pill label="Credit"><CreditBadge credit={credit} className="text-2xs" /></Pill>
-          )}
-          {stats?.found && (
-            <>
-              {stats.isMember && <Pill>{stats.subTier ?? "Member"}</Pill>}
-              {descriptor && <Pill label={descriptor.label}>{descriptor.value}</Pill>}
-              {stats.intelligenceTier && <Pill label="Int">{stats.intelligenceTier}</Pill>}
-              <Pill label="Messages">{stats.activity ?? 0}</Pill>
-              <Pill label="Streams">{stats.streams ?? 0}</Pill>
-            </>
-          )}
+      {home ? (
+        // Home: stats and status, each with its own fold; side by side when the card spans the
+        // whole line (globals.css "Home grid", [data-me-row]).
+        <div data-me-row>
+          <div className="relative min-w-0" data-me-section="stats">
+            {fold("t", "stats", sections!.stats)}
+            {sections!.stats ? (
+              <>
+                {(credit !== null || stats?.found) && (
+                  // The pills clip INSIDE the padding (pr-9 keeps the fold arrow's room), fading out
+                  // at their end only when they do not all fit.
+                  <div className="px-4 pt-2.5 pr-9">
+                    <div ref={pillsOver} className="flex flex-nowrap gap-1.5 overflow-hidden data-over:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]">
+                      {pills}
+                    </div>
+                  </div>
+                )}
+                {read && <p className="px-4 pt-2 text-xs text-body-dim italic leading-snug line-clamp-1">“{read}”</p>}
+              </>
+            ) : (
+              <p className="px-4 pt-2.5 text-2xs text-muted">Stats</p>
+            )}
+          </div>
+          <div className="relative min-w-0" data-me-section="status">
+            {fold("s", "status", sections!.status)}
+            {sections!.status ? <PresenceStatusPicker twoByTwo /> : <p className="px-5 pt-3 text-3xs uppercase tracking-wider text-muted">Status</p>}
+          </div>
         </div>
+      ) : (
+        <>
+          {(credit !== null || stats?.found) && <div className="px-4 pt-2.5 flex flex-wrap gap-1.5">{pills}</div>}
+          {read && <p className="px-4 pt-2 text-xs text-body-dim italic leading-snug">“{read}”</p>}
+          <PresenceStatusPicker />
+        </>
       )}
-      {read && (
-        <p className="px-4 pt-2 text-xs text-body-dim italic leading-snug">
-          “{read}”
-        </p>
-      )}
-
-      <PresenceStatusPicker />
 
       {/* ── Account rows — the card IS the menu ── */}
-      <div className="px-2 pt-3">
-        {foldRows && (
-          <Row onClick={() => setRowsOpen((v) => !v)} icon={rowsOpen ? <CaretDown size={13} weight="bold" /> : <CaretRight size={13} weight="bold" />}>
-            {rowsOpen ? "Settings" : settingsFoldLabel({ verdict, pendingVerification: !!pendingVerification })}
+      {sections?.account !== "none" && <OneLineRows.Provider value={home}><div className="px-2 pt-3" data-me-section="account">
+        {(foldRows || home) && (
+          <Row onClick={() => (home ? onFold?.("a", rowsOpen) : setRowsOpen((v) => !v))} icon={rowsOpen ? <CaretDown size={13} weight="bold" /> : <CaretRight size={13} weight="bold" />}>
+            {rowsOpen ? "Account" : settingsFoldLabel({ verdict, pendingVerification: !!pendingVerification })}
           </Row>
         )}
-        {(!foldRows || rowsOpen) && (
+        {((!foldRows && !home) || rowsOpen) && (
           <>
         <Row
           onClick={() => onNavigate("security")}
@@ -237,7 +323,7 @@ export default function ProfileCardBody({
             ? "Verification pending"
             : verdict === "green"
             ? "Encryption ready"
-            : "Encryption needs setup"}
+            : SETUP_ENCRYPTION}
           {!!pendingVerification && (
             <span className="text-3xs px-1 py-px rounded bg-yellow-400/20 border border-yellow-400/30 text-yellow-400 font-medium leading-none">
               verify
@@ -263,7 +349,7 @@ export default function ProfileCardBody({
         </Row>
         <Row onClick={() => onNavigate("store")} icon={<PointsIcon size={13} />}>
           {currencyTitle()}
-          {/* "1,475q (475q)" — total, then how much of it was EARNED rather than
+          {/* "1,475q (475q earned)" — total, then how much of it was EARNED rather than
               bought. Both carry the glyph: two bare numbers side by side would
               not say that either is the currency.
 
@@ -292,21 +378,24 @@ export default function ProfileCardBody({
             <span className="text-accent">Become a supporter</span>
           )}
         </Row>
-        {me?.isMod && (
+        {(sections ? sections.mod : me?.isMod) && (
           <Row onClick={onOpenMod} icon={<ShieldStar size={13} weight="bold" />}>
             Mod panel
           </Row>
         )}
-        {badges.isAdmin && (
+        {(sections ? sections.admin : badges.isAdmin) && (
           <Row onClick={onOpenAdmin} icon={<GearSix size={13} weight="bold" />}>
             Admin panel
           </Row>
         )}
-        <Row onClick={() => onNavigate("appearance")} icon={<PaintBrushBroad size={13} />}>
-          Chat appearance
+        <Row onClick={() => onNavigate("appearance")} icon={<SlidersHorizontal size={13} />}>
+          Settings
         </Row>
         <Row onClick={() => onNavigate("privacy")} icon={<Brain size={13} />}>
           Privacy
+        </Row>
+        <Row onClick={() => onNavigate("notifications")} icon={<Bell size={13} />}>
+          Notifications
         </Row>
         <Row
           onClick={() => {
@@ -323,7 +412,7 @@ export default function ProfileCardBody({
         </Row>
           </>
         )}
-      </div>
+      </div></OneLineRows.Provider>}
 
       {/* About + Terms & Privacy — this is where a signed-in viewer finds them
           (ChatSidebar's signed-out row keeps them reachable pre-auth). */}

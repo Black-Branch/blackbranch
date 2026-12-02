@@ -1,5 +1,5 @@
-import pool from "@/lib/db";
 import { requireUser } from "@/app/lib/authGuard";
+import { isModerator } from "@/app/lib/admin";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { NextRequest } from "next/server";
 
@@ -14,11 +14,8 @@ export async function POST(req: NextRequest) {
   const action = body?.action === "cancel" ? "cancel" : body?.action === "extend" ? "extend" : "end";
   const addSec = action === "extend" ? Math.min(3600, Math.max(10, parseInt(String(body?.addSec), 10) || 60)) : undefined;
 
-  const { rows } = await pool.query<{ is_mod: boolean; is_admin: boolean }>(
-    `SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`,
-    [matrixId]
-  );
-  const privileged = !!(rows[0]?.is_mod || rows[0]?.is_admin);
+  // The mod gate: a timed-out mod is a creator like anyone else here.
+  const privileged = await isModerator(matrixId);
   if (!privileged) {
     // Creators may end/cancel their own poll early, but not extend it —
     // stretching a running poll is a moderation call.

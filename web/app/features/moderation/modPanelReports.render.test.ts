@@ -16,6 +16,8 @@ const report = (id: number) => ({
 let pending = [report(1)];
 let supportReads = 0;
 const logEntries = [
+  { id: 5, action: "plugin_setting_set", targetId: "site", targetName: null, performedBy: "@m:site.test", modName: "robin", durationMinutes: null, expiresAt: null, reason: "helper dial pace 2", batchId: null, at: new Date().toISOString() },
+  { id: 4, action: "plugin_switch_set", targetId: "site", targetName: null, performedBy: "@m:site.test", modName: "robin", durationMinutes: null, expiresAt: null, reason: "helper active off", batchId: null, at: new Date().toISOString() },
   { id: 3, action: "report_resolved", targetId: "@casey:site.test", targetName: "casey", performedBy: "@m:site.test", modName: "robin", durationMinutes: null, expiresAt: null, reason: "report #1", batchId: null, at: new Date().toISOString() },
   { id: 2, action: "identity_merged", targetId: "aaaaaaaaaaaa", targetName: "casey", performedBy: "@m:site.test", modName: "robin", durationMinutes: null, expiresAt: null, reason: "merged in bbbbbbbbbbbb", batchId: null, at: new Date().toISOString() },
   { id: 1, action: "held_released", targetId: "@casey:site.test", targetName: "casey", performedBy: "@m:site.test", modName: "robin", durationMinutes: null, expiresAt: null, reason: "held by link_gate · #4", batchId: null, at: new Date().toISOString() },
@@ -82,9 +84,9 @@ test("restart: a new mount reads the count from the server again (nothing kept i
   await done();
 });
 
-test("Mod history names merges, resolutions and releases in words", async () => {
+test("Mod history names merges, resolutions, releases and a plugin's switch and setting in words", async () => {
   const { el, done } = await mount({ initialPlace: "history" });
   const shown = [...el.querySelectorAll("[data-action]")].map((s) => s.textContent);
-  assert.deepEqual(shown, ["Report resolved", "Identities merged", "Held message allowed"]);
+  assert.deepEqual(shown, ["Setting changed", "Switched", "Report resolved", "Identities merged", "Held message allowed"]);
   await done();
 });

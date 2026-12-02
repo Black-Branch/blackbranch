@@ -105,7 +105,7 @@ test("a draft shows the start line and composer, and 'Send message request' asks
   const m = mount(win({ draft: true }, { request: () => { requested += 1; } }));
   const body = m.q("[data-dm-draft]")!;
   assert.ok(body, "the draft body renders");
-  assert.match(body.textContent ?? "", /This is the start of your conversation with casey\./);
+  assert.match(body.textContent ?? "", /No messages with casey yet/);
   assert.doesNotMatch(m.q('[role="dialog"]')!.textContent ?? "", /wants to send you messages/);
   const named = (t: string) => [...body.querySelectorAll("button")].find((b) => b.textContent === t);
   click(named("Send message request")!);
@@ -189,6 +189,26 @@ test("a Block result line replaces the request's buttons", () => {
   assert.match(m.q('[role="dialog"]')!.textContent ?? "", /Blocked — undo in Settings › Behavior/);
   assert.deepEqual(buttons(m).filter((t) => /^(Accept|Decline|Block)$/.test(t)), []);
   m.unmount();
+});
+
+// Task 62: the encryption ask's one line in an encrypted conversation's window, while this device
+// is not set up — the same name and button as the Community's ask; never the full ask in this
+// small window, and nothing for a device that is set up.
+test("an encrypted conversation on a device that is not set up carries the 'Set up encryption' line", () => {
+  const withWin = (setupEncryption: boolean, encrypted: boolean) =>
+    React.cloneElement(win({ roomId: "!dm", caution: null, encrypted }), { setupEncryption });
+  const a = mount(withWin(true, true));
+  const line = a.q('[data-encryption-ask="line"]');
+  assert.ok(line, "the line is there");
+  assert.ok([...line.querySelectorAll("button")].some((b) => b.textContent === "Set up encryption"));
+  assert.equal(a.q('[data-encryption-ask="full"]'), null, "never the full ask in the DM window");
+  a.unmount();
+  const b = mount(withWin(false, true));
+  assert.equal(b.q("[data-encryption-ask]"), null, "a set-up device: nothing");
+  b.unmount();
+  const c = mount(withWin(true, false));
+  assert.equal(c.q("[data-encryption-ask]"), null, "not encrypted: the red caution says so instead");
+  c.unmount();
 });
 
 test("an announcement slides up for everyone with its text and who sent it, then closes itself (20 s — shortened here)", async () => {

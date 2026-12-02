@@ -14,7 +14,7 @@
   "scripts": {
     "start": "node index.js",
     "test": "node --test",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings 0",
     "check:orphans": "node ../tools/check-orphans.mjs stream-ingest",
     "check:owner-literals": "node ../tools/check-owner-literals.mjs stream-ingest",
     "check:all": "npm run lint && npm run check:orphans && npm run check:owner-literals && npm run check:owner-seam && npm run check:instance-schema",

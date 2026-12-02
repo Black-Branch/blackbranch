@@ -9,6 +9,8 @@ export type Device = {
   display_name?: string | null;
   last_seen_ts?: number | null;
   verified?: boolean | null;
+  /** The site's own announcements session, by the server's kept id, with no keys (deviceTrust.ts). */
+  siteOwn?: boolean;
 };
 
 export type RestoreProgress = { imported: number; total: number } | null;

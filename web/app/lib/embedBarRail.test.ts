@@ -108,3 +108,12 @@ test("the rail's wrapper is the width-pressure container: the rail's @container 
   assert.match(bar, /\}\s*$/);
 });
 
+
+test("folded and offline with something on Featured, the rail names Featured; Home's Watch unfolds to it (task 65)", () => {
+  assert.match(bar, /labelled: m === "community" && active === null && tones\.community !== "off" && tones\.live !== "live",/);
+  const view = read("../components/StreamView.tsx");
+  // The rail's own pick: it writes the fold key when folded, so Watch is never a press that does nothing.
+  assert.equal((view.match(/onWatchCommunity=\{\(\) => selectMode\("community"\)\}/g) ?? []).length, 2, "both Home hosts");
+  assert.doesNotMatch(view, /onWatchCommunity=\{\(\) => setSource\("community"\)\}/);
+  assert.match(view, /\{ ssr: false \}\);\s*$/); // END anchor
+});

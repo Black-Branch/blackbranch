@@ -341,7 +341,7 @@ test("the route wires the ceiling before the platforms, and the ban route record
     assert.ok(region.indexOf(write) > 0, `${verb}: the write was not found`);
   }
   assert.doesNotMatch(lift, /DELETE FROM site\.bans/, "the lift goes through the statement that records it");
-  assert.match(lift, /await requestReconcile\(\);\s*return Response\.json\(\{ ok: true, batchId, platforms: \[\.\.\.platforms\] \}\);\s*\}\s*$/, "vacuity: the end of the file was read");
+  assert.match(lift, /await requestReconcile\(\);\s*return Response\.json\(\{ ok: true, target: targetId \?\? canonicalId, who: \(await reachedText\(targets, named\)\) \?\? named\.who, batchId, platforms: \[\.\.\.platforms\], accounts: targets\.length \}\);\s*\}\s*$/, "vacuity: the end of the file was read");
 });
 
 test("a moderator granted or removed (/mod, /unmod, the card, the panel: all through setmod) asks for a run", () => {

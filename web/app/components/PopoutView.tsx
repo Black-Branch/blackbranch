@@ -4,8 +4,11 @@ import { useRef } from "react";
 import { ChatSidebar } from "@/app/features/chat";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useKeyboardLift } from "@/app/lib/useKeyboardLift";
+import { usePlatformStates } from "@/app/lib/usePlatformStates";
 import type { ChatMsg } from "@/app/lib/chatMsg";
 import type { EmoteMap } from "@/app/lib/emoteMap";
+
+const NO_STATES = { at: 0, platforms: {} };
 
 export default function PopoutView({
   isSignedIn,
@@ -29,6 +32,10 @@ export default function PopoutView({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useKeyboardLift(rootRef);
+  // The pop-out is its own document: it reads the platforms' live states itself (the connect frame
+  // and every change), so its chat box leaves out a platform that cannot take a line, as the
+  // stream page's does (platformLineReach.ts). In the first commit, before the socket opens.
+  usePlatformStates(NO_STATES);
   return (
     // The popout has no video column — the lifted page's top exits
     // the viewport (clipped by html's overflow-hidden), which is the model's

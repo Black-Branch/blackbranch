@@ -26,6 +26,10 @@ function fakeConfig(values = {}) {
     values,
     get: (k) => (k in values ? values[k] : null),
     writeInternal: async (k, v) => { values[k] = v; return { status: 200, body: { ok: true } }; },
+    // instance-config's lock: a key named in `serverSet` is set by a service's environment.
+    serverSet: new Set(),
+    forced(k) { return { readers: ['stream-api', 'stream-ingest'], forced: this.serverSet.has(k) ? { 'stream-api': false } : {} }; },
+    stored(k) { return k in this.values ? this.values[k] : undefined; },
     snapshot: () => ({ state: { loaded: true } }),
   };
 }

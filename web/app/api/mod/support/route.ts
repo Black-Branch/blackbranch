@@ -5,6 +5,8 @@ import { NATIVE_SQL } from "@/app/lib/nativePlatform";
 import { appendModLog } from "@/app/lib/modlog";
 import { reportResolvedEntry } from "@/app/lib/modlogActions";
 import { NextRequest } from "next/server";
+import { parseTicketNo } from "@/app/lib/support/ticketNumber";
+import { TICKET_COLS, readTicket, readResolvedTickets } from "@/app/lib/support/ticketReads";
 
 export const runtime = "nodejs";
 
@@ -24,16 +26,28 @@ async function isAdminId(id: string): Promise<boolean> {
   return rows[0]?.is_admin === true;
 }
 
-export async function GET() {
+// GET ?ticket=<n> → { ticket } — that one ticket, open or resolved (null when there is none): the
+// Admin Panel's "find by number". GET ?status=resolved → { tickets } — the 50 most recently resolved.
+// Both are tickets only, ADMINS only, like the open list.
+export async function GET(req: NextRequest) {
   const modId = await requireMod();
   if (typeof modId !== "string") return modId;
 
   let admin: boolean;
   try { admin = await isAdminId(modId); } catch { return unavailable(); }
+  const q = req.nextUrl.searchParams;
+  const one = q.get("ticket");
+  if (one !== null || q.get("status") === "resolved") {
+    if (!admin) return new Response("Forbidden", { status: 403 });
+    if (one !== null) {
+      const id = parseTicketNo(one);
+      return Response.json({ ticket: id === null ? null : await readTicket(pool, id) });
+    }
+    return Response.json({ tickets: await readResolvedTickets(pool) });
+  }
   const [tickets, reports] = await Promise.all([
     admin ? pool.query(
-      `SELECT t.id, t.kind, t.body, t.transcript, t.created_at,
-              COALESCE(u.display_name, t.matrix_id) AS who
+      `SELECT ${TICKET_COLS}
        FROM site.support_tickets t
        LEFT JOIN site.users u ON u.matrix_id = t.matrix_id
        WHERE t.status = 'open'

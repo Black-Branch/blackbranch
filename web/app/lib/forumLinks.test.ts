@@ -33,16 +33,16 @@ import path from "node:path";
 import { stripComments } from "./testSource.ts";
 const readSrc = (rel: string) => stripComments(fs.readFileSync(path.join(process.cwd(), rel), "utf8"));
 
-test("both hosts claim the thread deep link in a LAYOUT effect, each for its own viewport", () => {
+test("both hosts claim the thread deep link in a LAYOUT effect, each only where the layout keeps Forums (tabHostFor)", () => {
   const dock = readSrc("app/components/BottomDock/index.tsx");
   const chat = readSrc("app/features/chat/ChatSidebar.tsx");
-  for (const [src, guard] of [[dock, "if (narrowViewportNow()) return;"], [chat, "if (!narrowViewportNow()) return;"]] as const) {
+  for (const [src, guard] of [[dock, 'if (tabHostFor("forums") !== "dock") return;'], [chat, 'if (tabHostFor("forums") !== "chat") return;']] as const) {
     const at = src.indexOf("window.addEventListener(OPEN_FORUM_THREAD_EVENT, onThread);");
     assert.ok(at > 0, "listener registered");
     const effectAt = src.lastIndexOf("useLayoutEffect(() => {", at);
     const passiveAt = src.lastIndexOf("useEffect(() => {", at);
     assert.ok(effectAt > passiveAt, "the listener lives in a useLayoutEffect, not a passive effect");
-    assert.ok(src.includes(guard), `viewport guard: ${guard}`);
+    assert.ok(src.includes(guard), `host guard: ${guard}`);
     assert.ok(src.includes("claimEvent(e);"), "the host claims the event");
     assert.ok(src.includes("openThread={pendingThread}"), "the pending thread reaches the tab");
   }

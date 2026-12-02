@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import type { EncryptionVerdict } from "@/app/lib/encryptionMemory";
+import { EncryptionSetupAsk } from "./EncryptionSetupAsk";
 
-// The community timeline's line above a DM's messages: "Not encrypted" (with Enable), or
-// "Session unverified" while this device is not cross-signed.
+// The community timeline's line above an encrypted conversation's messages (a DM, a private room):
+// "Not encrypted" (with Enable) for a DM that is not, or the encryption ask (EncryptionSetupAsk,
+// "Set up encryption") while this device is not cross-signed.
 //
 // It reads the APP-WIDE verdict (useEncryptionStatus, which the caller passes in), available
 // synchronously from the first render — the remembered verdict before Matrix has checked — so for
@@ -42,10 +44,5 @@ export function EncryptionBanner({ encrypted, verdict, onEnable }: {
 
   if (verdict !== "red") return null;
 
-  return (
-    <div data-encryption-banner="" className={`${box} bg-yellow-900/20 border border-yellow-700/30 text-yellow-400/80`}>
-      <span>⚠️</span>
-      <span className="truncate">Session unverified — open Devices &amp; Security to verify</span>
-    </div>
-  );
+  return <EncryptionSetupAsk />;
 }

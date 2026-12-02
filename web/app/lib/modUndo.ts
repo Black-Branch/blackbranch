@@ -11,6 +11,8 @@ export type Undoable = {
   label: string;
   /** Epoch ms the Undo stops being offered. */
   until: number;
+  /** The status line of the same action (modPropagation.ts): the Undo is drawn in that line's box. */
+  line: number | null;
 };
 
 type Entry = Undoable & { undo: () => Promise<{ ok: true } | { ok: false; error: string }>; timer: ReturnType<typeof setTimeout> | null };
@@ -23,7 +25,7 @@ let nextId = 1;
 const subs = new Set<() => void>();
 
 function changed() {
-  snapshot = entries.map(({ id, label, until }) => ({ id, label, until }));
+  snapshot = entries.map(({ id, label, until, line }) => ({ id, label, until, line }));
   for (const fn of Array.from(subs)) fn();
 }
 
@@ -42,9 +44,9 @@ export function flushUndos(): void {
 }
 
 /** Offer an Undo for an action already applied, for `ms`. */
-export function offerUndo(label: string, undo: Entry["undo"], ms = UNDO_MS): number {
+export function offerUndo(label: string, undo: Entry["undo"], ms = UNDO_MS, line: number | null = null): number {
   const id = nextId++;
-  const e: Entry = { id, label, until: Date.now() + ms, undo, timer: null };
+  const e: Entry = { id, label, until: Date.now() + ms, line, undo, timer: null };
   e.timer = setTimeout(() => finish(id), ms);
   entries = [...entries, e];
   changed();

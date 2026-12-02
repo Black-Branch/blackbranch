@@ -415,6 +415,50 @@ test('home: StopStreamBroadcast and StreamerIsLive on the channel note push hint
   }
 });
 
+test('kickChatModesLine: the chat modes as on/off and minutes, never a value outside them', async () => {
+  const { kickChatModesLine } = await import('./kick.js');
+  // The shape Kick sends (keys as logged on 11-06; mode objects as /chatroom answers them).
+  const ev = {
+    id: Number(CHATROOM_ID), subscribers_mode: { enabled: false }, emotes_mode: { enabled: false },
+    slow_mode: { enabled: true, message_interval: 5 }, followers_mode: { enabled: true, min_duration: 1 },
+    account_age: { enabled: true, min_duration: 1440 },
+  };
+  assert.equal(kickChatModesLine(JSON.stringify(ev)), 'followers=on(1m) subscribers=off slow=on(5s) emotes=off account_age=on(1440m)');
+  assert.equal(kickChatModesLine({ ...ev, followers_mode: { enabled: false, min_duration: 10 } }).split(' ')[0], 'followers=off');
+  assert.equal(kickChatModesLine({ ...ev, followers_mode: 'casey' }).split(' ')[0], 'followers=?', 'a drifted field never prints its value');
+  assert.equal(kickChatModesLine({ id: 1, other: 'casey' }), 'id=1 keys=[id,other]', 'nothing readable: the shape, as before');
+  assert.equal(kickChatModesLine('not json'), 'unparsed, 8 bytes');
+});
+
+test('home: a ChatroomUpdatedEvent writes ONE chat-modes line and leaves the discovery net', async () => {
+  const server = await fakeCentrifugo((conn) => scriptHandshake(conn));
+  const http = stubKickHttp(server.url);
+  const out = captureConsole();
+  process.env.KICK_CHATROOM_ID = CHATROOM_ID;
+  process.env.KICK_CHANNEL_ID = CHANNEL_ID;
+  let h;
+  try {
+    h = await startKick();
+    const conn = await waitFor(() => server.conns[0], 'connection');
+    await waitFor(() => conn.cmds.filter((c) => c.subscribe).length === 2, 'the channel subscribe');
+    conn.sock.send(channelPush('App\\Events\\ChatroomUpdatedEvent', {
+      id: Number(CHATROOM_ID), subscribers_mode: { enabled: false }, emotes_mode: { enabled: false },
+      slow_mode: { enabled: false, message_interval: 0 }, followers_mode: { enabled: true, min_duration: 1 },
+      account_age: { enabled: false, min_duration: 0 },
+    }, `chatrooms.${CHATROOM_ID}.v2`));
+    await waitFor(() => out.has(/^\[kick\] chat modes /), 'the chat-modes line');
+    assert.ok(out.has(/^\[kick\] chat modes followers=on\(1m\) subscribers=off slow=off emotes=off account_age=off$/, 'log'));
+    assert.ok(!out.has(/unbound event App\\Events\\ChatroomUpdatedEvent/), 'no longer in the discovery net');
+  } finally {
+    h?.stop();
+    delete process.env.KICK_CHATROOM_ID;
+    delete process.env.KICK_CHANNEL_ID;
+    out.restore();
+    http.restore();
+    await server.close();
+  }
+});
+
 test('relay: a stream event on a relay\'s socket notes no hint (another channel\'s stream is not ours)', async () => {
   const { lastHint, noteHint } = await import('../lib/liveHints.js');
   noteHint('kick', 'live', 1_000);
@@ -497,7 +541,8 @@ test('home: a Kick ban push writes one receipt line with ids only and asks the m
   let h;
   try {
     h = await homeBanRun(server, out, posted);
-    assert.deepEqual(posted, [{ platform: 'kick', platformUserId: '131902950', username: 'robin' }]);
+    // What Kick says goes on to the record (task 112): a ban, and who made it.
+    assert.deepEqual(posted, [{ platform: 'kick', platformUserId: '131902950', username: 'robin', kind: 'ban', byPlatformUserId: '2', byName: 'casey' }]);
     assert.equal(out.lines.filter((l) => /^\[kick\] moderation /.test(l.text)).length, 1, 'one line per event');
     assert.ok(!out.lines.some((l) => /robin|casey/.test(l.text)), 'no name in any line');
   } finally {

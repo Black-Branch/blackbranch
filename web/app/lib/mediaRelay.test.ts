@@ -152,7 +152,7 @@ test("the media route relays through the gate and the cap, never arrayBuffer()",
   assert.match(src, /relayMedia\(/);
   assert.match(src, /mediaGate\.acquire\(/);
   const relays = src.match(/relayMedia\([^;]*\);/g) ?? [];
-  assert.equal(relays.length, 2, "both relay sites read");
+  assert.equal(relays.length, 3, "all three relay sites read (the token retry, the upstream, the signed-out forum fallback)");
   for (const r of relays) {
     assert.match(r, /maxMs: RELAY_MAX_MS/, "every relay is bounded on its own clock");
     assert.match(r, /\bsignal(?:: \w+)?,?\s*\}\)/, "every relay observes its upstream deadline");

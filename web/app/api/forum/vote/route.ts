@@ -4,6 +4,7 @@ import { getMatrixSession, endedSessionResponse } from "@/app/lib/matrixSession"
 import { resolveIdentities } from "@/lib/socialCredit";
 import { createSlidingWindowLimiter } from "@/app/lib/rateLimit";
 import { forumReader, ForumReaderUnavailable } from "@/app/lib/forumReader";
+import { forumChanged } from "@/app/lib/forumLiveServer";
 import { NextRequest } from "next/server";
 
 // Forum voting (site-only — see migrate-v37). Votes on posts AND comments
@@ -132,5 +133,6 @@ export async function POST(req: NextRequest) {
      FROM site.forum_votes WHERE room_id = $1 AND event_id = $2`,
     [roomId, eventId]
   );
+  forumChanged(roomId);
   return Response.json({ score: rows[0].score as number, myVote: vote === 0 ? null : vote });
 }

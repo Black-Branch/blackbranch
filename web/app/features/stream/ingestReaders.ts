@@ -15,7 +15,6 @@ export type LiveChip = { state: LiveState; words: string; head: string; why: str
 export type ReaderRow = { platform: string; state: ReaderState | null; since: string | null; error: string | null; live: LiveChip | null };
 
 /** Shown under YouTube's row: when an ended YouTube broadcast reads as ended. */
-export const YOUTUBE_LIVE_NOTE = "YouTube ends the broadcast about a minute after you stop only when auto-stop is on in YouTube Studio; otherwise it stays live until you end it there.";
 
 const LIVE_STATES: readonly LiveState[] = ["live", "offline", "unknown", "upcoming"];
 const STALE_MIN = Math.round(PLATFORM_LIVENESS.STALE_ANSWER_MS / 60_000);

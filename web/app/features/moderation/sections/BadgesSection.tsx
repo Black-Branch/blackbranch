@@ -83,7 +83,7 @@ export default function BadgesSection() {
   async function setPrice(id: number, current: number | null | undefined) {
     if (busy) return;
     const raw = window.prompt(
-      `Store price in ${currencyName()} (1 = 1¢). Empty or 0 removes it from the store.`,
+      `Store price in ${currencyName()} (1 = 1¢; empty or 0 takes it off sale)`,
       current ? String(current) : ""
     );
     if (raw === null) return;
@@ -141,8 +141,8 @@ export default function BadgesSection() {
                   onClick={() => setPrice(b.id, b.coinPrice)}
                   disabled={busy || !!b.isSubscriber || !!b.isMod}
                   title={
-                    b.isSubscriber || b.isMod ? "Supporter and mod badges can't be sold"
-                    : b.coinPrice ? `In the store: ${b.coinPrice} ${currencyName(b.coinPrice)} — click to change`
+                    b.isSubscriber || b.isMod ? "Not for sale"
+                    : b.coinPrice ? `${b.coinPrice} ${currencyName(b.coinPrice)}`
                     : "Put in the coin store"
                   }
                   className={`transition-colors ${

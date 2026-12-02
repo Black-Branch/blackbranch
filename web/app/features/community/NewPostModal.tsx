@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAT_FONT } from "@/app/lib/chatFont";
+import { FIELD_CHAT_FONT, fieldFont } from "@/app/lib/chatFont";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Window } from "@/app/components/chrome";
 import { EventType } from "matrix-js-sdk";
@@ -37,19 +37,25 @@ export function NewPostModal({
   onPosted,
   initialTitle = "",
   initialBody = "",
+  initialTags = [],
+  edit,
 }: {
   room: Room;
   onClose: () => void;
-  /** Fired with the new post's event id after a successful send. */
+  /** Fired with the new post's event id after a successful send (an edit: the post's own id). */
   onPosted?: (eventId: string) => void;
   /** Pre-fill (e.g. from a feed "Suggest"): the title field and the body. */
   initialTitle?: string;
   initialBody?: string;
+  initialTags?: string[];
+  /** Editing the viewer's own post: an m.replace whose new content has the same shape a new
+   *  post has (an image post keeps its picture). */
+  edit?: { eventId: string; original: Record<string, unknown> };
 }) {
   const { client } = useMatrixClient();
   const [title, setTitle] = useState(initialTitle);
   const [bodyText, setBodyText] = useState(initialBody);
-  const [tagText, setTagText] = useState("");
+  const [tagText, setTagText] = useState(() => initialTags.map((t) => `#${t}`).join(" "));
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -99,7 +105,26 @@ export function NewPostModal({
       // Human body: title line (if any) then the description.
       const humanBody = [cleanTitle, desc].filter(Boolean).join("\n\n") + tagLine;
 
-      if (file) {
+      if (edit) {
+        const o = edit.original;
+        const media = o.msgtype === "m.image" || o.msgtype === "m.file"
+          ? { msgtype: o.msgtype, url: o.url, ...(o.info ? { info: o.info } : {}), ...(o.filename ? { filename: o.filename } : {}) }
+          : { msgtype: "m.text" };
+        const newContent = {
+          ...media,
+          body: humanBody,
+          [FORUM_TITLE_KEY]: cleanTitle,
+          [FORUM_TAGS_KEY]: tags,
+          ...(desc ? { [FORUM_BODY_KEY]: desc } : {}),
+        };
+        await client.sendEvent(room.roomId, EventType.RoomMessage, {
+          ...newContent,
+          body: `* ${humanBody}`,
+          "m.new_content": newContent,
+          "m.relates_to": { rel_type: "m.replace", event_id: edit.eventId },
+        } as unknown as TimelineEvents[EventType.RoomMessage]);
+        onPosted?.(edit.eventId);
+      } else if (file) {
         // Image post: the root IS the image so the list thumbnail works. The
         // description rides in FORUM_BODY_KEY (body = title as a caption).
         const isImage = file.type.startsWith("image/");
@@ -137,7 +162,7 @@ export function NewPostModal({
       onClose();
     } catch (e) {
       console.error("[Forum] new post failed", e);
-      setError("Couldn't post. Try again.");
+      setError(edit ? "Couldn't save the edit. Try again." : "Couldn't post. Try again.");
       setBusy(false);
     }
   }
@@ -145,8 +170,8 @@ export function NewPostModal({
   return (
     <Window
       presentation="dialog"
-      name={`New post in #${room.name || "forum"}`}
-      title={`New post in #${room.name || "forum"}`}
+      name={edit ? "Edit post" : `New post in #${room.name || "forum"}`}
+      title={edit ? "Edit post" : `New post in #${room.name || "forum"}`}
       onClose={onClose}
       width={512}
     >
@@ -158,7 +183,7 @@ export function NewPostModal({
           maxLength={160}
           placeholder="Title"
           className="bg-scrim border border-control rounded-md px-3 py-2 text-heading outline-none focus:border-accent font-semibold"
-          style={{ fontSize: "var(--text-chat-lg)", fontFamily: "var(--chat-font-family, inherit)" }}
+          style={{ fontSize: fieldFont("var(--text-chat-lg)"), fontFamily: "var(--chat-font-family, inherit)" }}
         />
 
         <textarea
@@ -167,7 +192,7 @@ export function NewPostModal({
           placeholder="Write something… (use #tags anywhere)"
           rows={5}
           className="bg-scrim border border-control rounded-md px-3 py-2 text-heading outline-none focus:border-accent resize-none"
-          style={{ fontSize: CHAT_FONT, fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"] }}
+          style={{ fontSize: FIELD_CHAT_FONT, fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"] }}
         />
 
         <input
@@ -175,7 +200,7 @@ export function NewPostModal({
           onChange={(e) => setTagText(e.target.value)}
           placeholder="Tags — #clips #question (optional)"
           className="bg-scrim border border-control rounded-md px-3 py-1.5 text-body outline-none focus:border-accent"
-          style={{ fontSize: "var(--text-chat-md)", fontFamily: "var(--chat-font-family, inherit)" }}
+          style={{ fontSize: fieldFont("var(--text-chat-md)"), fontFamily: "var(--chat-font-family, inherit)" }}
         />
 
         {tags.length > 0 && (
@@ -188,8 +213,8 @@ export function NewPostModal({
           </div>
         )}
 
-        {/* Image attach */}
-        <div className="flex items-center gap-3">
+        {/* Image attach (a new post only: an edit changes the words, the picture stays) */}
+        {!edit && <div className="flex items-center gap-3">
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
           {previewUrl ? (
             <div className="relative">
@@ -213,7 +238,7 @@ export function NewPostModal({
               Add image
             </button>
           )}
-        </div>
+        </div>}
 
         {error && <p className="text-rose-400 text-xs">{error}</p>}
 
@@ -224,7 +249,7 @@ export function NewPostModal({
             disabled={!title.trim() || busy}
             className="rounded-md px-4 py-1.5 text-sm font-semibold text-strong bg-[#5865f2] hover:bg-[#4f5bd5] disabled:opacity-40 transition-colors"
           >
-            {busy ? "Posting…" : "Post"}
+            {busy ? (edit ? "Saving…" : "Posting…") : (edit ? "Save" : "Post")}
           </button>
         </div>
       </div>

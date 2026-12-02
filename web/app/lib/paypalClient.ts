@@ -111,7 +111,7 @@ export async function paypalAccessToken(f: typeof fetch = fetch): Promise<string
         body: "grant_type=client_credentials",
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) throw new Error(`paypal token: ${res.status}`);
+      if (!res.ok) throw new PaypalCallError("token", res.status, await res.text().catch(() => ""));
       const json = (await res.json()) as { access_token: string; expires_in: number };
       // 60s short of the stated lifetime so an in-flight request can't expire mid-call.
       cached = { token: json.access_token, expiresAt: Date.now() + (json.expires_in - 60) * 1000 };
@@ -184,7 +184,7 @@ export async function createPaypalOrder(
     }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`paypal create order: ${res.status}`);
+  if (!res.ok) throw new PaypalCallError("order", res.status, await res.text().catch(() => ""));
   const json = (await res.json()) as { id: string };
   return { orderId: json.id };
 }
@@ -274,7 +274,47 @@ export async function capturePaypalOrder(
   if (res.status === 422 && isOrderAlreadyCaptured(bodyText)) {
     return { captured: true, alreadyCaptured: true };
   }
-  throw new Error(`paypal capture order: ${res.status}`);
+  throw new PaypalCallError("capture", res.status, bodyText);
+}
+
+/** Which of our calls to PayPal refused. */
+type PaypalCall = "token" | "order" | "capture";
+
+/**
+ * A non-2xx from PayPal, as the routes may log it (task 89: five refused tips in a night left not
+ * one line). It keeps the call, the status, PayPal's issue code (`details[].issue`, read
+ * structurally) and its `debug_id` — what PayPal support asks for — and NOTHING else of the body,
+ * which can carry payer fields. Both are shape-checked; anything else is dropped. The message stays
+ * `paypal <call>: <status>`, as before.
+ */
+class PaypalCallError extends Error {
+  readonly call: PaypalCall;
+  readonly status: number;
+  readonly issue: string | null;
+  readonly debugId: string | null;
+  constructor(call: PaypalCall, status: number, bodyText: string) {
+    super(`paypal ${call === "order" ? "create order" : call === "capture" ? "capture order" : "token"}: ${status}`);
+    this.call = call;
+    this.status = status;
+    let parsed: { details?: Array<{ issue?: unknown }>; debug_id?: unknown } | null = null;
+    try { parsed = JSON.parse(bodyText); } catch { parsed = null; }
+    const issue = Array.isArray(parsed?.details) ? parsed.details[0]?.issue : undefined;
+    this.issue = typeof issue === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(issue) ? issue : null;
+    const debugId = parsed?.debug_id;
+    this.debugId = typeof debugId === "string" && /^[A-Za-z0-9]{1,40}$/.test(debugId) ? debugId : null;
+  }
+}
+
+/**
+ * What a route may log and tell about a thrown PayPal call: `charged` is "no" only where no money
+ * can have moved — the token was refused (the capture was never sent), or PayPal ANSWERED the
+ * order or capture with a 4xx (it refused it). A 5xx, a timeout or a network failure is "unknown":
+ * PayPal may have taken the money, so the tipper is told to check PayPal before trying again.
+ */
+export function paypalRefusalOf(e: unknown): { call: PaypalCall | "unknown"; status: number | null; issue: string | null; debugId: string | null; charged: "no" | "unknown" } {
+  if (!(e instanceof PaypalCallError)) return { call: "unknown", status: null, issue: null, debugId: null, charged: "unknown" };
+  const charged = e.call === "token" || (e.status >= 400 && e.status < 500) ? "no" : "unknown";
+  return { call: e.call, status: e.status, issue: e.issue, debugId: e.debugId, charged };
 }
 
 // PayPal's real 422 envelope echoes the issue code into `links[].href` (its

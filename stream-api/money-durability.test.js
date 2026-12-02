@@ -56,7 +56,11 @@ function harness({ poolQuery, ttsEnabled = true, sounds, cardBuilder } = {}) {
   const calls = [];
   const log = (fn, x) => { calls.push({ fn, ...x }); };
   const money = createMoney({
-    pool: { query: poolQuery || (async () => ({ rows: [{}], rowCount: 1 })) },
+    pool: (() => {
+      const query = poolQuery || (async () => ({ rows: [{}], rowCount: 1 }));
+      // A boost's update runs on its own connection under the sticker's lock (task 113): the same answers.
+      return { query, connect: async () => ({ query, release() {} }) };
+    })(),
     economics: {
       stripeNet: (usd) => usd * 0.83,
       formatUSD: (u) => `$${u.toFixed(2)}`,
@@ -142,7 +146,7 @@ test('fireStreamEffects threads input.eventId into logSupport and honours "dupli
   const alert = createAlert({
     broadcast: () => {}, bufferPush: () => {},
     supportBar: { add: (usd) => { barAdds.push(usd); return { deltaSeconds: 3 }; } },
-    obs: null, tts: null, lights: null,
+    obs: null, tts: null, outputs: null,
     logSupport: async (row) => { logged.push(row); return { canonicalId: 'c', duplicate: true }; },
     persistCard: async () => 1,
     maskBlacklist: (s) => s,
@@ -166,7 +170,7 @@ test('a failed logSupport notifies, marked critical, with no username in the pus
   const alert = createAlert({
     broadcast: () => {}, bufferPush: () => {},
     supportBar: { add: () => ({ deltaSeconds: 1 }) },
-    obs: null, tts: null, lights: null,
+    obs: null, tts: null, outputs: null,
     sleep: async () => {},
     logSupport: async () => { if (++attempts < 3) throw new Error('connection terminated'); return { duplicate: false }; },
     persistCard: async () => 1,

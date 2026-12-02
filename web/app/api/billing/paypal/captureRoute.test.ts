@@ -53,7 +53,8 @@ test("the limiter keys on the signed-in user, else the client IP — same shape 
   assert.match(src, /const isPaypalCaptureLimited = createSlidingWindowLimiter\(/);
   assert.match(src, /isPaypalCaptureLimited\(matrixId \?\? ipKey\(req\)\)/);
   const limiterCall = src.indexOf("isPaypalCaptureLimited(matrixId");
-  assert.match(src.slice(limiterCall, limiterCall + 150), /status: 429/, "a limited caller must be refused with 429");
+  // 300, not 150: the refusal's journal line (task 89) sits between the check and the answer.
+  assert.match(src.slice(limiterCall, limiterCall + 300), /status: 429/, "a limited caller must be refused with 429");
 });
 
 test("a guest (null matrixId) is accepted — auth() result is never required", () => {
@@ -61,21 +62,19 @@ test("a guest (null matrixId) is accepted — auth() result is never required", 
   assert.doesNotMatch(src, /if \(!matrixId\)/);
 });
 
-test("capturePaypalOrder is called, and a throw answers 502 with one console.error naming the order id only", () => {
+test("capturePaypalOrder is called, and a throw answers 502 with one [paypal] line naming the order id (task 89: the line also carries PayPal's status/issue/debug id — paypalRefusalTrace.test.ts)", () => {
   const callAt = src.indexOf("capturePaypalOrder(");
   assert.ok(callAt > 0, "capturePaypalOrder must actually be called");
   const tryAt = src.lastIndexOf("try {", callAt);
   assert.ok(tryAt >= 0 && tryAt < callAt, "capturePaypalOrder must be called inside its own try");
   const catchAt = src.indexOf("catch", callAt);
   assert.ok(catchAt > callAt, "no catch found after the capturePaypalOrder call");
-  const catchBlock = src.slice(catchAt, src.indexOf("}", src.indexOf("{", catchAt)) + 1);
+  const catchBlock = src.slice(catchAt, src.indexOf("return Response.json({ ok: true })", catchAt));
   assert.match(catchBlock, /status: 502/, "a capture failure must answer 502");
-  assert.match(catchBlock, /console\.error\(/, "a capture failure must be logged");
-  assert.match(catchBlock, /orderId/, "the log must name the order id");
+  assert.match(catchBlock, /logPaypalRefusal\("capture", "paypal_refused", \{ order: orderId/, "a capture failure must be logged, naming the order id");
   // The response body PayPal sent back is never logged, per capturePaypalOrder's
-  // own contract — the catch only ever sees the thrown Error, which carries a
-  // status code, never the raw body.
-  assert.doesNotMatch(catchBlock, /err\.message|\(e as Error\)\.message|error\.message/, "the catch must not log the caught error's message — capturePaypalOrder's throw carries only a status code today, but naming the order id (not the error) is the stable contract this pins");
+  // own contract — only what paypalRefusalOf keeps.
+  assert.doesNotMatch(catchBlock, /err\.message|\(e as Error\)\.message|error\.message|e\.message/, "the catch must not log the caught error's message");
 });
 
 test("success returns { ok: true }", () => {

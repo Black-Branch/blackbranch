@@ -478,7 +478,7 @@ test("subscription state in any delivery order", { skip }, async (t) => {
 // even when the Dashboard's last-retry action sends no status change (A1-08). The route imports pg
 // and Stripe at load, so this is a scan; the decision itself runs above.
 test("wiring: invoice.payment_failed re-syncs the invoice's subscription", () => {
-  const src = readFileSync(new URL("../api/billing/webhook/route.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("./stripeWebhookApply.ts", import.meta.url), "utf8");
   assert.match(src.trimEnd().slice(-120), /invalidateTier\(matrixId\);\s*\}$/, "vacuity anchor: the route was read to its end");
   assert.match(src, /case "invoice\.payment_failed": \{\s*await handleInvoicePaymentFailed\(event\);[\s\S]{0,600}if \(subId\) await syncSubscription\(\{ id: subId \}, event\.created\);/);
 });

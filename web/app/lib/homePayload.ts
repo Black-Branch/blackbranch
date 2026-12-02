@@ -8,11 +8,18 @@ import type { Vod } from "./vods.ts";
 import type { LastStream } from "./lastStream.ts";
 import type { HomeThread } from "./forumModel.ts";
 import type { HomeBoards } from "./boardFaces.ts";
+import type { HomeHighlight } from "./homeHighlights.ts";
 
 export type HomeStatus = {
   live: boolean;
   viewers: number | null;
   community: { name: string; avatarUrl: string | null } | null;
+  /** ms epoch of the streamer's next scheduled stream (YouTube's upcoming broadcast), present only
+   *  while one is scheduled and the streamer is offline. */
+  nextStart?: number;
+  /** The Featured videos (the community playlist) are there to play: only while nobody is live.
+   *  Absent in a body cached before the field = false. */
+  playlist?: boolean;
 };
 
 /** A Home news row IS the feed item: the widget shows its
@@ -28,10 +35,23 @@ export type HomePayload = {
   threads: HomeThread[] | null;
   /** The Leaderboard's top fives, every face × window. */
   boards: HomeBoards | null;
+  /** The chat messages pinned most recently (homeHighlights.ts) — laid over the cached body at every
+   *  answer (homeCache.ts), never cached with it. Absent in a body remembered from
+   *  before Highlights existed — read as none. */
+  highlights?: HomeHighlight[] | null;
   /** The platforms this install is set up with (homePlatforms) — the sign-in logos. [] when the
    *  read failed: no logo is shown on a guess. */
   platforms: string[];
   generatedAt: string;
+  /** What Active threads and News can be narrowed to on this install (task 102): its forums and its
+   *  feeds, each by shortId (lib/homeChoices.ts) with its name. Absent in an older body = none. */
+  choices?: { forums: { id: string; name: string }[]; feeds: { id: string; name: string }[] };
+  /** The choices this body answers (choicesQuery: "" = the defaults), so a body remembered for
+   *  other choices is never shown as the answer to these (useHomeData). */
+  chosen?: string;
+  /** The install's forums and feeds could not be read for this body (`choices` absent): the page
+   *  asks again soon (useHomeData) and offers no Forum or Source choice meanwhile. */
+  choicesUnknown?: true;
   /** The Leaderboard's settings (leaderboard.off / leaderboard.hidden), read at every answer,
    *  not cached with the body: a change shows on the next load. Absent = on, every board. */
   leaderboard?: { on: boolean; hidden: string[] };
@@ -87,14 +107,21 @@ export async function buildHomePayload(loaders: HomeLoaders, nowMs: number = Dat
 
 /** The status route's answer, cut down to what Home shows. */
 export function statusFromStream(s: StreamStatus): HomeStatus {
+  const next = s.liveness?.platforms?.youtube?.scheduledStart;
   return {
     live: s.live,
     viewers: typeof s.viewers === "number" ? s.viewers : null,
     community: s.community ? { name: s.community.display_name, avatarUrl: s.community.avatar_url ?? null } : null,
+    playlist: (s.loopVideos?.length ?? 0) > 0,
+    ...(!s.live && typeof next === "number" && Number.isFinite(next) ? { nextStart: next } : {}),
   };
 }
 
-/** The newest headlines, `limit` of them (the widget's row count by default). */
-export function newsFromRss(items: RssItem[], limit = 4): HomeNewsItem[] {
+/** The most rows a Home list may show (its largest size, features/home/widgetLayout.ts): the
+ *  body carries this many, the widget shows its size's count. */
+export const HOME_LIST_MAX = { news: 8, vods: 6, threads: 8, highlights: 8 } as const;
+
+/** The newest headlines, `limit` of them (the News widget's largest size by default). */
+export function newsFromRss(items: RssItem[], limit: number = HOME_LIST_MAX.news): HomeNewsItem[] {
   return items.slice(0, limit);
 }

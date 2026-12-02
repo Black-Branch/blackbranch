@@ -3,7 +3,7 @@
 // file inside app/components/chrome/ from elsewhere, so the inside is free to be
 // split or renamed. Consumers pass { items, value, onChange, label } — or, for a
 // Bar, slot + slots — and nothing about appearance.
-export { Sections, type SectionsProps } from "./Sections";
+export { Sections, type SectionsProps, type SectionsArrange, type TabMenuAction } from "./Sections";
 export { Bar, type BarProps } from "./Bar";
 export { BarButton, type BarButtonProps } from "./BarButton";
 export { Window, type WindowProps } from "./Window";
@@ -16,4 +16,5 @@ export { Chips, type ChipsProps } from "./Chips";
 export { Rail, type RailProps } from "./Rail";
 export { IconRail, type IconRailProps, type IconRailItem } from "./IconRail";
 export { RailLayout } from "./RailLayout";
+export { Fold, FoldRegion, type FoldProps, type FoldRegionProps } from "./Fold";
 export type { TabItem } from "@/app/lib/chrome/useTabList";

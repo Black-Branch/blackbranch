@@ -102,6 +102,9 @@ const ALLOWED_ID_TWITCH_TV: readonly string[] = [
   "lib/platformOAuth.ts",
   // Revokes a user's own OAuth grant on unlink — never mints anything.
   "lib/platformRevoke.ts",
+  // Names the Twitch sign-in slot's ISSUER, to check MAS's provider is Twitch before a sign-in's
+  // link counts as a Twitch identity — reads MAS's admin API, never calls Twitch.
+  "lib/signinPrelink.ts",
 ];
 
 test("id.twitch.tv appears in NO file under app/ except the one token minter and the known non-minter OAuth plumbing", () => {

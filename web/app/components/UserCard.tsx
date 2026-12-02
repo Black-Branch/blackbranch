@@ -1,11 +1,12 @@
 "use client";
 
-import { timeoutLabel, lastTimeoutMins, rememberTimeoutMins, modBanAtOnce, type ModTargetMsg } from "@/app/lib/modQuickActions";
-import { purgeRequest, PURGE_MAX_MINUTES, type ModTarget } from "@/app/lib/modRequests";
+import { timeoutLabel, lastTimeoutMins, rememberTimeoutMins, modBanAtOnce, purgeTarget, readRefusal, type ModTargetMsg } from "@/app/lib/modQuickActions";
+import { PURGE_MAX_MINUTES, type ModTarget } from "@/app/lib/modRequests";
 import MessageDetails from "./MessageDetails";
 import { openReportDialog } from "./ReportDialog";
 import { MarkPanel } from "./MarkPanel";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useArm } from "@/app/lib/useArm";
 import { siteName } from "@/app/lib/siteName";
 import Link from "next/link";
 import { useMatrixIdentity } from "@/app/lib/MatrixClientContext";
@@ -20,6 +21,8 @@ import { avatarStyle } from "@/app/lib/avatarSize";
 import { localpart } from "@/app/lib/matrixDisplay";
 import { postJson, getJson } from "@/app/lib/http";
 import PlatformIcon, { PLATFORM_COLORS } from "./PlatformIcon";
+import { AdminNicknameEditor } from "./AdminNick";
+import { useAdminNickname, nicknameTitle } from "@/app/lib/adminNicknames";
 import { platformLabel } from "@/app/lib/platforms";
 import { DEFAULT_NAME_COLOR } from "@/app/lib/colors";
 import BadgeSlots from "./BadgeSlots";
@@ -37,7 +40,7 @@ import UserChatHistory from "./UserChatHistory";
 import { personOfMessage } from "@/app/lib/hideTarget";
 import { useBehaviorLists, hidePerson, unhidePerson } from "@/app/lib/behaviorStore";
 import { useOwnPublicIds } from "@/app/lib/ownIdentity";
-import { useModIds } from "@/app/lib/modIdentity";
+import { useModLookup, askAgain } from "@/app/lib/modIdentity";
 import { scoreName } from "@/app/lib/currency";
 import { normalizePlatform } from "@/app/lib/nativePlatform";
 import { useBillingAvailability } from "@/app/lib/useStripe";
@@ -67,7 +70,12 @@ type PlatformReach = {
   canDelete: "self" | "broadcaster" | null;
   liveOnly?: boolean;
   unsupported?: boolean;
+  /** What the platform itself reported about them (a ban, timeout or removal made there). */
+  reported?: { kind: "ban" | "timeout" | "removed"; at: string; until: string | null; byName: string | null };
 };
+
+/** "banned there" · "timed out there" · "removed there": a chip's words for what a platform reported. */
+const REPORTED_WORDS = { ban: "banned there", timeout: "timed out there", removed: "removed there" } as const;
 
 // Compact relative time for the platform-action log ("3m", "2h", "5d").
 function timeAgo(ms: number): string {
@@ -100,14 +108,16 @@ export function CreditBadge({ credit, className = "" }: { credit: number | null;
  * nothing is icon-only to a screen reader or on hover.
  */
 function ModIconButton({
-  label, emoji, onClick, tone, disabled, onMouseLeave,
+  label, emoji, onClick, tone, disabled, text, ref,
 }: {
   label: string;
   emoji: string;
   onClick: () => void;
   tone: "danger" | "good" | "neutral" | "armed";
   disabled?: boolean;
-  onMouseLeave?: () => void;
+  /** Words shown beside the icon (an armed confirm says so on the button, not only in its color). */
+  text?: string;
+  ref?: React.Ref<HTMLButtonElement>;
 }) {
   const cls =
     tone === "armed" ? "bg-red-900/70 text-red-100"
@@ -116,15 +126,15 @@ function ModIconButton({
     : "bg-surface-2 hover:bg-surface-3 text-body-dim hover:text-strong";
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
-      onMouseLeave={onMouseLeave}
       disabled={disabled}
       title={label}
       aria-label={label}
       className={`px-1.5 py-1 rounded text-xs leading-none transition-colors disabled:opacity-40 ${cls}`}
     >
-      {emoji}
+      {emoji}{text && <span className="ml-1">{text}</span>}
     </button>
   );
 }
@@ -172,9 +182,15 @@ export default function UserCard({
   const giftsOn = billing.stripe && billing.supporter !== null;
   const [data, setData] = useState<Lookup | null>(initialData ? initialData.lookup : null);
   const [credit, setCredit] = useState<number | null>(initialData ? initialData.credit : null);
-  const [ban, setBan] = useState<{ banned: boolean; expiresAt?: string | null } | null>(null);
-  const [purgeArmed, setPurgeArmed] = useState(false);
+  // `unknown`: the status could not be read — said as such, and both the lift and the ban stay reachable.
+  const [ban, setBan] = useState<{ banned: boolean; expiresAt?: string | null; unknown?: boolean } | null>(null);
+  // Purge (and a ban that also deletes community history) confirm on a second press (useArm).
+  const { armed: purgeArmed, arm: armPurge, disarm: disarmPurge, ref: purgeRef } = useArm();
+  const { armed: banArmed, arm: armBan, disarm: disarmBan, ref: banRef } = useArm();
   const [actionErr, setActionErr] = useState<string | null>(null);
+  // One press, one action: a second press while one is answered does nothing new.
+  const acting = useRef(false);
+  const [busy, setBusy] = useState(false);
   // Timeout length, remembered across cards. A mod who times people out for 10m
   // does it over and over; re-picking from a preset row every time was the whole
   // reason the row existed.
@@ -202,7 +218,9 @@ export default function UserCard({
     : ownIdsKnown || (msg.matrixId && ownMatrixId) ? personOfMessage(msg) : null;
   // A moderator's controls act by canonical id and site account; the line carries only its
   // public id, resolved for mods as the card renders (modIdentity.ts).
-  const modIds = useModIds(msg, isMod);
+  const { ids: modIds, state: modLookup, key: modKey } = useModLookup(msg, isMod);
+  // A card opened on a line whose lookup failed asks again.
+  useEffect(() => { if (isMod && modLookup === "failed") askAgain(modKey); }, [isMod, modLookup, modKey]);
   const behaviorLists = useBehaviorLists();
   const isHiddenHere = !!hideTarget && behaviorLists.hidden.some((h) => h.id === hideTarget.id);
 
@@ -213,6 +231,8 @@ export default function UserCard({
   // when no link exists, which is every unlinked chatter.
   const siteId = msg.matrixId ?? data?.matrixId ?? null;
   const displayName = data?.siteName?.trim() || localpart(msg.username);
+  // An admin's nickname heads the card in the name's place; the real name sits under it (ADR 0148).
+  const nick = useAdminNickname({ matrixId: siteId, canonicalId: modIds.canonicalId });
   // avatarUrl (the platform pfp) still wins for an unlinked chatter; a linked
   // one prefers their site avatar, since that is the identity being shown.
   const pfp = siteId && data?.siteName
@@ -272,7 +292,7 @@ export default function UserCard({
     if (!isMod || !modTargetId) return;
     getJson<{ banned: boolean; expiresAt?: string | null }>(`/api/mod/ban?targetId=${encodeURIComponent(modTargetId)}`)
       .then(setBan)
-      .catch(() => setBan({ banned: false }));
+      .catch(() => setBan({ banned: false, unknown: true }));
   }, [isMod, modTargetId]);
 
   // Recent platform-moderation outcomes for this target, loaded when the card
@@ -354,18 +374,23 @@ export default function UserCard({
   const canReport = !!ownMatrixId && !isOwnMessage && !msg.system && msg.id != null && /^\d+$/.test(String(msg.id));
 
   async function runActions(label: string, ...calls: (() => Promise<Response>)[]) {
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
     try {
       for (const call of calls) {
         const res = await call();
         if (!res.ok) {
-          const t = await res.text().catch(() => "");
-          setActionErr(t && t.length < 120 ? t : `${label} failed`);
+          setActionErr((await readRefusal(res, `${label}: refused (${res.status}).`)).error);
           return;
         }
       }
       onClose();
     } catch {
-      setActionErr(`${label} failed`);
+      setActionErr(`${label}: the site could not be reached. Try again.`);
+    } finally {
+      acting.current = false;
+      setBusy(false);
     }
   }
   const deleteMsg = () =>
@@ -379,7 +404,6 @@ export default function UserCard({
   // at once with an Undo, the message removed only when the Undo window closes, and the platforms
   // it reached read back. A kept stronger ban comes back as an error, never as success.
   const cardMsg: ModTargetMsg = { id: msg.id, platform: msg.platform, matrixId: modTargetId, canonicalId: modIds.canonicalId };
-  const [banArmed, setBanArmed] = useState(false);
   // On for every ban from this card unless the mod turns it off for this one (ticket #228).
   const [alsoRemove, setAlsoRemove] = useState(true);
   // A permanent ban can also delete their community message history (banHistory.ts); default none.
@@ -388,7 +412,10 @@ export default function UserCard({
   const [historyLine, setHistoryLine] = useState<string | null>(null);
   const deleteCommunityHistory = useCommunityHistory();
   async function banAtOnce(minutes?: number) {
-    const r = await modBanAtOnce(cardMsg, minutes, { purge: alsoRemove });
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    const r = await modBanAtOnce(cardMsg, minutes, { purge: alsoRemove }).finally(() => { acting.current = false; setBusy(false); });
     if (!r.ok) { setActionErr(r.error); return; }
     const window = !minutes && modTargetId ? history : "none";
     if (window !== "none" && modTargetId) {
@@ -406,16 +433,24 @@ export default function UserCard({
     else onClose();
   }
   const timeout = (minutes: number) => void banAtOnce(minutes);
-  // A permanent ban asks once; a timeout does not.
+  // A ban is one press, as quick as the timeout, with an Undo. Only a ban that also deletes their
+  // community history asks first: those removals cannot be undone.
   const banUser = () => {
-    if (!banArmed) { setBanArmed(true); return; }
-    setBanArmed(false);
+    if (history !== "none" && !banArmed) { armBan(); return; }
+    disarmBan();
     void banAtOnce();
   };
   const untimeout = () =>
     runActions("Unban", () => postJson("/api/mod/ban", banTarget, "DELETE"));
-  const purgeUser = () =>
-    runActions("Purge", () => postJson("/api/mod/purge", purgeRequest(banTarget, PURGE_MAX_MINUTES)));
+  const purgeUser = async () => {
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    const r = await purgeTarget(banTarget, PURGE_MAX_MINUTES).finally(() => { acting.current = false; setBusy(false); });
+    if (!r.ok) { setActionErr(r.error); return; }
+    if (stayOpenAfterAction) setActionErr(null);
+    else onClose();
+  };
 
   // Tier descriptors, order + tone in app/lib/tierPills.ts; the install's plugin
   // may add one descriptor and a read of the person (app/lib/plugins/profile.ts).
@@ -512,7 +547,7 @@ export default function UserCard({
       <div className="px-4 pt-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <StyledName
-            name={displayName}
+            name={nick ?? displayName}
             color={msg.usernameColor ?? usernameColor(displayName)}
             style={msg.usernameStyle ?? null}
             badges={badgesForMatrixId(badges, siteId)}
@@ -532,6 +567,9 @@ export default function UserCard({
           <CreditBadge credit={credit} className="text-sm" />
         </div>
         <div className="flex items-center gap-1.5 mt-0.5">
+          {nick && (
+            <span className="text-2xs text-body-dim" data-admin-nick-real="" title={nicknameTitle(nick, displayName)}>{displayName} ·</span>
+          )}
           <span className="text-2xs text-secondary">{platformLabel(msg.platform)}</span>
           {pronouns && <span className="text-2xs text-secondary">· {pronouns}</span>}
           {data?.isMember && (
@@ -688,6 +726,7 @@ export default function UserCard({
                   </button>
                 </div>
               )}
+              <AdminNicknameEditor ids={{ matrixId: siteId, canonicalId: modIds.canonicalId }} className="px-3 py-2 border-b border-edge" />
               {badges.isAdmin && forgetTarget && (
                 <div className="px-3 py-2 border-b border-edge text-2xs space-y-1">
                   {forgetStep === "idle" ? (
@@ -759,9 +798,9 @@ export default function UserCard({
                   : r.canBan === "broadcaster" ? `Acts via the broadcaster's ${platformLabel(r.platform)} account`
                   : `Known on ${platformLabel(r.platform)}, but no capable token — actions will be recorded as skipped`;
                 return (
-                  <span key={r.platform} className={`text-3xs px-1.5 py-0.5 rounded ${cls}`}
-                    title={`${title}${r.liveOnly ? " (only while live)" : ""}`}>
-                    {platformLabel(r.platform)}{r.liveOnly ? "*" : ""}
+                  <span key={r.platform} className={`text-3xs px-1.5 py-0.5 rounded ${cls}`} data-reported={r.reported?.kind}
+                    title={`${title}${r.liveOnly ? " (only while live)" : ""}${r.reported?.byName ? ` · by ${r.reported.byName}` : ""}`}>
+                    {platformLabel(r.platform)}{r.liveOnly ? "*" : ""}{r.reported ? `: ${REPORTED_WORDS[r.reported.kind]}` : ""}
                   </span>
                 );
               })}
@@ -777,31 +816,32 @@ export default function UserCard({
                 <ModIconButton label="Delete message" emoji="🗑" onClick={deleteMsg} tone="danger" />
                 {modPanelButton}
               </div>
-              <p className="text-3xs text-muted text-center">
-                Timeout/ban unavailable — this message has no resolvable identity
+              {/* The sender actions wait while the line's identity is looked up; off when it names nobody. */}
+              <p className="text-3xs text-muted text-center" aria-live="polite">
+                {modLookup === "none" ? "No account on this line" : "Looking up…"}
               </p>
-            </>
-          ) : ban?.banned ? (
-            // Currently timed out / banned → offer to lift it
-            <>
-              <p className="text-2xs text-yellow-400 text-center">
-                {ban.expiresAt ? "Currently timed out" : "Currently banned"}
-              </p>
-              <div className="flex items-center gap-1">
-                <ModIconButton label="Delete message" emoji="🗑" onClick={deleteMsg} tone="danger" />
-                <ModIconButton
-                  label={ban.expiresAt ? "Remove timeout" : "Unban"}
-                  emoji="✅"
-                  onClick={untimeout}
-                  tone="good"
-                />
-                {modPanelButton}
-              </div>
             </>
           ) : (
             <>
+              {ban?.banned && (
+                <p className="text-2xs text-yellow-400 text-center">
+                  {ban.expiresAt ? "Currently timed out" : "Currently banned"}
+                </p>
+              )}
+              {ban?.unknown && <p className="text-2xs text-muted text-center">Could not check</p>}
               <div className="flex items-center gap-1">
-                <ModIconButton label="Delete message" emoji="🗑" onClick={deleteMsg} tone="danger" />
+                <ModIconButton label="Delete message" emoji="🗑" onClick={deleteMsg} tone="danger" disabled={busy} />
+                {(ban?.banned || ban?.unknown) && (
+                  <ModIconButton
+                    label={ban.expiresAt ? "Remove timeout" : "Unban"}
+                    emoji="✅"
+                    onClick={untimeout}
+                    tone="good"
+                    disabled={busy}
+                  />
+                )}
+                {!(ban?.banned && !ban.expiresAt) && (
+                  <>
                 {/* Timeout + its length, as one unit. The number persists across
                     cards (localStorage) because a mod picks one duration and
                     reuses it; re-choosing from a preset row every time was the
@@ -810,6 +850,7 @@ export default function UserCard({
                   <button
                     type="button"
                     onClick={() => timeout(timeoutMins)}
+                    disabled={busy}
                     title={`Time out for ${timeoutLabel(timeoutMins)}`}
                     aria-label={`Time out for ${timeoutLabel(timeoutMins)}`}
                     className="px-1.5 py-1 rounded-l hover:bg-yellow-900/60 text-xs transition-colors"
@@ -832,25 +873,31 @@ export default function UserCard({
                   />
                   <span className="pr-1.5 text-3xs text-muted">m</span>
                 </div>
-                <ModIconButton
-                  label={purgeArmed ? "Confirm: purge last 24h?" : "Purge last 24h"}
-                  emoji="🧹"
-                  tone={purgeArmed ? "armed" : "danger"}
-                  disabled={!modTargetId && !canonicalOnly}
-                  onClick={() => {
-                    if (!purgeArmed) { setPurgeArmed(true); return; }
-                    setPurgeArmed(false);
-                    purgeUser();
-                  }}
-                  onMouseLeave={() => setPurgeArmed(false)}
-                />
-                <ModIconButton
-                  label={banArmed ? "Confirm: ban permanently?" : "Ban permanently"}
-                  emoji="🔨"
-                  onClick={banUser}
-                  tone={banArmed ? "armed" : "danger"}
-                  onMouseLeave={() => setBanArmed(false)}
-                />
+                    <ModIconButton
+                      ref={purgeRef}
+                      label={purgeArmed ? "Confirm: purge last 24h?" : "Purge last 24h"}
+                      emoji="🧹"
+                      tone={purgeArmed ? "armed" : "danger"}
+                      text={purgeArmed ? "Confirm purge" : undefined}
+                      disabled={busy}
+                      onClick={() => {
+                        if (!purgeArmed) { armPurge(); return; }
+                        disarmPurge();
+                        void purgeUser();
+                      }}
+                    />
+                    {/* A ban escalates a running timeout in one press (the ban replaces it). */}
+                    <ModIconButton
+                      ref={banRef}
+                      label={banArmed ? "Confirm: ban permanently?" : "Ban permanently"}
+                      emoji="🔨"
+                      onClick={banUser}
+                      tone={banArmed ? "armed" : "danger"}
+                      text={banArmed ? "Confirm ban" : undefined}
+                      disabled={busy}
+                    />
+                  </>
+                )}
                 {modPanelButton}
               </div>
               <label className="flex items-center justify-center gap-1.5 text-3xs text-muted">

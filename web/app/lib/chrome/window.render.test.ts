@@ -13,7 +13,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { stripCssComments } from "../testSource.ts";
 import { join } from "node:path";
 import { dom, React, act, resetStorage } from "../testDom.ts";
@@ -562,7 +562,7 @@ test("chrome.css: the layer's box never animates — the ceiling is a TOKEN the 
   const layerAt = css.indexOf(".chrome-window-layer {");
   assert.notEqual(layerAt, -1, "vacuity anchor: the layer block exists");
   const layer = stripCssComments(css.slice(layerAt, css.indexOf("}", layerAt)));
-  assert.match(layer, /--pane-ceiling: max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\);/,
+  assert.match(layer, /--pane-ceiling: calc\(max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\) \+ var\(--win-slide-pad, 0px\)\);/,
     "the ceiling must be declared on the layer as a token, floored at 0, over all three chrome tokens");
   assert.doesNotMatch(layer, /\btop:/, "the layer's `top` is back — a layout property that animates is the jitter returning");
   assert.doesNotMatch(layer, /transition/, "nothing on the layer may transition: its box must never change for the keyboard");
@@ -611,7 +611,7 @@ test("the panel fills its layer — the top reserve is GONE, the layer's ceiling
   // cannot be mistaken for removing the reserve.
   const layerAt = css.indexOf(".chrome-window-layer {");
   const layer = css.slice(layerAt, css.indexOf("}", layerAt));
-  assert.match(layer, /--pane-ceiling: max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\);/,
+  assert.match(layer, /--pane-ceiling: calc\(max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\) \+ var\(--win-slide-pad, 0px\)\);/,
     "the ceiling is what places the band; without it a filled panel goes under the video column again");
   // vacuity anchor — the END of the file, so a truncated read cannot pass
   assert.match(css, /\}\s*\}\s*$/, "vacuity anchor: chrome.css's real tail (reduced-motion block close)");
@@ -688,12 +688,6 @@ test("the keyboard law reaches the window-opening triggers: avatar button and Li
     "the avatar button lost keepFocus — tapping it mid-typing closes the keyboard and rides the account card down");
   // vacuity anchor — the END of the file, so a truncated read cannot pass
   assert.match(menu, /<\/>\s*\);\s*\}\s*$/, "vacuity anchor: UserMenu's real tail");
-  // The radio's Library triggers are a site plugin's (app/(owner)/), in a tree that has it.
-  if (!existsSync(join(WEB, "(owner)"))) return;
-  const np = readFileSync(join(WEB, "(owner)", "_radio", "RadioPlayer", "NowPlaying.tsx"), "utf8");
-  const libButtons = np.match(/onClick=\{p\.onOpenPlaylist\} onMouseDown=\{keepFocus\}/g) ?? [];
-  assert.equal(libButtons.length, 2, "both Library triggers keep the keyboard");
-  assert.match(np, /<\/div>\s*\);\s*\}\s*$/, "vacuity anchor: NowPlaying's real tail");
 });
 
 // ── entry-height freeze ──────────────────────────────────────────────────────

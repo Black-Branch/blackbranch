@@ -39,10 +39,10 @@ import { stripComments } from "./sourceText.mjs";
 
 const DB_URL = process.env.SQL_PARSE_DATABASE_URL || "";
 
-/** The donations INSERT as the webhook route actually writes it. */
+/** The donations INSERT as the webhook's donation recorder (donationRecorder.ts, task 96) actually writes it. */
 function donationInsert(): string {
   const src = stripComments(
-    readFileSync(new URL("../api/billing/webhook/route.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./donationRecorder.ts", import.meta.url), "utf8"),
   );
   const m = /`(INSERT INTO site\.donations[^`\\]*)`/.exec(src);
   assert.ok(

@@ -129,4 +129,25 @@ export const PUBLIC_ID = {
             WHERE consent_p.canonical_id = consent_l.canonical AND consent_p.platform = consent_l.platform
               AND consent_p.platform_id = consent_l.platform_id))`;
   },
+
+  /**
+   * The SECOND consent rule (task 70, ADR 0158), narrower in what it may be used for: showing ONE
+   * link the person made themselves through that platform's own sign-in — the Discord link in
+   * site.accounts — and NOTHING of the canonical behind it (no platform identity merged into it, no
+   * other account on it). The canonical-wide rule above guards identities a mod or an old name match
+   * put on a canonical without the person's say; showing this one self-claimed link reveals none of
+   * those, so those unclaimed rows do not bear on it, and another account on the same canonical is
+   * not shown by it (its choice stays its own). What it needs is the holder's own consent: the
+   * account that HOLDS the link has show_links on and is not deleted.
+   * Use it only where what is shown is that link plus what the account already shows on its own
+   * lines (its site name, colour, style, pronouns, ordinary badges). Anything that shows a
+   * canonical's platform identities uses noOptOutSql. A source scan (web linkConsent.test.ts) holds
+   * each reader to the rule it names.
+   * @param {string} accountExpr a developer-written SQL expression for the holder's Matrix id — never input
+   * @returns {string}
+   */
+  accountShowsLinkSql(accountExpr) {
+    return `EXISTS (SELECT 1 FROM site.users consent_s
+      WHERE consent_s.matrix_id = ${accountExpr} AND consent_s.show_links AND consent_s.deleted_at IS NULL)`;
+  },
 };

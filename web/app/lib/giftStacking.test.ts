@@ -62,9 +62,10 @@ test("attack: a PayPal subscriber is not picked as a community recipient, and th
 
 // Design review 2026-10-22: a TRIALING record (a card bought during a gift — checkout's trial_end) is
 // not a paid period. paidThroughSql must not count it, or a gift arriving during the trial would be
-// parked until the first charge day. The trial record still entitles (the gift covers it anyway).
+// parked until the first charge day. Since security read S5 the trial does not entitle at all: the
+// one fragment leaves it out, and paidThroughSql reads through the fragment.
 test("paidThroughSql leaves out trialing records", () => {
-  assert.match(paidThroughSql("$1", "$2"), /AND r\.provider_status <> 'trialing'/);
+  assert.match(paidThroughSql("$1", "$2"), /r\.provider_status <> 'trialing' AND/);
 });
 
 test("attack: a gift to a viewer on a Stripe trial starts now, not at the trial's end", { skip }, async () => {
@@ -87,7 +88,7 @@ test("attack: a gift to a viewer on a Stripe trial starts now, not at the trial'
       `SELECT GREATEST(now(), COALESCE(${paidThroughSql("$1", "$2")}, now())) AS t`, [who, SOURCES])).rows[0].t as Date;
     assert.ok(new Date(start).getTime() < Date.now() + 60_000, "the gift starts now");
     const entitled = (await pool.query(`SELECT u.matrix_id FROM site.users u WHERE u.matrix_id = $1 AND ${columnEntitledSql("u.matrix_id", "$2")}`, [who, SOURCES])).rows;
-    assert.equal(entitled.length, 1, "the trial record still entitles");
+    assert.equal(entitled.length, 0, "the trial record does not entitle on its own (security read S5)");
   } finally {
     await pool.query(`DELETE FROM site.subscription_records WHERE external_id = $1`, [`sub_${RUN}`]);
     await pool.query(`DELETE FROM site.users WHERE matrix_id = $1`, [who]);

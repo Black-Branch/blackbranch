@@ -163,6 +163,11 @@
     border-right: 1px solid var(--color-edge);
     scroll-snap-align: start;
   }
+  /* The chat bar's strip is the narrow one (274 px on a 390 px phone, 165 px in the default side
+     panel) and it holds "Community": at 14 px a side Home · Live · Community fill the phone strip to
+     the pixel and Live · Community the side panel exactly. 10 px a side gives each room
+     (stripOverflow.test.ts has the derivation). */
+  [data-bar="chat-top"] .chrome-sections:not(.chrome-sections-floating) .chrome-tab { padding: 0 .625rem; }
   /* Each cap: one element, moved by transform from a 100px base. Starts at
      opacity 0 and is raised to .85 by the FIRST paint, which the strip's
      ResizeObserver delivers as soon as it observes — the band frame is this
@@ -196,6 +201,24 @@
   .chrome-tab-close { position: relative; display: inline-flex; align-items: center; padding: .25rem; margin-right: -.25rem; color: var(--color-muted); border-radius: .25rem; }
   .chrome-tab-close:hover { color: var(--color-strong); }
   .chrome-tab-close:focus-visible { outline: 2px solid var(--color-edge-bright); outline-offset: -2px; }
+  /* Arranged rows (Sections `arrange`, app/lib/chrome/tabDrag.ts): the row fills its slot so an
+     emptied row is still a place to drop a tab; a held or dragged tab dims; the row under a drag
+     shows a 2px marker at the gap the tab lands in, moved by transform only. */
+  .chrome-sections-zone { flex: 1 1 auto; }
+  .chrome-sections-zone .chrome-tab { -webkit-touch-callout: none; user-select: none; }
+  .chrome-tab[data-lifted] { opacity: .5; }
+  .chrome-drop-marker {
+    position: absolute; z-index: 4; top: 20%; bottom: 20%; left: -1px; width: 2px;
+    border-radius: 1px; background: var(--accent); opacity: 0; pointer-events: none;
+  }
+  .chrome-sections-wrap[data-drop] > .chrome-drop-marker { opacity: 1; }
+  .chrome-tab-ghost {
+    position: fixed; left: 0; top: 0; z-index: var(--z-menu); pointer-events: none;
+    padding: .25rem .625rem; border-radius: .375rem; border: 1px solid var(--color-edge-strong);
+    background: var(--glass-bg); color: var(--color-strong);
+    font-family: var(--shell-font, inherit); font-size: var(--tab-size, .875rem); font-weight: 600; line-height: 1;
+    box-shadow: 0 4px 12px rgb(0 0 0 / .35); will-change: transform;
+  }
   /* ── Rounded corners (settings "roundedCorners"; html.panels-square is the
      OFF state). Radii sit on the outer .bb-panel frames; the strips do not
      know about them, so without these rules the dock's first tab would start
@@ -385,8 +408,13 @@
   }
   .chrome-rail .chrome-tab[aria-selected="true"] { border-left-color: var(--color-strong); background: var(--color-surface-2); }
   /* Groups + nesting. */
-  .chrome-rail-group { padding: .6rem .75rem .2rem; font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--color-muted); }
+  /* Rail headings, the caret and a window's title are text steps (with today's size as the fallback), so
+     inside a window they follow Text › Windows & menus (globals.css "Text scales"); the rail's items are
+     tabs and follow Tab size like every tab. */
+  .chrome-rail-group { padding: .6rem .75rem .2rem; font-size: var(--text-2xs, .6875rem); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--color-muted); }
   .chrome-rail-group[data-first] { padding-top: .2rem; }
+  /* A folding rail's group: its places sit in a FoldRegion and stack as the rail does (Rail.tsx). */
+  .chrome-rail > .chrome-fold-region > .chrome-fold-inner > .chrome-fold-body { display: flex; flex-direction: column; gap: 1px; }
   .chrome-rail .chrome-tab[data-depth="1"] { padding-left: 1.6rem; }
   /* Phones: the rail becomes one-colour icons and the active
      section's name heads the content. A CONTAINER query, not a device query:
@@ -407,7 +435,7 @@
     .chrome-rail-sub { display: none; }
     .chrome-rail-icon { display: inline-flex; color: var(--color-secondary); }
     .chrome-rail .chrome-tab[aria-selected="true"] .chrome-rail-icon { color: var(--color-strong); }
-    .chrome-rail-compact-heading { display: block; font-weight: 600; font-size: .875rem; color: var(--color-strong); margin-bottom: .5rem; }
+    .chrome-rail-compact-heading { display: block; font-weight: 600; font-size: var(--text-sm, .875rem); color: var(--color-strong); margin-bottom: .5rem; }
     /* Icons: a group is a thin rule, nesting is not indented (there is no label to indent). */
     .chrome-rail-group { font-size: 0; padding: 0; margin: .3rem .5rem; border-top: 1px solid var(--color-edge); }
     .chrome-rail-group[data-first] { display: none; }
@@ -417,7 +445,7 @@
   .chrome-rail-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; border-radius: .25rem; cursor: pointer; }
   .chrome-rail-group-toggle:hover { color: var(--color-secondary); }
   .chrome-rail-group-toggle:focus-visible { outline: 2px solid var(--color-edge-bright); outline-offset: -2px; }
-  .chrome-rail-caret { font-size: .625rem; }
+  .chrome-rail-caret { font-size: var(--text-3xs, .625rem); }
   .chrome-rail-sub { margin-left: auto; padding-left: .25rem; color: var(--color-muted); }
   /* A pending count (an item's `count`): a small pill at the row's end, also in the icon rail. */
   .chrome-rail-count {
@@ -444,7 +472,7 @@
     .chrome-rail-layout[data-compact="picker"] .chrome-rail .chrome-tab[data-depth="1"] { padding-left: 1.6rem; }
     .chrome-rail-layout[data-compact="picker"] .chrome-rail .chrome-tab-label { display: inline-grid; }
     .chrome-rail-layout[data-compact="picker"] .chrome-rail-icon { display: none; }
-    .chrome-rail-layout[data-compact="picker"] .chrome-rail-group { font-size: .6875rem; padding: .6rem .75rem .2rem; margin: 0; border-top: 0; }
+    .chrome-rail-layout[data-compact="picker"] .chrome-rail-group { font-size: var(--text-2xs, .6875rem); padding: .6rem .75rem .2rem; margin: 0; border-top: 0; }
     .chrome-rail-layout[data-compact="picker"] .chrome-rail-group[data-first] { display: flex; padding-top: .2rem; }
     .chrome-rail-layout[data-compact="picker"] [data-repeats-place] { display: none; }
   }
@@ -569,9 +597,9 @@
     color: var(--color-strong);
     outline: none;
   }
-  /* Radius and shadow ride as utilities on the element (rounded-xl,
-     shadow-2xl) — this file is layered, so utilities win anyway, and
-     check-tokens admits raw values only in globals.css. */
+  /* A floating window's border, corners and shadow are the viewer's (Colours ›
+     Windows): globals.css "Window look", next to the .glass it overrides —
+     unlayered, and check-tokens admits raw values only there. */
   .chrome-window-floating {
     position: fixed;
     z-index: var(--z-float);
@@ -618,7 +646,7 @@
     background: var(--color-edge);
   }
   .chrome-window-title {
-    font-size: .75rem;
+    font-size: var(--text-xs, .75rem);
     font-weight: 600;
     color: var(--color-secondary);
     overflow: hidden;
@@ -786,6 +814,10 @@
      body-portal slide could never be clean). */
   .chrome-window-layer {
     position: absolute;
+    /* The whole pane, at every padding: its bottom clip edge IS the composer seam a window
+       emerges from, its top the edge under the tab bar a top window drops from. Sliding window
+       padding (Colours › Windows) never moves these: the panel takes it on its two sides
+       (`left`/`right` below) and on its FAR side, through the ceiling. */
     inset: 0;
     /* THE CEILING — a calc(), never a measurement.
          --kb-lift           K, published by useKeyboardLift on the element it
@@ -806,6 +838,11 @@
        constant survives a chat-size change. A calc() over the tokens re-solves
        itself, for free, whenever any of them moves.
        Floored at 0: a panel never rises above its layer's own resting top.
+       Plus the sliding window padding (task 99): the ceiling is where a window's FAR edge may
+       reach, so every height rule's `100% - ceiling` and paneCap (panelFollow.ts) take the
+       padding off the room a window may take, and a window from the composer stops that far
+       under the chrome above. A window from the top is anchored AT the raw ceiling (its `top`
+       below subtracts the padding back out): the edge it drops from is never padded.
 
        Declared as a TOKEN the panel subtracts, not as this layer's `top`,
        and nothing here transitions. `top` is a LAYOUT property, so a
@@ -818,15 +855,38 @@
        PanelWindow's lift-follow (Window.tsx) turns that one jump into a
        compositor `translate` eased on the lift's own curve. This box never
        changes size: there is nothing left here to animate. */
-    --pane-ceiling: max(0px, calc(var(--kb-lift) - var(--pane-ceiling-rise) - var(--pane-chrome-above)));
+    --pane-ceiling: calc(max(0px, calc(var(--kb-lift) - var(--pane-ceiling-rise) - var(--pane-chrome-above))) + var(--win-slide-pad, 0px));
     overflow: hidden;
     pointer-events: none;
     z-index: 30;
   }
+  /* The darkening behind a sliding window (Colours › Windows, the slider stored as
+     theme_winSlideShadow; k: "if a dm window is open then it makes sense to shade behind it so the
+     dm is in focus"). ONE pseudo-element per pane layer, so two windows open in one pane darken
+     once. It covers the layer — the pane's messages, the padding around the window included —
+     and nothing else: the composer and the tab bar are outside the layer, the window paints
+     above it (a later positioned box). It inherits the layer's pointer-events: none, so it never
+     takes a press and changes nothing about what closes a window. Opacity only, no blur of its
+     own, faded on the window's own token curve: on while a window in this layer is open, off
+     the moment it starts closing (panel-seam-out / panel-drop-out run over the same duration).
+     A drag or a park leaves it on: it follows open / closed, not the window's size. */
+  .chrome-window-layer::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--win-slide-dim);
+    opacity: 0;
+    transition: opacity var(--anim-default) var(--anim-ease);
+  }
+  .chrome-window-layer:has(> .chrome-window-panel:not([data-closing]))::before { opacity: 1; }
+  /* Slider at 0 (settingsRegistry winSlideShadow, and the pre-paint): no pseudo-element at all — nothing
+     to paint, composite or run a transition on. */
+  html.win-dim-off .chrome-window-layer::before { content: none; }
   .chrome-window-panel {
     --chrome-window-h: 30px; /* slim window header on a phone */
     position: absolute;
-    left: 0; right: 0; bottom: 0;
+    /* The sliding window padding on both sides; the side it slides from is never padded. */
+    left: var(--win-slide-pad, 0px); right: var(--win-slide-pad, 0px); bottom: 0;
     pointer-events: auto;
     display: flex;
     flex-direction: column;
@@ -848,8 +908,12 @@
        which is why the page shape below stays opaque. */
     background: var(--glass-bg);
     backdrop-filter: var(--glass-filter);
-    border: 1px solid var(--glass-border);
-    box-shadow: var(--sheet-shadow);
+    /* Border and corners: Colours › Windows (globals.css "Window look"). The two corners on the
+       side it slides from are square at every padding and every corners setting — the window
+       comes out from under the composer and meets it flush. No drop shadow: what sets a sliding
+       window apart is the darkening behind it (.chrome-window-layer::before). */
+    border: var(--win-border-width) solid var(--win-border-color);
+    border-radius: var(--win-radius) var(--win-radius) 0 0;
     animation: panel-seam-in var(--anim-default) var(--anim-ease) both;
     /* The lift-follow's curve (Window.tsx, PanelWindow): a ceiling change is
        ONE layout jump, and this is what turns it into motion — the panel is
@@ -905,8 +969,9 @@
      hold for a top box, and usePanelPull SIZES it (its height) by the bottom
      panel's own release rule. */
   .chrome-window-panel[data-from="top"] {
+    border-radius: 0 0 var(--win-radius) var(--win-radius);
     --top-room: clamp(96px, calc((100% - var(--pane-ceiling)) * 0.3), 240px);
-    top: var(--pane-ceiling);
+    top: calc(var(--pane-ceiling) - var(--win-slide-pad, 0px));
     bottom: auto;
     max-height: calc(100% - var(--pane-ceiling) - var(--top-room));
     animation-name: panel-drop-in;
@@ -1007,7 +1072,7 @@
      being prepared. */
   .chrome-boot { display: flex; flex-direction: column; gap: .5rem; padding: 1rem 1.25rem; color: var(--color-muted); font-size: .875rem; }
   .chrome-boot[data-compact] { padding: 0; gap: .375rem; }
-  .chrome-boot-eyebrow { margin: 0; font-size: .6875rem; text-transform: uppercase; letter-spacing: .08em; color: var(--color-faint); }
+  .chrome-boot-eyebrow { margin: 0; font-size: .6875rem; text-transform: uppercase; letter-spacing: .08em; color: var(--color-muted); }
   .chrome-boot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .375rem; }
   .chrome-boot-stage { display: grid; grid-template-columns: .75rem 1fr; column-gap: .625rem; align-items: baseline; }
   .chrome-boot-mark { width: .5rem; height: .5rem; border-radius: 9999px; border: 1px solid var(--color-edge-strong); background: transparent; transition: background var(--anim-default) var(--anim-ease), border-color var(--anim-default) var(--anim-ease); }
@@ -1030,6 +1095,7 @@
     .chrome-tab, .chrome-cap, .chrome-thumb, .chrome-shade, .chrome-bar, .chrome-pane-expand,
     .chrome-iconrail-item, .chrome-iconrail-icon, .chrome-iconrail-caret, .chrome-bar-btn, .chrome-bar-btn--touch::before,
     .chrome-window-panel { transition: none; }
+    .chrome-window-layer::before { transition: none; }
     /* The lift/dip rules are (0,4,0); a bare .chrome-iconrail-icon reset
        would lose to them on specificity and the icon would still jump. */
     .chrome-iconrail .chrome-tab:hover .chrome-iconrail-icon, .chrome-iconrail .chrome-tab:active .chrome-iconrail-icon, .chrome-bar-btn:active { transform: none; }
@@ -1064,6 +1130,45 @@
 
   @media (prefers-reduced-motion: reduce) {
     .player-fold-region { transition: none; }
+  }
+
+  /* ── Fold (Fold.tsx) ─────────────────────────────────────────────────
+     The one in-place open/close. The region is a one-row grid, 0fr ⇄ 1fr — the
+     player fold's mechanism: no measured height, content may change while open.
+     Enter takes --anim-default, exit the shorter --anim-fast (exit shorter than
+     enter). The inner box must clip for a 0fr row to reach zero (its own
+     overflow drops its automatic minimum, as in .player-fold-region); once open
+     and settled it stops clipping, so a focus ring at its edge is whole. A
+     Fold's gap above its content lives INSIDE the clipped box, so a closed fold
+     is exactly its heading. */
+  .chrome-fold-summary {
+    display: inline-flex; align-items: baseline; gap: .375rem; max-width: 100%;
+    padding: 0; border: 0; background: none; text-align: left; cursor: pointer; user-select: none;
+    font: inherit; color: var(--color-secondary);
+    transition: color var(--anim-fast) var(--anim-ease);
+  }
+  .chrome-fold[data-size="xs"] > .chrome-fold-summary { font-size: var(--text-xs, .75rem); }
+  .chrome-fold[data-size="sm"] > .chrome-fold-summary { font-size: var(--text-sm, .875rem); color: var(--color-body); }
+  .chrome-fold-summary:hover { color: var(--color-strong); }
+  .chrome-fold-summary:focus-visible { outline: 2px solid var(--color-edge-bright); outline-offset: 2px; border-radius: .25rem; }
+  .chrome-fold-title { min-width: 0; overflow-wrap: anywhere; }
+  .chrome-fold-caret { flex: none; align-self: center; transition: transform var(--anim-fast) var(--anim-ease); }
+  .chrome-fold-summary[aria-expanded="true"] .chrome-fold-caret { transform: rotate(90deg); }
+  .chrome-fold-region {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--anim-fast) var(--anim-ease);
+  }
+  .chrome-fold-region[data-fold-open] { grid-template-rows: 1fr; transition-duration: var(--anim-default); }
+  .chrome-fold-inner { overflow: hidden; }
+  .chrome-fold-region[data-fold-open][data-settled] > .chrome-fold-inner { overflow: visible; }
+  .chrome-fold > .chrome-fold-region > .chrome-fold-inner > .chrome-fold-body { padding-top: .375rem; }
+  .chrome-fold[data-framed] { border: 1px solid var(--color-edge); border-radius: .375rem; padding: .25rem .5rem; }
+  .chrome-fold[data-framed] > .chrome-fold-region[data-fold-open] > .chrome-fold-inner > .chrome-fold-body { padding-bottom: .25rem; }
+  /* Never a layout transition while the phone keyboard moves the page. */
+  html.kb-open .chrome-fold-region { transition: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .chrome-fold-region, .chrome-fold-caret, .chrome-fold-summary { transition: none; }
   }
 
   /* The community panel's arrival. The regions are at their resting

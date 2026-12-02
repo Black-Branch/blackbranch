@@ -41,16 +41,16 @@ test("every key the Credentials page listed sits in exactly one card, and no car
 
 test("each admin section holds the number of keys the move table places in it", () => {
   const per = Object.fromEntries(ADMIN_SECTIONS.map((s) => [s.key, allGroups().filter((g) => g.section === s.key).flatMap((g) => g.keys).length]));
-  assert.deepEqual(per, { ai: 4, utility: 9, payments: 17, platforms: 19, site: 94, doctor: 0, updates: 0 }); // site: +6, the Mail card (A2-05); +5, the Auto-pin card (#189); +1, the Streamer highlight card (#250); +14, the Sign-in providers card (ADR 0154)
+  assert.deepEqual(per, { ai: 4, utility: 16, payments: 21, platforms: 17, site: 98, doctor: 0, updates: 0 }); // task 101: −4 platforms / +4 site, the Discord bridge card joined Site › Discord (one Discord place); payments: +4, "Link Patreon"'s client, creator token and tier map (task 71); platforms: +2, the door of a Discord bridge on another machine (ROADMAP 29c); utility: +6, the Announcements cards (ROADMAP 29b), −3 when their everyday switches and message moved to the Stream tab (task 47); +2, the Notifications switch and its push-service list (ROADMAP 29a); +1, its own-address (ntfy) switch (29a slice 3); site: +6, the Mail card (A2-05); +5, the Auto-pin card (#189); +1, the Streamer highlight card (#250); +14, the Sign-in providers card (ADR 0154)
   // The Doctor and Updates sections hold checks and the box's files, not keys.
   assert.deepEqual(SUBS.doctor, []);
   assert.deepEqual(SUBS.updates, []);
   // No Modules tab: each product module's switch is on its own feature's page; the owner's never show.
   assert.ok(!SUBS.site.some((x) => x.key === "modules"), "no Site → Modules");
   const switches = INSTANCE_KEYS.filter((e) => e.key.startsWith("modules.")).map((e) => e.key);
-  assert.ok(switches.length >= 7, `vacuity: only ${switches.length} module switches in the schema`);
+  assert.ok(switches.length >= 5, `vacuity: only ${switches.length} module switches in the schema`);
   const home: Record<string, [string, string]> = {
-    "modules.obs": ["utility", "obs"], "modules.youtube": ["platforms", "youtube"], "modules.stripe": ["payments", "connections"], "modules.paypal": ["payments", "connections"],
+    "modules.obs": ["utility", "obs"], "modules.webhooks": ["utility", "webhooks"], "modules.announce": ["utility", "announce"], "modules.push": ["utility", "push"], "modules.youtube": ["platforms", "youtube"], "modules.stripe": ["payments", "connections"], "modules.paypal": ["payments", "connections"],
   };
   for (const k of switches) {
     const owner = (MODULES as { id: string; kind: string }[]).find((m) => `modules.${m.id}` === k)?.kind === "owner";
@@ -61,10 +61,10 @@ test("each admin section holds the number of keys the move table places in it", 
   // Stripe's and PayPal's switches head their own cards.
   assert.equal(keyGroupsFor("payments", "connections").find((g) => g.title === "Stripe")?.keys[0], "modules.stripe");
   assert.equal(keyGroupsFor("payments", "connections").find((g) => g.title === "PayPal")?.keys[0], "modules.paypal");
-  // OBS: the switch and the pause scene; the WebSocket, scene-name and lights cards are gone.
+  // OBS: the switch and the pause scene; the WebSocket and scene-name cards are gone (the lights left with ADR 0147).
   assert.deepEqual(keyGroupsFor("utility", "obs").flatMap((g) => g.keys), ["modules.obs", "timer.pauseScene"]);
   assert.deepEqual(keyGroupsFor("utility", "obs", false).flatMap((g) => g.keys), ["modules.obs", "timer.pauseScene"]);
-  for (const k of ["obs.url", "obs.password", "obs.soundSource", "obs.botScene", "obs.botSource", "obs.botShowScene", "homeassistant.url", "homeassistant.token"]) {
+  for (const k of ["obs.url", "obs.password", "obs.soundSource", "obs.botScene", "obs.botSource", "obs.botShowScene"]) {
     assert.ok(k in UNPLACED, `${k} is on no card`);
   }
   assert.deepEqual(INSTANCE_KEYS.filter((e) => e.surface === "rig").map((e) => e.key), ["obs.rigKeyVersion"], "the rig key's generation is the rig panel's, never a card");
@@ -100,7 +100,8 @@ test("each admin section holds the number of keys the move table places in it", 
   assert.deepEqual(keyGroupsFor("payments", "connections").find((g) => g.title === "Links")?.keys, ["money.subscribeUrl", "money.supportLine", "site.donateUrl"]);
   // The beta's switches sit beside what they switch: speech with its key and voices, the
   // subscription price with Stripe, the chatroom override with Kick.
-  assert.deepEqual(keyGroupsFor("utility", "tts").find((g) => g.title === "Voice")?.keys, ["tts.enabled", "elevenlabs.apiKey", "tts.voiceCasual", "tts.voiceLoud"]);
+  // Re-pinned by task 88: the card is "ElevenLabs" (it holds the setting named Voice; rule 7).
+  assert.deepEqual(keyGroupsFor("utility", "tts").find((g) => g.title === "ElevenLabs")?.keys, ["tts.enabled", "elevenlabs.apiKey", "tts.voiceCasual", "tts.voiceLoud"]);
   assert.ok(keyGroupsFor("payments", "connections").find((g) => g.title === "Stripe")?.keys.includes("stripe.supporterPriceId"));
   assert.deepEqual(keyGroupsFor("platforms", "kick").flatMap((g) => g.keys).slice(-2), ["kick.chatroomId", "kick.channelId"]);
   assert.deepEqual(keyGroupsFor("site", "general").find((g) => g.title === "Legal")?.keys,
@@ -132,7 +133,6 @@ test("AI tasks and prompts: each lands in its tab; nothing falls out of the pane
   assert.equal(aiSubOf("embeddings", "product"), "embeddings");
   assert.equal(aiSubOf("score.karma", "plugin"), "scoring");
   assert.equal(aiSubOf("someplugin.brain", "plugin"), "bot", "a plugin's other tasks go with the chat bot");
-  assert.equal(aiSubOf("radio.dj", "plugin"), "models", "the radio DJ is not a chat-bot task");
   assert.equal(aiSubOf("search.rank", "product"), "models", "a product task with no tab of its own shows under Models");
   const tabs = new Set<string>(SUBS.ai.map((s) => s.key));
   for (const id of ["x", "a.b.c", ""]) for (const g of ["product", "plugin"] as const) assert.ok(tabs.has(aiSubOf(id, g)));
@@ -199,7 +199,8 @@ test("the panel opens on Site, not AI: the window's default place is the Site se
   assert.equal(ADMIN_HOME, "site");
   assert.equal(adminItemFor(adminRail(), ADMIN_HOME, undefined).id, "site/general");
   const src = readFileSync(join(here, "AdminWindow.tsx"), "utf8");
-  assert.match(src, /section: sectionProp = ADMIN_HOME,/, "AdminWindow opened with no place uses ADMIN_HOME");
+  assert.doesNotMatch(src, /sectionProp = /, "AdminWindow opened with no place names none: the panel picks (where it was left, else home)");
+  assert.match(readFileSync(join(here, "AdminPanel.tsx"), "utf8"), /const home = adminItemFor\(rail, ADMIN_HOME, undefined\)\.id;/, "the panel's home is ADMIN_HOME");
   // Vacuity: the whole file was read (it ends with the component's closing lines).
   assert.match(src, /<\/Window>\n {2}\);\n}\n$/);
 });
@@ -234,7 +235,8 @@ test("Site › Site: every install value sits in ONE closed, read-only Install v
   assert.deepEqual(rooms.keys, ["matrix.rooms.hub", "matrix.rooms.general"]);
   assert.equal(rooms.readOnly, true);
   assert.doesNotMatch(rooms.blurb ?? "", /change it on the server/);
-  assert.ok(rooms.readOnlyNote && !/set .* on the server/i.test(rooms.readOnlyNote), "no line telling anyone to set it on the server");
+  // Task 101: a read-only card has no note line at all (its rows wear the lock mark).
+  assert.ok(!("readOnlyNote" in rooms), "no note line");
   assert.deepEqual(site.find((g) => g.title === "Site")?.keys, words);
   // No card says the values are set where the site is built.
   for (const g of KEY_GROUPS) assert.doesNotMatch(g.blurb ?? "", /where the site is built/, g.title);
@@ -244,7 +246,7 @@ test("Site › Site: every install value sits in ONE closed, read-only Install v
   assert.equal(svc.blurb, "The account this install uses to run the community. Nothing to change here.");
   for (const k of service) assert.ok(!last.keys.includes(k), k);
   // Plain words on what a streamer reads: no Matrix terms in the card or its rows.
-  const said = [svc.title, svc.blurb, svc.readOnlyNote ?? "", ...service.flatMap((k) => { const e = INSTANCE_KEYS.find((x) => x.key === k)!; return [e.label, e.description]; })].join(" ");
+  const said = [svc.title, svc.blurb, ...service.flatMap((k) => { const e = INSTANCE_KEYS.find((x) => x.key === k)!; return [e.label, e.description]; })].join(" ");
   assert.doesNotMatch(said, /power level|join rule|state event|appservice|application service|localpart|reconcil/i);
   assert.deepEqual(site.map((g) => g.title), ["Streamer", "Site", "Legal", "Sign-in from other servers", "Community service", "Channels", "Auto-pin", "Streamer highlight", "Alerts to your phone", "Running the site", "Mail", "Sign-in providers", "Backups", "Install values"]);
   // The streamer's highlight switch (#250): one card beside Auto-pin.
@@ -265,6 +267,14 @@ test("the legacy site id and the legacy Matrix prefix show only once set", () =>
   assert.ok(!rows.includes("site.legacyId") && !rows.includes("matrix.legacyNamespace"));
   const set = shownKeys(card, card.keys.map((k) => held(k, "x"))).map((k) => k.key);
   assert.ok(set.includes("site.legacyId") && set.includes("matrix.legacyNamespace"), "set: shown");
+});
+
+test("Announcements: the separate account's id and token show only while Post as is A separate account (Me, the default, needs neither)", () => {
+  const card = keyGroupsFor("utility", "announce").find((g) => g.title === "The account it posts as")!;
+  assert.deepEqual([...card.keys], ["announce.accountId", "announce.matrixToken"]);
+  const rows = (as: unknown) => shownKeys(card, [...card.keys.map((k) => held(k, "x")), held("announce.as", as)]).map((k) => k.key);
+  assert.deepEqual(rows("account"), [...card.keys]);
+  for (const as of ["me", null]) assert.deepEqual(rows(as), [], `hidden while Post as is ${String(as)}`);
 });
 
 test("Backups: the bucket's region and keys show only while the target is a bucket", () => {

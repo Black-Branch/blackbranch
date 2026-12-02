@@ -1,7 +1,7 @@
 // Against a REAL Postgres (v159): POST /support/reconcile credits an
 // unpriced payment under its OWN stream. When that stream is the one live right now, the live bar
 // and the timer move by the credit's ADMITTED amount (the net of any refunds held for it) — the
-// same supportBar.add alert.js calls, so the money bus (sponsor pool, meter) sees it once. If
+// same supportBar.add alert.js calls, so the money bus (sponsor pool) sees it once. If
 // nothing moved live, the bar would still jump by that amount at the next restart, because the
 // restart rebuild sums every credit row of the stream.
 //

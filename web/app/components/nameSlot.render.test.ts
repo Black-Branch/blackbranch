@@ -199,7 +199,8 @@ test("forum: a post card and a thread's authors", async () => {
   const card = await mount(React.createElement(PostCard as never, { post, myUserId: ME, userColors: {}, onOpen: noop, onTogglePin: noop, onVote: noop }));
   assertSlots(card.host, "post card");
   await card.unmount();
-  const thread = { root: { ...post, ts: post.postedTs }, replies: [{ id: "$r", sender: LONG, senderName: NAME, senderAvatar: null, ts: post.postedTs, body: "reply", formatted: null }] };
+  const parts = { content: { msgtype: "m.text", body: "reply" }, edited: false, reactions: [], attachments: [] };
+  const thread = { root: { ...post, ...parts, removed: false, description: "text" }, replies: [{ id: "$r", sender: LONG, senderName: NAME, senderAvatar: null, ts: post.postedTs, body: "reply", formatted: null, replyTo: null, score: 0, myVote: null, ...parts }], canModerate: false };
   const view = await mount(React.createElement(ThreadView as never, { thread, loading: false, error: false, onBack: noop, onClose: noop, composer: null, userColors: {} }));
   assertSlots(view.host, "thread view", NAME, 2);
   await view.unmount();

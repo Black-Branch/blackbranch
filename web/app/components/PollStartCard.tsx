@@ -29,7 +29,7 @@ export function PollStartCard({ content }: { content: Record<string, unknown> })
       ) : (
         <div data-poll-fallback="" className="whitespace-pre-line text-body">{fallback}</div>
       )}
-      <div className="mt-2 text-xs text-muted">Vote in a Matrix app for now</div>
+      <div className="mt-2 text-xs text-muted">You can&apos;t vote here yet</div>
     </div>
   );
 }

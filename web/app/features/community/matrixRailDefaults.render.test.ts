@@ -62,10 +62,10 @@ const STUBS: Record<string, string> = {
   // The panel's own width: 0 on the first render (as the real ResizeObserver hook), then whatever
   // the test sets — a resize the layout hears like any other.
   "@/app/lib/useContainerWidth": `import React from ${REACT};
-    export function useContainerWidth() {
+    export function useContainerWidth(pick) {
       const ref = React.useRef(null);
       const w = React.useSyncExternalStore((cb) => { ${G}.onWidth = cb; return () => {}; }, () => ${G}.width, () => 0);
-      return [ref, w];
+      return [ref, pick(w)];
     }`,
   "@/app/lib/MatrixClientContext": `export * from ${JSON.stringify(href("app", "lib", "MatrixClientContext.tsx"))};
     export function useMatrixClient() { return ${G}.ctx; }

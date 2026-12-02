@@ -7,9 +7,10 @@
 
 import pool from "@/lib/db";
 import {
-  record, targetPlatformId, getCapableToken,
+  record, targetPlatformId, getCapableToken, getBroadcasterToken,
   type PlatformModAction, type CapableToken,
 } from "./shared";
+import { queueItems, claimItems, markItem, purgeProgress, progressDetail, PER_PRESS, PACE_MS, PLATFORM_CALL_TIMEOUT_MS } from "./purgeWork";
 import { instanceString } from "@/app/lib/instanceConfigServer";
 
 const SCOPE_BAN = "moderation:ban";
@@ -38,13 +39,25 @@ async function kickApi(
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(PLATFORM_CALL_TIMEOUT_MS),
     });
     const detail = res.ok ? null : (await res.text().catch(() => "")).slice(0, 500);
     return { ok: res.ok, status: res.status, detail };
   } catch (e) {
     return { ok: false, status: null, detail: (e as Error).message };
   }
+}
+
+type KickResult = { ok: boolean; status: number | null; detail: string | null };
+
+/** A call made as the moderator's own Kick account that Kick refuses (403: not a moderator there)
+ *  is made once more as the broadcaster, as YouTube's is. */
+async function asModOrBroadcaster(modMatrixId: string, scope: string, cap: CapableToken, call: (cap: CapableToken) => Promise<KickResult>): Promise<{ r: KickResult; cap: CapableToken }> {
+  const r = await call(cap);
+  if (r.ok || r.status !== 403 || cap.actedVia !== "self") return { r, cap };
+  const bc = await getBroadcasterToken("kick", scope, modMatrixId);
+  if (!bc) return { r, cap };
+  return { r: await call(bc), cap: bc };
 }
 
 // Ban (durationSeconds null) or timeout a user on the home Kick channel.
@@ -66,8 +79,8 @@ export async function banOnKick(
   }
 
   const cap = await getCapableToken(modMatrixId, "kick", SCOPE_BAN);
-  if (!cap) {
-    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: "no_capable_token" });
+  if ("refused" in cap) {
+    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: cap.refused });
     return;
   }
 
@@ -90,10 +103,12 @@ export async function banOnKick(
   }
   if (reason) body.reason = reason.slice(0, 100);
 
-  const r = await kickApi(cap, "POST", "/moderation/bans", body);
+  const { r, cap: used } = await asModOrBroadcaster(modMatrixId, SCOPE_BAN, cap, (c) => kickApi(c, "POST", "/moderation/bans", body));
+  // As on Twitch: banned there already is what a ban asks for.
+  const already = !r.ok && r.status === 400 && /already banned/i.test(r.detail ?? "");
   await record({ ...base, targetPlatformId: String(userId), broadcasterId: String(broadcasterId),
-    actedVia: cap.actedVia, ok: r.ok, status: r.status,
-    detail: r.detail ?? clampNote });
+    actedVia: used.actedVia, ok: r.ok || already, status: r.status,
+    detail: already ? "already_banned" : r.detail ?? clampNote });
 }
 
 // Lift a Kick ban/timeout — DELETE on the same endpoint.
@@ -108,8 +123,8 @@ export async function unbanOnKick(modMatrixId: string, targetMatrixId: string, b
   }
 
   const cap = await getCapableToken(modMatrixId, "kick", SCOPE_BAN);
-  if (!cap) {
-    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: "no_capable_token" });
+  if ("refused" in cap) {
+    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: cap.refused });
     return;
   }
 
@@ -121,22 +136,23 @@ export async function unbanOnKick(modMatrixId: string, targetMatrixId: string, b
     return;
   }
 
-  const r = await kickApi(cap, "DELETE", "/moderation/bans", {
+  const { r, cap: used } = await asModOrBroadcaster(modMatrixId, SCOPE_BAN, cap, (c) => kickApi(c, "DELETE", "/moderation/bans", {
     broadcaster_user_id: broadcasterId, user_id: userId,
-  });
+  }));
   await record({ ...base, targetPlatformId: String(userId), broadcasterId: String(broadcasterId),
-    actedVia: cap.actedVia, ok: r.ok, status: r.status, detail: r.detail });
+    actedVia: used.actedVia, ok: r.ok, status: r.status, detail: r.detail });
 }
 
-// Purge a user's recent Kick messages. Kick has no bulk clear, so this is
-// per-message deletes — capped at 50, ~150ms apart (polite pacing, and a purge
-// is fire-and-forget so the wall-clock cost doesn't block anything). One
-// summary audit row for the whole batch.
+// Purge a user's recent Kick messages. Kick has no bulk clear, so this is per-message deletes, ~150 ms
+// apart (polite pacing; a purge is fire-and-forget). The ids go on the purge's list (purgeWork.ts);
+// a press sends at most PER_PRESS.kick of them, and ONE row per press says how far it got. Remove the
+// rest calls this again with `continuing`.
 export async function purgeOnKick(
   modMatrixId: string,
   targetMatrixId: string,
   messageIds: string[],
-  batchId: string
+  batchId: string,
+  opts: { continuing?: boolean } = {},
 ): Promise<void> {
   const base = { action: "purge" as const, platform: "kick", performedBy: modMatrixId,
     targetId: targetMatrixId, batchId };
@@ -146,29 +162,34 @@ export async function purgeOnKick(
     await record({ ...base, ok: false, detail: "kick_broadcaster_unset" });
     return;
   }
-  if (messageIds.length === 0) {
-    await record({ ...base, broadcasterId: String(broadcasterId), ok: true, detail: "no_messages" });
-    return;
+  if (!opts.continuing) {
+    if (messageIds.length === 0) {
+      await record({ ...base, broadcasterId: String(broadcasterId), ok: true, detail: "no_messages" });
+      return;
+    }
   }
 
+  // The moderator's permission refused: on a first press no list is kept (nothing would offer it:
+  // the purge is pressed again once the link is fixed); on a later press the list stays, and so does
+  // Remove the rest (modPropagation.ts restOf reads past a refusal to the press before it).
   const cap = await getCapableToken(modMatrixId, "kick", SCOPE_MSG);
-  if (!cap) {
-    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: "no_capable_token" });
+  if ("refused" in cap) {
+    await record({ ...base, broadcasterId: String(broadcasterId), ok: false, detail: cap.refused });
     return;
   }
+  if (!opts.continuing) await queueItems(batchId, "kick", targetMatrixId, messageIds);
 
-  const batch = messageIds.slice(0, 50);
-  let deleted = 0;
+  const batch = await claimItems(batchId, "kick", PER_PRESS.kick);
   let lastStatus: number | null = null;
   for (const id of batch) {
     const r = await kickApi(cap, "DELETE", `/chat/${encodeURIComponent(id)}`);
     lastStatus = r.status;
-    if (r.ok) deleted++;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await markItem(batchId, "kick", id, r.ok ? "deleted" : r.status === 404 ? "gone" : "failed");
+    await new Promise((resolve) => setTimeout(resolve, PACE_MS.kick));
   }
+  const p = await purgeProgress(batchId, "kick");
   await record({ ...base, broadcasterId: String(broadcasterId), actedVia: cap.actedVia,
-    ok: deleted === batch.length, status: lastStatus,
-    detail: `deleted ${deleted}/${batch.length}${messageIds.length > 50 ? " (capped_50)" : ""}` });
+    ok: p.left === 0, status: lastStatus, detail: progressDetail(p, false) });
 }
 
 // Delete a single Kick message. Needs the Kick-native message UUID from
@@ -201,9 +222,9 @@ export async function deleteOnKickByNativeId(modMatrixId: string, nativeId: stri
   }
 
   const cap = await getCapableToken(modMatrixId, "kick", SCOPE_MSG);
-  if (!cap) {
+  if ("refused" in cap) {
     await record({ ...base, messageId: nativeId, broadcasterId: String(broadcasterId),
-      ok: false, detail: "no_capable_token" });
+      ok: false, detail: cap.refused });
     return;
   }
 

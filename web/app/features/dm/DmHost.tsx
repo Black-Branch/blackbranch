@@ -8,10 +8,17 @@
 // incoming conversation from someone else waits and slides up when the open one closes, or when
 // the band's "+1 · name" is tapped (the one showing then waits behind, its typed line with it). Nothing
 // opens over the conversation already on screen in the Community timeline (lib/dm/bus.ts).
+//
+// The DM tabs (ticket #235, dmTabs.ts): every conversation that opens or arrives keeps a tab at the
+// top of the live chat until its ✕ (the Close action). Putting the window away — the send-to
+// control, its ✕, a swipe, a tap on its tab — leaves the tab, and with tabs on a waiting
+// conversation that has a tab waits there (its dot) instead of sliding up when the window closes.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { matrixHandle, onMatrixHandle } from "@/app/lib/matrixHandle";
 import { useMatrixIdentity } from "@/app/lib/MatrixClientContext";
+import type { MatrixClient, Room } from "matrix-js-sdk";
 import { bindComposer, releaseComposer } from "@/app/lib/composerBinding";
 import { onDmRequest, registerDmHost, roomOnScreen, type DmPerson } from "@/app/lib/dm/bus";
 import { latestDmNudge, pingDm } from "@/app/lib/dm/api";
@@ -22,19 +29,48 @@ import { personOfMessage } from "@/app/lib/hideTarget";
 import { buildMatrixMessage } from "@/app/lib/buildMatrixMessage";
 import { currentEmotes } from "@/app/lib/useEmotes";
 import { liveViewer } from "@/app/lib/liveDirectory";
+import { useSetting } from "@/app/lib/useSetting";
+import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
+import { localpart } from "@/app/lib/matrixDisplay";
+import { findExistingDm } from "@/app/lib/matrixDm";
 import {
   acceptInvite, encryptionCaution, ensureMatrix, onPartnerChange, openThenSend, partnerLeftCaution,
   recentArrivals, retryDmLine, sendDmLine, watchArrivals, type Arrival,
 } from "./dmMatrix";
-import { arriveInto, isBindable, keepsLine, keepWaiting, switchToWaiting, type DmState } from "./dmQueue";
+import { arriveInto, isBindable, keepsLine, keepWaiting, switchTo, switchToWaiting, type DmState } from "./dmQueue";
 import { blockRequest } from "./requestActions";
-import { conversationActions, conversationWith } from "@/app/lib/dmConversations";
+import { closeConversation, conversationActions, conversationWith, readClosed } from "@/app/lib/dmConversations";
 import DmWindow, { type Convo } from "./DmWindow";
+import { useEncryptionStatus } from "@/app/lib/useEncryptionStatus";
+import { addTab, foldTabs, parseTabs, reconcileTabs, removeTab, seenTab, serializeTabs, showsDot, tabsKey, type DmTab } from "./dmTabs";
+import { DmTabs } from "./DmTabs";
+import { useDmTabSlot } from "./DmTabSlot";
 
 /** How long an unaccepted incoming window stays without interaction. */
 const UNACCEPTED_MS = 60_000;
 /** How often a visible, signed-in page asks for its own DM nudges (GET /api/dm/ping). */
 const NUDGE_POLL_MS = 5_000;
+/** Client events that can change a tab (a close, m.direct, a membership, an unread count) settle
+ *  this long before the tabs are read again. */
+const TABS_SETTLE_MS = 400;
+const FAVOURITE = "m.favourite";
+
+/** The joined rooms our own m.direct files under `partner` (no member list needed). */
+function directRooms(client: MatrixClient, partner: string): Room[] {
+  const map = (client.getAccountData("m.direct" as never)?.getContent() ?? {}) as Record<string, unknown>;
+  const ids = Array.isArray(map[partner]) ? (map[partner] as unknown[]) : [];
+  return ids.flatMap((id) => { const r = typeof id === "string" ? client.getRoom(id) : null; return r && r.getMyMembership() === "join" ? [r] : []; });
+}
+
+/** The viewer has a DM with `partner`: a room our m.direct files, the private room the sender would
+ *  use, or their request waiting. A tab is never kept for anyone else. */
+function hasDm(client: MatrixClient, me: string, partner: string): boolean {
+  return directRooms(client, partner).length > 0 || !!findExistingDm(client, me, partner)
+    || client.getRooms().some((r) => r.getMyMembership() === "invite" && r.getDMInviter() === partner);
+}
+
+/** With tabs on, a waiting conversation that has a tab waits as that tab (never slides up by itself). */
+const tabbed = (c: Convo, t: { on: boolean; tabs: DmTab[] }) => t.on && t.tabs.some((x) => x.partner === c.person.matrixId);
 
 const avatarOf = (matrixId: string) => `/api/avatar/user/${encodeURIComponent(matrixId)}`;
 const windowId = (c: Convo) => `dm:${c.seq}`;
@@ -48,11 +84,37 @@ export default function DmHost({ onOpenCard }: {
 }) {
   const [st, setSt] = useState<DmState>({ current: null, queue: [] });
   const { matrixId: me } = useMatrixIdentity();
+  // This device's encryption (the app-wide verdict, remembered before Matrix has checked): an
+  // encrypted conversation's window carries the "Set up encryption" line while it is red.
+  const { verdict } = useEncryptionStatus();
   const current = st.current;
   // The chat box's text while it holds the window showing (our typing goes out from it).
   const [typed, setTyped] = useState<{ seq: number; text: string } | null>(null);
 
   useEffect(() => registerDmHost(), []);
+
+  // ── the DM tabs: the device's list for this account, held to the rooms while the client runs ──
+  const tabsOn = useSetting("chatStyle_dmTabs") !== "0";
+  const requestTabs = useSetting("chatStyle_dmTabRequests") !== "0";
+  const dotsOn = useSetting("chatStyle_dmTabDots") !== "0";
+  const maxTabs = Number(useSetting("chatStyle_dmTabMax")) || 6;
+  const [tabState, setTabState] = useState<{ me: string | null; tabs: DmTab[] }>({ me: null, tabs: [] });
+  const tabs = tabState.tabs;
+  const [expanded, setExpanded] = useState(false);
+  const [, bumpTabs] = useReducer((n: number) => n + 1, 0);
+  const slot = useDmTabSlot();
+  const updateTabs = useCallback((fn: (t: DmTab[]) => DmTab[]) => {
+    setTabState((s) => { if (!s.me) return s; const next = fn(s.tabs); return next === s.tabs ? s : { ...s, tabs: next }; });
+  }, []);
+  // The account: the page's identity, else the running client's (a page that knows no identity).
+  const tabsFor = me || matrixHandle().client?.getUserId() || null;
+  // Read during render when the account changes (a render-time adjust, never an effect body).
+  if (tabState.me !== tabsFor) setTabState({ me: tabsFor, tabs: tabsFor ? parseTabs(lsGet(tabsKey(tabsFor))) : [] });
+  useEffect(() => { if (tabState.me) lsSet(tabsKey(tabState.me), serializeTabs(tabState.tabs)); }, [tabState]);
+  /** Tabs ✕'d on this page: partner → when (the account's close may still be on its way). */
+  const closedHere = useRef(new Map<string, number>());
+  const tabsRef = useRef<{ on: boolean; requests: boolean; tabs: DmTab[] }>({ on: tabsOn, requests: requestTabs, tabs });
+  useLayoutEffect(() => { tabsRef.current = { on: tabsOn, requests: requestTabs, tabs }; });
 
   // The convo being shown and the whole state, for the binding's release check (set before the
   // effects that read them).
@@ -66,9 +128,15 @@ export default function DmHost({ onOpenCard }: {
     setSt((s) => (s.current?.seq === seq ? { ...s, current: { ...s.current, ...p } } : s));
   }, []);
 
+  // The window is put away (✕, swipe, the send-to control, its tab): its tab stays. The next waiting
+  // conversation slides up — with tabs on, only one that has no tab (the others wait as tabs).
   const closeCurrent = useCallback((seq: number) => {
     releaseComposer(`dm:${seq}`);
-    setSt((s) => (s.current?.seq !== seq ? s : { current: s.queue[0] ?? null, queue: s.queue.slice(1) }));
+    setSt((s) => {
+      if (s.current?.seq !== seq) return s;
+      const i = s.queue.findIndex((c) => !tabbed(c, tabsRef.current));
+      return i < 0 ? { current: null, queue: s.queue } : { current: s.queue[i]!, queue: s.queue.filter((_, j) => j !== i) };
+    });
   }, []);
 
   // ── an explicit open: /dm, the user card's Message, a pick ─────────────────────────────────
@@ -113,8 +181,22 @@ export default function DmHost({ onOpenCard }: {
   // ── incoming ──────────────────────────────────────────────────────────────────────────────
   const arrive = useCallback((a: Arrival) => {
     const onScreen = roomOnScreen();
-    setSt((s) => arriveInto(s, a, onScreen, nextSeq));
-  }, []);
+    const t = tabsRef.current;
+    // Tabs off (or a request with request tabs off): the window slides up or waits, as always.
+    if (!t.on || (a.invite && !t.requests)) { setSt((s) => arriveInto(s, a, onScreen, nextSeq)); return; }
+    // With tabs, the arrival is their tab with a dot — no window pops over the live chat — unless
+    // their window is the one showing (a draft of mine becomes their request there), or the
+    // Community timeline shows the room (no dot).
+    const showing = stRef.current.current?.person.matrixId === a.partner;
+    if (showing) setSt((s) => arriveInto(s, a, onScreen, nextSeq));
+    // A line no newer than a close of theirs (this tab's ✕, or Close anywhere) brings no tab back —
+    // the client starting replays lines it had not seen yet. The Community list's own rule.
+    const client = matrixHandle().client;
+    const closedAt = Math.max(closedHere.current.get(a.partner) ?? -1, client ? (readClosed(client)[a.partner] ?? -1) : -1);
+    if (!showing && a.ts !== undefined && a.ts <= closedAt) return;
+    const fresh = !showing && a.roomId !== onScreen;
+    updateTabs((x) => addTab(x, { partner: a.partner, username: localpart(a.partner), roomId: a.roomId, invite: a.invite, ...(fresh ? { fresh } : {}) }, Date.now()));
+  }, [updateTabs]);
 
   // Watch the client whenever it is running — started by us, by a nudge, or by the Community tab.
   useEffect(() => {
@@ -182,12 +264,13 @@ export default function DmHost({ onOpenCard }: {
     if (!ready.ok || !c.roomId) { patch(c.seq, { error: "Messages aren't reachable right now — try again." }); return; }
     try {
       await declineInvite(ready.client, c.roomId);
+      updateTabs((x) => removeTab(x, c.person.matrixId));
       closeHandle.current?.();
     } catch (e) {
       console.warn("[dm] could not decline:", e);
       patch(c.seq, { error: "Couldn't decline — try again." });
     }
-  }, [patch]);
+  }, [patch, updateTabs]);
 
   // "Send message request" on a conversation with no room yet: the room and the invite, no line.
   const request = useCallback(async (c: Convo) => {
@@ -211,7 +294,8 @@ export default function DmHost({ onOpenCard }: {
       if (ready.ok && roomId) await declineInvite(ready.client, roomId);
     });
     patch(c.seq, { notice: line, blocked });
-  }, [me, patch]);
+    if (blocked) updateTabs((x) => removeTab(x, c.person.matrixId));
+  }, [me, patch, updateTabs]);
 
   // ── a line's Retry / Delete (its echo, found by id in the live timeline) ──────────────────
   const roomIdNow = current?.roomId;
@@ -332,6 +416,9 @@ export default function DmHost({ onOpenCard }: {
         return kept;
       },
       onText: (text) => setTyped({ seq: c.seq, text }),
+      // A file from the live chat's box (k 2026-11-17): the Community's attach flow into this room,
+      // once there is one; the other person is nudged as after a typed line.
+      ...(c.roomId ? { attach: { roomId: c.roomId, onSent: () => pingDm(c.person.matrixId) } } : {}),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-declare only when the bound conversation, its room, its colour or a kept line changes; `current` itself changes on every patch
   }, [bindable, current?.seq, current?.roomId, encrypted, hasKept]);
@@ -340,12 +427,118 @@ export default function DmHost({ onOpenCard }: {
     return () => { releaseComposer(`dm:${seq}`); };
   }, [bindable, seq]);
 
+  // ── the tabs: the conversation showing has one (no dot); held to the rooms; tap and ✕ ────────
+  const shownP = current && current.phase === "open" && !current.blocked && current.person.matrixId ? current.person.matrixId : null;
+  const shownName = current?.person.username ?? "";
+  const shownRoom = current?.roomId;
+  const shownInvite = !!current?.invite;
+  // A microtask, not the effect body: the tab list is other state, and a synchronous set here would
+  // cascade a render (react-hooks/set-state-in-effect).
+  useEffect(() => {
+    if (!tabsOn || !shownP) return;
+    let alive = true;
+    void Promise.resolve().then(() => {
+      if (!alive) return;
+      if (shownInvite && !requestTabs) { updateTabs((x) => seenTab(x, shownP)); return; }
+      updateTabs((x) => seenTab(addTab(x, { partner: shownP, username: shownName, ...(shownRoom ? { roomId: shownRoom } : {}), invite: shownInvite }, Date.now()), shownP));
+    });
+    return () => { alive = false; };
+  }, [tabsOn, requestTabs, shownP, shownName, shownRoom, shownInvite, updateTabs]);
+
+  // Held to the rooms whenever the client runs: someone the viewer has no DM with, or closed on any
+  // device after the tab, loses it. Re-read (settled) on a close, m.direct, a membership or an
+  // unread count changing — the dots read the counts.
+  useEffect(() => {
+    if (!tabsFor) return;
+    let watching: { client: MatrixClient; off: () => void } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      timer = null;
+      const client = watching?.client;
+      if (!client) return;
+      const closed = readClosed(client);
+      const s = stRef.current;
+      const inWindow = (p: string) => s.current?.person.matrixId === p || s.queue.some((q) => q.person.matrixId === p);
+      updateTabs((x) => reconcileTabs(x, (p) => hasDm(client, tabsFor, p), closed, inWindow));
+      bumpTabs();
+    };
+    const later = () => { if (!timer) timer = setTimeout(check, TABS_SETTLE_MS); };
+    const EVENTS = ["accountData", "Room.myMembership", "Room.receipt", "Room.unreadNotifications", "Room.tags"];
+    const attach = () => {
+      const h = matrixHandle();
+      const client = h.status === "ready" ? h.client : null;
+      if (watching?.client === client) return;
+      watching?.off();
+      if (!client) { watching = null; return; }
+      for (const e of EVENTS) client.on(e as never, later as never);
+      watching = { client, off: () => { for (const e of EVENTS) client.off(e as never, later as never); } };
+      later();
+    };
+    attach();
+    const off = onMatrixHandle(attach);
+    return () => { off(); watching?.off(); if (timer) clearTimeout(timer); };
+  }, [tabsFor, updateTabs]);
+
+  // A tap: the open one goes away (its tab stays); a waiting one shows; a request opens its window
+  // again; any other opens the conversation as /dm does. The conversation showing waits behind with
+  // its typed line (never left in a box bound to someone else).
+  const openTab = useCallback((t: DmTab) => {
+    const s = stRef.current;
+    if (s.current?.person.matrixId === t.partner && s.current.phase !== "pick") { closeHandle.current?.(); return; }
+    if (s.queue.some((q) => q.person.matrixId === t.partner)) { setSt((x) => switchTo(x, t.partner)); return; }
+    setSt((x) => (x.current && x.current.phase === "open" && !x.current.blocked ? { ...x, queue: [...x.queue, x.current] } : x));
+    const person: DmPerson = { matrixId: t.partner, username: t.username, displayName: null };
+    const room = t.invite && t.roomId ? matrixHandle().client?.getRoom(t.roomId) : null;
+    if (t.invite && t.roomId && (!room || room.getMyMembership() === "invite")) {
+      setSt((x) => ({
+        current: { seq: nextSeq(), person, phase: "open", incoming: true, accepted: false, roomId: t.roomId, invite: true },
+        queue: x.queue.filter((q) => q.person.matrixId !== t.partner),
+      }));
+      return;
+    }
+    void start(person);
+  }, [start]);
+
+  // ✕ = Close (the Community list's, never Leave): the tab goes, the window too if it shows them,
+  // and the person is closed for the account until their next line. A request's ✕ only removes
+  // the tab — Decline is in its window.
+  const closeTab = useCallback(async (t: DmTab) => {
+    closedHere.current.set(t.partner, Date.now());
+    updateTabs((x) => removeTab(x, t.partner));
+    setSt((s) => ({ ...s, queue: s.queue.filter((q) => q.person.matrixId !== t.partner) }));
+    // At once, not the window's slide: one still opening has no slide yet, and its open finishing
+    // must find it gone (patch is by seq) rather than bring the tab back.
+    const shown = stRef.current.current;
+    if (shown?.person.matrixId === t.partner) closeCurrent(shown.seq);
+    if (t.invite) return;
+    const ready = await ensureMatrix();
+    if (!ready.ok) return;
+    try { await closeConversation(ready.client, t.partner); } catch (e) { console.warn("[dm] could not close the conversation:", e); }
+  }, [updateTabs, closeCurrent]);
+
+  const tabClient = matrixHandle().status === "ready" ? matrixHandle().client : null;
+  const unreadOf = (p: string) => (tabClient ? directRooms(tabClient, p).reduce((n, r) => n + (r.getUnreadNotificationCount("total" as never) ?? 0), 0) : 0);
+  const pinnedOf = (p: string) => !!tabClient && directRooms(tabClient, p).some((r) => !!r.tags?.[FAVOURITE]);
+  const openP = current && current.phase !== "pick" && current.person.matrixId ? current.person.matrixId : null;
+  const dotOf = (t: DmTab) => showsDot(t, { open: t.partner === openP, dotsOn, unread: unreadOf(t.partner) });
+  const fold = foldTabs(tabs, { max: maxTabs, expanded, keep: (t) => t.partner === openP || pinnedOf(t.partner) || dotOf(t) });
+  const strip = tabsOn && slot && tabs.length > 0
+    ? createPortal(
+      <DmTabs tabs={fold.shown} folded={fold.folded} collapsible={fold.collapsible} open={openP} dot={dotOf}
+        onOpen={openTab} onClose={(t) => void closeTab(t)} onExpand={setExpanded} />,
+      slot)
+    : null;
+
   // Typing goes out only for the conversation holding the box, and a command is not a line to them.
   const typedNow = typed && typed.seq === current?.seq && bindable && !typed.text.startsWith("/") ? typed.text : "";
-  const next = st.queue[0];
+  // The band's "+1 · name": a waiting conversation with no tab (with tabs on, a tab is that signal).
+  const untabbed = st.queue.filter((q) => !tabbed(q, { on: tabsOn, tabs }));
+  const next = untabbed[0];
 
-  if (!current) return null;
+  if (!current) return strip;
   return (
+    <>
+    {strip}
     <DmWindow
       key={current.seq}
       convo={current}
@@ -364,8 +557,9 @@ export default function DmHost({ onOpenCard }: {
       onClose={() => closeCurrent(current.seq)}
       onOpenCard={() => onOpenCard({ matrixId: current.person.matrixId, username: current.person.username })}
       typed={typedNow}
-      waiting={next ? { person: next.person, count: st.queue.length } : null}
-      onSwitch={() => setSt(switchToWaiting)}
+      setupEncryption={verdict === "red"}
+      waiting={next ? { person: next.person, count: untabbed.length } : null}
+      onSwitch={() => setSt(tabsOn && next ? (s) => switchTo(s, next.person.matrixId) : switchToWaiting)}
       menuActions={() => {
         // Read when the menu opens: the pin state and the rooms are the client's as of now.
         const client = matrixHandle().client;
@@ -376,10 +570,11 @@ export default function DmHost({ onOpenCard }: {
         // Close and Leave also put the window away: the conversation is out of the list.
         return {
           ...base,
-          onHide: async () => { await base.onHide(); closeHandle.current?.(); },
-          onLeave: async () => { await base.onLeave(); closeHandle.current?.(); },
+          onHide: async () => { await base.onHide(); updateTabs((x) => removeTab(x, current.person.matrixId)); closeHandle.current?.(); },
+          onLeave: async () => { await base.onLeave(); updateTabs((x) => removeTab(x, current.person.matrixId)); closeHandle.current?.(); },
         };
       }}
     />
+    </>
   );
 }

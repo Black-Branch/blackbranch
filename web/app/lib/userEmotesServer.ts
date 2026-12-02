@@ -5,7 +5,8 @@
 // built (chat/send), by resolving only words absent from the manifest.
 
 import pool from "@/lib/db";
-import { getAccessToken } from "@/app/lib/platformTokens";
+import { getAccessToken, linkedAccounts } from "@/app/lib/platformTokens";
+import type { LinkRow } from "@/app/lib/linkOrder";
 import { twitchClientId } from "@/app/lib/twitch";
 import type { EmoteMap } from "@/app/lib/emoteMap";
 import { buildPersonalMap, hasEmoteScope, isPersonalCacheStale, type HelixUserEmote } from "@/app/lib/userEmotesCore";
@@ -23,15 +24,11 @@ const NONE: PersonalEmotes = { emotes: {}, needsRelink: false };
 
 const procCache = new Map<string, { data: PersonalEmotes; ts: number }>();
 
-type AcctRow = { provider_account_id: string | null; scope: string | null };
-
-async function twitchAccount(matrixId: string): Promise<AcctRow | null> {
-  const { rows } = await pool.query<AcctRow>(
-    `SELECT provider_account_id, scope FROM site.accounts
-     WHERE matrix_id = $1 AND provider = 'twitch' AND type = 'oauth' LIMIT 1`,
-    [matrixId]
-  );
-  return rows[0] ?? null;
+// With two Twitch links: the first in linkOrder that allowed reading emotes, else the first (it
+// then asks for a relink). The emotes, the scope checked and the token are that one link's.
+async function twitchAccount(matrixId: string): Promise<LinkRow | null> {
+  const rows = await linkedAccounts(matrixId, "twitch");
+  return rows.find((r) => hasEmoteScope(r.scope)) ?? rows[0] ?? null;
 }
 
 async function fetchAllUserEmotes(token: string, userId: string): Promise<HelixUserEmote[] | null> {
@@ -80,7 +77,7 @@ async function resolveOwnerNames(token: string, ids: string[]): Promise<Record<s
 }
 
 async function refreshFromHelix(matrixId: string, userId: string): Promise<EmoteMap | null> {
-  const token = await getAccessToken(matrixId, "twitch");
+  const token = await getAccessToken(matrixId, "twitch", userId);
   if (!token) return null;
   let list: HelixUserEmote[] | null;
   try {
@@ -115,7 +112,7 @@ async function refreshFromHelix(matrixId: string, userId: string): Promise<Emote
 
 async function load(matrixId: string): Promise<PersonalEmotes> {
   const acct = await twitchAccount(matrixId);
-  if (!acct?.provider_account_id) return NONE;
+  if (!acct) return NONE;
   if (!hasEmoteScope(acct.scope)) return { emotes: {}, needsRelink: true };
 
   const { rows } = await pool.query<{ emotes: EmoteMap | null; fetched_at: string }>(
@@ -133,7 +130,7 @@ async function load(matrixId: string): Promise<PersonalEmotes> {
   if (fresh) {
     return { emotes: cached.emotes ?? {}, needsRelink: false };
   }
-  const refreshed = await refreshFromHelix(matrixId, acct.provider_account_id);
+  const refreshed = await refreshFromHelix(matrixId, acct.accountId);
   if (refreshed) return { emotes: refreshed, needsRelink: false };
   // Helix/token failure: a day-stale set beats an empty one; don't clobber it.
   return { emotes: cached?.emotes ?? {}, needsRelink: false };
@@ -154,6 +151,6 @@ export async function getPersonalEmotes(matrixId: string): Promise<PersonalEmote
 export async function refreshPersonalEmotes(matrixId: string): Promise<void> {
   procCache.delete(matrixId);
   const acct = await twitchAccount(matrixId);
-  if (!acct?.provider_account_id || !hasEmoteScope(acct.scope)) return;
-  await refreshFromHelix(matrixId, acct.provider_account_id);
+  if (!acct || !hasEmoteScope(acct.scope)) return;
+  await refreshFromHelix(matrixId, acct.accountId);
 }

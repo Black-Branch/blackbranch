@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { startPictureCache } from "@/app/lib/pictureCache";
+import { startPushRoomBridge } from "@/app/lib/push/pushRoomBridge";
 
 // Registers `public/sw.js` on EVERY route.
 //
@@ -27,6 +28,8 @@ export default function ServiceWorkerRegistrar() {
     navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
     // The viewer's picture-cache switches (Settings › Storage on this device), now and on change.
     startPictureCache();
+    // A room's notification: opening it here, and this device's room on screen (pushRoomBridge.ts).
+    startPushRoomBridge();
   }, []);
 
   return null;

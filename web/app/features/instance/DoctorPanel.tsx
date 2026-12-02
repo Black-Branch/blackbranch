@@ -9,6 +9,7 @@ import { CheckCircle, WarningCircle, XCircle, MinusCircle } from "@phosphor-icon
 import { getJson, postJsonOrThrow } from "@/app/lib/http";
 import type { DoctorView } from "@/app/lib/doctor/doctorServer";
 import { DOCTOR } from "@/app/lib/doctor.generated.mjs";
+import { StateLabel } from "@/app/components/SettingRows";
 import { card, h2, btn, chip, ago } from "./parts";
 
 type Row = DoctorView["rows"][number];
@@ -18,23 +19,34 @@ const LOOK: Record<Row["status"], { icon: typeof CheckCircle; cls: string; label
   ok: { icon: CheckCircle, cls: "text-emerald-400", label: "ok" },
   warn: { icon: WarningCircle, cls: "text-amber-300", label: "to look at" },
   fail: { icon: XCircle, cls: "text-red-300", label: "failing" },
-  grey: { icon: MinusCircle, cls: "text-faint", label: "not checked" },
+  grey: { icon: MinusCircle, cls: "text-muted", label: "not checked" },
 };
 
-/** One check: its mark, title, detail and (when it fails or is amber) its fix line. Shared with the
+/** Opens an Admin Panel address from a fix line: `can` says whether this install has the place, so
+ *  a button never links nowhere. */
+export type Opener = { can: (address: string) => boolean; open: (address: string) => void };
+
+/** One check: its mark, title, detail and (when it fails or is amber) its fix line — with an
+ *  "Open it" for the place the fix names (the row's `open`, config/doctor.mjs), or a line saying
+ *  that place is not on this install. The words stay as the command prints them. Shared with the
  *  Updates section, which shows the same rows. */
-export function DoctorRowItem({ r }: { r: Row }) {
+export function DoctorRowItem({ r, opener }: { r: Row; opener?: Opener }) {
   const L = LOOK[r.status];
   const Icon = L.icon;
+  const needs = (r.status === "fail" || r.status === "warn") && !!r.fix;
+  const place = needs && opener && r.open ? r.open : null;
   return (
     <li className="flex gap-2 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-edge-bright" data-check={r.id} data-status={r.status} tabIndex={-1}>
       <Icon size={16} weight="fill" className={`mt-px shrink-0 ${L.cls}`} aria-label={L.label} />
       <div className="min-w-0">
         <p className={`text-sm ${r.status === "grey" ? "text-muted" : "text-body"}`}>{r.title}</p>
         {r.detail && <p className={`text-xs break-words ${r.status === "fail" ? "text-red-300" : r.status === "warn" ? "text-amber-300" : "text-muted"}`}>{r.detail}</p>}
-        {(r.status === "fail" || r.status === "warn") && r.fix && (
+        {needs && (
           <p className="mt-0.5 text-xs text-body-dim break-words"><span className="font-medium text-body">Fix:</span> {r.fix}</p>
         )}
+        {place && (opener!.can(place)
+          ? <button type="button" className="mt-1.5 inline-flex h-8 items-center rounded-md border border-edge bg-surface-2 px-3 text-xs font-medium text-body transition-colors outline-none hover:bg-surface-3 focus-visible:ring-1 focus-visible:ring-edge-bright" onClick={() => opener!.open(place)} data-open-place={place} aria-label={`Open it: ${r.title}`}>Open it</button>
+          : <p className="mt-1" data-open-missing={place}><StateLabel>Not on this install</StateLabel></p>)}
       </div>
     </li>
   );
@@ -46,9 +58,9 @@ type Group = { status: Row["status"]; words: string; meaning: string; n: number 
  *  not-checked count in brackets). */
 const HEAD: Record<string, string> = { fail: "Failing", warn: "To look at", ok: "OK" };
 
-/** One line of the header: the group's words and count, then what it asks of the reader. A count
- *  with rows behind it that need something (failing, to look at) jumps to the first of them: on a
- *  phone the list is long. The OK line carries the not-checked count. */
+/** One line of the header: the group's words and count (task 103: the words are enough; what each
+ *  group asks is the wiki's). A count with rows behind it that need something (failing, to look at)
+ *  jumps to the first of them: on a phone the list is long. The OK line carries the not-checked count. */
 function GroupLine({ g, grey }: { g: Group; grey?: Group }) {
   const cls = LOOK[g.status].cls;
   const jump = () => {
@@ -66,13 +78,11 @@ function GroupLine({ g, grey }: { g: Group; grey?: Group }) {
       ) : (
         <span className={`${chip} ${g.n ? cls : "text-muted"}`}>{count}</span>
       )}
-      {g.n > 0 && g.meaning && <span className="min-w-0 text-secondary">{g.meaning}</span>}
-      {grey && grey.n > 0 && grey.meaning && <span className="min-w-0 text-muted" data-grey-meaning>Not checked: {grey.meaning}</span>}
     </li>
   );
 }
 
-export default function DoctorPanel() {
+export default function DoctorPanel({ opener }: { opener?: Opener }) {
   const [view, setView] = useState<DoctorView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,13 +119,10 @@ export default function DoctorPanel() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <h2 className={h2}>Doctor</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Every check only reads. The same list is printed on the server by <span className="font-mono">sudo blackbranch doctor</span>.
-            </p>
-            <p data-help className="mt-0.5 text-xs text-muted">
-              Need help? <a className="underline" href={DOCTOR.HELP.docs} target="_blank" rel="noreferrer">The guides</a>
-              {" · "}<a className="underline" href={DOCTOR.HELP.discord} target="_blank" rel="noreferrer">ask in the Discord</a>
-              {" · "}attach the report from <span className="font-mono">{DOCTOR.HELP.report}</span>.
+            {/* Where to get help: two links, no sentence (task 103; the report to attach is the wiki's). */}
+            <p data-help className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
+              <a className="underline hover:text-strong" href={DOCTOR.HELP.docs} target="_blank" rel="noreferrer">Guides ↗</a>
+              <a className="underline hover:text-strong" href={DOCTOR.HELP.discord} target="_blank" rel="noreferrer">Discord ↗</a>
             </p>
           </div>
           <button type="button" className={btn} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>
@@ -126,7 +133,7 @@ export default function DoctorPanel() {
         <p className="mt-2 text-2xs text-muted">
           {view.bundle
             ? <>The box: checked {ago(view.hostAt)}. The site: checked {ago(view.siteAt)}.</>
-            : <>This site is not a bundle install, so the box&apos;s own checks are not available here.</>}
+            : <StateLabel>Not a bundle install</StateLabel>}
         </p>
         {view.hostNote && <p className="mt-1 text-xs text-amber-300 break-words">{view.hostNote}</p>}
         {error && <p className="mt-1 text-xs text-red-300 break-words">Could not check again: {error}</p>}
@@ -135,7 +142,7 @@ export default function DoctorPanel() {
         <section key={a} className={card} aria-label={a}>
           <h2 className={h2}>{a}</h2>
           <ul className="mt-3 space-y-2.5">
-            {view.rows.filter((r) => r.area === a).map((r) => <DoctorRowItem key={r.id} r={r} />)}
+            {view.rows.filter((r) => r.area === a).map((r) => <DoctorRowItem key={r.id} r={r} opener={opener} />)}
           </ul>
         </section>
       ))}

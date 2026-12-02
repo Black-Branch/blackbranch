@@ -103,6 +103,14 @@ function writeBottomLive(el: Element, height: number | null) {
   else root.setProperty("--chrome-bottom-live", `${Math.max(...bottomHeights.values())}px`);
 }
 
+/** Which readable-text scope (globals.css "Readable text") a bar's own fill is: the panel bar tint,
+ *  or the pop-up glass when the bar floats over the video. No fill = the page's text, inherited. */
+function inkScope(background: string | undefined): "bar" | "glass" | undefined {
+  if (!background) return undefined;
+  if (background.includes("--glass-bg")) return "glass";
+  return /--panel-(?:bar-bg|tint-bar)\b/.test(background) ? "bar" : undefined;
+}
+
 export function Bar({
   slot, name, hidden = false, overlay = false, occluded = false, revealed = false, onRevealChange, standDown = false, band = false, background,
   seam = slot === "top", leading, center, trailing, ref,
@@ -295,6 +303,7 @@ export function Bar({
       data-state={state}
       data-revealed={revealed || (overlay && !hidden && nearEdge && !standDown) || undefined}
       data-seam={seam || undefined}
+      data-ink={inkScope(background)}
       inert={hidden || occluded}
       aria-hidden={hidden || occluded || undefined}
       style={background ? { background } : undefined}

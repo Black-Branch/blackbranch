@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { LoadingState } from "@/app/components/Spinner";
+import { discardPendingSessionEnd } from "@/app/lib/sessionEndSignal";
 
 function FederatedCompleteInner() {
   const searchParams = useSearchParams();
@@ -18,6 +19,8 @@ function FederatedCompleteInner() {
       router.replace("/auth/signin?error=missing_token");
       return;
     }
+    // A session end kept from before this sign-in is about the session that ended, not this one.
+    discardPendingSessionEnd();
     signIn("federated-completion", { token, callbackUrl: "/", redirect: false }).then((res) => {
       if (!res || res.error) {
         setFailed(true);

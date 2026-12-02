@@ -33,7 +33,7 @@
 import type { Pool, PoolClient } from "pg";
 import pool from "../../../lib/db.ts";
 import type { createConcurrencyGate } from "../concurrencyGate.ts";
-import { entitlementOf, subscriptionSources } from "./entitlement.ts";
+import { BILLED_PROVIDERS, entitlementOf, subscriptionSources } from "./entitlement.ts";
 import type { Entitlement, NormalStatus, Observation, Provider } from "./types.ts";
 import { realignQueuedGifts } from "./giftQueue.ts";
 
@@ -192,6 +192,21 @@ export async function writeTransition(client: PoolClient, input: TransitionInput
   // 6 (after).
   const after = viewer ? await entitlementOf(client, viewer, sources) : NONE;
   return { wrote, dropped, refused, before, after, firstActive };
+}
+
+/** (e) A viewer's own Unlink of a service the site does not bill (Patreon): that service's records
+ *  of theirs are DELETED — the link that tied them to the viewer is gone, and the record is a copy of
+ *  another merchant's (spec D31, the reason account deletion erases them too). It can only remove
+ *  access, so a viewer's request may drive it. In the caller's transaction, under the viewer's lock;
+ *  a gift queued behind that service's paid term moves with it, as in writeTransition. */
+export async function releaseRecords(client: PoolClient, viewer: string, provider: Provider, sources?: readonly Provider[]): Promise<number> {
+  if (BILLED_PROVIDERS.includes(provider)) throw new Error(`releaseRecords: ${provider} records are payment records the site keeps`);
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`billing:viewer:${viewer}`]);
+  const r = await client.query(
+    `DELETE FROM site.subscription_records WHERE matrix_id = $1 AND provider = $2 AND provider <> ALL($3::text[])`,
+    [viewer, provider, BILLED_PROVIDERS]);
+  if (r.rowCount) await realignQueuedGifts(client, viewer, sources ?? subscriptionSources());
+  return r.rowCount ?? 0;
 }
 
 /** The external ids of every record of `provider` the viewer holds. A provider adapter re-reads

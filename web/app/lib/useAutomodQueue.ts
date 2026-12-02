@@ -16,8 +16,9 @@
 // The module-level store is what makes them the same queue rather than two
 // views of two fetches.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "./http";
+import { banEverywhere, readRefusal } from "./modQuickActions";
 
 export type HeldMessage = {
   id: number;
@@ -71,8 +72,17 @@ export type AutomodState = { degraded: boolean; degradedSince: string | null; ho
 // this is deliberately faster than a "background data" poll would be.
 const POLL_MS = 5_000;
 
-type Store = { held: HeldMessage[] | null; automod: AutomodState; subs: Set<() => void>; timer: ReturnType<typeof setInterval> | null };
-const store: Store = { held: null, automod: null, subs: new Set(), timer: null };
+/** A ban made ON a platform, offered to moderators (platformEvents.ts PlatformOffer, task 112). */
+export type PlatformBanOffer = {
+  canonicalId: string; matrixId: string | null; name: string;
+  /** Every site account Ban everywhere reaches (two or more are named on the offer). */
+  accounts?: { id: string; name: string }[];
+  platforms: { platform: string; kind: "ban" | "removed"; byName: string | null }[];
+  at: string;
+};
+
+type Store = { held: HeldMessage[] | null; automod: AutomodState; offers: PlatformBanOffer[]; offersTotal: number; subs: Set<() => void>; timer: ReturnType<typeof setInterval> | null };
+const store: Store = { held: null, automod: null, offers: [], offersTotal: 0, subs: new Set(), timer: null };
 
 function emit() {
   for (const fn of store.subs) fn();
@@ -80,9 +90,12 @@ function emit() {
 
 async function refresh(): Promise<void> {
   try {
-    const d = await getJson<{ held: HeldMessage[]; automod?: AutomodState }>("/api/mod/automod");
+    const d = await getJson<{ held: HeldMessage[]; automod?: AutomodState; platformBans?: PlatformBanOffer[]; platformBansTotal?: number }>("/api/mod/automod");
     store.held = d.held;
     store.automod = d.automod ?? null;
+    store.offers = Array.isArray(d.platformBans) ? d.platformBans : [];
+    // Every open person, also those past the 20 listed.
+    store.offersTotal = Math.max(store.offers.length, Number(d.platformBansTotal) || 0);
     emit();
   } catch {
     // Leave the last known queue in place. Blanking it on a transient failure
@@ -112,6 +125,12 @@ export type AutomodQueue = {
   pending: number;
   /** Keyed on the ROW id — a blocklist row has no Twitch message id. */
   resolve: (id: number, action: "allow" | "deny") => Promise<ResolveOutcome>;
+  /** Bans made on a platform, waiting for a moderator's Ban everywhere or Dismiss (at most 20). */
+  offers: PlatformBanOffer[];
+  /** How many people such offers are open for in all. */
+  offersTotal: number;
+  /** Answer one offer. `null` when it went through; else the words to show in the bar. */
+  answerOffer: (o: PlatformBanOffer, answer: "ban" | "dismiss") => Promise<string | null>;
 };
 
 /**
@@ -163,7 +182,23 @@ export function useAutomodQueue(enabled: boolean): AutomodQueue {
     []
   );
 
-  return { held: store.held, automod: store.automod, pending: store.held?.length ?? 0, resolve };
+  const answerOffer = useCallback(async (o: PlatformBanOffer, answer: "ban" | "dismiss"): Promise<string | null> => {
+    let note: string | null = null;
+    if (answer === "ban") {
+      const r = await banEverywhere(o.canonicalId, o.name);
+      if (!r.ok) note = r.error;
+    } else {
+      const res = await postJson("/api/mod/platform-bans", { canonicalId: o.canonicalId }).catch(() => null);
+      if (!res) note = "Dismiss: the site could not be reached. Try again.";
+      else if (!res.ok && res.status !== 409) note = (await readRefusal(res, `Dismiss: refused (${res.status}).`)).error;
+    }
+    // Answered: off the bar now, not at the next poll (a second press would act twice).
+    if (!note) { store.offers = store.offers.filter((x) => x.canonicalId !== o.canonicalId); store.offersTotal = Math.max(store.offers.length, store.offersTotal - 1); emit(); }
+    void refresh();
+    return note;
+  }, []);
+
+  return { held: store.held, automod: store.automod, pending: store.held?.length ?? 0, resolve, offers: store.offers, offersTotal: store.offersTotal, answerOffer };
 }
 
 /** What resolving a held line came to. `refused` carries the words the mod is shown: the line is
@@ -190,4 +225,69 @@ export function degradedLine(a: AutomodState): string | null {
   if (!a || !a.degraded) return null;
   const at = a.degradedSince ? new Date(a.degradedSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return `Automod degraded${at ? ` since ${at}` : ""} — messages are being delivered unchecked`;
+}
+
+/** How long a resolved line stays in its place, fading, before it goes (ticket #262). The slow
+ *  motion token, `--anim-slower` in globals.css — the two move together.
+ *  @test-only exported so the render tests step past THIS number, not a copy of it. */
+export const LEAVE_MS = 500;
+
+/** One line as a surface draws it: live, or resolved and fading out of its slot. */
+export type ShownHeld = { m: HeldMessage; leaving: boolean };
+
+/**
+ * Keeps a resolved line on screen, in its own slot, for LEAVE_MS after the mod's click.
+ *
+ * Without it the line vanished the moment Allow or Deny was pressed, and what slid under the
+ * cursor was the NEXT held line's Allow (or, on the last one, the chat as the bar collapsed): a
+ * reflex second click acted on something the mod had not read. The surface draws a leaving line
+ * faded with its buttons dead, so that click lands on nothing. The queue itself is not delayed:
+ * the store drops the row at once, as before, so the other surface and the poll agree.
+ *
+ * A line the store has again (the resolve failed and the poll put it back) is live, not leaving.
+ * Unmounting clears the timers; nothing is kept across mounts.
+ */
+export function useLeavingHeld(held: HeldMessage[] | null): {
+  rows: ShownHeld[];
+  /** Call BEFORE `resolve`, with the line's index in what is drawn now. */
+  markLeaving: (m: HeldMessage, index: number) => void;
+  fading: boolean;
+} {
+  const [leaving, setLeaving] = useState<{ m: HeldMessage; index: number }[]>([]);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const live = timers.current;
+    return () => {
+      for (const t of live) clearTimeout(t);
+      live.clear();
+    };
+  }, []);
+  const markLeaving = useCallback((m: HeldMessage, index: number) => {
+    setLeaving((prev) => (prev.some((x) => x.m.id === m.id) ? prev : [...prev, { m, index }]));
+    const t = setTimeout(() => {
+      timers.current.delete(t);
+      setLeaving((prev) => prev.filter((x) => x.m.id !== m.id));
+    }, LEAVE_MS);
+    timers.current.add(t);
+  }, []);
+  const live = held ?? [];
+  const liveIds = new Set(live.map((m) => m.id));
+  const rows: ShownHeld[] = live.map((m) => ({ m, leaving: false }));
+  const ghosts = leaving.filter((x) => !liveIds.has(x.m.id)).sort((a, b) => a.index - b.index);
+  for (const g of ghosts) rows.splice(Math.min(g.index, rows.length), 0, { m: g.m, leaving: true });
+  return { rows, markLeaving, fading: ghosts.length > 0 };
+}
+
+/** Classes for a held line's row: a leaving one fades over LEAVE_MS (reduced motion: no fade, just
+ *  dimmed) and is dead to the pointer's intent — its buttons are disabled by the surface. */
+export function heldRowMotion(leaving: boolean): string {
+  return leaving
+    ? "transition-opacity duration-(--anim-slower) opacity-0 motion-reduce:transition-none motion-reduce:opacity-40"
+    : "transition-opacity duration-(--anim-slower)";
+}
+
+/** Swallows a click on a leaving line so it can reach nothing (capture phase, on the row). */
+export function swallowClick(e: { preventDefault: () => void; stopPropagation: () => void }): void {
+  e.preventDefault();
+  e.stopPropagation();
 }

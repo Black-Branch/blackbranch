@@ -18,11 +18,14 @@ import { SETUP_GUIDES } from "./setup/setupGuideMap";
 import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { streamApiFetch } from "./streamApi";
-import { instanceResolve, lastFour } from "./instanceConfigServer";
+import { instanceResolve, instanceString, lastFour } from "./instanceConfigServer";
+import { patreonPairRefusal } from "./subscriptions/patreonSetup";
+import { patreonSaveMemory } from "./subscriptions/patreonSaveMemory";
 import { INSTANCE_KEYS, instanceEntry, normalizeCheckResult, describeCheck, runProviderCheck, parseInstanceValue } from "./instanceSchema.generated.mjs";
 import { sameOriginRequest, buildInstanceView, type InstanceView, type StreamApiSnapshot } from "./instanceAdminView";
 import { buildAiView, type AiView, type AiRoutesSnapshot, type ContentSnapshot } from "./aiAdminView";
 import { findDerivedId, idsFoundFrom } from "./derivedIds";
+import { LOCKED_ERROR, lockedInWeb } from "./serverLock";
 
 /** The signed-in admin's Matrix id, or the Response to return. */
 export async function requireAdminResponse(): Promise<string | Response> {
@@ -176,14 +179,36 @@ export async function runInstanceTest(key: string): Promise<{ status: number; bo
 
 /** Validate here first (a 400 with the schema's words), then write through stream-api — the
  *  one writer. The response carries status, never the value. */
-export async function writeInstanceValue(key: string, value: unknown, updatedBy: string): Promise<{ status: number; body: unknown }> {
+export async function writeInstanceValue(key: string, value: unknown, updatedBy: string, { asWriter = false }: { asWriter?: boolean } = {}): Promise<{ status: number; body: unknown }> {
   // instanceEntry: a fixed key, or a pattern's concrete key (an AI connection's own key).
   const e = instanceEntry(key);
   if (!e) return { status: 404, body: { error: "unknown key" } };
   if (e.tier === "install") return { status: 400, body: { error: "install-tier: set in the site's environment (on a bundle: blackbranch set), then restart web" } };
+  // LOCKED (serverLock.ts): web's own environment sets it, so a stored value would be ignored here.
+  // Every web path that saves a setting comes through this function; stream-api's writer refuses
+  // what its own environment and stream-ingest's set (instance-config.js lockRefusal). A key no
+  // environment can set (`env: []`, every pattern key) is never locked.
+  const lock = webLockRefusal(key);
+  if (lock) return lock;
   const parsed = parseInstanceValue(e, value);
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
-  return forward(`/config/${encodeURIComponent(key)}`, "PUT", { value: parsed.value, updatedBy });
+  // One Patreon client's three values must differ: a client secret saved as the refresh token made
+  // every membership read a 401 (task 85).
+  // A swap (two boxes holding each other's values) is refused at the first press and saved at the
+  // second (patreonSetup.ts says why); the memory keeps only a hash of the refused value.
+  const pair = patreonPairRefusal(key, parsed.value, instanceString, { again: patreonSaveMemory.again(key, parsed.value) });
+  if (pair) { patreonSaveMemory.refusedNow(key, parsed.value); return { status: 400, body: { error: pair } }; }
+  patreonSaveMemory.saved(key);
+  // `asWriter`: this site's own flow writing a key web is the declared writer of (never an edit).
+  return forward(`/config/${encodeURIComponent(key)}`, "PUT", { value: parsed.value, updatedBy, ...(asWriter ? { byWriter: "web" } : {}) });
+}
+
+/** The writer's refusal for a key web's own environment sets, asked on its own — for a route that
+ *  does something else before it saves (Post as ends a kept session first), so nothing happens
+ *  for a save that would be refused. Local and free: no service is asked. */
+export function webLockRefusal(key: string): { status: 409; body: { error: string; locked: true } } | null {
+  const e = instanceEntry(key);
+  return e && lockedInWeb(e, instanceResolve) ? { status: 409, body: { error: LOCKED_ERROR, locked: true } } : null;
 }
 
 /** After `saved` changed (one key or several): find again each platform id that comes from it (derivedIds.ts), and save
@@ -196,28 +221,36 @@ export async function refindDerivedIds(saved: string | readonly string[], update
     if (!r.ok) { out.push({ key: idKey, ok: false, why: r.why }); continue; }
     if (String(get(idKey) ?? "") !== r.id) {
       const w = await writeInstanceValue(idKey, r.id, updatedBy);
-      if (w.status !== 200) { out.push({ key: idKey, ok: false, why: "found, but could not be saved" }); continue; }
+      if (w.status !== 200) { out.push({ key: idKey, ok: false, why: locked(w) ? "found, but it is set on the server and was not changed" : "found, but could not be saved" }); continue; }
     }
     out.push({ key: idKey, ok: true, id: r.id });
   }
   return out;
 }
 
-export async function clearInstanceValue(key: string, updatedBy: string): Promise<{ status: number; body: unknown }> {
+export async function clearInstanceValue(key: string, updatedBy: string, { asWriter = false }: { asWriter?: boolean } = {}): Promise<{ status: number; body: unknown }> {
   const e = instanceEntry(key);
   if (!e) return { status: 404, body: { error: "unknown key" } };
   if (e.tier === "install") return { status: 400, body: { error: "install-tier: set in the site's environment (on a bundle: blackbranch set), then restart web" } };
-  return forward(`/config/${encodeURIComponent(key)}`, "DELETE", { updatedBy });
+  return forward(`/config/${encodeURIComponent(key)}`, "DELETE", { updatedBy, ...(asWriter ? { byWriter: "web" } : {}) });
+}
+
+/** A write refused because the server's environment sets the key (either writer). */
+export function locked(r: { status: number; body: unknown }): boolean {
+  return r.status === 409 && !!r.body && typeof r.body === "object" && (r.body as { locked?: unknown }).locked === true;
 }
 
 async function forward(path: string, method: "PUT" | "DELETE", body: unknown): Promise<{ status: number; body: unknown }> {
   try {
     const res = await streamApiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = (await res.json().catch(() => ({}))) as { error?: string };
-    // Status only: stream-api's own body says ok/removed/error and a `…abcd` at most.
-    return { status: res.status, body: res.ok ? { ok: true } : { error: j.error ?? `stream-api answered ${res.status}` } };
+    // Status only: stream-api's own body says ok/removed/error and a `…abcd` at most (and
+    // `locked` when its environment, or stream-ingest's, sets the key).
+    const lockedThere = (j as { locked?: unknown }).locked === true;
+    return { status: res.status, body: res.ok ? { ok: true } : { error: j.error ?? `stream-api answered ${res.status}`, ...(lockedThere ? { locked: true } : {}) } };
   } catch {
-    return { status: 502, body: { error: "stream-api unreachable" } };
+    // Nothing was stored (stream-api is the one that stores): the person is told to try again.
+    return { status: 502, body: { error: "Couldn't reach the server. Try again." } };
   }
 }
 

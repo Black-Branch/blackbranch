@@ -45,7 +45,9 @@ test("the community pane's signed-out state is a sign-in CTA, not a forever-spin
     "app/features/community/MatrixView.tsx",
     /return <UnifiedLayout pageChrome \/>;\s*}\s*$/,
   );
-  assert.match(src, /status === "notoken"[\s\S]{0,400}href="\/auth\/signin"/,
+  // One spelling (CommunitySignIn), said by the centre and — on a phone — by the directory (task 62).
+  assert.match(src, /function CommunitySignIn\(\) \{[\s\S]{0,300}href="\/auth\/signin"/);
+  assert.match(src, /status === "notoken" \? \(\s*<CommunitySignIn \/>/,
     'signed out (`notoken`), the centre pane must offer a sign-in link — without one, ' +
     '"Joining community…" renders forever and the feature has no funnel back in');
   assert.match(src, /status !== "ready" \? \([\s\S]{0,400}<BootSequence[^>]*onRetry=\{retry\}/,

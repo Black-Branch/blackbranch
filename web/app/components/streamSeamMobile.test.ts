@@ -133,7 +133,7 @@ test("the chat panel's top border is stylesheet-owned, never inline", () => {
 
 test("nothing is added inside the video frame to draw the seam", () => {
   const css = readCss();
-  assert.doesNotMatch(css, /\.player-attached::after|\.player-fill::after|\.player-radio::after/,
+  assert.doesNotMatch(css, /\.player-attached::after|\.player-fill::after/,
     "a seam pseudo-element appeared on a frame-level class — the frame carries `overflow-hidden`, " +
     "so it would be clipped before reaching the chat panel");
 });

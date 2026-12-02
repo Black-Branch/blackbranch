@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 const { createLifecycle } = require('./lifecycle');
 const { PLATFORM_LIVENESS } = require('./platformLiveness.generated');
+const { serially } = require('./testlib/db-serial.js');
 
 const URL = process.env.SQL_PARSE_DATABASE_URL || '';
 
@@ -46,7 +47,10 @@ test('session edges against real Postgres', async (t) => {
     return;
   }
   const pool = new Pool({ connectionString: URL });
-  const clean = () => pool.query("DELETE FROM stream.sessions WHERE stream_id LIKE 'lv11-%'");
+  const clean = async () => {
+    await pool.query("DELETE FROM stream.viewer_snapshots WHERE stream_id LIKE 'lv11-%'");
+    await pool.query("DELETE FROM stream.sessions WHERE stream_id LIKE 'lv11-%'");
+  };
   await clean();
   t.after(async () => { await clean(); await pool.end(); });
   const row = async (id) => (await pool.query(
@@ -83,7 +87,9 @@ test('session edges against real Postgres', async (t) => {
     assert.notEqual((await row('lv11-resume')).ended_at, null);
   });
 
-  await t.test('a resumed session is proof of life: liveState() with an old started_at and no new heartbeat keeps it open', async () => {
+  // Under the shared test lock: go-live.db.test.js moves its own sessions' times while it runs, and
+  // this transaction's UPDATE of every open session would collide with that (a serialization failure).
+  await t.test('a resumed session is proof of life: liveState() with an old started_at and no new heartbeat keeps it open', () => serially(pool, async () => {
     // liveState() reads the NEWEST open session, and other test files hold open sessions of their
     // own while they run. So this runs on one connection in a REPEATABLE READ transaction that
     // closes every other open session first (row locks, rolled back at the end): liveState() then
@@ -113,6 +119,23 @@ test('session edges against real Postgres', async (t) => {
       await c.query('ROLLBACK').catch(() => {});
       c.release();
     }
+  }));
+
+  await t.test('the ended row keeps its YouTube broadcast when YouTube ended first (task 91), across a retry and a restart', async () => {
+    const ID = 'Ab3_dE5-gH7';
+    const h = harness(pool);
+    await h.call('/stream/start', { streamId: 'lv11-yt' });
+    await h.call('/viewer-snapshot', { streamId: 'lv11-yt', twitch: 5, ytVideoId: null });
+    await h.call('/viewer-snapshot', { streamId: 'lv11-yt', twitch: 5, youtube: 2, ytVideoId: ID });
+    // YouTube is confirmed off; Twitch goes on, the same snapshot is delivered twice.
+    for (let i = 0; i < 2; i++) await h.call('/viewer-snapshot', { streamId: 'lv11-yt', twitch: 5, ytVideoId: '' });
+    // A restarted process's first snapshot says the same.
+    const fresh = harness(pool);
+    await fresh.call('/viewer-snapshot', { streamId: 'lv11-yt', twitch: 5, ytVideoId: null });
+    await fresh.call('/stream/end', { streamId: 'lv11-yt' });
+    const { rows } = await pool.query("SELECT yt_video_id, ended_at FROM stream.sessions WHERE stream_id = 'lv11-yt'");
+    assert.notEqual(rows[0].ended_at, null);
+    assert.equal(rows[0].yt_video_id, ID, 'the ended session lost its YouTube broadcast');
   });
 
   await t.test('outside the window → 409, and the row stays closed', async () => {

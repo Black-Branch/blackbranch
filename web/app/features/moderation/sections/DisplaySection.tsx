@@ -4,6 +4,8 @@
 // Internal to the `moderation` feature — nothing outside can import it.
 
 import { card, h2 } from "../shared";
+import { Toggle } from "@/app/components/SettingsControls";
+import { SettingRow } from "@/app/components/SettingRows";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { MOD_SHOW_DELETED_LS_KEY } from "@/app/lib/useChatMessages";
 
@@ -18,14 +20,9 @@ export default function DisplaySection() {
   return (
     <section className={card}>
       <h2 className={h2}>Display</h2>
-      <label className="flex items-center gap-2.5 text-sm text-body-dim select-none cursor-pointer">
-        <input
-          type="checkbox"
-          checked={on}
-          onChange={(e) => setShowDeleted(e.target.checked ? "1" : "0")}
-        />
-        Show deleted messages (struck out, your view only)
-      </label>
+      <SettingRow layout="line" name="Show deleted messages" control={
+        <Toggle on={on} onToggle={() => setShowDeleted(on ? "0" : "1")} label="Show deleted messages" />
+      } />
     </section>
   );
 }

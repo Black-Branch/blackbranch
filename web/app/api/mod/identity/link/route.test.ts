@@ -22,6 +22,14 @@ test("no impression field in a mod payload", () => {
   assert.match(src, /userId: r\.id, name: r\.name, nickname: r\.nickname,/);
 });
 
+test("a merge is an admin's: the route asks the admin gate first, the section offers the control only to an admin", () => {
+  const post = src.slice(src.indexOf("export async function POST("));
+  assert.match(post, /^export async function POST\(req: NextRequest\) \{\s*const mod = await requireMod\(\);\s*if \(mod instanceof Response\) return mod;\s*if \(!\(await requireAdmin\(\)\)\) return new Response\("Forbidden — an admin does merges", \{ status: 403 \}\);/);
+  assert.match(section, /const isAdmin = useIsAdmin\(\) === true;/);
+  // Task 104: a moderator sees a state label where the control would be, not a sentence.
+  assert.match(section, /\{!isAdmin \? \(\s*<span data-merge-admin-only=""><StateLabel>Admins only<\/StateLabel><\/span>\s*\) : <div className="flex gap-2 items-center">/);
+});
+
 test("vacuity anchor: both files were read to their ends", () => {
   assert.match(raw.trimEnd(), /\}$/);
   assert.ok(src.lastIndexOf("export async function POST") > src.indexOf("export async function GET"), "the route was not read whole");

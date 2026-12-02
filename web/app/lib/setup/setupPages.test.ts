@@ -8,6 +8,7 @@ import { MODULES } from "../instanceSchema.generated.mjs";
 import { productModules, moduleSetupPage, fillTemplate, placeholderValues, coreSetupLists, moduleSetupKeys, coreSetupPage,
   wizardLists, wizardListPage, wizardListKeys, wizardSkipPrefix } from "./setupPages.ts";
 import { TWITCH_SCOPES, KICK_SCOPES, expandChosen } from "./setupExtras.ts";
+import { OWNER_WRITE_SCOPES } from "../streamInfo.ts";
 
 const addr = { origin: "https://example.test", apiOrigin: "https://api.example.test", matrixOrigin: "https://matrix.example.test", serverName: "example.test" };
 
@@ -50,7 +51,7 @@ test("the product's own lists are released, and every value to paste is THIS ins
     ["Client id (nothing to paste anywhere)", "https://bb.test/oauth/client-metadata.json"],
     ["Redirect URL", "https://bb.test/api/auth/link/streamplace/callback"],
   ]);
-  assert.deepEqual(pastes(coreSetupPage("donations", bb)).map(([, v]) => v), ["https://api.bb.test/webhook/kofi", "https://api.bb.test/webhook/patreon"]);
+  assert.deepEqual(pastes(coreSetupPage("donations", bb)).map(([, v]) => v), ["https://api.bb.test/webhook/kofi", "https://api.bb.test/webhook/patreon", "https://bb.test/api/billing/patreon/callback"]);
   const stripe = moduleSetupPage("stripe", bb)!;
   assert.equal(stripe.steps.find((s) => s.id === "webhook")?.paste.find((p) => p.label === "Endpoint URL")?.value, "https://bb.test/api/billing/webhook");
   assert.match(stripe.steps.find((s) => s.id === "keys")?.paste.map((p) => p.value).join(" ") ?? "", /Checkout Sessions .* Customer portal .*Subscriptions/);
@@ -127,12 +128,16 @@ test("contract 6: the Stripe list has the supporter price after the webhook, on 
   assert.equal(moduleSetupPage("stripe", addr)!.steps.find((s) => s.id === "price")!.test, "stripe.supporterPriceId", "its own Check (OWN_CHECKS)");
 });
 
-test("W11: Ko-fi, Patreon and Streamlabs are three separate choices, each a one-step page, skips still recorded under the list the Admin Panel shows", () => {
+test("W11: Ko-fi, Patreon and Streamlabs are three separate choices, each its own page (Patreon's with the optional link step, task 71), skips still recorded under the list the Admin Panel shows", () => {
   assert.deepEqual(wizardLists().map((l) => l.id), ["twitch", "kick", "streamplace", "kofi", "patreon", "streamlabs", "voice"]);
-  for (const [id, key] of [["kofi", "kofi.verificationToken"], ["patreon", "patreon.webhookSecret"], ["streamlabs", "streamlabs.socketToken"]] as const) {
+  for (const [id, steps, keys] of [
+    ["kofi", ["kofi"], ["kofi.verificationToken"]],
+    ["patreon", ["patreon", "patreon-link"], ["patreon.webhookSecret", "patreon.clientId", "patreon.clientSecret", "patreon.creatorRefreshToken"]],
+    ["streamlabs", ["streamlabs"], ["streamlabs.socketToken"]],
+  ] as const) {
     const page = wizardListPage(id, addr)!;
-    assert.deepEqual(page.steps.map((s) => s.id), [id]);
-    assert.deepEqual([...wizardListKeys(id)], [key]);
+    assert.deepEqual(page.steps.map((s) => s.id), steps);
+    assert.deepEqual([...wizardListKeys(id)], keys);
     assert.equal(wizardSkipPrefix(id), "donations");
   }
   assert.equal(wizardSkipPrefix("twitch"), "twitch");
@@ -172,6 +177,11 @@ test("W8/W9: the Twitch and Kick pages print the scopes the site asks for, equal
   const [twitchMod, kickMod] = lists("modScopes");
   assert.deepEqual([...TWITCH_SCOPES.everyone], twitch); assert.deepEqual([...TWITCH_SCOPES.moderators], twitchMod);
   assert.deepEqual([...KICK_SCOPES.everyone], kick); assert.deepEqual([...KICK_SCOPES.moderators], kickMod);
+  // The streamer's own scopes are named in platformOAuth.ts by their one source, streamInfo.ts.
+  assert.match(src, /ownerScopes: \[OWNER_WRITE_SCOPES\.twitch\]/);
+  assert.match(src, /ownerScopes: \[OWNER_WRITE_SCOPES\.kick\]/);
+  assert.deepEqual([...TWITCH_SCOPES.streamer], [OWNER_WRITE_SCOPES.twitch]);
+  assert.deepEqual([...KICK_SCOPES.streamer], [OWNER_WRITE_SCOPES.kick]);
   const twitchApp = wizardListPage("twitch", addr)!.steps.find((s) => s.id === "app")!;
   assert.equal(twitchApp.paste[0]!.value, "https://example.test/api/auth/link/twitch/callback");
   assert.equal(twitchApp.help!.extraPaste![0]!.value, TWITCH_SCOPES.everyone.join(" "));

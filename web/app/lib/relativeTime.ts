@@ -18,6 +18,17 @@ export function agoLabel(iso: string, nowMs: number = Date.now()): string {
   return `${Math.floor(d / WEEK)}w ago`;
 }
 
+/** How far off a start is: "in 40m", "in 3h 20m", "in 2 days"; "any minute" once it is due. */
+export function untilLabel(atMs: number, nowMs: number = Date.now()): string {
+  const d = atMs - nowMs;
+  if (!Number.isFinite(d)) return "";
+  if (d < MIN) return "any minute";
+  if (d < HOUR) return `in ${Math.floor(d / MIN)}m`;
+  if (d < DAY) return `in ${Math.floor(d / HOUR)}h ${Math.floor((d % HOUR) / MIN)}m`;
+  const days = Math.round(d / DAY);
+  return days === 1 ? "tomorrow" : `in ${days} days`;
+}
+
 /** "8h 55m" / "42m"; never negative. */
 export function durationLabel(ms: number): string {
   const total = Math.max(0, Math.floor(ms / MIN));

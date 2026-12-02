@@ -27,7 +27,7 @@ test("an openThread prop is consumed once: the thread is fetched and onThreadCon
   globalThis.fetch = ((url: string) => {
     calls.push(String(url));
     const body = String(url).includes("/api/forum/thread")
-      ? { thread: { root: { roomId: "!c", roomName: "Content", id: "$e", sender: "@a:site.test", senderName: "alice", senderAvatar: null, title: "Deep-linked", preview: "", body: "", formatted: null, tags: [], thumbnail: null, replyCount: 0, lastTs: 2, postedTs: 1, score: 0, myVote: null, pinned: false }, replies: [] }, generatedAt: "2026-09-26T00:00:00.000Z" }
+      ? { thread: { root: { roomId: "!c", roomName: "Content", id: "$e", sender: "@a:site.test", senderName: "alice", senderAvatar: null, title: "Deep-linked", preview: "", body: "", formatted: null, tags: [], thumbnail: null, replyCount: 0, lastTs: 2, postedTs: 1, score: 0, myVote: null, pinned: false, removed: false, content: {}, edited: false, reactions: [], attachments: [], description: "" }, replies: [], canModerate: false }, generatedAt: "2026-09-26T00:00:00.000Z" }
       : { rooms: [{ roomId: "!c", name: "Content" }], posts: [], generatedAt: "2026-09-26T00:00:00.000Z" };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
   }) as typeof fetch;

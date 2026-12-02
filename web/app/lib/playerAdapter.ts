@@ -90,6 +90,9 @@ export type PlayerAdapter = {
   goLive(): void;
   /** Start playback after a refusal. */
   play(): void;
+  /** What is playing and where, for a source that can say (YouTube: a playlist's current video).
+   *  Absent or null = unknown. Read only to remember a viewer's place (loopResume.ts). */
+  nowPlaying?(): { videoId: string; time: number; duration: number | null } | null;
   /** Subscribe. Returns an unsubscribe. */
   on(listener: (e: PlayerEvent) => void): () => void;
   /** Remove listeners and drop the player handle. */

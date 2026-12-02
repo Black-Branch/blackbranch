@@ -5,7 +5,7 @@
 // ONE channel kept in .env (an ntfy topic and/or an email command); with no channel the alert is
 // logged only; a channel that fails is said and never changes the outcome of what raised it; the
 // topic address never reaches a command line or the output; and the daily check's floors are the
-// doctor's. (Updates that go back: install/update.test.mjs, "alerts".)
+// doctor's. (Updates that go back: install/update.test.cases.mjs, "alerts".)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, renameSync, mkdtempSync, copyFileSync, statSync } from "node:fs";
@@ -16,7 +16,7 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeHome } from "./scratch-home.mjs";
+import { fakeHome, standIn, ended } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -26,11 +26,11 @@ const TOPIC = "bb-alerts-0c9f3e2a7d";
 // A stand-in ntfy: records every publish. `status` is what it answers.
 async function ntfy(status = 200) {
   const got = [];
-  const srv = createServer(async (req, res) => {
+  const srv = standIn(createServer(async (req, res) => {
     let body = ""; for await (const c of req) body += c;
     got.push({ method: req.method, url: req.url, title: req.headers.title, priority: req.headers.priority, body });
     res.writeHead(status); res.end("{}");
-  });
+  }));
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   return { got, url: `http://127.0.0.1:${srv.address().port}/${TOPIC}`, close: () => srv.close() };
 }
@@ -46,13 +46,14 @@ function alertHome(channel = {}) {
   writeFileSync(path.join(h.home, ".env"), env, { mode: 0o600 });
   const mail = path.join(h.home, "mail.txt"), subject = path.join(h.home, "subject.txt");
   // Async: the stand-in ntfy answers from this process while the command runs.
-  const run = (extra, ...args) => new Promise((resolve) => {
+  const run = async (extra, ...args) => {
     const p = spawn("bash", [path.join(here, "blackbranch"), ...args], {
       env: { ...process.env, BB_HOME: h.home, FAKE: h.fake, PATH: `${path.join(h.fake, "bin")}:/usr/bin:/bin`, ...extra } });
     let stdout = "", stderr = "";
     p.stdout.on("data", (c) => (stdout += c)); p.stderr.on("data", (c) => (stderr += c));
-    p.on("close", (status) => resolve({ status, stdout, stderr }));
-  });
+    const status = await ended(p, `blackbranch ${args.join(" ")}`);
+    return { status, stdout, stderr };
+  };
   const file = (f) => (existsSync(f) ? readFileSync(f, "utf8") : "");
   return { ...h, run, mail, subject, file, curlArgv: () => file(path.join(h.fake, "curl-argv")) };
 }
@@ -259,12 +260,55 @@ function dailyHome(n, { free = 50, end = null, mode = "direct", backupOkHoursAgo
 }
 const inDays = (d) => new Date(Date.now() + d * 86400_000).toUTCString();
 
+test("the daily check: money kept during an update that still waits with the door open is one alert; applied (or the door still closed) is none", async () => {
+  const n = await ntfy();
+  const h = dailyHome(n, { end: inDays(60) });
+  try {
+    const dir = path.join(h.home, "money-journal", "stream-api");
+    const sdir = path.join(h.home, "money-status", "stream-api");
+    mkdirSync(dir, { recursive: true }); mkdirSync(sdir, { recursive: true });
+    writeFileSync(path.join(sdir, "status.json"), '{"v":1,"writer":"stream-api","kept":2,"applied":2,"waiting":0,"torn":0,"lastAt":"x","reasons":[],"doneAt":"y"}\n');
+    let r = await h.run({}, "alerts", "check");
+    assert.equal(r.status, 0, r.stderr); assert.equal(n.got.length, 0, "all applied: nothing to say");
+    writeFileSync(path.join(dir, "journal.jsonl"), '\n{"v":1,"id":"a"}\n');
+    writeFileSync(path.join(sdir, "status.json"), '{"v":1,"writer":"stream-api","kept":2,"applied":1,"waiting":1,"torn":0,"lastAt":"x","reasons":[],"doneAt":null}\n');
+    r = await h.run({}, "alerts", "check");
+    assert.equal(r.status, 1);
+    assert.equal(n.got.length, 1);
+    assert.match(n.got[0].body, /^1 payment event\(s\) kept during an update are still waiting to be applied \(counted in the ledger only once they are\)\. See why: sudo blackbranch status, then sudo blackbranch logs stream-api and sudo blackbranch logs web$/m);
+  } finally { n.close(); rmSync(h.home, { recursive: true, force: true }); }
+});
+
+test("the daily check (second review): marks resolved in a finished update send nothing; a held line on disk is one alert; an unusable key is one alert with what to run", async () => {
+  const n = await ntfy();
+  const h = dailyHome(n, { end: inDays(60) });
+  try {
+    const jdir = path.join(h.home, "money-journal", "stream-api");
+    const sdir = path.join(h.home, "money-status", "stream-api");
+    mkdirSync(jdir, { recursive: true }); mkdirSync(sdir, { recursive: true });
+    writeFileSync(path.join(sdir, "status.json"), '{"v":1,"kept":3,"applied":3,"waiting":0,"notOurs":0,"forgedMarks":0,"forgedMarksResolved":2,"markHeld":0,"doneAt":"y"}\n');
+    let r = await h.run({}, "alerts", "check");
+    assert.equal(r.status, 0, r.stderr); assert.equal(n.got.length, 0, "history is not an alarm");
+    writeFileSync(path.join(jdir, "journal.jsonl"), '\n{"v":1,"id":"a"}\n');
+    writeFileSync(path.join(sdir, "status.json"), '{"v":1,"kept":3,"applied":2,"waiting":1,"notOurs":0,"forgedMarks":1,"markHeld":1,"doneAt":null}\n');
+    r = await h.run({}, "alerts", "check");
+    assert.equal(n.got.length, 1);
+    assert.match(n.got[0].body, /^1 line\(s\) in the money journal need a person: not written by this install, or held because applying them again could count them twice\. Look at them: sudo blackbranch status$/m);
+    rmSync(path.join(jdir, "journal.jsonl"));
+    writeFileSync(path.join(sdir, "status.json"), '{"v":1,"kept":0,"applied":0,"waiting":0,"doneAt":"y"}\n');
+    writeFileSync(path.join(sdir, "key.json"), '{"v":1,"writer":"stream-api","ok":false,"problem":"unreadable"}\n');
+    r = await h.run({}, "alerts", "check");
+    assert.equal(n.got.length, 2);
+    assert.match(n.got[1].body, /^Payments that arrive during the next update will be refused \(their senders send them again\) until the money journal's key is readable: stream-api \(unreadable\)\. Run: sudo blackbranch render, then sudo blackbranch restart stream-api and sudo blackbranch restart web$/m);
+  } finally { n.close(); rmSync(h.home, { recursive: true, force: true }); }
+});
+
 test("the daily check: all well sends nothing; low disk, a certificate near its end, no good backup for 36 hours each make one alert naming them all", async () => {
   const n = await ntfy();
   try {
     let h = dailyHome(n, { end: inDays(60) });
     let r = await h.run({}, "alerts", "check");
-    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /daily check: disk, certificates and backups are fine/);
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /daily check: disk, certificates, backups and the front door are fine/);
     assert.equal(n.got.length, 0);
     rmSync(h.home, { recursive: true, force: true });
 

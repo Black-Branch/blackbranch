@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { auth } from "@/auth";
 import { getPlatformConfig } from "@/app/lib/platformOAuth";
@@ -10,6 +10,11 @@ import { refreshPersonalEmotes } from "@/app/lib/userEmotesServer";
 import pool from "@/lib/db";
 import { authOrigin } from "@/app/lib/authOrigin";
 import { claimPlatformAccount } from "@/app/lib/platformAccountLink";
+import { linkIdentityOnly, type IdentityLinkDeps } from "@/app/lib/identityLink";
+import { discordIdentity } from "@/app/lib/discordIdentity";
+import { recordPuppetFor } from "@/app/lib/discordPuppetsServer";
+import { hostCookie, stateSecrets } from "@/app/lib/signedStateCookie";
+import { LINK_STATE_COOKIE, readLinkState, type LinkState } from "@/app/lib/linkState";
 
 // Derived, not hardcoded — see authOrigin.ts.
 const BASE_URL = authOrigin();
@@ -22,7 +27,18 @@ const SUCCESS_URL = `${BASE_URL}/`;
 
 // `scopes` = what initiate actually REQUESTED (role-dependent — mods get the
 // moderation scopes). Optional: older flows carry none.
-type StateData = { state: string; codeVerifier: string; matrixId: string; platform: string; scopes?: string };
+type StateData = LinkState;
+
+/** The identity-only link's real deps (Discord is the one such platform today). */
+function identityLinkDeps(): IdentityLinkDeps {
+  return {
+    identify: (app, code, verifier, redirectUri) => discordIdentity(app, code, verifier, redirectUri),
+    claim: (c) => claimPlatformAccount(pool, c),
+    afterLink: (discordId) => after(() => recordPuppetFor(discordId)),
+    successUrl: SUCCESS_URL,
+    log: console,
+  };
+}
 
 function errRedirect(platform: string, reason: string) {
   return NextResponse.redirect(new URL(`${SUCCESS_URL}?error=${reason}&platform=${platform}`, BASE_URL));
@@ -44,19 +60,15 @@ export async function GET(
   const config = viewerMayLink(platform) ? getPlatformConfig(platform) : null;
   if (!config) return errRedirect(platform, "unsupported_platform");
 
-  // Read and clear the state cookie
+  // Read and clear the sealed state cookie (linkState.ts): a planted or forged one is never read.
   const cookieStore = await cookies();
-  const rawCookie = cookieStore.get("mx_link_state")?.value;
+  const linkCookie = hostCookie(LINK_STATE_COOKIE, 0);
+  const rawCookie = cookieStore.get(linkCookie.name)?.value;
   if (!rawCookie) return errRedirect(platform, "session_expired");
+  cookieStore.set(linkCookie.name, "", linkCookie.options);
 
-  let stateData: StateData;
-  try {
-    stateData = JSON.parse(rawCookie) as StateData;
-  } catch {
-    return errRedirect(platform, "invalid_state");
-  }
-
-  cookieStore.delete("mx_link_state");
+  const stateData: StateData | null = readLinkState(rawCookie, stateSecrets());
+  if (!stateData) return errRedirect(platform, "invalid_state");
 
   if (stateData.state !== stateParam || stateData.platform !== platform) {
     return errRedirect(platform, "state_mismatch");
@@ -69,6 +81,14 @@ export async function GET(
   }
 
   const matrixId = session.user.id;
+
+  // An identity-only platform (Discord, ADR 0158): who the person is there, no token kept.
+  if (config.identityOnly) {
+    return linkIdentityOnly({
+      platform, matrixId, code, codeVerifier: stateData.codeVerifier,
+      redirectUri: `${BASE_URL}/api/auth/link/${platform}/callback`, app: config,
+    }, identityLinkDeps());
+  }
 
   // Exchange code for tokens
   const tokenBody = new URLSearchParams({
@@ -168,6 +188,12 @@ export async function GET(
     scope: grantedScopes?.join(" ") ?? stateData.scopes ?? config.scopes.join(" "),
     displayName,
   });
+  if (!claim.linked && claim.reason === "other_account_here") {
+    // They hold another account of this platform from a sign-in: the posting step is for THAT one.
+    // The grant just made is not kept, so it is taken back at the platform.
+    await revokePlatformGrant(platform, { access: tokens.access_token, refresh: tokens.refresh_token });
+    return errRedirect(platform, "other_account_here");
+  }
   if (!claim.linked) {
     console.warn(
       "[link] %s account %s is already linked to %s — refusing claim by %s",

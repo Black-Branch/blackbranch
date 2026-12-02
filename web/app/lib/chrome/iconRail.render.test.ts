@@ -200,3 +200,16 @@ test("under width pressure the detail goes first, then the word — the caret st
   assert.match(css.trimEnd(), /\}\s*$/);
 });
 
+
+// Task 65: a folded player offline with something on Featured showed only an unlabelled icon —
+// the one way to the video on a phone. A `labelled` item shows its word without being selected.
+test("a labelled item shows its word while not selected, and is still not the selected tab", () => {
+  const labelled = [items[0]!, { ...items[1]!, labelled: true }, items[2]!];
+  const html = renderToStaticMarkup(createElement(IconRail, { items: labelled, value: null, onChange: () => {}, label: "Player mode" }));
+  assert.match(html, />Community</, "its word is on screen");
+  assert.doesNotMatch(html, />Live</);
+  assert.doesNotMatch(html, /aria-selected="true"/, "folded: nothing is selected");
+  assert.doesNotMatch(html, /data-active/, "it does not look selected either");
+  assert.doesNotMatch(html, /Community options/, "and it carries no caret");
+  assert.doesNotMatch(html, /aria-label="Community"/, "its visible word is its name; no second one");
+});

@@ -229,6 +229,20 @@ test('a key with a declared writer (memory.state) is never written by an edit, o
   assert.equal((await cfg.clear('memory.state', '@admin:example.tv')).status, 400, 'DELETE /config/memory.state was allowed');
   // The writer's own path passes the writer check (and then meets the not-loaded refusal).
   assert.equal((await cfg.writeInternal('memory.state', state, 'stream-api:memory')).status, 503);
+  // Another process cannot claim stream-api's own key by saying it is the writer.
+  assert.equal((await cfg.write('memory.state', state, '@admin:example.tv', { byWriter: 'stream-api' })).status, 400);
+});
+
+test("a key web writes itself (announce.meSession): refused to an edit, let through when web says it is the writer", async () => {
+  const cfg = createInstanceConfig({ env: {}, log: quiet });
+  const put = await cfg.write('announce.meSession', '{"v":1}', '@admin:example.tv');
+  assert.equal(put.status, 400);
+  assert.match(put.body.error, /written by web itself, not by an edit/);
+  assert.equal((await cfg.clear('announce.meSession', '@admin:example.tv')).status, 400);
+  assert.equal((await cfg.write('announce.meSession', '{"v":1}', '@admin:example.tv', { byWriter: 'stream-ingest' })).status, 400, 'only its own writer');
+  // The writer passes the writer check (and then meets the not-loaded refusal).
+  assert.equal((await cfg.write('announce.meSession', '{"v":1}', '@admin:example.tv', { byWriter: 'web' })).status, 503);
+  assert.equal((await cfg.clear('announce.meSession', '@admin:example.tv', { byWriter: 'web' })).status, 503);
 });
 
 test('the doctor\'s Test (record:false) stores nothing, skips stream-ingest, keeps its own cooldown, and is advertised', async () => {

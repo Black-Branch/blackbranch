@@ -14,6 +14,16 @@
 /** `var(--chat-font-size, <default>)` — the raw chat size with its inert fallback. */
 export const CHAT_FONT = "var(--chat-font-size, 0.875rem)";
 
+/** A TEXT FIELD sized by the chat text size: the same, but never under `--field-text-min` (16px on
+ *  a phone, where iOS zooms into a smaller focused field and stays zoomed; 0 elsewhere — task 89).
+ *  globals.css builds the composer's line from the same expression (`--composer-field-font`). */
+export const FIELD_CHAT_FONT = "max(var(--field-text-min, 0px), var(--chat-font-size, 0.875rem))";
+
+/** Any other size for a text field, with the same phone floor. */
+export function fieldFont(size: string): string {
+  return `max(var(--field-text-min, 0px), ${size})`;
+}
+
 /**
  * The named chat scale's metadata step (`--text-chat-xs`, globals.css) —
  * timestamps, bylines, "Now playing"-style chips. Several components still

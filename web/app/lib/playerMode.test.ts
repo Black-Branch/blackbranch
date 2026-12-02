@@ -19,7 +19,7 @@ test("the key sits beside player_live_source and parses only known values", () =
 test("the rail is Live · Community, then each registered fallback", () => {
   assert.deepEqual(railModes([]), ["live", "community"]);
   assert.deepEqual(railModes(["radio"]), ["live", "community", "radio"]);
-  assert.deepEqual(MODE_LABEL, { live: "Live", community: "Community" });
+  assert.deepEqual(MODE_LABEL, { live: "Live", community: "Featured" });
 });
 
 test("a VOD replay sits under Live's slot; every tab maps to a rail mode", () => {

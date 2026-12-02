@@ -43,13 +43,13 @@ test("useUserMenuEvents subscribes to the full event set", () => {
   }
 });
 
-test("UserMenu routes the secure-account nudge to Devices & Security", () => {
+test("UserMenu routes the encryption ask's Set up encryption to Devices & Security", () => {
   const src = read("app/components/UserMenu.tsx");
-  // The nudge (SecureAccountPromptInner) dispatches open-account-settings; the
+  // The ask (EncryptionSetupAsk) dispatches open-account-settings; the
   // hub must open the card straight onto the security PAGE.
   assert.match(src, /onAccountSettings:\s*\(\)\s*=>\s*open\(PAGES\.security\)/);
-  const nudge = read("app/components/SecureAccountPromptInner.tsx");
-  assert.ok(nudge.includes("bb:open-account-settings"));
+  const ask = read("app/components/EncryptionSetupAsk.tsx");
+  assert.ok(ask.includes('dispatchClaimable("bb:open-account-settings")'));
 });
 
 test("every account surface is a PAGE of the one card, not its own popup", () => {

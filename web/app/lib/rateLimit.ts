@@ -103,6 +103,10 @@ export function createCooldown(gapMs: number) {
     arm(key: string): void {
       map.set(key, Date.now());
     },
+    /** Lift the wait again: for an action that was armed and then did not happen (refunded). */
+    release(key: string): void {
+      map.delete(key);
+    },
     hit(key: string): boolean {
       if (remainingMs(key) > 0) return true;
       map.set(key, Date.now());

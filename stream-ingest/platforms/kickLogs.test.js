@@ -107,7 +107,7 @@ test('a Kick ban logs the banned user id, Kick\'s time, our receipt time and the
   // The mirror still gets the username: it is stream-api's fallback match, not a journal value.
   assert.equal(posted.length, 1);
   assert.match(posted[0].url, /\/chat\/platform-delete$/);
-  assert.deepEqual(JSON.parse(posted[0].body), { platform: 'kick', platformUserId: '131902950', username: 'casey' });
+  assert.deepEqual(JSON.parse(posted[0].body), { platform: 'kick', platformUserId: '131902950', username: 'casey', kind: 'ban', byPlatformUserId: '7', byName: 'Gadget', at: '2026-11-04T08:34:37.500Z' });
 });
 
 test('a Kick delete logs the message uuid only — never the deleted text', async () => {
@@ -173,4 +173,16 @@ test('retry: a mirror that fails still leaves the receipt line, and Kick sending
   assert.equal(calls, 2, 'each event asks the mirror once');
   assert.equal(modLines(lines).filter((l) => l.startsWith('[kick] moderation UserBannedEvent user=42 kickAt=none')).length, 2, lines.join('\n'));
   assert.equal(lines.filter((l) => /^\[kick\] moderation mirror failed event=App\\Events\\UserBannedEvent id=42 .*-> 502/.test(l)).length, 2, lines.join('\n'));
+});
+
+// Task 112 fix round: a Kick UNBAN goes to its own route (/chat/platform-unban). A stream-api that
+// does not know it (the code at d8c0f98a) answers 404, so it can never take an unban for a ban and
+// remove the person's lines, whatever order the services restart in. stream-api/platform-events.
+// db.test.js feeds this exact request to that old code (INGEST_KICK_UNBAN there).
+test('a Kick unban goes to its own route, with what Kick said — never to the ban route', async () => {
+  const unban = { id: 'evt-10', user: { id: 131902950, username: 'pellold', slug: 'pellold' }, unbanned_by: { id: 7, username: 'Gadget', slug: 'gadget' } };
+  const { posted } = await capture(() => handleKickModeration('App\\Events\\UserUnbannedEvent', JSON.stringify(unban), AT));
+  assert.equal(posted.length, 1);
+  assert.match(posted[0].url, /\/chat\/platform-unban$/, 'an unban was sent to the ban route');
+  assert.deepEqual(JSON.parse(posted[0].body), { platform: 'kick', platformUserId: '131902950', username: 'pellold', kind: 'unban', byPlatformUserId: '7', byName: 'Gadget' });
 });

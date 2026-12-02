@@ -26,6 +26,14 @@ export function passesModGate(row: ModGateRow | undefined): boolean {
   return !!row.is_mod && !row.banned;
 }
 
+/** Whether `matrixId` acts as a moderator NOW — the mod gate over its row. Every server reader of
+ *  "is this viewer a mod" asks this (or requireMod/isModUser), never `is_mod || is_admin`: a
+ *  timed-out mod is not one until the timeout ends. A failed read is "no". */
+export async function actsAsModerator(q: RoleQuery, matrixId: string): Promise<boolean> {
+  const { rows } = await q(MOD_GATE_SQL, [matrixId]).catch(() => ({ rows: [] as Record<string, unknown>[] }));
+  return passesModGate(rows[0] as ModGateRow | undefined);
+}
+
 /** Grant or remove the mod role. "changed" when the role moved, "unchanged" when it already was
  *  that, "not_found" when there is no such account. */
 export async function applyModRole(q: RoleQuery, targetId: string, grant: boolean): Promise<"changed" | "unchanged" | "not_found"> {

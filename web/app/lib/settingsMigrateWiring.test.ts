@@ -39,9 +39,9 @@ test("a preset landing converts its blob before reading any key (browser-saved p
   const start = s.indexOf("const applyBlob = useCallback(");
   assert.ok(start > -1, "applyBlob not found");
   const body = s.slice(start, s.indexOf("}, [ctx]);", start));
-  const conv = body.indexOf("const blob = migrateSettingsBlob(");
-  assert.ok(conv > -1, "applyBlob does not convert its blob");
-  const firstRead = body.search(/blob\[|blob\.\w/);
-  assert.ok(firstRead > conv, "applyBlob reads a key before converting");
+  // The look model (lookSides.ts applyLook) reads every key; it is handed the converted blob.
+  assert.match(body, /applyLook\(valuesRef\.current, migrateSettingsBlob\(savedBlob\), deviceClass\(\)\)/,
+    "applyBlob does not convert its blob before the look model reads it");
+  assert.equal(body.split("savedBlob").length - 1, 2, "applyBlob uses the unconverted blob somewhere else");
   assert.doesNotMatch(body, /savedBlob\[|savedBlob\.\w/, "applyBlob reads the unconverted blob");
 });

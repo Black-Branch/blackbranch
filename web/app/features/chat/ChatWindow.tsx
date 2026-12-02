@@ -18,6 +18,7 @@ import { chatScrollKey, scrollChatByKey } from "@/app/lib/chatScrollKeys";
 import { settingGet } from "@/app/lib/settingsRegistry";
 import { useSetting, useMinuteTick } from "@/app/lib/useSetting";
 import { useLocalStorageString } from "@/app/lib/useClientState";
+import { Q_STANDALONE } from "@/app/lib/deviceQueries";
 import type { TsFormat } from "@/app/lib/chatTime";
 import { getJson, postJson } from "@/app/lib/http";
 import { noticeOnFailure } from "@/app/lib/chatNotice";
@@ -51,7 +52,8 @@ import { OverlaySettingsPanel } from "./OverlaySettingsPanel";
 // root font-size), the isolated "ov:" settings keyspace with its gear, the
 // user card on a username, and the TRANSPARENT canvas — the window may run in
 // a browser with a transparency mod, where the browser paints the background
-// and an opaque page would defeat it. What it has that the
+// and an opaque page would defeat it (in a browser tab; installed as the chat
+// app it keeps the site's page colour, below). What it has that the
 // source does not: the pinned banner, PgUp/PgDn/Home/End on the document
 // (there is no composer to catch them), and the reconnect pill only after the
 // socket was up once.
@@ -101,11 +103,18 @@ export default function ChatWindow({ scaleFactor = 1.5, initialMessages, initial
   // same way the OBS source does: globals.css paints `html` opaque (a mobile
   // keyboard white-flash fix), so both html and body must be cleared or the
   // browser's transparency shows nothing.
+  // Installed as the chat app (app/lib/chatApp.ts) the window is the app's own, which no browser
+  // makes see-through: a cleared canvas there is the window's bare white. It keeps the site's
+  // page colour instead (globals.css, in this viewer's theme), as the site's app does.
   useEffect(() => {
     const prevBody = document.body.style.background;
     const prevHtml = document.documentElement.style.backgroundColor;
-    document.body.style.background = "transparent";
-    document.documentElement.style.backgroundColor = "transparent";
+    const installed = window.matchMedia?.(Q_STANDALONE)?.matches === true
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    if (!installed) {
+      document.body.style.background = "transparent";
+      document.documentElement.style.backgroundColor = "transparent";
+    }
     document.documentElement.style.fontSize = `${scaleFactor * 16}px`;
     return () => {
       document.body.style.background = prevBody;

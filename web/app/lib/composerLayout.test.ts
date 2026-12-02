@@ -285,10 +285,11 @@ test("both ends of the row carry the destination once send-to folds away", () =>
 // anywhere in a file says nothing about the rest of it. Update a number here when you add or remove a control; that is the point.
 const KEEP_FOCUS_SITES: Array<[string, number]> = [
   // The composer row itself.
-  ["app/components/SendToButton.tsx", 4],         // send-to + its menu's items + the bound face + the help-desk indicator (shown only while support is live)
+  ["app/components/SendToButton.tsx", 5],         // send-to + its menu's items + a sign-in link's "Allow sending" item + the bound face + the help-desk indicator (shown only while support is live)
   ["app/components/ComposerToolsPopover.tsx", 1],
-  ["app/components/ChatComposerField.tsx", 2],    // emote button + the refusal note's ✕
-  ["app/components/MatrixInput.tsx", 3],          // attach + send + a staged file’s ✕
+  ["app/components/ChatComposerField.tsx", 4],    // emote button + the refusal note's ✕, its Follow link and its Reconnect button (task 83)
+  ["app/components/MatrixInput.tsx", 1],          // send (its attach and a staged file's ✕ are composerAttachments', below)
+  ["app/components/composerAttachments.tsx", 2],  // attach + a staged file’s ✕ — the Community box's and, while a DM holds it, the live chat box's (task 84)
   // The message row and everything that hangs off it.
   // The 9th is the row toolbar's own CONTAINER, not a button: its padding and
   // inter-button gaps are tappable surface, and a press on a non-focusable
@@ -299,7 +300,8 @@ const KEEP_FOCUS_SITES: Array<[string, number]> = [
   // message row too: all five of its toolbar controls must hold the keyboard,
   // as ChatMessage's equivalents do. A census with a hole in it reads exactly
   // like a census without one.
-  ["app/components/MatrixMessageRow.tsx", 7],     // recent-react · 🙂 · ↩ · thread · ⋯ · the bar itself · "(edited)" (⑥)
+  ["app/components/MatrixMessageRow.tsx", 1],     // "(edited)" (⑥); its toolbar is the shared parts' (next line)
+  ["app/components/messageRowParts.tsx", 6],      // recent-react · 🙂 · ↩ · thread · ⋯ · the bar itself
   ["app/features/chat/ChatInput.tsx", 5],         // reply-clear ✕ + send + the failed-line Retry and ✕ + the long notice's ✕; the terminal `>_` is in the top bar
   ["app/features/chat/SpendChip.tsx", 1],         // ✕ only — Top up deliberately does NOT (carve-out #2, pinned below)
   ["app/features/chat/StickerBoostPopover.tsx", 3],
@@ -361,9 +363,11 @@ test("the store carve-out stays a carve-out", () => {
 test("the Matrix composer behaves like the live-chat one", () => {
   const mx = readCode("app/components/MatrixInput.tsx");
   assert.match(mx, /const composing = focused && value\.trim\(\)\.length > 0;/, "same expand rule");
-  assert.match(mx, /composer-collapsible[\s\S]{0,400}?data-collapsed=\{composing/,
-    "attach folds while composing");
-  assert.match(mx, /ctlClass\(false\)[\s\S]{0,200}?style=\{ctlBox\}/,
+  // The attach control is the shared one (composerAttachments.tsx, task 84), handed the same rule.
+  assert.match(mx, /<AttachButton att=\{att\} disabled=\{disabled\} collapsed=\{composing\} \/>/, "attach folds while composing");
+  const att = readCode("app/components/composerAttachments.tsx");
+  assert.match(att, /composer-collapsible[\s\S]{0,400}?data-collapsed=\{collapsed/, "attach folds while composing");
+  assert.match(att, /ctlClass\(false\)[\s\S]{0,200}?style=\{ctlBox\}/,
     "attach uses the shared size and skin");
   assert.match(mx, /gap: "var\(--composer-gap\)"/, "and the same row gap token");
 });
@@ -401,7 +405,8 @@ test("the pill relaxes when the field grows to several lines", () => {
 test("the field collapses vertically when you click away", () => {
   // Otherwise a five-line draft keeps eating the chat while you read.
   const field = readCode("app/components/ChatComposerField.tsx");
-  assert.match(field, /maxHeight: expanded \? `calc\(\$\{CHAT_FONT\} \* 7\)` : CTL_SIZE/,
+  // The expanded ceiling is seven lines of the FIELD's text (the chat size with the phone's 16 px floor, task 89).
+  assert.match(field, /maxHeight: expanded \? `calc\(\$\{FIELD_CHAT_FONT\} \* 7\)` : CTL_SIZE/,
     "collapsed height is the control diameter, so the field lines up with the buttons");
   const css = read("app/globals.css");
   assert.match(css, /transition:[\s\S]{0,200}?max-height/, "and the shrink is animated");
@@ -437,7 +442,8 @@ test("the placeholder cannot change the field's height at any width", () => {
   assert.match(field, /\{!value && !note && placeholder &&/,
     "the overlay must be gated on an empty field");
   assert.match(field, /\{!value && note &&/, "the note shows only in an empty field");
-  assert.match(field, /data-refusal-note[\s\S]{0,120}className="absolute inset-y-0/,
+  // (A template since task 83: a note with a button takes the field's width.)
+  assert.match(field, /data-refusal-note[\s\S]{0,120}className=\{?["`]absolute inset-y-0/,
     "the note is an absolutely-positioned overlay, like the placeholder");
 });
 

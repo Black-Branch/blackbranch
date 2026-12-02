@@ -11,13 +11,14 @@ type Facts = {
 
 /** A fake install: the settings row, its history's last lockdown write, the lever, the host's render
  *  answers, a clock, and every call made. `renders` = whether each render request lands (default yes). */
-function install(f: Facts, bundle = true, renders: boolean[] = []) {
+function install(f: Facts, bundle = true, renders: boolean[] = [], serverSet: "open" | "closed" | null = null) {
   const calls: string[] = [];
   const clock = { t: Date.parse("2026-10-18T12:00:00Z") };
   let result: { ok: boolean; at: string } | null = null;
   const facts = { closedThisLockdown: false, lastWrite: null as string | null, ...f };
   const deps = {
     bundle: () => bundle,
+    serverSet: () => serverSet,
     read: async () => ({ ...facts }),
     write: async (v: "open" | "closed") => {
       calls.push(`write ${v}`);
@@ -225,4 +226,16 @@ test("the facts read on a real Postgres", async (t) => {
     await db.query("ROLLBACK");
     await db.end();
   }
+});
+
+test("sign-up set by the server's environment: the lever writes nothing, puts nothing back, and says so", async () => {
+  // The lever on, sign-up open on the server: a write would be refused (the value is locked).
+  const on = install({ locked: true, registration: "open", by: null, before: null }, true, [], "open");
+  assert.equal(await syncLockdownRegistration(on.deps), "server");
+  assert.deepEqual(on.calls, [], "no write, no render");
+  assert.deepEqual(await lockdownRegistrationState(on.deps), { managed: "server", registration: "open" });
+  // The lever lifted over a row the lockdown once wrote: still nothing (the environment is the value).
+  const off = install({ locked: false, registration: "closed", by: "lockdown", before: "open" }, true, [], "closed");
+  assert.equal(await syncLockdownRegistration(off.deps), "server");
+  assert.deepEqual(off.calls, []);
 });

@@ -5,6 +5,7 @@ import { createSlidingWindowLimiter, ipKey } from "@/app/lib/rateLimit";
 import { readBodyCapped } from "@/app/lib/boundedBody";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { CLIENT_ERROR_PRUNE_SQL, CLIENT_ERROR_RETENTION_DAYS } from "@/app/lib/clientErrorRetention";
+import { pageUrlFor, countsTowardBurst, createBurstCounter } from "@/app/lib/clientErrorPolicy";
 import { NextRequest } from "next/server";
 
 // Browser-side error sink — the table is shaped one-row-per-distinct-error
@@ -26,7 +27,7 @@ const isRateLimited = createSlidingWindowLimiter(60_000, 10);
 // compares the two, because a source on one side only is a report this route
 // 400s and the sender (deliberately) swallows.
 const SOURCES = new Set([
-  "boundary", "global-boundary", "component-boundary", "onerror", "unhandledrejection", "chrome-token", "player",
+  "boundary", "global-boundary", "component-boundary", "onerror", "unhandledrejection", "chrome-token", "player", "paypal",
 ]);
 
 const MAX_MESSAGE = 500;
@@ -48,23 +49,9 @@ const MAX_BODY_BYTES = 16_384;
 //     ORDER BY occurrences DESC LIMIT 20;
 const BURST_COUNT = Number(process.env.CLIENT_ERROR_ALARM_BURST || 25);
 const BURST_WINDOW_MS = 10 * 60_000;
-const burstHits = new Map<string, number[]>();
-
-/** True the moment one fingerprint crosses BURST_COUNT inside the window.
- *  stream-api's notify is cooldowned per key (15 min), so a sustained burst
- *  pages once, not once per request. */
-function isBursting(fingerprint: string, now: number): boolean {
-  const hits = (burstHits.get(fingerprint) ?? []).filter((t) => now - t < BURST_WINDOW_MS);
-  hits.push(now);
-  burstHits.set(fingerprint, hits);
-  if (burstHits.size > 2000) {
-    for (const [k, ts] of burstHits) {
-      const last = ts[ts.length - 1];
-      if (last === undefined || now - last >= BURST_WINDOW_MS) burstHits.delete(k);
-    }
-  }
-  return hits.length === BURST_COUNT;
-}
+// One crossing per fingerprint per window (clientErrorPolicy.ts). A PayPal cancel never counts:
+// closing the window is normal behaviour (review S2).
+const isBursting = createBurstCounter(BURST_COUNT, BURST_WINDOW_MS);
 
 function str(v: unknown, max: number): string | null {
   if (typeof v !== "string") return null;
@@ -93,7 +80,8 @@ export async function POST(req: NextRequest) {
   if (!message) return new Response("Bad Request", { status: 400 });
 
   const stack = str(body?.stack, MAX_STACK);
-  const pageUrl = str(body?.pageUrl, MAX_URL);
+  // A PayPal outcome keeps the path only, whatever the sender sent (review S1).
+  const pageUrl = pageUrlFor(source, str(body?.pageUrl, MAX_URL));
   const userAgent = str(req.headers.get("user-agent"), MAX_UA);
   // A Next.js server digest, when the boundary had one. Appended to the message
   // rather than given a column: it is the only handle tying this row to a server
@@ -140,7 +128,7 @@ export async function POST(req: NextRequest) {
     return Response.json({ ok: false }, { status: 202 });
   }
 
-  if (isBursting(fingerprint, Date.now())) {
+  if (countsTowardBurst(source, fullMessage) && isBursting(fingerprint, Date.now())) {
     // NO PAYLOAD VALUES. This renders on a lock screen on a device that
     // leaves the house, so it carries the fingerprint (a hash) and a count —
     // enough to find the row, nothing that discloses what a user typed or saw.

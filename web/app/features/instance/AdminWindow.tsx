@@ -6,14 +6,16 @@ import { useNarrowViewport } from "@/app/lib/useNarrowViewport";
 import { useWindowDock } from "@/app/lib/chrome/windowDock";
 import { PRODUCT_MARK } from "@/app/lib/siteIcons";
 import AdminPanel from "./AdminPanel";
-import { ADMIN_HOME, adminHref, adminPlaceParts, type AdminSection } from "./adminLayout";
+import { adminPlaceParts, type AdminSection } from "./adminLayout";
 
 // The Admin Panel as a tool window, the same shape as the mod window and the
 // account windows: the product's mark + "Admin panel" in the band, the rail of places with a search
 // in the body. Opened from the profile card's row and from the mod window's band (admins only),
-// hosted where the mod window is. The /admin/<section> pages render this same window as a page
-// (`popout`), keeping each place's URL in the address bar.
-export default function AdminWindow({ onClose, section: sectionProp = ADMIN_HOME, sub: subProp, place, ask, onOpenMod, popout = false }: {
+// hosted where the mod window is. The /admin pages render this same window as a page
+// (`popout`), keeping each place's address in the address bar.
+// Opened with nothing named, the panel reopens where this person left it on this device
+// (AdminPanel); a link, a Doctor button or another panel's search names a place and wins.
+export default function AdminWindow({ onClose, section: sectionProp, sub: subProp, at, place, ask, onOpenMod, popout = false }: {
   onClose: () => void;
   /** A place id (`ai/bot`) to open on — another panel's search asked for it. Wins over section/sub. */
   place?: string;
@@ -23,6 +25,8 @@ export default function AdminWindow({ onClose, section: sectionProp = ADMIN_HOME
   onOpenMod?: (place: string) => void;
   section?: AdminSection;
   sub?: string;
+  /** An address (a place, card or setting id: adminAddress.ts) to open on and mark. */
+  at?: string;
   /** The /admin page: the same window as a full page, with the place in the URL. */
   popout?: boolean;
 }) {
@@ -31,7 +35,7 @@ export default function AdminWindow({ onClose, section: sectionProp = ADMIN_HOME
   const sub = asked ? (asked.sub ?? undefined) : subProp;
   const narrow = useNarrowViewport();
   // The pop-out opens the place on screen.
-  const [href, setHref] = useState(() => adminHref({ section, sub: sub ?? null }));
+  const [href, setHref] = useState<string | undefined>(undefined);
   const docked = useWindowDock("admin", narrow);
   const win: { presentation: "page" | "panel" | "floating"; dock?: typeof docked.dock } = popout ? { presentation: "page" } : docked;
   return (
@@ -46,10 +50,10 @@ export default function AdminWindow({ onClose, section: sectionProp = ADMIN_HOME
       storageKey="bb_adminpanel_geom"
       defaultSize={{ w: 860, h: 680 }}
       minWidth={720}
-      popoutUrl={popout ? undefined : href}
+      popoutUrl={popout ? undefined : href ?? "/admin"}
       onClose={onClose}
     >
-      <AdminPanel section={section} initialSub={sub} ask={ask} syncUrl={popout} onPlace={setHref} onOpenMod={onOpenMod} />
+      <AdminPanel section={section} initialSub={sub} at={at} ask={ask} syncUrl={popout} onPlace={setHref} onOpenMod={onOpenMod} onLeave={popout ? undefined : onClose} />
     </Window>
   );
 }

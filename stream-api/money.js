@@ -27,6 +27,15 @@ const { ledgerEventId, donationPayer } = require('./alert.js');
 // The pad rule for POST /speak lives with the queue that sleeps for it, not here.
 const { clampPadMs, PAD_DEFAULTS } = require('./tts.js');
 const { instanceConfig } = require('./instance-config');
+const { withViewerLocks, MembershipBusy } = require('./membership-lock.js');
+const { ERASED_PAYER } = require('./erasedPayer.generated');
+const { STICKER_TOTAL } = require('./stickerTotal.generated');
+const { DELETION_IN_PROGRESS } = require('./deletionInProgress.generated');
+
+/** SQL, $1 the accounts a money credit names: those deleted, or being deleted right now (the
+ *  deletion's attempt, config/deletion-in-progress.mjs). Read under their `billing:viewer` locks. */
+const GONE_OR_GOING_SQL = `SELECT u.matrix_id FROM site.users u WHERE u.matrix_id = ANY($1::text[])
+   AND (u.deleted_at IS NOT NULL OR ${DELETION_IN_PROGRESS.predicate('u.matrix_id')})`;
 
 /** The zone a Fund-the-Night end time ("4am") is read in: the install's time zone (instance key
  *  site.timeZone, env SITE_TIME_ZONE), else env TIMER_TZ (the older name), else undefined — which
@@ -50,6 +59,32 @@ const MONEY_KINDS = new Set(['gift', 'donation', 'sub']);
 //         Documentation only — nothing reads KIND_POLICY[kind].announce.
 //         The fields that are read are credit, refundFlag,
 //         precheckStickerTarget and movesExistingCard.
+/** A sticker boost's update of the ONE sticker row (task 113): its total becomes what the boosts that
+ *  STAND add up to (config/sticker-total.mjs), read under the sticker's own lock — the web reserve's
+ *  lock — so it does not matter in which order deliveries arrive, and a boost whose delivery was refused
+ *  and refunded (its row deleted; the web stores the total again then) leaves no points behind.
+ *  created_at moves it to the bottom. Resolves to the UPDATE's result (rowCount 0: not a sticker). */
+async function storeStickerBoost(pool, messageId) {
+  const client = await pool.connect();
+  let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
+  try {
+    await client.query('BEGIN');
+    await client.query(STICKER_TOTAL.lockSql('$1'), [messageId]);
+    const upd = await client.query(`UPDATE site.chat_messages
+       SET event_json = event_json || jsonb_build_object('boostCoins', ${STICKER_TOTAL.totalSql('$1')}),
+           created_at = NOW()
+     WHERE id = $1 AND event_kind = 'sticker'
+     RETURNING id, event_json`, [messageId]);
+    await client.query('COMMIT');
+    return upd;
+  } catch (e) {
+    await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
+    throw e;
+  } finally {
+    client.release(rollbackErr || undefined);
+  }
+}
+
 const KIND_POLICY = {
   donation:      { credit: 'stripe_net', announce: 'alert' },
   gift:          { credit: 'stripe_net', announce: 'alert' },
@@ -226,8 +261,11 @@ async function applyHeldReversals(q, originalEventId) {
 // reversals held for it (above). `onReversed` (index.js: the sponsor pool rebuild) runs after a
 // commit that applied any.
 function makeRecordSupport({ pool, resolveOrCreate, liveState, onReversed = null }) {
-  return async function recordSupport({ platform, userId, username, amountUsd, eventType, tier, months, eventId, reconciles = false, streamId, db = pool }) {
-    const canonicalId = await resolveOrCreate(platform, supportPlatformId({ userId, username }), username);
+  /** The payer's identity — its own step, so a caller already holding a ledger event's lock can resolve
+   *  first (the lock order, membership-lock.js: a Patreon user's lock before an event's). */
+  const resolvePayer = ({ platform, userId, username }) => resolveOrCreate(platform, supportPlatformId({ userId, username }), username);
+  const recordSupport = async function recordSupport({ platform, userId, username, amountUsd, eventType, tier, months, eventId, reconciles = false, streamId, db = pool, canonicalId: resolved = null }) {
+    const canonicalId = resolved || await resolvePayer({ platform, userId, username });
     const sid = streamId !== undefined ? streamId : (await liveState()).streamId || null;
     const write = async (q) => {
       if (eventId) await lockSupportEvent(q, eventId);
@@ -262,15 +300,16 @@ function makeRecordSupport({ pool, resolveOrCreate, liveState, onReversed = null
       out = await write(db);
     } else {
       const client = await pool.connect();
+      let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
       try {
         await client.query('BEGIN');
         out = await write(client);
         await client.query('COMMIT');
       } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
         throw e;
       } finally {
-        client.release();
+        client.release(rollbackErr || undefined);
       }
     }
     // Only after a commit this function made: a caller's own transaction (reconcile) rebuilds after
@@ -290,11 +329,13 @@ function makeRecordSupport({ pool, resolveOrCreate, liveState, onReversed = null
       reversed: out.reversed, refunded: out.refunded === true,
       admittedUsd: out.admittedUsd == null ? null : out.admittedUsd };
   };
+  recordSupport.resolvePayer = resolvePayer;
+  return recordSupport;
 }
 
 // Insert a payment the ledger could not price into stream.unpriced_support
 // (v151). Wired as createAlert's `logUnpriced` dep. Nothing reads this table for
-// any total: the bar, timer, sponsor pool and meter only ever sum
+// any total: the bar, timer and sponsor pool only ever sum
 // stream.support_events. `event_id` is the same namespaced key the ledger would
 // use, so its unique index answers "already recorded" for a replay, and a later
 // reconciliation credits through recordSupport with that key — idempotent, and
@@ -418,7 +459,7 @@ function nativeSpendKey(kind, spendId) {
 }
 
 function createMoney({
-  pool, economics, alert, supportBar, timer, meter, tts, sounds, cleanForTTS,
+  pool, economics, alert, supportBar, timer, tts, sounds, cleanForTTS,
   persistEventCard, maskBlacklist,
   broadcast, bufferPush, bufferReplace,
   // Whether alerts, paid read-aloud and /speak are SPOKEN: tts.js's enabled() (instance key tts.enabled,
@@ -433,12 +474,16 @@ function createMoney({
   // async → the stream id live right now, or null (index.js: liveState). POST /support/reconcile
   // moves the live bar only for a credit of THAT stream. Absent = nothing is ever live here.
   getStreamId = null,
+  // The money hold (money-hold.js): while an update has the front door closed, POST /alert keeps a
+  // valid event instead of dispatching it, and it is dispatched through the same guard once the door
+  // opens. Absent = nothing is ever held.
+  hold = { keep: () => null, register: () => {} },
 }) {
   /**
    * A reconciled credit, after its COMMIT: when the unpriced row's stream is the one live now, the
    * live bar takes the credit's ADMITTED amount (the net of the refunds held for it, v159) through
    * the same supportBar.add alert.js calls — so the timer moves under the bar's own rule and the
-   * money bus (sponsor pool, meter) sees it once, with the ledger id the pool's rebuild dedupes by.
+   * money bus (sponsor pool) sees it once, with the ledger id the pool's rebuild dedupes by.
    * A past stream's credit counts only in that stream's history. Post-commit and caught, like
    * alert.js: a bar failure never unwinds the ledger — the bar catches up from it on restart.
    * Returns the journal clause (ids and amounts only).
@@ -484,6 +529,15 @@ function createMoney({
   // missing id, because the in-process producers never carry one.
   const alertSeen = createReplayGuard();
   const spendOutcomes = createOutcomeStore();
+  // The key /alert dedups an event on — the same for a live delivery and a kept one.
+  const alertKey = (body) => {
+    const platform = typeof body.platform === 'string' ? body.platform.trim() : '';
+    const eventId = typeof body.eventId === 'string' ? body.eventId.trim() : '';
+    return eventId ? `${platform}:${eventId}` : '';
+  };
+  // A kept /alert event's normal path (money-hold.js applies it once the door is open): the same
+  // replay guard and the same dispatch as a live delivery, so its ledger dedup is the same.
+  hold.register('alert', async ({ body }) => { await alertSeen.run(alertKey(body), () => alert.dispatch(body)); });
   // The single face-vs-net decision point: every take-home dollar amount that
   // reaches the bar/timer/ledger is derived from KIND_POLICY through here.
   // `reportedNet` is a processor's own reported net — PayPal, via /chat/event's
@@ -538,6 +592,32 @@ function createMoney({
     return true;
   }
 
+  /**
+   * A LATE money credit (task 96): web sends a payment's credit again until this route takes it, and
+   * one sent long after the payment carries `quiet: true` and `paidAt` (web ledgerCredits.ts). It is
+   * credited like any other (the ledger, under its spendId) but in the stream that was live when it
+   * was PAID — none when no stream was, or `paidAt` is unusable — and celebrated not at all: no
+   * alert, sound, TTS, webhook or chat card. The live bar takes it only when that stream is the one
+   * live now. Only the money kinds take the flag (MONEY_KINDS gates the caller).
+   */
+  async function lateCredit(body) {
+    if (!body || body.quiet !== true) return {};
+    const at = typeof body.paidAt === 'string' ? Date.parse(body.paidAt) : NaN;
+    let streamId = null;
+    if (Number.isFinite(at)) {
+      // A failed read throws before anything is credited: the route answers effects_failed, which web
+      // re-sends (nothing was credited).
+      const r = await pool.query(
+        `SELECT stream_id FROM stream.sessions
+          WHERE started_at <= $1 AND (ended_at IS NULL OR ended_at >= $1)
+          ORDER BY started_at DESC LIMIT 1`, [new Date(at)]);
+      streamId = r.rows[0] ? String(r.rows[0].stream_id) : null;
+    }
+    let live = null;
+    try { live = getStreamId ? await getStreamId() : null; } catch { live = null; }
+    return { quiet: true, streamId, liveBar: streamId !== null && streamId === live };
+  }
+
   const effectHandlers = {
     donation: async ({ msg, body }) => {
       if (refuseNonUsd('donation', body)) return { r: null };
@@ -554,6 +634,7 @@ function createMoney({
         // /chat/event). Absent or unusable → stripeNet(usd).
         takeHomeUSD: takeHome('donation', usd, body.netUsd),
         eventId: nativeSpendKey('donation', body.spendId),
+        ...(await lateCredit(body)),
       }) };
     },
     gift: async ({ msg, body }) => {
@@ -567,6 +648,7 @@ function createMoney({
         months: msg.months,
         takeHomeUSD: takeHome('gift', usd),
         eventId: nativeSpendKey('gift', body.spendId),
+        ...(await lateCredit(body)),
       }) };
     },
     sub: async ({ msg, body }) => {
@@ -579,6 +661,7 @@ function createMoney({
         message: msg.message || '', label: msg.months > 1 ? 'resubscribed' : 'subscribed', tier: msg.tier, months: msg.months,
         takeHomeUSD: takeHome('sub', usd, body.netUsd),
         eventId: nativeSpendKey('sub', body.spendId),
+        ...(await lateCredit(body)),
       }) };
     },
     // A highlight is a chat card and nothing else. The coloured background is
@@ -641,6 +724,102 @@ function createMoney({
 
   // Without the secret gate wired, a requireSecret route refuses rather than open up.
   const refuseUnwired = (_req, res) => res.status(403).json({ error: 'forbidden' });
+  /**
+   * One refund, dispute or restore of a ledger credit, keyed by the credit's ledger event_id — the
+   * one implementation behind POST /support/reverse (native payments) and the Patreon webhook
+   * (webhooks.js). `ref` names this reversal (the same ref twice is ONE reversal); `refunded` /
+   * `gross` are in the payment's own minor units (absent = the whole remainder); `kind` labels the
+   * journal line. A credit the ledger does not hold yet is HELD (202). Resolves { status, body }.
+   */
+  async function reverseSupport({ originalEventId, ref, reason, refunded, gross, kind }) {
+    const reply = (status, body) => ({ status, body });
+    const client = await pool.connect();
+    let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
+    try {
+      await client.query('BEGIN');
+      await lockSupportEvent(client, originalEventId);
+      const orig = (await client.query(
+        `SELECT id, user_id, platform, username, amount_usd FROM stream.support_events
+          WHERE event_id = $1 AND reverses_id IS NULL FOR UPDATE`, [originalEventId])).rows[0];
+      const hold = (await client.query(
+        `SELECT status FROM stream.support_reversal_holds WHERE event_id = $1 AND ref = $2`, [originalEventId, ref])).rows[0];
+      if (reason === 'restore') {
+        // Terminal whatever came before: a held reversal is dropped, a late opening event takes nothing.
+        await client.query(
+          `INSERT INTO stream.support_reversal_holds (event_id, ref, status) VALUES ($1, $2, 'cancelled')
+           ON CONFLICT (event_id, ref) DO UPDATE SET status = 'cancelled', updated_at = NOW()`, [originalEventId, ref]);
+        if (!orig) {
+          await client.query('COMMIT');
+          console.log('[support] restore before any credit — event=%s ref=%s: %s', originalEventId, ref,
+            hold && hold.status === 'pending' ? 'its held reversal is dropped' : 'a later opening event takes nothing');
+          return reply(200, { ok: true, held: 'cancelled' });
+        }
+      } else if (hold && hold.status === 'cancelled') {
+        // Its outcome (refund failed / dispute won) came first.
+        await client.query('COMMIT');
+        return reply(200, { ok: true, amountUsd: 0 });
+      } else if (!orig) {
+        const share = reversalShare(refunded, gross);
+        const ins = await client.query(
+          `INSERT INTO stream.support_reversal_holds (event_id, ref, reason, share, status)
+           VALUES ($1, $2, $3, $4, 'pending')
+           ON CONFLICT (event_id, ref) DO NOTHING`, [originalEventId, ref, reason, share]);
+        const waiting = (await client.query(
+          `SELECT id, reason, status FROM stream.unpriced_support WHERE event_id = $1`, [originalEventId])).rows[0];
+        await client.query('COMMIT');
+        if ((ins.rowCount ?? 0) > 0) {
+          if (waiting) {
+            console.warn('[support] %s HELD — event=%s ref=%s: the ledger has no credit yet; unpriced_support #%s (%s, %s) nets it when it is reconciled',
+              reason, originalEventId, ref, waiting.id, waiting.reason, waiting.status);
+          } else {
+            // Loud: nothing anywhere holds this payment. The hold applies if its credit ever lands.
+            console.error('[support] %s HELD for a payment found NOWHERE — event=%s ref=%s: no ledger credit and no unpriced record. Taken back if the credit lands; check the payment by hand.',
+              reason, originalEventId, ref);
+          }
+        }
+        return reply(202, { ok: true, held: 'pending' });
+      }
+      let amount;
+      let eventId;
+      let inserted;
+      if (reason === 'restore') {
+        const rev = (await client.query(
+          `SELECT amount_usd FROM stream.support_events WHERE event_id = $1`, [`rev:${originalEventId}:${ref}`])).rows[0];
+        amount = rev ? -Number(rev.amount_usd) : 0;
+        eventId = `restore:${originalEventId}:${ref}`;
+        if (Math.abs(amount) > 0) {
+          const ins = await client.query(
+            `INSERT INTO stream.support_events
+               (user_id, platform, username, amount_usd, event_type, stream_id, event_id, reverses_id)
+             VALUES ($1, $2, $3, $4, 'reversal-restore', NULL, $5, $6)
+             ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING
+             RETURNING id`,
+            [orig.user_id, orig.platform, orig.username, amount, eventId, orig.id]);
+          inserted = (ins.rowCount ?? 0) > 0;
+        }
+      } else {
+        const out = await writeReversal(client, orig, originalEventId, { ref, reason, share: reversalShare(refunded, gross) });
+        amount = out.amount;
+        inserted = out.inserted;
+      }
+      await client.query('COMMIT');
+      if (!(Math.abs(amount) > 0)) return reply(200, { ok: true, amountUsd: 0 });
+      if (!inserted) return reply(200, { ok: true, deduped: true });
+      const original = Number(orig.amount_usd);
+      // Ids and amounts only — never the donor's name.
+      console.log('[support] %s %s — event=%s ref=%s amountUsd=%s (original %s) — ledger and sponsor weighting adjusted; bar and timer untouched',
+        reason === 'restore' ? 'RESTORE of reversal' : reason === 'refund' ? 'REFUND' : 'DISPUTE',
+        kind, originalEventId, ref, amount.toFixed(2), original.toFixed(2));
+      rebuildSponsorPool();
+      return reply(200, { ok: true, amountUsd: amount });
+    } catch (e) {
+      await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
+      throw e;
+    } finally {
+      client.release(rollbackErr || undefined);
+    }
+  }
+
   function registerMoneyRoutes(app, { requireInternal, requireSecret = refuseUnwired, wrap }) {
     // There is no direct-ledger-write route: backfills go through psql on
     // stream.support_events, where they are visible in shell history.
@@ -696,8 +875,18 @@ function createMoney({
       // postAlert retries a 5xx or a network error twice (1 s, 3 s) with an 8 s deadline per
       // attempt, and never a 4xx. A held celebration outlives that deadline: the first
       // delivery keeps running here, and the late retry joins it.
-      const eventId = typeof body.eventId === 'string' ? body.eventId.trim() : '';
-      const out = await alertSeen.run(eventId ? `${platform}:${eventId}` : '', () => alert.dispatch(body));
+      // While an update has the front door closed (money-hold.js): kept — the stream-ingest reader's
+      // event as it was sent — and answered ok only once it is on disk; dispatched once the door opens.
+      // A line that could not be written answers 503, which postAlert retries.
+      let kept;
+      try { kept = hold.keep('alert', alertKey(body) ? `alert:${alertKey(body)}` : '', { body }); }
+      catch (e) {
+        console.error(`[money-hold] /alert ${platform}/${eventType} could NOT be kept (${(e && e.code) || 'error'}) while the front door is closed — answered 503`);
+        res.set('Retry-After', '120');
+        return res.status(503).json({ error: 'updating — try again later' });
+      }
+      if (kept) return res.json({ ok: true, held: true });
+      const out = await alertSeen.run(alertKey(body), () => alert.dispatch(body));
       res.json(out.replay ? { ok: true, deduped: true } : { ok: true });
     }));
 
@@ -744,7 +933,15 @@ function createMoney({
         return res.status(400).json({ error: 'amountUsd must be a positive number (or send dismiss: true)' });
       }
       if (!dismiss && !recordSupport) return res.status(503).json({ error: 'ledger writer not wired' });
+      // The payer's identity is resolved BEFORE the event's lock (membership-lock.js has the order: a
+      // Patreon user's lock comes before an event's, and resolving a Patreon payer takes it).
+      let payer = null;
+      if (!dismiss && typeof recordSupport.resolvePayer === 'function') {
+        const pre = (await pool.query(`SELECT platform, user_id, username FROM stream.unpriced_support WHERE id = $1`, [id])).rows[0];
+        if (pre) payer = { key: `${pre.platform}|${pre.user_id || ''}|${pre.username}`, canonicalId: await recordSupport.resolvePayer({ platform: pre.platform, userId: pre.user_id || undefined, username: pre.username }) };
+      }
       const client = await pool.connect();
+      let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
       try {
         await client.query('BEGIN');
         // The event's lock comes FIRST (before the row lock), the order every writer of this event
@@ -772,10 +969,12 @@ function createMoney({
         let rec = null;
         if (!dismiss) {
           const amount = Math.round(amountUsd * 100) / 100;
+          const same = payer && payer.key === `${row.platform}|${row.user_id || ''}|${row.username}`;
           rec = await recordSupport({
             platform: row.platform, userId: row.user_id || undefined, username: row.username,
             amountUsd: amount, eventType: row.event_type, eventId: row.event_id,
             reconciles: true, streamId: row.stream_id || null, db: client,
+            ...(same ? { canonicalId: payer.canonicalId } : {}),
           });
           credited = !rec.duplicate;
           reversed = rec.reversed || 0;
@@ -793,10 +992,10 @@ function createMoney({
         if (credited) rebuildSponsorPool();
         return res.json({ ok: true, status: dismiss ? 'dismissed' : 'reconciled', credited });
       } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
         throw e;
       } finally {
-        client.release();
+        client.release(rollbackErr || undefined);
       }
     }));
 
@@ -812,10 +1011,10 @@ function createMoney({
     //
     // The reversal is a NEGATIVE stream.support_events row (event_type 'reversal',
     // reverses_id → the original, stream_id NULL) with NO effects. What it moves, by design:
-    //   • lifetime support, support tiers (aggregates.js sums every row by person) — DOWN;
+    //   • any later sum of the ledger over a window holding the original — DOWN;
     //   • sponsor weighting (sponsors.js nets reversals against their original) — DOWN;
-    //   • the per-stream bar, the timer, the meter — UNTOUCHED: the bar sums one stream_id
-    //     (a reversal has none) and the timer/meter move only on a live credit.
+    //   • the per-stream bar and the timer — UNTOUCHED: the bar sums one stream_id
+    //     (a reversal has none) and the timer moves only on a live credit.
     //
     // A credit the ledger does not hold yet: the reversal is HELD (stream.support_reversal_holds)
     // and answered 202 { held: 'pending' } — the credit takes it back when it lands (reconcile, or a
@@ -832,91 +1031,8 @@ function createMoney({
       if (!MONEY_KINDS.has(kind) || !spend || !ref || ref.length > 200 || !['refund', 'dispute', 'restore'].includes(reason)) {
         return res.status(400).json({ error: 'needs kind (donation|gift|sub), spendId, ref and reason (refund|dispute|restore)' });
       }
-      const originalEventId = ledgerEventId(NATIVE_PLATFORM, spend);
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await lockSupportEvent(client, originalEventId);
-        const orig = (await client.query(
-          `SELECT id, user_id, platform, username, amount_usd FROM stream.support_events
-            WHERE event_id = $1 AND reverses_id IS NULL FOR UPDATE`, [originalEventId])).rows[0];
-        const hold = (await client.query(
-          `SELECT status FROM stream.support_reversal_holds WHERE event_id = $1 AND ref = $2`, [originalEventId, ref])).rows[0];
-        if (reason === 'restore') {
-          // Terminal whatever came before: a held reversal is dropped, a late opening event takes nothing.
-          await client.query(
-            `INSERT INTO stream.support_reversal_holds (event_id, ref, status) VALUES ($1, $2, 'cancelled')
-             ON CONFLICT (event_id, ref) DO UPDATE SET status = 'cancelled', updated_at = NOW()`, [originalEventId, ref]);
-          if (!orig) {
-            await client.query('COMMIT');
-            console.log('[support] restore before any credit — event=%s ref=%s: %s', originalEventId, ref,
-              hold && hold.status === 'pending' ? 'its held reversal is dropped' : 'a later opening event takes nothing');
-            return res.json({ ok: true, held: 'cancelled' });
-          }
-        } else if (hold && hold.status === 'cancelled') {
-          // Its outcome (refund failed / dispute won) came first.
-          await client.query('COMMIT');
-          return res.json({ ok: true, amountUsd: 0 });
-        } else if (!orig) {
-          const share = reversalShare(b.refunded, b.gross);
-          const ins = await client.query(
-            `INSERT INTO stream.support_reversal_holds (event_id, ref, reason, share, status)
-             VALUES ($1, $2, $3, $4, 'pending')
-             ON CONFLICT (event_id, ref) DO NOTHING`, [originalEventId, ref, reason, share]);
-          const waiting = (await client.query(
-            `SELECT id, reason, status FROM stream.unpriced_support WHERE event_id = $1`, [originalEventId])).rows[0];
-          await client.query('COMMIT');
-          if ((ins.rowCount ?? 0) > 0) {
-            if (waiting) {
-              console.warn('[support] %s HELD — event=%s ref=%s: the ledger has no credit yet; unpriced_support #%s (%s, %s) nets it when it is reconciled',
-                reason, originalEventId, ref, waiting.id, waiting.reason, waiting.status);
-            } else {
-              // Loud: nothing anywhere holds this payment. The hold applies if its credit ever lands.
-              console.error('[support] %s HELD for a payment found NOWHERE — event=%s ref=%s: no ledger credit and no unpriced record. Taken back if the credit lands; check the payment by hand.',
-                reason, originalEventId, ref);
-            }
-          }
-          return res.status(202).json({ ok: true, held: 'pending' });
-        }
-        let amount;
-        let eventId;
-        let inserted;
-        if (reason === 'restore') {
-          const rev = (await client.query(
-            `SELECT amount_usd FROM stream.support_events WHERE event_id = $1`, [`rev:${originalEventId}:${ref}`])).rows[0];
-          amount = rev ? -Number(rev.amount_usd) : 0;
-          eventId = `restore:${originalEventId}:${ref}`;
-          if (Math.abs(amount) > 0) {
-            const ins = await client.query(
-              `INSERT INTO stream.support_events
-                 (user_id, platform, username, amount_usd, event_type, stream_id, event_id, reverses_id)
-               VALUES ($1, $2, $3, $4, 'reversal-restore', NULL, $5, $6)
-               ON CONFLICT (event_id) WHERE event_id IS NOT NULL DO NOTHING
-               RETURNING id`,
-              [orig.user_id, orig.platform, orig.username, amount, eventId, orig.id]);
-            inserted = (ins.rowCount ?? 0) > 0;
-          }
-        } else {
-          const out = await writeReversal(client, orig, originalEventId, { ref, reason, share: reversalShare(b.refunded, b.gross) });
-          amount = out.amount;
-          inserted = out.inserted;
-        }
-        await client.query('COMMIT');
-        if (!(Math.abs(amount) > 0)) return res.json({ ok: true, amountUsd: 0 });
-        if (!inserted) return res.json({ ok: true, deduped: true });
-        const original = Number(orig.amount_usd);
-        // Ids and amounts only — never the donor's name.
-        console.log('[support] %s %s — event=%s ref=%s amountUsd=%s (original %s) — lifetime/tier/sponsor totals adjusted; bar and timer untouched',
-          reason === 'restore' ? 'RESTORE of reversal' : reason === 'refund' ? 'REFUND' : 'DISPUTE',
-          kind, originalEventId, ref, amount.toFixed(2), original.toFixed(2));
-        rebuildSponsorPool();
-        return res.json({ ok: true, amountUsd: amount });
-      } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw e;
-      } finally {
-        client.release();
-      }
+      const out = await reverseSupport({ originalEventId: ledgerEventId(NATIVE_PLATFORM, spend), ref, reason, refunded: b.refunded, gross: b.gross, kind });
+      return res.status(out.status).json(out.body);
     }));
 
     // POST /support-bar/reset — start a fresh stream (zeroes the bar + timer,
@@ -991,8 +1107,8 @@ function createMoney({
     // this route is just the wire shape + the NightConfigError→400 translation.
     // body: { action: 'start'|'extend'|'end'|'target', end?, hours?, priceCents?, seedSec? }
     // `target`: re-price the RUNNING night at `priceCents` —
-    // same U curve, new total — for the nights the meter's required-$/day is
-    // wrong and a big donation would otherwise buy insultingly little time.
+    // same U curve, new total — for the nights the computed price is wrong and a
+    // big donation would otherwise buy insultingly little time.
     app.post('/timer/night', requireInternal, wrap(async (req, res) => {
       const b = req.body || {};
       try {
@@ -1005,13 +1121,10 @@ function createMoney({
           if (timer.snapshot().night.active && b.force !== true) {
             return res.status(400).json({ error: 'A night is already running — end it first (or send force: true to replace it).' });
           }
-          // meter.requiredCentsPerDay() is nullable (no snapshot read yet) —
-          // startNight's price floor wants a number, not "unknown".
-          const required = meter.requiredCentsPerDay();
+          // The price: the typed one, else night-math's per-hour floor over the whole clock.
           const snap = timer.startNight({
             endLocal: b.end,
             tz: nightTimeZone(),
-            requiredCentsPerDay: required ?? 0,
             seedSec: b.seedSec,
             priceCents: b.priceCents,
           });
@@ -1068,8 +1181,60 @@ function createMoney({
     // gift/donation/sub/cheer/sticker are persisted as first-class messages;
     // effect flags (spoken/played) are returned so a paid effect that could NOT
     // run is refunded web-side — never keep coins for a silent no-op.
+    //
+    // While an update has the front door closed (money-hold.js), a MONEY kind (donation, gift, sub) —
+    // web's credit for a payment its webhook took, or a line its replay is applying, when the door
+    // closes in between — is KEPT here as a line of its own (the request as web sent it, verified as
+    // internal), answered ok only once it is on disk, and run through this same handler once the door
+    // opens: its spendId is the ledger's dedup key, so the credit lands once. Without this, the
+    // ledger's choke point refused it (503 ledger_unavailable), web's delivery never throws, so the
+    // provider heard ok and the credit was lost with web's stop (review of task 79, should-fix 1).
+    // Coin kinds are visitors' spends: the closed door refuses visitors, so none arrives here then.
     app.post('/chat/event', requireInternal, wrap(async (req, res) => {
       const kind = req.body?.kind;
+      if (MONEY_KINDS.has(kind)) {
+        const spend = typeof req.body.spendId === 'string' ? req.body.spendId.trim() : '';
+        let kept;
+        try { kept = hold.keep('chatevent', spend ? `chatevent:${kind}:${spend}` : '', () => ({ body: req.body })); }
+        catch (e) {
+          console.error(`[money-hold] /chat/event ${kind} could NOT be kept (${(e && e.code) || 'error'}) while the front door is closed — answered 503`);
+          return res.status(503).json({ ok: false, error: 'ledger_unavailable', kind });
+        }
+        if (kept) return res.json({ ok: true, held: true });
+      }
+      return chatEvent(req, res);
+    }));
+    // A kept /chat/event's normal path: this handler, with the body web sent. A 5xx (the ledger not
+    // there yet) or a 409 in_flight (another delivery of it still running) is tried again; any other
+    // answer is the event's outcome, as it would have been live.
+    hold.register('chatevent', async ({ body }) => {
+      const r = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+      await chatEvent({ body }, r);
+      // 409 `in_flight` is "not yet" — a delivery of the same payment is still running — never an
+      // outcome: the hold keeps the line and a later pass gets the outcome replayed (fix round 3). This
+      // line is the payment's only remaining copy (web was answered `held`).
+      if (r.statusCode >= 500 || r.statusCode === 409) {
+        const e = new Error(`chat event not credited yet${r.statusCode === 409 ? ' (another delivery of it is in flight)' : ''}`);
+        e.code = `chat-event-${r.statusCode}`;
+        throw e;
+      }
+    });
+    // ONE delivery of a /chat/event: the bad-kind refusal and the idempotency check first — from memory,
+    // writing nothing and reading no name, so a repeat of a credit still in the handler is answered
+    // 409 at once, as before task 108, and never queues for a lock (fix round 2, S2). Then a money credit
+    // naming site accounts runs under those accounts' `billing:viewer` locks — the lock "Delete my
+    // account" stamps its attempt under and the stream erase (account-erase.js) runs under — and an
+    // account deleted, or being deleted, is taken off the body first (config/erased-payer.mjs):
+    // credited as nobody's, no link made to the account, no name on the card. So in any interleaving
+    // with a deletion the credit either commits before the erase (which then finds it) or sees the
+    // deletion and carries none of them (task 108 fix round). The locks queue per person in memory and
+    // have slots of their own (membership-lock.js withViewerLocks): one person's held lock delays
+    // credits naming that person, and credits queued behind one of those that share an account with
+    // it (a gift naming both) — nobody else, and never Patreon (its guarantee, said exactly). Busy past
+    // the bound: 503 `busy`, nothing done, the spendId released, and web sends it again.
+    async function chatEvent(req, res) {
+      const body = req.body;
+      const kind = body?.kind;
       if (!MONEY_KINDS.has(kind) && !COIN_KINDS.has(kind))
         return res.status(400).json({ error: 'bad kind' });
 
@@ -1084,7 +1249,7 @@ function createMoney({
       // replaying would invent an outcome. Fail-open with no spendId — the
       // billing webhook's gift/donation/sub cards carry their own replay
       // guard upstream.
-      const spendId = typeof req.body?.spendId === 'string' ? req.body.spendId.trim() : '';
+      const spendId = typeof body?.spendId === 'string' ? body.spendId.trim() : '';
       const spendKey = spendId ? `${kind}:${spendId}` : '';
       if (spendKey) {
         const prior = spendOutcomes.get(spendKey);
@@ -1097,8 +1262,40 @@ function createMoney({
         }
         spendOutcomes.set(spendKey, null);
       }
-      const settle = (body, status = 200) => { if (spendKey) spendOutcomes.set(spendKey, { status, json: body }); return body; };
+      const settle = (json, status = 200) => { if (spendKey) spendOutcomes.set(spendKey, { status, json }); return json; };
       const unsettle = () => { if (spendKey) spendOutcomes.delete(spendKey); };
+
+      // INVARIANT (fix round 3, the third review's B1): the in-flight marker set above exists only
+      // while the delivery ITSELF (chatEventFor) runs, or once it has an outcome. Every way out before
+      // `started` — busy at the claim, at the gate or at the database lock; the pool giving no
+      // connection; the deletion read failing; the scrub throwing — takes it away again, so the next
+      // send of this payment is processed, never answered "in flight" for the store's hour (and the
+      // money hold's next pass is not told "not yet" for a delivery that is not running).
+      // chat-event-marker.db.test.js runs the read failing, no pool connection, and busy at the lock, the
+      // claim and the gate; a scrub that throws and the two "queue full" refusals leave by the same catch.
+      const named = MONEY_KINDS.has(kind) ? ERASED_PAYER.named(body) : [];
+      let started = false;
+      const deliver = (b) => { started = true; return chatEventFor(b, res, { kind, settle, unsettle }); };
+      try {
+        if (!named.length) return await deliver(body);
+        return await withViewerLocks(pool, named, async (read) => {
+          const gone = (await read(GONE_OR_GOING_SQL, [named])).rows.map((r) => r.matrix_id).filter((id) => named.includes(id));
+          let scrubbed = body;
+          for (const id of gone) scrubbed = ERASED_PAYER.scrub(scrubbed, id);
+          if (gone.length) console.warn(`[chat/event] ${kind} names an account deleted or being deleted — credited as nobody's (spendId=${body.spendId || '(none)'})`);
+          return deliver(scrubbed);
+        });
+      } catch (e) {
+        // The delivery never started: nothing was done, the marker goes.
+        if (!started) unsettle();
+        if (!(e instanceof MembershipBusy)) throw e;
+        console.warn(`[chat/event] ${kind} waited too long for an account's lock (${e.message}) — answered 503, nothing done`);
+        return res.status(503).json({ ok: false, error: 'busy', kind });
+      }
+    }
+    /** The delivery itself, given the BODY (never a copy of the request: an Express request keeps its
+     *  headers, ip and methods on its prototype, which a spread loses) and its idempotency key. */
+    async function chatEventFor(body, res, { kind, settle, unsettle }) {
 
       // Synthetic, collision-proof id for the (platform,id) dedupe + scroll key. These
       // rows never hit the DB, so the id only needs to be unique within the buffer.
@@ -1109,7 +1306,7 @@ function createMoney({
       // be unit-tested; null => gift with no recipients, nothing to announce.
       let msg;
       try {
-        msg = alert.buildEventCard(kind, req.body, base, maskBlacklist);
+        msg = alert.buildEventCard(kind, body, base, maskBlacklist);
       } catch (e) {
         // Nothing has run yet — no credit, no card, no broadcast. Release the
         // key so a retry re-processes; a null left behind would hold the
@@ -1126,7 +1323,7 @@ function createMoney({
       // UPDATE still re-asserts `event_kind = 'sticker'`; the window between
       // them is not exploitable, because a row cannot stop being a sticker.
       if (KIND_POLICY[kind].precheckStickerTarget) {
-        const messageId = parseInt(req.body.originalMessageId, 10);
+        const messageId = parseInt(body.originalMessageId, 10);
         if (!Number.isInteger(messageId) || messageId <= 0) {
           unsettle();
           return res.status(400).json({ error: 'bad messageId' });
@@ -1149,7 +1346,7 @@ function createMoney({
       let ledgerDuplicate = false;
       let ledgerRefunded = false;
       try {
-        const out = await effectHandlers[kind]({ msg, body: req.body || {} });
+        const out = await effectHandlers[kind]({ msg, body: body || {} });
         spoken = out.spoken;
         played = out.played;
         msg.addedSeconds = (out.r && out.r.addedSeconds) || 0;
@@ -1203,6 +1400,13 @@ function createMoney({
       // Credited and refunded in one go (refunds held for it took it all back): no card, like no
       // celebration (alert.js). Settled, so a retry hears the same answer.
       if (ledgerRefunded) return res.json(settle({ ok: true, refunded: true }));
+      // A late credit (lateCredit above): credited, and no card — a card days after the payment would
+      // come out of nowhere. The sponsor pool is rebuilt from the ledger, as a reconcile does, since
+      // the live bar (which feeds it) took this credit only when its stream is the live one.
+      if (MONEY_KINDS.has(kind) && body.quiet === true) {
+        rebuildSponsorPool();
+        return res.json(settle({ ok: true, quiet: true }));
+      }
 
       // A boost updates the EXISTING sticker row in place (bump boostCoins, bump
       // created_at so it re-sorts to the bottom) instead of persisting a new row —
@@ -1211,19 +1415,12 @@ function createMoney({
       // from wherever it sits and re-append it, rather than blindly appending a
       // second copy.
       if (KIND_POLICY[kind].movesExistingCard) {
-        const messageId = parseInt(req.body.originalMessageId, 10);
+        const messageId = parseInt(body.originalMessageId, 10);
         if (!Number.isInteger(messageId) || messageId <= 0) {
           unsettle();
           return res.status(400).json({ error: 'bad messageId' });
         }
-        const upd = await pool.query(
-          `UPDATE site.chat_messages
-             SET event_json = event_json || jsonb_build_object('boostCoins', $2::int),
-                 created_at = NOW()
-           WHERE id = $1 AND event_kind = 'sticker'
-           RETURNING id, event_json`,
-          [messageId, msg.boostCoins]
-        ).catch((e) => { console.error('[chat/event] sticker_boost update failed AFTER the effect:', e.message); return null; });
+        const upd = await storeStickerBoost(pool, messageId).catch((e) => { console.error('[chat/event] sticker_boost update failed AFTER the effect:', e.message); return null; });
         // A DB error is not a refusal: the effects block has
         // already fired the overlay pop — the boost was already accepted, so
         // answering a settled 404 would tell the web to refund coins for a
@@ -1250,20 +1447,20 @@ function createMoney({
 
       // Persist so the card is a first-class message (reply/vote/delete/pin) — on
       // success switch it to a real numeric id + the site's own platform id.
-      const numericId = await persistEventCard(msg, kind === 'donation' ? donationPayer(msg, req.body || {}) : undefined);
+      const numericId = await persistEventCard(msg, kind === 'donation' ? donationPayer(msg, body || {}) : undefined);
       if (numericId != null) { msg.id = numericId; msg.platform = NATIVE_PLATFORM; }
 
       bufferPush(msg);
       broadcast(msg);
       res.json(settle({ ok: true, id: msg.id, ...(spoken !== undefined ? { spoken } : {}), ...(played !== undefined ? { played } : {}) }));
-    }));
+    }
   }
 
-  return { registerMoneyRoutes };
+  return { registerMoneyRoutes, reverseSupport };
 }
 
 module.exports = {
   createMoney, makeRecordSupport, makeRecordUnpriced, makePersistEventCard, supportPlatformId,
-  parseSpeakBody,
+  parseSpeakBody, storeStickerBoost,
   KIND_POLICY, COIN_KINDS, MONEY_KINDS,
 };

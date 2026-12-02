@@ -9,11 +9,10 @@
 //
 // Reply formats:
 //   identity  @handle — 12 messages · 3 streams · Member
-//   merged    @name — <label> (10th) · Smart (4th) · Familiar · Chatter · Supporter
+//   merged    @name — <label> (10th) · Smart (4th) · Familiar · Chatter
 // <label> and its rank are a scoring plugin's (temperamentLabel / labelRank, which stream-api's
 // /user/lookup carries only when that plugin is installed); without one the reply starts at the
-// next part. intelligence is omitted when intelligenceTier is empty (<20 scored messages);
-// support is omitted when supportTier is "None".
+// next part. intelligence is omitted when intelligenceTier is empty (<20 scored messages).
 
 import { lookupUser, pronounCommand } from './api.js';
 import { instanceConfig } from './instanceConfig.js';
@@ -42,7 +41,6 @@ function formatProfile(p) {
   }
   if (p.regularityTier) parts.push(p.regularityTier);
   if (p.wordCountTier) parts.push(p.wordCountTier);
-  if (p.supportTier && p.supportTier !== 'None') parts.push(p.supportTier);
   return `@${p.name} — ${parts.join(' · ')}`;
 }
 

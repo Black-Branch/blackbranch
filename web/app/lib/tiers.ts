@@ -54,10 +54,9 @@ export function tierByPriceId(priceId: string | null | undefined): Tier | null {
   return Object.values(TIERS).find((t) => t.priceId === priceId) ?? null;
 }
 
-// A subscription's status counts as "entitled to perks" while active or trialing.
-// past_due keeps perks until Stripe finally cancels (dunning grace period).
-// The single list every SQL status filter must match — presenceServer.ts binds
-// it as a query parameter rather than re-typing the three literals a third time.
+// The legacy row's "the viewer has their own subscription to manage" set: active, trialing,
+// past_due (past_due until Stripe finally cancels). It is the BILLING question (/api/me `tier`, the
+// Manage button) — perks are asked of subscriptions/entitlement.ts, where a trial entitles nothing.
 const ACTIVE_SUB_STATUSES = ["active", "trialing", "past_due"] as const;
 
 export function isActiveStatus(status: string | null | undefined): boolean {

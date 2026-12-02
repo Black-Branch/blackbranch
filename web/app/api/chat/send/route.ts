@@ -1,5 +1,4 @@
 import pool from "@/lib/db";
-import { messageVisibleSql } from "@/app/lib/instanceSchema.generated.mjs";
 import { askPronounCommand, PRONOUN_USAGE } from "@/app/lib/pronounCommand";
 import { requireUser } from "@/app/lib/authGuard";
 import { streamApiFetch } from "@/app/lib/streamApi";
@@ -8,7 +7,8 @@ import { sendToPlatform, platformOutgoingText, isRoutablePlatform, stripLongEmot
 import { canCrossPost } from "@/app/lib/platforms";
 import { getStreamStatus } from "@/app/lib/streamStatus";
 import { communityTarget } from "@/app/lib/streamView";
-import { sanitizeChatMessage } from "@/app/lib/sanitize";
+import { lineSkipsFor } from "@/app/lib/platformLineRule";
+import { sanitizeChatMessage, wordFilterForm } from "@/app/lib/sanitize";
 import { classify } from "@/app/lib/blacklist";
 import { gate, currentPosture } from "@/app/lib/linkGate";
 import { recordBlocklistHit, holdBlocklistHit, recordLinkHit, holdLinkHit } from "@/app/lib/blocklistReview";
@@ -30,9 +30,11 @@ import { resolveOutgoingEmotes } from "@/app/lib/personalEmotes";
 import { getManifest } from "@/app/api/emotes/route";
 import { chatCharLimit } from "@/app/lib/chatLimits";
 import { youtubeEchoParts } from "@/app/lib/youtubeParts";
+import { IDENTITY_ONLY_SQL } from "@/app/lib/platformAccountLink";
 import { NextRequest } from "next/server";
 import { NATIVE_PLATFORM, isNativePlatform, normalizePlatform } from "@/app/lib/nativePlatform";
 import { failureOf, nativeAnswer, skipPlatformsFrom, thrownFailure } from "@/app/lib/sendDelivery";
+import { replyQuote } from "@/app/lib/replyQuote";
 import { logCopyFailure } from "@/app/lib/copyFailureLog";
 
 // N messages per 5 seconds per user. N depends on the user's subscription tier
@@ -160,8 +162,6 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   if (!body) return new Response("Bad Request", { status: 400 });
   const { reply_to_id } = body;
-  const reply_to_username = typeof body.reply_to_username === "string" ? body.reply_to_username.slice(0, 50) : null;
-  const reply_to_text = typeof body.reply_to_text === "string" ? body.reply_to_text.slice(0, 100) : null;
   // A page opened before the platform-key rename may still send the site's old id (nativePlatform.ts).
   const reply_to_platform = typeof body.reply_to_platform === "string" ? String(normalizePlatform(body.reply_to_platform)) : null;
   const fd = typeof body.forced_destination === "string" ? body.forced_destination : null;
@@ -275,7 +275,7 @@ export async function POST(req: NextRequest) {
   // trying. `classify` is pure and in-memory (µs); the review row is written
   // fire-and-forget, and only for a message that is not being delivered anyway —
   // so a clean send pays nothing new.
-  const verdict = classify(message);
+  const verdict = classify(wordFilterForm(message));
   if (verdict.action !== "allow") {
     // Severity 4 is refused outright; 2-3 are genuinely withheld pending a mod.
     // Different words on purpose: "blocked" is final, "held for review" is not,
@@ -584,21 +584,15 @@ export async function POST(req: NextRequest) {
   // (the visual "↩ …" context) but null the id for non-native origins.
   const replyIsNative =
     reply_to_platform == null || isNativePlatform(reply_to_platform);
-  // A reply to a SITE message quotes the stored row, not what the client sent.
-  // The stored message is the public text — a redacted part is placeholder
-  // glyphs there — so a Supporter replying to a message they had just opened
-  // can never carry its hidden words into a quote everyone sees.
-  // Platform-origin replies keep the client's text: nothing on them is hidden.
-  let quoteText = reply_to_text;
-  if (isReply && replyIsNative && Number.isInteger(Number(reply_to_id)) && Number(reply_to_id) > 0) {
-    const { rows: q } = await pool
-      // Only a VISIBLE message can be quoted: a deleted one (or an account deletion's kept
-      // evidence) must not be copied into a reply everyone sees.
-      .query<{ message: string }>(`SELECT m.message FROM site.chat_messages m WHERE m.id = $1 AND ${messageVisibleSql("m")}`, [Number(reply_to_id)])
-      .catch(() => ({ rows: [] as { message: string }[] }));
-    // A quote of a message that is no longer visible carries nothing, whatever the client sent.
-    quoteText = q[0] ? q[0].message.slice(0, 100) : null;
-  }
+  // The quote — who said it and what — is the server's copy of the replied-to line (replyQuote.ts),
+  // never what the browser sent: a browser could name anyone as having said anything. The stored
+  // site message is the public text (a redacted part is placeholder glyphs there), so a Supporter
+  // who had just opened its hidden words cannot carry them into a quote everyone sees.
+  const quote = isReply
+    ? await replyQuote((sql, params) => pool.query(sql, params), reply_to_id, reply_to_platform)
+    : { username: null, text: null };
+  const reply_to_username = quote.username;
+  const quoteText = quote.text;
   const replyMeta = isReply
     ? { reply_to_id: replyIsNative ? reply_to_id : null, reply_to_username, reply_to_text: quoteText }
     : {};
@@ -706,6 +700,14 @@ export async function POST(req: NextRequest) {
   // here rather than lost. See lib/outgoingText.
   const commandText = isPlatformCommand(message);
 
+  // ONE read of the stream status (cached 5 s) for the two places a line is aimed: whether a
+  // community streamer is the target (the owner offline — then a single send goes to THAT
+  // streamer's channel), and which platforms cannot take a line now, from the install's own states
+  // (platformLineRule.ts). The route decides; nothing the client sends can leave a platform out
+  // for this reason (review B1).
+  const status = await getStreamStatus();
+  const toCommunity = !status.live && !!communityTarget(status, chosenCommunity);
+
   if (forced_destination === "all" && !isReply && !crosspostLocked && !commandText) {
     // Fan out only to the platforms the user has actually linked AND can
     // cross-post to (excludes anything in CROSSPOST_DISABLED).
@@ -713,13 +715,17 @@ export async function POST(req: NextRequest) {
     // that platform, which is what stream-api uses to recognise an echo by WHO
     // sent it rather than only by what it says. Same query, no extra round trip.
     const { rows: linkRows } = await pool.query<{ provider: string; provider_account_id: string | null }>(
-      `SELECT DISTINCT provider, provider_account_id FROM site.accounts
-       WHERE matrix_id = $1 AND type IN ('oauth','atproto')`,
+      `SELECT DISTINCT provider, provider_account_id FROM site.accounts a
+       WHERE matrix_id = $1 AND type IN ('oauth','atproto') AND NOT ${IDENTITY_ONLY_SQL}`,
       [matrixId]
     );
+    // A link made by signing in (no posting token) is not a destination until the person allows
+    // sending there (prelinkCopy.ts): left out of "all", never an error per message.
     const linkedTargets = [...new Set(linkRows.map(r => r.provider))].filter(canCrossPost);
     // The sender's skip list can only take their OWN linked platforms out.
-    const targets = linkedTargets.filter((p) => !skipPlatforms.has(p));
+    // The fan-out goes to the install's own channels, so their states decide.
+    const fanSkips = lineSkipsFor(linkedTargets, status.liveness?.platforms, false);
+    const targets = linkedTargets.filter((p) => !skipPlatforms.has(p) && !fanSkips.has(p));
     const senderPlatformIds = Object.fromEntries(
       linkRows.flatMap((r) => (r.provider_account_id ? [[r.provider, r.provider_account_id]] : []))
     );
@@ -820,7 +826,10 @@ export async function POST(req: NextRequest) {
         maybeEarnChatCoin(matrixId);
         return Response.json({ sentTo: "all", platforms: sent, ...report });
       }
-      if (!anyLinked) return Response.json({ error: "not_linked", platform: "all" }, { status: 403 });
+      // "Link a platform first" only when the site line did not post either: once it is up, a
+      // not_linked copy is a missed copy like any other (409 posted:true) — a 403 would make the
+      // client restore a draft that is already on the site (task 89, seen once YouTube was skipped).
+      if (!anyLinked && !report.posted) return Response.json({ error: "not_linked", platform: "all" }, { status: 403 });
       // Linked somewhere but nothing landed (channels offline, etc.)
       return Response.json({ error: "send_failed", platform: "all", ...report }, { status: 409 });
     }
@@ -841,15 +850,28 @@ export async function POST(req: NextRequest) {
   let replyLinked = false;
   if (isReply && isReplyRoutable) {
     const { rows: rl } = await pool.query(
-      `SELECT 1 FROM site.accounts
-       WHERE matrix_id = $1 AND provider = $2 AND type IN ('oauth','atproto') LIMIT 1`,
+      `SELECT 1 FROM site.accounts a
+       WHERE matrix_id = $1 AND provider = $2 AND type IN ('oauth','atproto') AND NOT ${IDENTITY_ONLY_SQL} LIMIT 1`,
       [matrixId, reply_to_platform]
     );
     replyLinked = rl.length > 0;
   }
+  // A destination picked by name that the person is linked to by sign-in only: refused BEFORE
+  // anything posts, in words that name the posting step — never a site line followed by an error.
+  if (forced_destination && forced_destination !== "all" && !skipPlatforms.has(forced_destination) && !isReply && !crosspostLocked && !commandText) {
+    const { rows: idOnly } = await pool.query(
+      `SELECT 1 FROM site.accounts a WHERE matrix_id = $1 AND provider = $2 AND ${IDENTITY_ONLY_SQL}
+         AND NOT EXISTS (SELECT 1 FROM site.accounts b WHERE b.matrix_id = $1 AND b.provider = $2 AND b.access_token IS NOT NULL)
+       LIMIT 1`,
+      [matrixId, forced_destination]
+    );
+    if (idOnly.length > 0) return Response.json({ error: "not_linked", platform: forced_destination, step: "posting" }, { status: 403 });
+  }
   // A skipped destination is the site line alone — not an explicit destination,
   // so no 409 per message for a refusal already explained.
-  const forcedSingle = forced_destination && forced_destination !== "all" && !skipPlatforms.has(forced_destination) ? forced_destination : null;
+  // A platform that cannot take a line, judged for the channel this send will use.
+  const singleSkipped = !!forced_destination && lineSkipsFor([forced_destination], status.liveness?.platforms, toCommunity).has(forced_destination);
+  const forcedSingle = forced_destination && forced_destination !== "all" && !skipPlatforms.has(forced_destination) && !singleSkipped ? forced_destination : null;
   const requestedTarget = isReply
     // A reply to someone on a platform the sender skips stays on the site, like a
     // reply to a platform they have not linked.
@@ -876,7 +898,6 @@ export async function POST(req: NextRequest) {
     // is always resolved server-side, never taken from client input. If they aren't on the chosen
     // platform, refuse rather than silently posting into the streamer's channel.
     let target: SendTarget | undefined;
-    const status = await getStreamStatus();
     const c = status.live ? null : communityTarget(status, chosenCommunity);
     if (c) {
       if (platformTarget === "youtube" && c.youtube_channel_id) target = { youtubeChannelId: c.youtube_channel_id };

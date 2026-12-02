@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes, createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync, existsSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync, existsSync, statSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +19,7 @@ import { INSTANCE_KEYS, parseInstanceValue, checkBackupTarget } from "../config/
 import { checkTarget, addressProblem, normalizeAddress } from "./backup/target-check.mjs";
 import { judgeVerify, decryptToken, envValue } from "./backup/verify.mjs";
 import { renderHome, fakeHome } from "./scratch-home.mjs";
+import { dockerScope } from "./docker-scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -372,6 +373,32 @@ test("restore and the tunnel: a box with none takes the snapshot's; a box with i
   }
 });
 
+// Task 97: the account the services run as describes this box's folders, not the site a snapshot is of.
+test("a new box taking a snapshot's .env keeps its own BB_APP_UID — for a snapshot made before the services had their own account and after", () => {
+  for (const snapUid of [null, "1000", "60790"]) {
+    const h = backupHome();
+    try {
+      const file = target(h, ["BK_TARGET=local"]);
+      writeFileSync(path.join(h.fake, "run-out-check"), 'BBRESULT {"ok":true,"repo":"ok"}\n');
+      const staged = path.join(h.home, "state/backup-scratch/r/bb/home");
+      mkdirSync(staged, { recursive: true });
+      // The snapshot's .env: another site's secrets (a new box), its own idea of the account.
+      let snap = h.env().replace(/^AUTH_SECRET=.*$/m, `AUTH_SECRET=${"a".repeat(64)}`).replace(/^BB_APP_UID=.*\n/m, "");
+      if (snapUid) snap += `BB_APP_UID=${snapUid}\n`;
+      writeFileSync(path.join(staged, ".env"), snap);
+      for (const [m, out] of [["restore-stage", '{"ok":true,"snapshot":"abcd1234abcd1234","snapshotTime":"2026-10-12T00:00:00Z"}'], ["restore-db", '{"ok":true}'], ["restore-media", '{"ok":true}']]) {
+        writeFileSync(path.join(h.fake, `run-out-${m}`), `BBRESULT ${out}\n`);
+      }
+      assert.match(h.env(), /^BB_APP_UID=60790$/m, "vacuity: this box's services have their own account");
+      const r = h.runWith({ BB_BACKUP_TARGET_FILE: file, FAKE_RUN_STATUS: "0", BB_RESTORE_NO_START: "1" }, "restore", "latest", "--with-env", "--yes");
+      assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+      assert.match(h.env(), /^AUTH_SECRET=a{64}$/m, "vacuity: the snapshot's .env was taken");
+      assert.match(h.env(), /^BB_APP_UID="?60790"?$/m, `snapshot ${snapUid}: this box's account kept`);
+      assert.equal(h.env().match(/^BB_APP_UID=/gm).length, 1);
+    } finally { rmSync(h.home, { recursive: true, force: true }); }
+  }
+});
+
 test("restore takes the snapshot's .env but keeps BB_RELEASE on the release in use (the images here are its)", () => {
   const bb = read("blackbranch");
   const restore = bb.slice(bb.indexOf("bb_restore() {"), bb.indexOf("backup_ssh_key() {"));
@@ -425,10 +452,10 @@ test("the timers: nightly backup at the quiet hour and weekly verify, in the sit
   for (const n of ["backup", "verify", "update"]) assert.ok(units.split(/\s+/).includes(`blackbranch-${n}.service`), `install-files puts blackbranch-${n}.service in place`);
   assert.match(read("install.sh"), /blackbranch install-files\)/, "the installer uses install-files");
   assert.match(read("blackbranch"), /\n {2}backup_timers \|\| die "could not write the timers \(see above\)"\n\}\n\n# Synapse's data volume/, "render ends by rendering the timers");
-  // Every release builds the backup image with the others — never only the first time one is missing.
-  assert.match(read("blackbranch"), /local want targets=\(stream-api stream-ingest backup\)\n[\s\S]*?compose --profile backup build "\$\{targets\[@\]\}"\n/);
-  assert.match(read("blackbranch"), /\nAPP_IMAGES=\(stream-api stream-ingest web backup\)\n/);
-  assert.match(read("blackbranch"), /for i in "\$\{APP_IMAGES\[@\]\}"; do\n {4}if \[ "\$i" = web \] && ! web_from_source; then continue; fi\n {4}docker image inspect "blackbranch\/\$i:\$\(release_tag\)"/, "present = every app image of THIS release (the site's: the one its compose names)");
+  // Every release brings the backup image with the others — pulled by digest on a released box, built
+  // by a checkout — never only the first time one is missing (images.test.mjs runs both shapes).
+  assert.match(read("blackbranch"), /\napp_services\(\) \{[^\n]*\n {2}printf '%s\\n' stream-api stream-ingest web backup\n/);
+  assert.match(read("blackbranch"), /\nimages_present\(\) \{[^\n]*\n {2}local s\n {2}for s in \$\(app_services\); do docker image inspect "\$\(app_image "\$s"\)"/, "present = every image of ours THIS release runs (the one its compose names)");
 });
 
 test("the Compose services: verify gets no database password and no live volume; restore alone writes Synapse's data", (t) => {
@@ -461,20 +488,39 @@ test("the Compose services: verify gets no database password and no live volume;
 test("real run: backup, verify, a real restore brings the data and the signing key back, and a damaged snapshot fails verify loudly", { timeout: 600_000 }, (t) => {
   if (!dockerCompose) { if (CI) assert.fail("docker compose is required in CI"); return t.skip("docker compose not installed"); }
   const tag = randomBytes(3).toString("hex");
-  const project = `bbtest${tag}`;
+  // Removed by its project on every way out, the backup profile's own volume (backup-cache) too: `down`
+  // below runs with no profile and so leaves it (271 such volumes on the builders' machine by 2026-11-23).
+  const scope = dockerScope(t);
+  const project = scope.project(`bbtest${tag}`);
+  // The backup image under this run's own tag (BB_RELEASE), never blackbranch/backup:local, the tag a real
+  // install builds: a container of a person's install made from a test's image would carry the test's labels.
+  const release = `test-${tag}`, backupImage = `blackbranch/backup:${release}`;
+  // A /24 no docker network on this machine holds: a random one collided with networks other runs had
+  // left behind ("Pool overlaps", three runs on 2026-11-11). Every existing subnet is read first.
+  const used = new Set(spawnSync("sh", ["-c", "docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q)"], { encoding: "utf8" })
+    .stdout.split(/\s+/).filter(Boolean));
+  const start = parseInt(tag.slice(0, 2), 16);
+  const cidr = (c) => { const [ip, bits] = c.split("/"); const n = ip.split(".").reduce((a, o) => a * 256 + Number(o), 0); const size = 2 ** (32 - Number(bits)); return [n - (n % size), size]; };
+  const overlaps = (a, b) => { const [s1, n1] = cidr(a), [s2, n2] = cidr(b); return s1 < s2 + n2 && s2 < s1 + n1; };
+  const v4 = [...used].filter((u) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(u));
+  const third = [...Array(256).keys()].map((i) => (start + i) % 256).find((n) => !v4.some((u) => overlaps(u, `172.31.${n}.0/24`)));
+  assert.ok(third !== undefined, `no free 172.31.x.0/24 on this machine (${[...used].join(" ")})`);
   const home = renderHome([
-    `COMPOSE_PROJECT_NAME=${project}`, "COMPOSE_PROFILES=", "BB_TLS_MODE=internal",
-    `BB_SUBNET=172.31.${parseInt(tag.slice(0, 2), 16)}.0/24`, `BB_CLOUDFLARED_IP=172.31.${parseInt(tag.slice(0, 2), 16)}.250`, `BB_CADDY_IP=172.31.${parseInt(tag.slice(0, 2), 16)}.249`,
+    `COMPOSE_PROJECT_NAME=${project}`, "COMPOSE_PROFILES=", "BB_TLS_MODE=internal", `BB_RELEASE=${release}`,
+    `BB_SUBNET=172.31.${third}.0/24`, `BB_CLOUDFLARED_IP=172.31.${third}.250`, `BB_CADDY_IP=172.31.${third}.249`,
   ].join("\n"));
   writeFileSync(path.join(home, ".env"), readFileSync(path.join(home, ".env"), "utf8")
     .replace(/^COMPOSE_FILE=.*$/m, `COMPOSE_FILE=${path.join(home, "compose.yaml")}`).replace(/^BB_HOME=.*$/m, `BB_HOME=${home}`), { mode: 0o600 });
   copyFileSync(path.join(here, "compose.yaml"), path.join(home, "compose.yaml"));
   symlinkSync(root, path.join(home, "release"));
+  // Every container, volume and network of the project carries this run's labels (killed, it is still found).
+  const labelled = `${path.join(home, "compose.yaml")}:${scope.composeLabels(home, [path.join(home, "compose.yaml")])}`;
+  writeFileSync(path.join(home, ".env"), readFileSync(path.join(home, ".env"), "utf8").replace(/^COMPOSE_FILE=.*$/m, `COMPOSE_FILE=${labelled}`), { mode: 0o600 });
   // Made here, as blackbranch would: a bind mount whose folder is missing is created by Docker, as root.
   for (const d of ["results", "state/backup-db", "state/backup-scratch", "cloudflared", "backups", "backup-ssh"]) mkdirSync(path.join(home, d), { recursive: true, mode: 0o755 });
   const env = { ...process.env, BB_HOME: home, BB_BACKUP_TARGET_FILE: path.join(home, "target.env"), BB_RESTORE_NO_START: "1" };
   writeFileSync(env.BB_BACKUP_TARGET_FILE, "BK_TARGET=local\n");
-  const dc = (...a) => spawnSync("docker", ["compose", "--project-directory", home, ...a], { encoding: "utf8", env: { ...process.env, COMPOSE_FILE: path.join(home, "compose.yaml"), COMPOSE_PROFILES: "" } });
+  const dc = (...a) => spawnSync("docker", ["compose", "--project-directory", home, ...a], { encoding: "utf8", env: { ...process.env, COMPOSE_FILE: labelled, COMPOSE_PROFILES: "" } });
   const bb = (...a) => spawnSync("bash", [path.join(here, "blackbranch"), ...a], { encoding: "utf8", env });
   const psql = (db, sql) => {
     const r = dc("exec", "-T", "postgres", "psql", "-U", "postgres", "-d", db, "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql);
@@ -482,9 +528,11 @@ test("real run: backup, verify, a real restore brings the data and the signing k
   };
   const inSynapse = (cmd) => { const r = dc("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "backup-restore", "-c", cmd); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   try {
-    // The image, as `up` would build it (BuildKit or not: the backup stage needs no context).
+    // The image, as `up` would build it (BuildKit or not: from the context the backup stage needs
+    // only its notices, install/licences/).
     const empty = mkdtempSync(path.join(tmpdir(), "bb-ctx-"));
-    const b = spawnSync("docker", ["build", "-q", "--target", "backup", "-t", "blackbranch/backup:local", "-f", path.join(here, "Dockerfile"), empty], { encoding: "utf8" });
+    cpSync(path.join(here, "licences"), path.join(empty, "install/licences"), { recursive: true });
+    const b = spawnSync("docker", ["build", "-q", ...scope.imageLabels, "--target", "backup", "-t", backupImage, "-f", path.join(here, "Dockerfile"), empty], { encoding: "utf8" });
     rmSync(empty, { recursive: true, force: true });
     assert.equal(b.status, 0, b.stderr);
     let r = dc("up", "-d", "--wait", "postgres");
@@ -555,7 +603,7 @@ test("real run: backup, verify, a real restore brings the data and the signing k
     assert.match(r.stderr, /VERIFY FAILED: the backup is damaged: the stream dump does not match the hash it was written with/);
 
     // Damage the repository: every data pack gets bytes overwritten in its middle.
-    const packs = execFileSync("docker", ["run", "--rm", "-v", `${path.join(home, "backups")}:/b`, "--entrypoint", "sh", "blackbranch/backup:local", "-c",
+    const packs = execFileSync("docker", ["run", "--rm", ...scope.labels, "-v", `${path.join(home, "backups")}:/b`, "--entrypoint", "sh", backupImage, "-c",
       "for f in $(find /b/restic/data -type f); do s=$(stat -c %s $f); dd if=/dev/urandom of=$f bs=1 count=64 seek=$((s / 2)) conv=notrunc 2>/dev/null; echo $f; done"], { encoding: "utf8" });
     assert.ok(packs.trim().split("\n").length >= 1, "vacuity: packs were damaged");
     r = bb("restore", l.snapshot, "--verify");
@@ -565,8 +613,9 @@ test("real run: backup, verify, a real restore brings the data and the signing k
     assert.equal(bad.ok, false); assert.match(bad.message, /damaged/);
   } finally {
     dc("down", "-v", "--remove-orphans");
+    scope.clean();
     // Containers wrote as root into the scratch home; remove it with the same rights.
-    spawnSync("docker", ["run", "--rm", "-v", `${home}:/h`, "--entrypoint", "sh", "pgvector/pgvector:pg18", "-c", "rm -rf /h/backups /h/backup-ssh /h/state /h/cloudflared"]);
+    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "pgvector/pgvector:pg18", "-c", "rm -rf /h/backups /h/backup-ssh /h/state /h/cloudflared"]);
     rmSync(home, { recursive: true, force: true });
   }
 });

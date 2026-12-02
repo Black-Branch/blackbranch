@@ -1,10 +1,13 @@
 "use client";
 // The Stream tab: admin-only, in the lower dock on a computer and the chat panel's row on a phone.
-// OBS one tap away (the rig page's own panel — the same component as Admin → Utility → OBS); the
-// live stream — or a past one picked from a drop-down — with its graphs; ONE Platforms card, a row
-// per platform with its live detection, chat reader, embed switch and title; jumps into the Admin
-// window's timer, support bar, effects and OBS places; income behind a switch that is off by
-// default; the doctor's health in one strip.
+// In the order a streamer uses it (task 101): what is live now; the Stream info card (title,
+// category, tags, YouTube's schedule — written to every connected platform); the Announcement card
+// (the go-live announcement's switches and message; its preview takes the title typed in Stream
+// info); ONE Platforms card, a row per platform with its live detection, chat reader, embed switch
+// and title; OBS one tap away (the rig page's own panel — the same component as Admin → Utility →
+// OBS); jumps into the Admin window's timer, support bar, effects and OBS places; then the graphs
+// of the live stream — or a past one picked from a drop-down — with income behind a switch that is
+// off by default; the doctor's health in one strip, last.
 //
 // Only an admin's host mounts this (tabRegistry readiness), and every route it reads is admin-only
 // on the server. Nothing polls unless the tab is the open one and the page is visible.
@@ -21,6 +24,8 @@ import { ChatCurve, CompositionBar, EarnedChart, VelocityChart, ViewerCurve, car
 import { IncomeCard, SupportEventsList } from "./StreamIncome";
 import { RigPanel } from "@/app/features/instance";
 import { StreamPlatforms } from "./StreamPlatforms";
+import { StreamInfoCard } from "./StreamInfoCard";
+import { StreamAnnounce } from "./StreamAnnounce";
 import { StreamHealth } from "./StreamHealth";
 import { StreamSettings } from "./StreamSettings";
 import { AdminJump } from "./AdminJump";
@@ -74,6 +79,8 @@ export function StreamTab({ active }: { active: boolean }) {
   const [pick, setPick] = useState<string | null>(null);
   const [sort, setSort] = useState<SessionSort>("date");
   const effSort: SessionSort = sort === "earned" && !income ? "date" : sort;
+  // The title typed in the Stream info card: the Announcement card previews the post with it.
+  const [infoTitle, setInfoTitle] = useState("");
 
   const live = usePoll<LiveReply>(`/api/admin/stream?${inc}`, active && pick === null, (d) => (d?.live.live ? LIVE_POLL_MS : OFFLINE_POLL_MS));
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
@@ -90,11 +97,19 @@ export function StreamTab({ active }: { active: boolean }) {
   const choose = (v: string) => setPick(v === "" || (liveId !== null && sessions?.find((s) => s.streamId === v)?.durationMs === null) ? null : v);
 
   return (
-    <div className="h-full overflow-y-auto overscroll-contain px-3 pt-2 pb-6" data-stream-tab>
+    <div className="h-full overflow-y-auto overscroll-contain px-3 pt-2 pb-6 page-text-scope" data-stream-tab>
       <div className="mx-auto flex max-w-3xl flex-col gap-2.5">
-        <Header data={live.data} failed={live.failed} pick={pick} />
+        {/* Ordered by what a streamer does first (task 101): what is on now; the title and the
+            announcement before going live; where it goes out; OBS and the jumps during the stream;
+            the graphs (this stream or a past one) after; the doctor's strip last. */}
+        <Header data={live.data} failed={live.failed} />
+        <StreamInfoCard onTitle={setInfoTitle} />
+        <StreamAnnounce active={active} infoTitle={infoTitle} />
+        <StreamPlatforms active={active} />
+        <RigPanel frame={OBS_FRAME} active={active} />
+        <StreamSettings />
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-secondary">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-secondary" data-stream-review-bar>
           <label className="flex min-w-0 items-center gap-1.5">
             <span className="shrink-0">Stream</span>
             <select
@@ -128,33 +143,29 @@ export function StreamTab({ active }: { active: boolean }) {
           </span>
         </div>
 
-        <RigPanel frame={OBS_FRAME} active={active} />
-        <StreamSettings />
-
         {pick === null ? (
           <LiveView data={live.data} failed={live.failed} income={income} onOpen={setPick} />
         ) : (
           <Review detail={detail.data} failed={detail.failed} income={income} onBack={() => setPick(null)} isLive={isLive} />
         )}
 
-        <StreamPlatforms active={active} />
         <StreamHealth active={active} />
       </div>
     </div>
   );
 }
 
-function Header({ data, failed, pick }: { data: LiveReply | null; failed: boolean; pick: string | null }) {
+function Header({ data, failed }: { data: LiveReply | null; failed: boolean }) {
   if (!data) return <p className="text-xs text-muted">{failed ? "Couldn't load the stream." : "Loading…"}</p>;
   const l = data.live;
-  if (!l.live) return <h3 className="text-2xs font-semibold uppercase tracking-wide text-secondary" data-live="0">Offline{pick ? "" : " — nothing is streaming right now"}</h3>;
+  if (!l.live) return <h3 className="text-2xs font-semibold uppercase tracking-wide text-secondary" data-live="0">Offline</h3>;
   return (
     <div data-live="1">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-2xs font-semibold uppercase tracking-wide text-secondary">
           <span className="text-red-400">● Live</span> · {fmtDuration(durationMinutes(l.startedMs, data.atMs))}
         </h3>
-        {l.viaSnapshot && <span className="text-3xs text-faint">from the last snapshot — the chat service did not answer</span>}
+        {l.viaSnapshot && <span className="text-3xs text-muted" data-via-snapshot>Last snapshot</span>}
       </div>
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-2xl font-semibold tabular-nums text-heading">{l.viewers?.total ?? "—"}</span>
@@ -176,8 +187,7 @@ function LiveView({ data, failed, income, onOpen }: { data: LiveReply | null; fa
       return (
         <section className={card}>
           <p className="text-xs text-muted">
-            No streams recorded yet. A stream shows here once a platform is set up and you go live.{" "}
-            <AdminJump place="platforms">Set up a platform (Admin → Platforms)</AdminJump>
+            No streams yet. <AdminJump place="platforms">Set up a platform</AdminJump>
           </p>
         </section>
       );
@@ -209,7 +219,8 @@ function LiveView({ data, failed, income, onOpen }: { data: LiveReply | null; fa
 }
 
 function IncomeBlock({ income, money, startedMs, endMs }: { income: boolean; money: LiveDashboard["income"]; startedMs: number; endMs: number }) {
-  if (!income) return <p className="text-2xs text-faint" data-income-hidden>Income is hidden — the earned graph and support list show with it.</p>;
+  // Hidden: the Show income switch above says so; no sentence (task 101).
+  if (!income) return null;
   if (!money) return <p className="text-2xs text-muted">Loading income…</p>;
   return (
     <>

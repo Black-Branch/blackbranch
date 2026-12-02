@@ -1,6 +1,8 @@
 import { requireMod } from "@/app/lib/admin";
 import { targetPlatformId, capabilityFor } from "@/app/lib/platformMod/shared";
 import { NextRequest } from "next/server";
+import pool from "@/lib/db";
+import { platformStates, type PlatformState } from "@/app/lib/platformEvents";
 
 // GET /api/mod/platform-availability?targetId=@user:example.org
 // TRUE per-platform mod-action availability for a target, resolved BEFORE a mod
@@ -23,6 +25,14 @@ export async function GET(req: NextRequest) {
   const targetId = req.nextUrl.searchParams.get("targetId");
   if (!targetId) return new Response("Bad Request", { status: 400 });
 
+  // What each platform itself reported about this person (a ban, timeout or removal made there,
+  // task 112): shown on the card beside the platform. A failed read shows nothing there.
+  const reported = await platformStates((sql, p) => pool.query(sql, p), targetId).catch((): PlatformState[] => []);
+  const there = (platform: string) => {
+    const s = reported.find((r) => r.platform === platform);
+    return s ? { reported: { kind: s.kind, at: s.at, until: s.until, byName: s.byName } } : {};
+  };
+
   const platforms = await Promise.all([
     ...PROBES.map(async (p) => {
       const [platformUserId, canBan, canDelete] = await Promise.all([
@@ -36,6 +46,7 @@ export async function GET(req: NextRequest) {
         canBan,
         canDelete,
         ...(p.liveOnly ? { liveOnly: true } : {}),
+        ...there(p.platform),
       };
     }),
     // stream.place has no moderation API — reported honestly, same convention

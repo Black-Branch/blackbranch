@@ -24,6 +24,19 @@ test("no payer name — the WHO column is site.users.display_name, joined", () =
   assert.match(src, /SELECT pe\.\*, u\.display_name/);
 });
 
+// Task 96: a recorded payment whose support-ledger credit is still owed is SHOWN, whatever the filters.
+test("the reply carries the owed credits, read through the one ledger module", () => {
+  assert.match(src, /import \{ ledgerCredits \} from "@\/app\/lib\/ledgerCredits";/);
+  assert.match(src, /const \[problems, received, totals, owed, settled\] = await Promise\.all\(\[[\s\S]*ledgerCredits\.listOwed\(\),\s*wantSettled \? ledgerCredits\.listSettled\(\{ before, limit \}\) : null,\s*\]\);/);
+  assert.match(src, /\s{4}owed,\n\s{4}last30:/);
+});
+
+// Task 108: a refused credit settled by hand stays in the history, among the site's own rows.
+test("settled-by-hand credits join the problems, for the site's own source and the All or settled view only", () => {
+  assert.match(src, /const wantSettled = \(!outcome \|\| outcome === "settled"\) && \(!source \|\| source === "site"\);/);
+  assert.match(src, /\[\.\.\.\(problems\?\.rows \?\? \[\]\)\.map\(problemRow\), \.\.\.\(settled \?\? \[\]\)\.map\(settledRow\)\]/);
+});
+
 test("received payments come from the support ledger, problems from payment_events", () => {
   assert.match(src, /FROM stream\.support_events se/);
   assert.match(src, /FROM site\.payment_events pe/);

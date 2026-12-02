@@ -174,7 +174,8 @@ test("a head row's hover bar stands on the head's top padding: it never covers t
 
 test("every scroller that hosts rows keeps the head row's bar reach clear at its top", () => {
   // The bar's height from its own terms: an h-8 button + the bar's py-1 + a 1px border each side.
-  const row = readFileSync(new URL("./MatrixMessageRow.tsx", import.meta.url), "utf8");
+  // The bar is the shared parts' (useRowMenus).
+  const row = readFileSync(new URL("./messageRowParts.tsx", import.meta.url), "utf8");
   assert.match(row, /className="row-actions absolute right-3 -top-2\.5 gap-0\.5 rounded-lg px-1 py-1 /, "the bar's py-1");
   assert.match(row, /className="w-8 h-8 flex items-center justify-center rounded/, "the bar's h-8 buttons");
   assert.match(css, /\.row-actions \{[^}]*border: 1px solid var\(--glass-border\);/, "the bar's 1px border");

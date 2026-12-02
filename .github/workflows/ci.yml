@@ -116,6 +116,8 @@ jobs:
           # One site image for every install: nothing builds the site at run time, and the name typed at
           # install reaches pages the image was built without (it is read when the site starts).
           if sudo docker compose --project-directory /opt/blackbranch config --services | grep -qx web-build; then echo "web-build is back"; exit 1; fi
+          # stream-api, stream-ingest and the site run under their own account, which no login account has.
+          for s in stream-api stream-ingest web; do u=$(sudo docker inspect -f '{{.Config.User}}' "$(sudo docker compose --project-directory /opt/blackbranch ps -q "$s")"); [ "$u" = 60790:60790 ] || { echo "$s runs as '$u'"; exit 1; }; done
           sudo ./install/install.sh --domain bb.test --mode internal --site-name "CI Install" --no-swap
       - name: Logs (on failure)
         if: failure()

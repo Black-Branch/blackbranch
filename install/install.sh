@@ -42,8 +42,8 @@
 # /opt/blackbranch/releases/<version> (a checkout: releases/local; /opt/blackbranch/release points at
 # the one in use), writes /opt/blackbranch/.env with a random value for every secret
 # (mode 600, never printed), installs the `blackbranch` command and its request watcher, then
-# runs `blackbranch up`: Postgres, migrations, images (the site's is pulled by digest — a release
-# never builds the site on the box; a checkout does), the router and homeserver config (Synapse +
+# runs `blackbranch up`: Postgres, migrations, images (a release's are pulled by digest — a release
+# never builds an image on the box; a checkout builds its own), the router and homeserver config (Synapse +
 # MAS, federation off), the homeserver's signing key, every service, and a wait until all are healthy.
 #
 # Running it again changes nothing: .env is never rewritten, files are replaced only when their
@@ -51,6 +51,11 @@
 # The domain and mode are permanent; a second run that names different ones is refused. On a box
 # already installed, only the release it runs is installed again (a repair); another release is
 # refused before anything changes — `blackbranch update` moves a box between releases.
+#
+# Piped (`curl … | sudo bash`), bash reads a script as it runs it: the bootstrap below execs the release's own
+# installer, and the rest of this file stayed unread in curl, whose write then failed (exit 23) once the pipe's
+# last reader went. So the whole file is one brace group, which bash reads to its end before it runs any of it.
+{ # the whole installer is one group: bash reads all of it before it runs any (the one-line form)
 set -euo pipefail
 umask 022
 
@@ -66,6 +71,22 @@ die()  { printf '\n\033[31minstall: %s\033[0m\n' "$*" >&2; exit 1; }
 compose_version_ok() {
   [[ "${1#v}" =~ ^([0-9]+)\.([0-9]+) ]] || return 1
   [ "${BASH_REMATCH[1]}" -gt 2 ] || { [ "${BASH_REMATCH[1]}" = 2 ] && [ "${BASH_REMATCH[2]}" -ge 20 ]; }
+}
+# A Docker the bundle cannot run on (docker info's SecurityOptions: userns-remap, rootless): the words, else nothing.
+# Under either, the homeserver's settings (given to Synapse's and MAS's uids on the host) are unreadable inside its
+# containers, and the install failed late with no reason.
+docker_mode_problem() {
+  local o; o=$(docker info -f '{{json .SecurityOptions}}' 2>/dev/null) || return 0
+  case "$o" in
+    *'"name=rootless'*) echo "Docker on this server runs rootless. Black Branch does not support that yet: the homeserver could not read its own settings and the site would not start. Use Docker's own packages and its root daemon (on a server without Docker the installer sets them up), then run this again — nothing was installed" ;;
+    *'"name=userns'*) echo "Docker on this server remaps user namespaces (userns-remap in /etc/docker/daemon.json). Black Branch does not support that yet: the homeserver could not read its own settings and the site would not start. Remove userns-remap from /etc/docker/daemon.json and restart Docker (sudo systemctl restart docker), then run this again — nothing was installed" ;;
+  esac
+}
+# systemd 244 or newer: the boot unit that finishes a cut-off update restarts itself (Restart= on a oneshot unit,
+# which an older systemd refuses to load at all). An unreadable version is left to the steps after it.
+systemd_too_old() {
+  local v; v=$(systemctl --version 2>/dev/null | head -1 | sed -n 's/^systemd \([0-9][0-9]*\).*/\1/p')
+  [ -n "$v" ] && [ "$v" -lt 244 ]
 }
 # The image registry answers this server at all (any HTTP status will do: ghcr.io/v2/ answers 401).
 # Not `curl -4`: a NAT64 network reaches it over IPv6 and works; a server with IPv6 alone does not.
@@ -226,6 +247,13 @@ if ! flock -n 9; then
   info "blackbranch update is running; waiting up to ${BB_INSTALL_LOCK_WAIT:-60} s for it to finish"
   flock -w "${BB_INSTALL_LOCK_WAIT:-60}" 9 || die "blackbranch update is running (it holds $BB_HOME/state/update.lock); run this again once it has finished — blackbranch status shows its progress — nothing was changed"
 fi
+# A move of the services' folders that `blackbranch up` began before this (its own lock) finishes first.
+exec 4>"$BB_HOME/state/app-owner.lock"
+if ! flock -n 4; then
+  info "waiting: sudo blackbranch up is running (it checks the services' folders, then starts them); the install goes on once it has finished"
+  flock -w "${BB_INSTALL_LOCK_WAIT:-900}" 4 || die "sudo blackbranch up has been running for ${BB_INSTALL_LOCK_WAIT:-900} s; run this again once it has finished — nothing was changed"
+fi
+exec 4>&-
 guard_existing "$rel_id"
 # What the check above saw, compared again under the lock just before the pointer moves (section 3).
 installed_at_check=$(installed_release)
@@ -247,14 +275,23 @@ MIN_MEMORY_MIB=3600
 mem_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
 info "${PRETTY_NAME}, ${mem_mb} MiB memory, $(df -h / | awk 'NR==2{print $4}') free disk"
 [ "$mem_mb" -ge "$MIN_MEMORY_MIB" ] || die "at least 4 GB of memory is needed (found ${mem_mb} MiB; the floor is $MIN_MEMORY_MIB MiB)"
+! systemd_too_old || die "systemd 244 or newer is needed (this server has $(systemctl --version | head -1 | cut -d' ' -f1-2)): use a supported Debian stable or Ubuntu LTS — nothing was installed"
 
 apt_install() { # apt_install <pkg>... — only the missing ones
   local missing=() p
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
   [ "${#missing[@]}" -eq 0 ] && return 0
   info "installing ${missing[*]}"
-  DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" >/dev/null
+  # A mirror or its DNS can be out for a while (Ubuntu's, 2026-11-11): four tries over about two minutes,
+  # then a reason. `update` only warns when a source is unreachable; `install` is what fails.
+  local try=1 wait=15
+  until DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+        && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}" >/dev/null; do
+    [ "$try" -lt 4 ] || die "could not install ${missing[*]}: this box's package mirror did not answer after 4 tries over about 2 minutes (apt's errors are above). Check that the server can resolve and reach its apt sources — a mirror or DNS outage passes on its own — then run this again; nothing was installed"
+    info "the package mirror did not answer (try $try of 4); trying again in $wait s"
+    sleep "$wait"
+    try=$((try + 1)); wait=$((wait * 2))
+  done
 }
 apt_install ca-certificates curl rsync openssl unattended-upgrades
 # The images come from registries that answer over IPv4 only (ghcr.io has no IPv6 address): an
@@ -282,6 +319,8 @@ info "$(docker --version); $(docker compose version | head -1)"
 compose_v=$(docker compose version --short 2>/dev/null || true)
 compose_version_ok "$compose_v" \
   || die "Docker Compose ${compose_v:-of unknown version} is too old: Black Branch needs 2.20 or newer. Update it (Docker's apt repository: apt-get install docker-compose-plugin), then run this again — nothing was installed"
+docker_problem=$(docker_mode_problem)
+[ -z "$docker_problem" ] || die "$docker_problem"
 
 # The host patches itself. Turned on once; a choice the operator changes later is kept.
 if [ ! -f /etc/apt/apt.conf.d/20auto-upgrades ]; then
@@ -493,6 +532,10 @@ CLOUDFLARE_TUNNEL_TOKEN=$TUNNEL_TOKEN
 BB_SUBNET=172.29.83.0/24
 BB_CLOUDFLARED_IP=172.29.83.250
 BB_CADDY_IP=172.29.83.249
+# The account stream-api, stream-ingest and the site run as, and own their folders by (no login account has it).
+BB_APP_UID=60790
+# The Discord bridge's own account (no login account has it; not the three's).
+BB_BRIDGE_UID=60793
 
 # ── Updates: the key below is the one this box trusts; an update never changes it ────────────
 BB_RELEASE=$rel_id
@@ -619,15 +662,19 @@ if [ -z "$(env_get BB_RELEASE_KEY)" ]; then
 fi
 
 # Files here belong to the uids the services run as: Synapse's (991) and MAS's (65532) config inside
-# rendered/, the tunnel's credentials (cloudflared/, 65532), the site's drop box (requests/) and its
-# recovery sheet (1000 — the image's `node`, and on most hosts the first person's account). $BB_HOME
-# is root's (750), so a host account that already has one of those uids cannot walk in. Said, so the
-# operator knows that account is a service's twin.
+# rendered/, the tunnel's credentials (cloudflared/, 65532), the Discord bridge's settings and database
+# (60793, its own account: BB_BRIDGE_UID), and stream-api's, stream-ingest's and the site's folders (60790,
+# an account of their own: BB_APP_UID). $BB_HOME is root's (750), so a host account that already has one of those
+# uids cannot walk in — but an account with a running service's uid can read that service's
+# environment and its files through /proc. Said, so the operator knows that account is a service's twin.
+app_uid=$(env_get BB_APP_UID); [ -n "$app_uid" ] || app_uid=1000
+bridge_uid=$(env_get BB_BRIDGE_UID); [ -n "$bridge_uid" ] || bridge_uid=1000
 for uid in "991:Synapse:its config under $BB_HOME/rendered/" "65532:MAS (and the tunnel):MAS's config and the tunnel's credentials" \
-           "1000:the site:the site's drop box ($BB_HOME/requests/) and its recovery sheet"; do
+           "$bridge_uid:the Discord bridge (when it is on):its settings and its database" \
+           "$app_uid:each of stream-api, stream-ingest and the site:their folders, and what they run with (their secrets)"; do
   IFS=: read -r n who what <<< "$uid"
   acct=$(getent passwd "$n" 2>/dev/null | cut -d: -f1 || true)
-  [ -z "$acct" ] || info "⚠ the host account $acct has uid $n, the one $who runs as: it owns $what ($BB_HOME is root's, so it cannot reach them — but do not give that account other secrets)"
+  [ -z "$acct" ] || info "⚠ the host account $acct has uid $n, the one $who runs as: it owns $what. $BB_HOME is root's, so it cannot reach them by their path, but while that service runs it can read what the service runs with through /proc: do not give that account other secrets, and do not let people log in as it"
 done
 
 if [ "${BB_INSTALL_TEST_STOP:-}" = env ]; then echo "install: .env written ($rel_id)"; exit 0; fi   # test hook
@@ -732,9 +779,9 @@ mkdir -p "$BB_HOME/rendered" "$BB_HOME/state" "$BB_HOME/requests" "$BB_HOME/resu
   "$BB_HOME/backups" "$BB_HOME/backup-ssh" "$BB_HOME/site-files"
 # backups/: the local backup target (encrypted snapshots); backup-ssh/: an SFTP target's key. Root's.
 chmod 700 "$BB_HOME/backups" "$BB_HOME/backup-ssh"
-# requests/: the site's drop box (uid 1000 in the web container). results/: only root writes it,
+# requests/: the site's drop box (the site's own account, BB_APP_UID). results/: only root writes it,
 # and it is NOT inside the drop box, so the site cannot swap it for a link.
-chown 1000:1000 "$BB_HOME/requests"; chmod 1770 "$BB_HOME/requests"
+chown "$app_uid:$app_uid" "$BB_HOME/requests"; chmod 1770 "$BB_HOME/requests"
 chown root:root "$BB_HOME/results"; chmod 755 "$BB_HOME/results"
 # site-files/: the install's own icons and points icon, served at /site-files/ (read-only to the site).
 chmod 755 "$BB_HOME/site-files"
@@ -761,7 +808,9 @@ EOF
   exit 0
 fi
 # Its own red line says what stopped it and what to do; this one says it is safe to go again.
-BB_HOME="$BB_HOME" /usr/local/bin/blackbranch up \
+# BB_APP_OWNER_RETURNS: the installer holds the update lock but has no way back to another release, so
+# `up` may give the services' folders to their own account (blackbranch app_owner_up).
+BB_HOME="$BB_HOME" BB_APP_OWNER_RETURNS=1 BB_BRIDGE_OWNER_RETURNS=1 /usr/local/bin/blackbranch up \
   || die "the services did not all start — the line above says why and what to do. Everything so far is kept: fix that one thing and run the same install command again"
 # The services are up on this release: an update may run now (the feed read below is one's first step).
 exec 9>&-
@@ -783,3 +832,4 @@ BB_HOME="$BB_HOME" /usr/local/bin/blackbranch update --check >/dev/null 2>&1 || 
 # The one setup link — or, once the first admin exists, where to sign in.
 BB_HOME="$BB_HOME" /usr/local/bin/blackbranch setup-link || true
 exit 0
+} # end of the group opened at the top

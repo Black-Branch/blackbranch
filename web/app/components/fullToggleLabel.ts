@@ -1,5 +1,6 @@
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { ArrowsIn, ArrowsOut, CaretUp, CaretDown } from "@phosphor-icons/react/dist/ssr";
+import { COMMUNITY } from "../lib/communityName.ts";
 
 /**
  * The chat panel's one "give this panel the screen" toggle: on desktop
@@ -18,7 +19,7 @@ export function fullToggleLabel(
   const fold = fullKind === "fold";
   const label = fold
     ? (isFull ? "Unfold player" : "Fold player")
-    : (isFull ? "Exit community mode" : "Community mode");
+    : (isFull ? `Leave ${COMMUNITY} full screen` : `Open ${COMMUNITY} full screen`);
   const Icon = fold
     ? (isFull ? CaretDown : CaretUp)
     : (isFull ? ArrowsIn : ArrowsOut);

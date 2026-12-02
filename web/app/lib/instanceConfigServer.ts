@@ -201,6 +201,12 @@ export function instanceString(key: string): string | null {
   const v = reader().resolve(key).value;
   return typeof v === "string" ? v : null;
 }
+/** Whether a key holds a value (env or database), never the value itself — for a credential whose
+ *  presence alone decides something. */
+export function instanceIsSet(key: string): boolean {
+  const v = reader().resolve(key).value;
+  return v !== null && v !== undefined && v !== "";
+}
 /** A switch's value: true only when it resolves to exactly true (unset, a default of false or a
  *  read error are all "off"). */
 export function instanceBool(key: string): boolean {

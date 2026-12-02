@@ -5,7 +5,7 @@ import { cssColorLuma, setContrastRefLuma } from "./colors";
 // user is actually looking at. Model B: the chat body is one flat tint,
 // --panel-tint-body (possibly see-through over the page gradient); its own luma
 // is the reference. Re-reads on `bb:settings-hydrated` — the same signal
-// the rest of the app uses when the theme re-applies (see RadioPlayer's viz color).
+// the rest of the app uses when the theme re-applies.
 // Mount this once on each surface that renders chat rows.
 export function useChatBgContrastRef() {
   useEffect(() => {

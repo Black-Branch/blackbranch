@@ -86,7 +86,7 @@ test('zero eligible users at purchase: one ledger row, one card, across a redeli
   const process_ = () => {
     const cards = [];
     const alert = createAlert({
-      broadcast: () => {}, bufferPush: () => {}, obs: null, tts: null, lights: null,
+      broadcast: () => {}, bufferPush: () => {}, obs: null, tts: null, outputs: null,
       supportBar: { add: () => ({ deltaSeconds: 0 }) },
       logSupport: makeRecordSupport({ pool, resolveOrCreate: identity.resolveOrCreate, liveState }),
       logUnpriced: makeRecordUnpriced({ pool, liveState }), persistCard: async () => null,

@@ -64,7 +64,10 @@ test("Top task: the chat under it stays live and scrollable, and the window is n
 test("Bottom (the default) is today's panel — no top anchor, no foot handle", () => {
   const f = fixture(null);
   assert.equal(f.panel.dataset.from, undefined);
-  assert.match(f.panel.className, /rounded-t-xl/);
+  // Corners: the stylesheet's (Colours › Windows, task 86) — top corners round, the side it
+  // slides from always square (task 99); no utility on the element.
+  assert.doesNotMatch(f.panel.className, /rounded-/);
+  assert.match(css, /\n  \.chrome-window-panel \{[^}]*border-radius: var\(--win-radius\) var\(--win-radius\) 0 0;/);
   assert.equal(f.panel.querySelector(".chrome-window-foot"), null);
   f.unmount();
 });
@@ -72,8 +75,8 @@ test("Bottom (the default) is today's panel — no top anchor, no foot handle", 
 test("Top: anchored at the top, rounded at the bottom, a grabber on its bottom edge", () => {
   const f = fixture("top");
   assert.equal(f.panel.dataset.from, "top");
-  assert.match(f.panel.className, /rounded-b-xl/);
-  assert.doesNotMatch(f.panel.className, /rounded-t-xl/);
+  assert.doesNotMatch(f.panel.className, /rounded-/);
+  assert.match(css, /\.chrome-window-panel\[data-from="top"\] \{\s*border-radius: 0 0 var\(--win-radius\) var\(--win-radius\);/, "rounded at the bottom, square at the top it drops from");
   const foot = f.panel.querySelector(".chrome-window-foot");
   assert.ok(foot, "the handle a thumb reaches, at the edge nearest the newest messages");
   assert.ok(foot!.querySelector(".chrome-window-grabber"));
@@ -136,7 +139,7 @@ const win = stripComments(readFileSync("app/components/chrome/Window.tsx", "utf8
 
 test("Top keeps room at the bottom for the newest messages, a task included", () => {
   const top = /\.chrome-window-panel\[data-from="top"\] \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  assert.match(top, /top: var\(--pane-ceiling\);/);
+  assert.match(top, /top: calc\(var\(--pane-ceiling\) - var\(--win-slide-pad, 0px\)\);/, "anchored at the RAW ceiling: the ceiling carries the far-side padding, the edge it drops from has none");
   assert.match(top, /bottom: auto;/);
   assert.match(top, /--top-room: clamp\(96px, calc\(\(100% - var\(--pane-ceiling\)\) \* 0\.3\), 240px\);/);
   assert.match(top, /max-height: calc\(100% - var\(--pane-ceiling\) - var\(--top-room\)\);/);
@@ -180,7 +183,7 @@ test("a sliding window wears the pop-up colours, like a floating one", () => {
   const panel = /\n  \.chrome-window-panel \{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(panel, /background: var\(--glass-bg\);/);
   assert.match(panel, /backdrop-filter: var\(--glass-filter\);/);
-  assert.match(panel, /border: 1px solid var\(--glass-border\);/);
+  assert.match(panel, /border: var\(--win-border-width\) solid var\(--win-border-color\);/, "the window border (Colours › Windows; default = --glass-border at 1 px)");
   assert.doesNotMatch(panel, /background: var\(--color-canvas\)/);
   const page = /\.chrome-window-page \{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(page, /background: var\(--color-canvas\);/, "the full-screen page stays opaque");

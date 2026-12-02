@@ -27,3 +27,14 @@ export function mergePlatformRows(site: readonly PlatformRow[] | null, readers: 
   }
   return out;
 }
+
+/** YouTube reads live while every other platform that says anything says offline: the stream was
+ *  stopped and YouTube kept the broadcast open (it ends one by itself only with auto-stop on in
+ *  YouTube Studio — the wiki's). False when YouTube streams alone (nothing to tell it by), when any
+ *  other platform is live, unknown or scheduled, or when YouTube is not live. */
+export function stillLiveAlone(rows: readonly MergedPlatformRow[]): boolean {
+  const yt = rows.find((m) => m.key === "youtube")?.reader?.live;
+  if (yt?.state !== "live" || yt.stale) return false;
+  const others = rows.filter((m) => m.key !== "youtube" && m.reader?.live).map((m) => m.reader!.live!);
+  return others.length > 0 && others.every((l) => l.state === "offline" && !l.stale);
+}

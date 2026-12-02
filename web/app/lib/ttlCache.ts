@@ -19,9 +19,13 @@
 //      closes. The status loader uses it: otherwise one stream-api hiccup reads
 //      as "nobody is live" and unmounts every viewer's player.
 //
-// Plus one thing easy to miss: the in-flight slot must be released even when the
+// Plus two things easy to miss: the in-flight slot must be released even when the
 // load REJECTS, otherwise a single rejection wedges the cache permanently and
-// every later caller awaits the same dead promise.
+// every later caller awaits the same dead promise; and a load that STARTED before an
+// invalidate() must never become the fresh value — invalidate() means "what you are reading
+// may already be out of date" (a takedown: the forum reader drops a room when a redaction
+// lands while a read of it is in flight). invalidate() therefore also lets go of the
+// in-flight load, so the next get() reads anew.
 //
 // Deliberately per-process and unbounded-in-time: these cache one value, not a
 // keyspace, so there is nothing to evict.
@@ -56,12 +60,15 @@ export interface TtlCacheOptions<T> {
 export function createTtlCache<T>({ ttlMs, load, now = Date.now, serveStaleForMs }: TtlCacheOptions<T>): TtlCache<T> {
   let cached: { at: number; data: T } | null = null;
   let inflight: Promise<T> | null = null;
+  let generation = 0;
 
   const fresh = () => cached !== null && now() - cached.at < ttlMs;
 
   return {
     invalidate() {
       cached = null;
+      generation += 1;
+      inflight = null;
     },
 
     peek() {
@@ -72,8 +79,11 @@ export function createTtlCache<T>({ ttlMs, load, now = Date.now, serveStaleForMs
       if (fresh()) return (cached as { at: number; data: T }).data;
       if (inflight) return inflight;
 
-      inflight = load()
+      const startedIn = generation;
+      const mine: Promise<T> = load()
         .then(({ data, cacheable }) => {
+          // Started before an invalidate(): answer the callers who waited, remember nothing.
+          if (startedIn !== generation) return data;
           if (cacheable) { cached = { at: now(), data }; return data; }
           // Degraded. Inside the stale window the last good value is the better
           // answer; its `at` is deliberately left alone (see header, point 4).
@@ -83,10 +93,10 @@ export function createTtlCache<T>({ ttlMs, load, now = Date.now, serveStaleForMs
           return data;
         })
         .finally(() => {
-          inflight = null;
+          if (inflight === mine) inflight = null;
         });
-
-      return inflight;
+      inflight = mine;
+      return mine;
     },
   };
 }

@@ -11,6 +11,7 @@ import { ctlBox, ctlClass, CTL_ICON } from "@/app/lib/composerControls";
 import type { ChatMsg } from "@/app/lib/chatMsg";
 import type { EmoteMap } from "@/app/lib/useEmotes";
 import { featureOn } from "@/app/lib/siteFeatures";
+import { currencyLabel } from "@/app/lib/currency";
 
 /** Mirrors SpendChip.tsx's SpendMode — redeclared, not imported. This file
  *  lives outside the chat feature, and importing past that feature's public
@@ -94,7 +95,7 @@ export function ComposerToolsPopover({
 
   if (!matrixId) return null;
 
-  const row = "w-full px-3 py-2 text-left text-body-dim hover:bg-surface-2 flex items-center gap-2 transition-colors disabled:opacity-40";
+  const row = "w-full px-3 py-2 text-left text-body-dim hover:bg-surface-2 flex items-center gap-2 whitespace-nowrap transition-colors disabled:opacity-40";
 
   return (
     <div ref={toolsRef} className="contents">
@@ -106,7 +107,8 @@ export function ComposerToolsPopover({
         title="Message tools"
         aria-label="Message tools"
         aria-expanded={showTools}
-        className={`composer-collapsible chat-tools-btn ${ctlClass(showTools || spendMode !== null)}`}
+        className={`composer-hit relative composer-collapsible chat-tools-btn ${ctlClass(showTools || spendMode !== null)}`}
+        data-hit-l="gap" data-hit-r="gap"
         data-collapsed={collapsed ? "true" : "false"}
         style={{ ...ctlBox, ...(spendMode !== null ? { color: "#eab308" } : {}) }}
       >
@@ -118,7 +120,7 @@ export function ComposerToolsPopover({
       {/* Portalled: the composer lives inside an `overflow: hidden` column, so an
           in-flow popover gets clipped rather than overflowing. */}
       {showTools && (
-        <ComposerPopover innerRef={popRef} anchorRef={btnRef} width={210} maxHeight={260} className="text-xs">
+        <ComposerPopover innerRef={popRef} anchorRef={btnRef} width={240} maxHeight={260} className="text-xs">
           <button type="button" onClick={() => { setShowTools(false); onOpenPoll(); }} className={row}>
             <span className="flex w-4 items-center justify-center"><ChartBar size="1em" weight="bold" /></span>
             Start a poll
@@ -132,7 +134,7 @@ export function ComposerToolsPopover({
           >
             <span className="flex w-4 items-center justify-center"><PointsIcon size="1em" /></span>
             {spendMode === "highlight" ? "Cancel highlight" : "Highlight message"}
-            {spendMode !== "highlight" && <span className="ml-auto text-muted">{highlightPrice}</span>}
+            {spendMode !== "highlight" && <span className="ml-auto text-muted">{currencyLabel(highlightPrice)}</span>}
           </button>
           {/* Read aloud only where stream-api speaks: elsewhere it would charge for
               nothing — the same rule /tts follows (commands/spec.ts `module`). */}
@@ -145,7 +147,7 @@ export function ComposerToolsPopover({
           >
             <span className="flex w-4 items-center justify-center"><PointsIcon size="1em" /></span>
             {spendMode === "tts" ? "Cancel read aloud" : "Read aloud"}
-            {spendMode !== "tts" && <span className="ml-auto text-muted">{ttsPrice}</span>}
+            {spendMode !== "tts" && <span className="ml-auto text-muted">{currencyLabel(ttsPrice)}</span>}
           </button>}
           <button
             type="button"
@@ -155,7 +157,7 @@ export function ComposerToolsPopover({
             className={`${row} border-t border-edge`}
           >
             <span className="flex w-4 items-center justify-center text-yellow-500/90"><Sticker size="1em" weight="bold" /></span>
-            Send a sticker <span className="ml-auto text-muted">{stickerPrice ?? "\u2014"}</span>
+            Send a sticker <span className="ml-auto text-muted">{stickerPrice === null ? "\u2014" : currencyLabel(stickerPrice)}</span>
           </button>
           {/*
             The one place to arm whole-message redaction by tap: the lock is out

@@ -73,6 +73,25 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
   //     matching it proves the message is theirs without needing an id at all.
   const echoIds = new Map();        // `${platform}:${platformMsgId}` → { ts, entry|null, nativeMsgId }
   const ECHO_IDS_MAX = 5000;
+  //  3. `heldCopies` — a site line's copy the platform's AutoMod HELD (Twitch answers the send
+  //     with no id and `automod_held`) and a mod is allowing now. Twitch posts it ~0.1 s after the
+  //     Allow, from the sender's own account, under a NEW id — so neither path above can know it:
+  //     the id was never handed to us, and the send-time window has often closed (on prod, 3 of 27
+  //     such lines came back past it and showed as a second line; the other 24 were swallowed with
+  //     no copy recorded, so a site delete could never reach them). Armed by the Allow itself from
+  //     the durable held row (a restart of either process loses nothing that matters), keyed on
+  //     platform + the sender's platform account + the text; taken ONCE, and recorded as the copy.
+  const heldCopies = new Map();     // `${platform}:${platformUserId}:${normText}` → { siteMsgId, ts }
+  const HELD_COPY_TTL = 30_000;     // the copy follows the Allow within a second; never longer
+  const HELD_COPIES_MAX = 500;
+  const heldCopyKey = (h) => {
+    if (!h || typeof h !== 'object') return null;
+    const plat = typeof h.platform === 'string' ? h.platform.toLowerCase().slice(0, 40) : '';
+    const uid = typeof h.platformUserId === 'string' ? h.platformUserId.slice(0, 200) : '';
+    const text = typeof h.message === 'string' ? normText(clampLen(h.message, MAX_MESSAGE_LEN)) : '';
+    if (!plat || isNativePlatform(plat) || !uid || !text) return null;
+    return `${plat}:${uid}:${text}`;
+  };
   const ALL_REPLY_TTL    = 60_000;  // keep entry around so reply lookback resolves
   const MAX_DEDUP_ALIASES = 100;    // cap learned reply aliases per entry (anti-flood)
   // The bot's native identity — instance key bot.matrixId (env BOT_MATRIX_ID, else the
@@ -124,6 +143,10 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     const idCutoff = Date.now() - ECHO_ID_TTL;
     for (const [k, e] of echoIds) {
       if (e.ts < idCutoff) echoIds.delete(k);
+    }
+    const heldCutoff = Date.now() - HELD_COPY_TTL;
+    for (const [k, e] of heldCopies) {
+      if (e.ts < heldCutoff) heldCopies.delete(k);
     }
   }, 30_000)
   // The HTTP server keeps the process alive; this sweep must not, or it pins
@@ -244,7 +267,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     };
     const suppressedResponse = (nativeMsgId) =>
       res.json({ id: nativeMsgId, canonicalId, suppressed: true,
-                 karma: 0.5, activity: 0, streams: 0, support: 0.0 });
+                 karma: 0.5, activity: 0, streams: 0 });
 
     // ── Path 1: exact platform-message-id ───────────────────────────────────
     // Checked FIRST and unconditionally. This id is the one the platform handed
@@ -259,8 +282,28 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       }
     }
 
-    // ── Path 2: armed text, optionally confirmed by sender identity ─────────
+    // ── Path 1b: a held copy a mod just allowed (see `heldCopies`) ───────────
+    // Before the text window: that window would swallow it too when the Allow was quick, but
+    // without recording it — and miss it entirely when the Allow was slow.
     const _dedupKey = normText(message);
+    if (!isNativePlatform(_plat) && userId) {
+      const hk = `${_plat}:${String(userId).slice(0, 200)}:${_dedupKey}`;
+      const held = heldCopies.get(hk);
+      if (held && Date.now() - held.ts <= HELD_COPY_TTL) {
+        heldCopies.delete(hk); // exactly once: the same words typed again are a new line
+        if (platformMsgId) {
+          pool.query(
+            `INSERT INTO site.chat_message_platform_copies (site_msg_id, platform, platform_msg_id)
+             VALUES ($1, $2, $3) ON CONFLICT (site_msg_id, platform) DO NOTHING`,
+            [held.siteMsgId, _plat, String(platformMsgId).slice(0, 200)])
+            .catch((e) => console.warn('[dedup] held copy record failed:', e.message));
+        }
+        console.log(`[dedup] held copy delivered plat=${_plat} site_msg=${held.siteMsgId} elapsed=${Date.now() - held.ts}ms`);
+        return suppressedResponse(held.siteMsgId);
+      }
+    }
+
+    // ── Path 2: armed text, optionally confirmed by sender identity ─────────
     const _dedup = allSendDedup.get(_dedupKey);
     if (_dedup && !isNativePlatform(_plat)) {
       const elapsed = Date.now() - _dedup.ts;
@@ -496,7 +539,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          RETURNING id, user_id
        )
-       SELECT ins.id, s.karma, s.activity, s.streams, s.support,
+       SELECT ins.id, s.karma, s.activity, s.streams,
               NOT EXISTS (SELECT 1 FROM stream.chat_log p WHERE p.user_id = $1) AS first_msg
        FROM ins LEFT JOIN stream.user_stats s ON s.user_id = ins.user_id`,
       [canonicalId, platform, username, message, streamId || null,
@@ -554,7 +597,6 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       karma:       stats.karma    != null ? parseFloat(stats.karma)   : 0.5,
       activity:    stats.activity != null ? parseInt(stats.activity)  : 0,
       streams:     stats.streams  != null ? parseInt(stats.streams)   : 0,
-      support:     stats.support  != null ? parseFloat(stats.support) : 0.0,
     });
   }));
 
@@ -565,8 +607,25 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
   // its echo had already been rendered).
   //
   // Body: { nativeMsgId, copies: [{ platform, platformMsgId }] }.
+  //
+  // Or { nativeMsgId, heldCopy: { platform, platformUserId, message }, cancel? } — a copy a
+  // platform's own AutoMod HELD, which a mod is allowing now (web automod/resolve, just before it
+  // asks the platform). The platform posts it then, under an id we were never given; see
+  // `heldCopies` below. `cancel` takes the arm back when the platform refused the Allow.
   app.post('/chat/echo-copies', requireInternal, wrap(async (req, res) => {
-    const { nativeMsgId, copies } = req.body || {};
+    const { nativeMsgId, copies, heldCopy, cancel } = req.body || {};
+    if (heldCopy !== undefined) {
+      const key = heldCopyKey(heldCopy);
+      if (!Number.isSafeInteger(nativeMsgId) || nativeMsgId <= 0 || !key)
+        return res.status(400).json({ error: 'nativeMsgId and heldCopy { platform, platformUserId, message } required' });
+      if (cancel === true) heldCopies.delete(key);
+      else {
+        heldCopies.delete(key);
+        heldCopies.set(key, { siteMsgId: nativeMsgId, ts: Date.now() });
+        capMap(heldCopies, HELD_COPIES_MAX);
+      }
+      return res.status(202).json({ ok: true });
+    }
     if (!Array.isArray(copies) || copies.length === 0)
       return res.status(400).json({ error: 'copies required' });
     const nativeId = Number.isInteger(nativeMsgId) ? nativeMsgId : null;

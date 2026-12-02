@@ -7,6 +7,8 @@ import { rememberPayMethod } from "./payMethod";
 import { paypalSandbox } from "@/app/lib/paypalSdkEnv";
 import { paypalCurrencyCode } from "@/app/lib/moneyFormat";
 import type { TipDraft } from "./types";
+import { reportClientError } from "@/app/lib/clientError";
+import { paypalErrorClass, paypalTrace, notChargedSentence, unsureSentence, captureCharged, type PaypalTraceInput } from "./paypalOutcome";
 
 // PayPal's own gold/blue button, the PayPal/Venmo half of the split tip
 // button. The tip form STAYS mounted beside it (PayPal is a first-class
@@ -50,6 +52,13 @@ import type { TipDraft } from "./types";
 //
 // Nothing here ever reads what PayPal returns about the payer — pinned by
 // payerName.scan.test.ts, which scans this file by name.
+//
+// A refused step leaves a trace and a true sentence (task 89, paypalOutcome.ts): every refused or
+// failed step — our order route, PayPal's window, our capture — records ONE site.client_errors row
+// (source "paypal": the step and PayPal's code/class, never PayPal's text), a person closing the
+// window is recorded as a cancel and shown nothing, and the sentence says "You were not charged"
+// only while the capture has not started or our capture route says PayPal refused it; otherwise
+// it says to check PayPal (or Venmo) before trying again.
 
 const SDK_ORIGIN = "https://www.paypal.com/sdk/js";
 const SCRIPT_ID = "paypal-sdk-script";
@@ -237,6 +246,7 @@ export function PayPalButton({
   onLockChange,
   onCaptured,
   purpose = "tip",
+  cardAvailable = false,
 }: {
   clientId: string;
   fundingSource: "paypal" | "venmo";
@@ -248,6 +258,8 @@ export function PayPalButton({
    *  instead of the tip body. TipForm passes "points" when its own
    *  Announce switch is off; everything else is a tip. */
   purpose?: "tip" | "points";
+  /** Whether this site also takes cards: the "not charged" sentence offers one only then. */
+  cardAvailable?: boolean;
 }) {
   const { status, retry } = usePaypalSdk(clientId, true);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -262,13 +274,19 @@ export function PayPalButton({
   const onLockChangeRef = useRef(onLockChange);
   const onCapturedRef = useRef(onCaptured);
   const purposeRef = useRef(purpose);
+  const cardRef = useRef(cardAvailable);
   const draftSnapshotRef = useRef<TipDraft | null>(null);
+  // This attempt's story so far: whether our capture call was sent (from then on money MAY have
+  // moved), and whether our order route already refused it (its own words stay on screen).
+  const captureStartedRef = useRef(false);
+  const orderFailedRef = useRef(false);
   useEffect(() => {
     validRef.current = valid;
     getDraftRef.current = getDraft;
     onLockChangeRef.current = onLockChange;
     onCapturedRef.current = onCaptured;
     purposeRef.current = purpose;
+    cardRef.current = cardAvailable;
   });
 
   // Render ONCE per (sdk ready, funding source) — see file header. `draft`
@@ -281,6 +299,8 @@ export function PayPalButton({
     const paypal = getPaypalGlobal();
     if (!paypal) return;
     el.replaceChildren();
+    const trace = (t: Omit<PaypalTraceInput, "via" | "purpose">) =>
+      reportClientError("paypal", paypalTrace({ ...t, via: fundingSource, purpose: purposeRef.current }));
 
     const buttons = paypal.Buttons({
       fundingSource: fundingSource === "venmo" ? paypal.FUNDING.VENMO : paypal.FUNDING.PAYPAL,
@@ -296,6 +316,8 @@ export function PayPalButton({
         // path deliberately calls nothing on `actions` — PayPal's own SDK
         // proceeds to open the popup when onClick doesn't reject.
         if (!validRef.current) return actions?.reject?.();
+        captureStartedRef.current = false;
+        orderFailedRef.current = false;
         draftSnapshotRef.current = getDraftRef.current();
         rememberPayMethod(fundingSource);
         onLockChangeRef.current(true);
@@ -321,6 +343,7 @@ export function PayPalButton({
                   message: draft.message.trim() || undefined,
                   displayName: draft.displayName,
                   anonymous: draft.anonymous,
+                  hideStyling: draft.hideStyling === true,
                   fundingSource,
                 });
         } catch (e) {
@@ -331,6 +354,8 @@ export function PayPalButton({
           // `onError` is undocumented SDK behaviour. Unlock locally,
           // then rethrow so the SDK's own popup handling also sees it fail.
           setErr("Network error. Try again.");
+          orderFailedRef.current = true;
+          trace({ step: "order", outcome: "error", cls: "network" });
           onLockChangeRef.current(false);
           throw e;
         }
@@ -348,12 +373,16 @@ export function PayPalButton({
                     ? "Too many attempts — try again in a few minutes."
                     : "Something went wrong. Try again.";
           setErr(message);
+          orderFailedRef.current = true;
+          trace({ step: "order", outcome: "refused", status: res.status });
           onLockChangeRef.current(false);
           throw new Error(message); // tells the SDK the order failed to open
         }
         const body = (await res.json().catch(() => null)) as { orderId?: string } | null;
         if (!body?.orderId) {
           setErr("Couldn’t start checkout.");
+          orderFailedRef.current = true;
+          trace({ step: "order", outcome: "refused", cls: "no_order_id", status: res.status });
           onLockChangeRef.current(false);
           throw new Error("no orderId returned");
         }
@@ -362,16 +391,21 @@ export function PayPalButton({
       onApprove: async (data) => {
         setBusy(true);
         setErr(null);
+        captureStartedRef.current = true;
         try {
           const res = await postJson("/api/billing/paypal/capture", { orderId: data.orderID });
           if (!res.ok) {
-            setErr(`Something went wrong finishing the ${purposeRef.current === "points" ? "purchase" : "tip"}. Try again.`);
+            const charged = captureCharged(res.status, await res.json().catch(() => null));
+            trace({ step: "capture", outcome: "refused", status: res.status, charged });
+            setErr(charged === "no" ? notChargedSentence(fundingSource, cardRef.current) : unsureSentence(fundingSource));
             onLockChangeRef.current(false);
             return;
           }
           onCapturedRef.current();
         } catch {
-          setErr("Network error. Try again.");
+          // No answer: the capture may have reached PayPal.
+          trace({ step: "capture", outcome: "error", cls: "network", charged: "unknown" });
+          setErr(unsureSentence(fundingSource));
           onLockChangeRef.current(false);
         } finally {
           setBusy(false);
@@ -382,17 +416,26 @@ export function PayPalButton({
         // with "Detected popup close" — not `onCancel`, despite this being exactly the case `onCancel` exists
         // for: the tipper simply closed the window. Every OTHER onError
         // still shows the generic error.
-        const message = err instanceof Error ? err.message : String(err);
-        if (/popup close/i.test(message)) {
+        const { cls, code } = paypalErrorClass(err);
+        if (cls === "popup_closed") {
+          trace({ step: "cancel", outcome: "cancel", cls });
           setErr(null);
           onLockChangeRef.current(false);
           return;
         }
-        setErr("Something went wrong. Try again.");
+        // Our order route already refused this attempt, said so in its own words and was recorded.
+        if (orderFailedRef.current) {
+          onLockChangeRef.current(false);
+          return;
+        }
+        trace({ step: "sdk", outcome: "error", cls, code });
+        // Approving does not take the money; our capture call does. Before it, nothing moved.
+        setErr(captureStartedRef.current ? unsureSentence(fundingSource) : notChargedSentence(fundingSource, cardRef.current));
         onLockChangeRef.current(false);
       },
       onCancel: () => {
-        // Cancel is NOT an error — the tipper simply closed the popup.
+        // Cancel is NOT an error — the tipper simply closed the popup. Recorded as a cancel, shown nothing.
+        trace({ step: "cancel", outcome: "cancel" });
         setErr(null);
         onLockChangeRef.current(false);
       },

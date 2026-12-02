@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import pool from "@/lib/db";
 import { encToken, decToken } from "@/app/lib/tokenCrypto";
@@ -13,6 +13,10 @@ import { accountDeletedForSignIn } from "@/app/lib/deletedAccounts";
 import { createLoginHandoff } from "@/app/lib/loginHandoff";
 import { endReplacedSession } from "@/app/lib/matrixSessionCore";
 import { upstreamDeps, sessionRefusals } from "@/app/lib/matrixSessionUpstream";
+import { prelinkAfterSignIn } from "@/app/lib/signinPrelinkServer";
+import { revokeIssued, revokesOnDeleted, revokesOnGate } from "@/app/lib/signinRefusal";
+import { finishAddLeg } from "@/app/lib/signinWaysCallback";
+import { readJsonCapped, OAUTH_REPLY_MAX_BYTES } from "@/app/lib/boundedBody";
 
 // REDIRECT_URI must also be REGISTERED in MAS's client config — deriving it
 // is necessary but not sufficient (localhost:3002 is the registered dev one).
@@ -28,6 +32,24 @@ export async function GET(req: NextRequest) {
   const code = searchParams.get("code");
   const stateParam = searchParams.get("state");
   const error = searchParams.get("error");
+
+  // An "add a way to sign in" leg (Settings › Ways to sign in) comes back here too — the one
+  // registered redirect. Its own sealed cookie names its state; no other sign-in is touched by it.
+  const addLeg = await finishAddLeg(stateParam, code, error, {
+    exchange: async (c, verifier) => {
+      try {
+        const r = await oauthTokenRequest(new URLSearchParams({ grant_type: "authorization_code", code: c, redirect_uri: REDIRECT_URI, code_verifier: verifier }), AbortSignal.timeout(10_000));
+        if (!r.ok) return null;
+        const j = (await readJsonCapped(r, OAUTH_REPLY_MAX_BYTES)) as { access_token?: unknown; refresh_token?: unknown } | null;
+        return typeof j?.access_token === "string" ? { accessToken: j.access_token, refreshToken: typeof j.refresh_token === "string" ? j.refresh_token : null } : null;
+      } catch { return null; }
+    },
+    revoke: async (t) => {
+      if (t.refreshToken) await oauthRevoke(t.refreshToken, "refresh_token");
+      await oauthRevoke(t.accessToken, "access_token");
+    },
+  });
+  if (addLeg) return addLeg;
 
   if (error) return NextResponse.redirect(new URL("/auth/signin?error=cancelled", BASE_URL));
   if (!code || !stateParam) return NextResponse.redirect(new URL("/auth/signin?error=invalid_callback", BASE_URL));
@@ -93,14 +115,12 @@ export async function GET(req: NextRequest) {
   const matrixId: string = whoami.user_id;
 
   // A deleted account is never signed in again — checked before the first write, so its
-  // tombstone gets no session row and no tokens. The tokens just issued are revoked: nothing
-  // here will use them.
+  // tombstone gets no session row and no tokens. The tokens just issued are revoked when the
+  // deletion is CONFIRMED; a failed lookup refuses and revokes nothing (it may be a live account
+  // whose device the revoke would delete — signinRefusal.ts revokesOnDeleted).
   const deleted = await accountDeletedForSignIn(matrixId).catch(() => null);
   if (deleted !== false) {
-    await Promise.allSettled([
-      oauthRevoke(tokens.access_token, "access_token"),
-      ...(tokens.refresh_token ? [oauthRevoke(tokens.refresh_token, "refresh_token")] : []),
-    ]);
+    if (revokesOnDeleted(deleted)) await revokeIssued(tokens, oauthRevoke);
     if (deleted === null) return NextResponse.redirect(new URL("/auth/signin?error=unavailable", BASE_URL));
     console.warn("[mas-callback] refused sign-in to a deleted account");
     return NextResponse.redirect(new URL("/auth/deleted", BASE_URL));
@@ -116,6 +136,10 @@ export async function GET(req: NextRequest) {
   const gate = await checkSignupAllowed(matrixId);
   if (!gate.allowed) {
     console.warn(`[mas-callback] signup refused (${gate.reason}) for ${matrixId}`);
+    // A newcomer refused by the switch has the tokens just issued thrown away, so they do not stay
+    // signed in at the account server on this site's behalf. An `unavailable` check (the database
+    // failed before it knew whether the account exists) refuses and revokes nothing (revokesOnGate).
+    if (revokesOnGate(gate)) await revokeIssued(tokens, oauthRevoke);
     return NextResponse.redirect(new URL(`/auth/signin?error=${gate.reason}`, BASE_URL));
   }
 
@@ -168,6 +192,10 @@ export async function GET(req: NextRequest) {
   const handoff = await createLoginHandoff(matrixId, sessionRows[0].session_id);
   const pendingToken = handoff.token;
   cookieStore.set(handoff.cookie.name, handoff.cookie.value, handoff.cookie.options);
+
+  // A Twitch or Discord sign-in links that platform identity (signinPrelink.ts): after the answer,
+  // so it never delays or fails the sign-in. Scheduled only here, on a completed sign-in.
+  after(() => prelinkAfterSignIn(matrixId));
 
   return NextResponse.redirect(new URL(`/auth/federated-complete?token=${pendingToken}`, BASE_URL));
 }

@@ -62,6 +62,23 @@ type HistMsg = ChatMsg & { cts?: string };
 // `onMessageReceived` fires once per incoming live message (drives the
 // unseen-tab dot).
 //
+/** A sticker's size from a `stickerTotal` frame (a refused boost was refunded, task 113b): that
+ *  sticker's `boostCoins` in place, with no move and no grow-in (an earlier boost's slide and grow
+ *  are cleared, so nothing replays). Anything else (an unknown id, a sticker no longer on screen, a
+ *  size already true) is `rows` itself, so nothing re-renders. The site's chat and the OBS chat
+ *  overlay both apply the frame through this. */
+export function withStickerTotal(
+  rows: ChatMsg[],
+  f: { platform: string; messageId: string | number; boostCoins: number },
+): ChatMsg[] {
+  const i = rows.findIndex((m) => m.system === "sticker" && m.platform === f.platform && String(m.id) === String(f.messageId));
+  const cur = i === -1 ? undefined : rows[i];
+  if (!cur || !Number.isFinite(f.boostCoins) || cur.boostCoins === f.boostCoins) return rows;
+  const next = rows.slice();
+  next[i] = { ...cur, boostCoins: f.boostCoins, _prevBoostCoins: undefined, _justMoved: false };
+  return next;
+}
+
 // `initialMessages` — the newest page of history, read by the SERVER page
 // (loadChatHistory) so the rows are in the HTML before any script runs (the
 // chat must not open empty). It seeds the buffer's first state and stands in
@@ -189,7 +206,12 @@ export function useChatMessages({
   // header says why it is an ordinal and not list position).
   const withAlt = useCallback((m: ChatMsg): ChatMsg => assignAlt(altOrdinalRef.current, m), []);
 
-  const mergeMessages = useCallback((incoming: ChatMsg[]) => {
+  // `sizes`: whether this batch may set a shown sticker's size. Only the socket's own history frame
+  // may (task 113b): it is stream-api's buffer at the moment of sending, and every later frame comes
+  // after it on the same socket, so it is never older than a live frame already applied, and it
+  // carries a refund's lower total too. A database page (/api/chat/history) can have left the server
+  // before a live boost that lands first; it adds rows, and never writes a size over a shown one.
+  const mergeMessages = useCallback((incoming: ChatMsg[], { sizes = false }: { sizes?: boolean } = {}) => {
     setMessages((prev) => {
       // Same guard as the live `message` handler: drop unkeyable frames here too so a
       // history replay can't resurrect a row the live path refused (e.g. a store-failed
@@ -209,6 +231,12 @@ export function useChatMessages({
         if (inc && inc.score !== undefined &&
             ((nm.score ?? 0) !== inc.score || (nm.myVote ?? null) !== (inc.myVote ?? null))) {
           nm = { ...nm, score: inc.score, myVote: inc.myVote ?? nm.myVote ?? null };
+          changed = true;
+        }
+        // A sticker's size follows the server's copy (a refund while the page was away, task 113b):
+        // in place, never replayed.
+        if (sizes && inc && typeof inc.boostCoins === "number" && Number.isFinite(inc.boostCoins) && nm.boostCoins !== inc.boostCoins) {
+          nm = { ...nm, boostCoins: inc.boostCoins, _prevBoostCoins: undefined, _justMoved: false };
           changed = true;
         }
         return nm;
@@ -267,7 +295,7 @@ export function useChatMessages({
     if (data.type === "history") {
       // Merged, not replaced: the initial DB fetch may already have filled
       // the list (deleted messages are filtered inside the merge)
-      mergeMessages(data.messages.slice(-capsRef.current.live));
+      mergeMessages(data.messages.slice(-capsRef.current.live), { sizes: true });
     } else if (data.type === "message") {
       const m: ChatMsg = data;
       // Defensive: our own server builds these, but a malformed frame must not poison
@@ -323,6 +351,11 @@ export function useChatMessages({
             : m
         )
       );
+    } else if (data.type === "stickerTotal") {
+      // A refused boost was refunded: the sticker's true size, in place. A copy still waiting in the
+      // live buffer (not yet drawn) takes it too.
+      pendingRef.current = withStickerTotal(pendingRef.current, data);
+      setMessages((prev) => withStickerTotal(prev, data));
     } else if (data.type === "pin") {
       // Pin state lives in the component (drives PinnedBanner) — forward it.
       onPinRef.current?.(data.pin);

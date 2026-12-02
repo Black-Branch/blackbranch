@@ -19,7 +19,8 @@ export type Announcement = { id: string; text: string; by: string; at: number };
 function channel<T>() {
   const fns = new Set<(v: T) => void>();
   return {
-    emit: (v: T) => { for (const fn of fns) fn(v); },
+    /** → whether anyone was listening. */
+    emit: (v: T): boolean => { for (const fn of fns) fn(v); return fns.size > 0; },
     on: (fn: (v: T) => void): (() => void) => { fns.add(fn); return () => { fns.delete(fn); }; },
   };
 }
@@ -66,16 +67,38 @@ export function roomOnScreen(): string | null {
   return onScreen && onScreen.shown() ? onScreen.roomId : null;
 }
 
+// The DM windows' conversations, each on screen while its own `shown()` holds — several may be
+// open at once. Read only by the notifications (push/pushRoomBridge.ts): a message in a
+// conversation the person is reading does not also arrive as a notification on this device.
+const dmWindows = new Set<{ roomId: string; shown: () => boolean }>();
+
+/** Register a DM window's room while it is mounted; the returned release removes this one only. */
+export function setDmWindowOnScreen(roomId: string, shown: () => boolean): () => void {
+  const mine = { roomId, shown };
+  dmWindows.add(mine);
+  return () => { dmWindows.delete(mine); };
+}
+
+/** Every room on screen right now: the Community timeline's and each shown DM window's. */
+export function roomsOnScreen(): string[] {
+  const out = new Set<string>();
+  const main = roomOnScreen();
+  if (main) out.add(main);
+  for (const w of dmWindows) if (w.shown()) out.add(w.roomId);
+  return [...out];
+}
+
 // "Open in Community": the DM window parks its room and signals. The chat column switches to the
 // Matrix tab on the signal; the Community view takes the room on the signal AND when it mounts, so
 // a view that mounts after the signal (the tab's first open) still opens it. Taken once.
 const openRooms = channel<string>();
 let parkedRoom: string | null = null;
 
-/** Show `roomId` in the Community view (the Matrix tab). */
-export function requestOpenRoom(roomId: string): void {
+/** Show `roomId` in the Community view (the Matrix tab). → whether a view on this page heard it
+ *  (none: the room stays parked for the next one to mount). */
+export function requestOpenRoom(roomId: string): boolean {
   parkedRoom = roomId;
-  openRooms.emit(roomId);
+  return openRooms.emit(roomId);
 }
 export const onOpenRoomRequest = openRooms.on;
 

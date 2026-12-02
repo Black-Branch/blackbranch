@@ -50,7 +50,7 @@ test("22: the video top bar's icon-only controls say what they DO", () => {
   const rail = read("../components/chrome/IconRail.tsx");
   assert.match(rail, /aria-haspopup="menu"/, "the caret does not announce that it opens a menu");
   assert.match(rail, /aria-expanded=\{menuOpen\}/, "the caret never reports whether the menu is open");
-  assert.match(rail, /aria-label=\{on \? undefined : t\.label\}/,
+  assert.match(rail, /aria-label=\{on \|\| t\.labelled \? undefined : t\.label\}/,
     "an unexpanded mode is icon-only — without a label it announces as an empty tab");
 
   // The chat bar's twin control — the same icon button, rebound: on desktop it
@@ -129,8 +129,8 @@ test("24: the tab strip's selected tab and close control are exposed — pinned 
   // chatTabBar.test.ts, so this checks where they live.
   const src = read("../features/chat/ChatTabBar.tsx");
   assert.match(src, /<Sections\b/, "vacuity anchor: the bar no longer renders the shared strip");
-  // Home is pinned, so `closable` is computed: every other content tab keeps its ✕.
-  assert.match(src, /closable: !isPinnedTab\(t\.key\)/, "a content tab that cannot be closed has no ✕ to keyboard-operate");
+  // Home, Live and Matrix are fixed, so `closable` is computed: every other content tab keeps its ✕.
+  assert.match(src, /closable: !isFixedTab\(k\)/, "a content tab that cannot be closed has no ✕ to keyboard-operate");
   assert.match(src, /onClose=\{/, "the ✕ would be inert without a handler");
 
   const hook = read("../lib/chrome/useTabList.ts");

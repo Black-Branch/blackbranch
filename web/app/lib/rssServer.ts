@@ -155,7 +155,11 @@ async function feedsNamed(pattern: string): Promise<number[]> {
  * SubPlan branch and the BitmapOr collapses back to a full walk (measured at
  * 29.5 ms). The ids have to arrive as a plain parameter.
  */
-export async function listItems({ limit = 50, q = "" }: { limit?: number; q?: string } = {}): Promise<RssItem[]> {
+export async function listItems({ limit = 50, q = "", feedId = null, strict = false }: {
+  limit?: number; q?: string; feedId?: number | null;
+  /** A failed read rejects instead of answering "no items" (a cache must not remember a failure). */
+  strict?: boolean;
+} = {}): Promise<RssItem[]> {
   const lim = Math.min(Math.max(Math.trunc(limit) || 50, 1), 100);
   // null = do not filter. A term under MIN_QUERY_LEN is treated as no search at
   // all, NOT as an empty result — the list stays populated while someone is
@@ -176,11 +180,12 @@ export async function listItems({ limit = 50, q = "" }: { limit?: number; q?: st
                OR i.title ILIKE $2 ESCAPE '\\'
                OR i.summary ILIKE $2 ESCAPE '\\'
                OR i.feed_id = ANY($3::int[]))
+          AND ($4::int IS NULL OR i.feed_id = $4)
         ORDER BY i.published_at DESC NULLS LAST, i.fetched_at DESC
         LIMIT $1`,
-      [lim, pattern, feedIds],
+      [lim, pattern, feedIds, feedId],
     )
-    .catch(() => ({ rows: [] as never[] }));
+    .catch((e: unknown) => { if (strict) throw e; return { rows: [] as never[] }; });
   return rows.map((r) => ({
     id: String(r.id),
     feedId: Number(r.feed_id),
@@ -192,4 +197,12 @@ export async function listItems({ limit = 50, q = "" }: { limit?: number; q?: st
     imageUrl: r.image_url,
     publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null,
   }));
+}
+
+/** The enabled feeds, by title: Home's News card offers them as its Source (task 102). A failed
+ *  read REJECTS (the caller must not remember it as "no feeds"). */
+export async function listFeeds(): Promise<{ id: number; title: string }[]> {
+  const { rows } = await pool
+    .query<{ id: number; title: string }>(`SELECT id, title FROM site.rss_feeds WHERE enabled ORDER BY title, id`);
+  return rows.map((r) => ({ id: Number(r.id), title: r.title }));
 }

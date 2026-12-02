@@ -29,6 +29,8 @@ test("D2: after deletion, platform chat is processed like anyone else's, and mod
 
 test("About no longer promises to recognise you across platforms in public", () => {
   assert.ok(!about.includes("same person across platforms"));
-  assert.ok(about.includes("the link itself is shown only where you choose to show it"));
+  // Task 104 fix 1: About prints the linking sentence from its one source (crossPostCopy.ts).
+  assert.ok(about.includes("{LINKING_IS_PRIVATE}") && about.includes('from "@/app/lib/crossPostCopy"'), "About prints the shared linking sentence");
+  assert.ok(flat("app/lib/crossPostCopy.ts").includes("the link itself is shown only where you choose to show it"));
   assert.ok(legal.length > 5000 && about.length > 1000, "vacuity anchor");
 });

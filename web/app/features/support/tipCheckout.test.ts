@@ -11,7 +11,7 @@ import { checkoutRequestFor } from "./tipCheckout.ts";
 test("announce on → the tip route, with message/name/anonymous", () => {
   assert.deepEqual(
     checkoutRequestFor({ amount: 5, message: " hi ", displayName: "Kay", anonymous: false, announce: true }),
-    { endpoint: "/api/billing/donate", body: { amount: 5, message: "hi", displayName: "Kay", anonymous: false } },
+    { endpoint: "/api/billing/donate", body: { amount: 5, message: "hi", displayName: "Kay", anonymous: false, hideStyling: false } },
   );
 });
 

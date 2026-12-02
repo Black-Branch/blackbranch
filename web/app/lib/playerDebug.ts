@@ -44,8 +44,24 @@ export function remountCause(prev: PlayerInputs | null, next: PlayerInputs): str
   return changed.length ? changed.join(",") : "nothing-changed";
 }
 
-/** Events that send a report when they happen (the rest only fill the log). */
-const REPORTED = new Set(["pause", "muted", "emptied", "iframe-reload", "remount"]);
+/** Events that send a report when they happen (the rest only fill the log). The page put away
+ *  (ticket #265) adds three: a pause while the page is hidden (the browser's background rule —
+ *  iOS pauses every video with sound — never a self-pause), and Picture in Picture in and out. */
+const REPORTED = new Set(["pause", "muted", "emptied", "iframe-reload", "remount", "hidden-pause", "pip-enter", "pip-leave"]);
+
+/** The log's name for a media element's event: a pause on a hidden page is its own kind, so the
+ *  post-stream read can tell it from the self-pause it hunts; the PiP events get short names. */
+export function mediaDebugKind(type: string, pageHidden: boolean): string {
+  if (type === "pause" && pageHidden) return "hidden-pause";
+  if (type === "enterpictureinpicture") return "pip-enter";
+  if (type === "leavepictureinpicture") return "pip-leave";
+  return type;
+}
+
+/** The trail's visibility line: going hidden says whether a player in the box was still playing. */
+export function visibilityDetail(state: string, playing: boolean): string {
+  return state === "hidden" && playing ? "hidden (playing)" : state;
+}
 
 type DebugEntry = { t: number; kind: string; detail: string };
 

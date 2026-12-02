@@ -9,7 +9,13 @@
 //     timedOut: [{userId, until}], putBack, retentionCapDays, siteBanReason,
 //     bridgeBots: [userId] (the site's Bridge accounts setting), bridgeUserPatterns?: [regex source],
 //     discordBot?: userId (the Discord bridge's own bot while it is on: seated at 100 in the hub and in
-//     every room linked to Discord), discordSpaceLinked?: boolean (the hub is linked to a Discord server) }
+//     every room linked to Discord), discordSpaceLinked?: boolean (the hub is linked to a Discord server),
+//     announcer?: { userId, roomId, ping } (the go-live announcements account and its room: invited
+//     there and seated with the power to post, and to notify the room while `ping` is on, never a
+//     moderator's where Matrix allows that (seatAnnouncer); never removed anywhere),
+//     liftBans?: [{ roomId, userId, eventId }] (room bans made outside the site that an admin chose to
+//     Unban on the Community page: lifted while the room's ban is still that event — planMembership),
+//     adoptRooms?: [roomId] (rooms not in the panel an admin chose to Adopt: imported by apply — planAll) }
 // actual — built by reconcile.mjs from the homeserver (Maps or plain objects, both accepted):
 //   { hub: { roomId, children: [{roomId, order, via}] },
 //     rooms: Map<roomId, { name, topic, avatar, joinRule, allow: [{type, room_id}], history,
@@ -17,6 +23,7 @@
 //       encrypted, published, powerLevels (the content),
 //       members: Map<userId, membership>, banReasons?: Map<userId, reason> (the reason on each
 //       membership "ban" event; a ban is the site's when it equals desired.siteBanReason),
+//       banEvents?: Map<userId, eventId> (each ban's own event: a decision is about that ban only),
 //       tombstone (m.room.tombstone content | null),
 //       creators?: [userId] (create sender + additional_creators), type?: "m.space",
 //       children?: [{roomId, order, via}] (spaces), forum?: boolean, unreadable?: true,
@@ -67,6 +74,9 @@ const EVENT_LEVELS = {
   "app.blackbranch.forum.tags_available": 50,
 };
 const MODERATION = { users_default: 0, state_default: 50, ban: 50, kick: 50, redact: 50, invite: 50 };
+/** The announcements account's own level (seatAnnouncer): above a supporter's, below every level in
+ *  MODERATION but users_default, and on no rung of the ladder. */
+const ANNOUNCER_LEVEL = 40;
 const ENCRYPTION = { algorithm: "m.megolm.v1.aes-sha2", rotation_period_ms: 604800000, rotation_period_msgs: 100 };
 // The product's forum flag (web matrixNamespace.ts ROOM_TYPE; bootstrap.mjs writes the same).
 const FORUM_FLAG = "app.blackbranch.room_type";
@@ -159,6 +169,15 @@ function context(desired, actual) {
     discordSpaceLinked: desired.discordSpaceLinked === true,
   };
   for (const p of desired.people ?? []) c.people.set(p.userId, Math.max(c.people.get(p.userId) ?? -Infinity, p.level));
+  // The announcements account: seated in its one room (planPower, planMembership) and, like the
+  // service account, never removed. A site ban wins: then it is nobody's.
+  const ann = desired.announcer;
+  c.announcer = null;
+  if (ann && typeof ann.userId === "string" && /^@[^\s:]+:[^\s]+$/.test(ann.userId) && typeof ann.roomId === "string" && ann.roomId
+    && ann.userId !== c.service && !c.banned.has(ann.userId) && !c.people.has(ann.userId)) {
+    c.announcer = { userId: ann.userId, roomId: ann.roomId, ping: ann.ping === true };
+    c.hidden.add(ann.userId);
+  }
   // The Discord bridge's bot: trusted as a bridge account, and seated where the bridge needs it (its
   // link calls refuse a space or room where it is below 100). Never a site-banned or hidden account.
   const bot = desired.discordBot;
@@ -391,18 +410,63 @@ function powerFor(c, table, row, entry) {
   }
   // The bridge links a room only while its bot is in it at 100 (OOYE link.js).
   if (linked && c.discordBot) users.set(c.discordBot, 100);
+  const eventsDefault = isRoom ? POST_LEVEL[row.post] ?? POST_LEVEL.everyone : SPACE_EVENTS_DEFAULT;
+  let notifications = { room: 50 };
+  let announcer = null;
+  if (isRoom && c.announcer && row.matrixRoomId === c.announcer.roomId) {
+    ({ events, notifications, announcer } = seatAnnouncer(c, { users, events, notifications, eventsDefault, bridgeOwned, linked }));
+  }
   const fitted = fitToService(c, {
     // Keys the core does not manage (Synapse's "historical" on every room it makes) stay as found:
     // never a difference, and kept when the core writes for another reason.
     ...unmanagedPower(entry?.powerLevels),
     ...MODERATION,
-    events_default: isRoom ? POST_LEVEL[row.post] ?? POST_LEVEL.everyone : SPACE_EVENTS_DEFAULT,
-    notifications: { room: 50 },
+    events_default: eventsDefault,
+    notifications,
     events,
     ...bridgeOwned,
     users: Object.fromEntries(users),
   }, entry);
-  return { ...fitted, bridge };
+  return { ...fitted, bridge, announcer };
+}
+
+/**
+ * The announcements account in its room: the power to post a message there and, while the ping is
+ * on, to notify everyone (@room) — never more where Matrix allows it. Its only credential is a token
+ * pasted into the site's settings. A level the account needs comes down to ANNOUNCER_LEVEL in that
+ * room (the message level, the notify level) when nobody else holds a level in between, so nobody
+ * else gains anything: posting in a mods-only room, and the ping, then sit below every moderation
+ * level. Never on a room linked to Discord: those levels are the bridge's (OOYE rewrites them). Where
+ * a level cannot come down (posting is Staff's; a read-only Discord channel asks 50), the account is
+ * seated at it and `moderates` says so (planPower warns): Matrix has no narrower grant.
+ */
+function seatAnnouncer(c, room) {
+  const { users, linked, bridgeOwned } = room;
+  const me = c.announcer.userId;
+  const others = [...users].filter(([u]) => u !== me).map(([, lv]) => lv);
+  const lowerable = (need) => !linked && need > ANNOUNCER_LEVEL && MODERATION.users_default < ANNOUNCER_LEVEL
+    && !others.some((lv) => lv >= ANNOUNCER_LEVEL && lv < need);
+  let { events, notifications } = room;
+  const lowered = [];
+  let post = levelOf(events["m.room.message"]) ?? levelOf(bridgeOwned.events_default) ?? room.eventsDefault;
+  if (lowerable(post)) {
+    events = { ...events, "m.room.message": ANNOUNCER_LEVEL };
+    post = ANNOUNCER_LEVEL;
+    lowered.push("message");
+  }
+  let seat = post;
+  if (c.announcer.ping) {
+    let notify = levelOf(bridgeOwned.notifications?.room) ?? levelOf(notifications.room) ?? MOD_LEVEL;
+    if (lowerable(notify)) {
+      notifications = { ...notifications, room: ANNOUNCER_LEVEL };
+      notify = ANNOUNCER_LEVEL;
+      lowered.push("notify");
+    }
+    seat = Math.max(seat, notify);
+  }
+  if (seat > MODERATION.users_default) users.set(me, seat);
+  const moderates = seat >= Math.min(MODERATION.state_default, MODERATION.ban, MODERATION.kick, MODERATION.redact, MODERATION.invite);
+  return { events, notifications, announcer: { seat, lowered, linked, moderates } };
 }
 const powerContent = (c, table, row, entry) => powerFor(c, table, row, entry).content;
 const looksArchived = (entry) => entry?.powerLevels?.events_default === ARCHIVED;
@@ -673,6 +737,13 @@ function heldWarn(roomId, label, held) {
     `a power grant in ${label} is above what the community account can change; it was left as it is`), userIds: held };
 }
 
+function announcerWarn(c, roomId, label, a) {
+  const needs = c.announcer.ping ? "to post and to notify everyone" : "to post";
+  const why = a.linked ? " (the Discord bridge sets who may post there)" : "";
+  return warn("announcer_can_moderate", roomId, label,
+    `${c.announcer.userId} needs power ${a.seat} ${needs} in ${label}${why}, and in Matrix that power also lets it moderate ${label} (remove messages, kick, ban), and so does its token. A room where everyone may post, or a mods-only room not linked to Discord, needs less`);
+}
+
 /**
  * Who can post and moderate: the full content for every existing channel and space but the hub.
  * The ladder (`users`) always applies: moderation is the reconciler's job whatever the put-back
@@ -688,7 +759,7 @@ export function planPower(desired, actual) {
     const st = rowState(c, table, row);
     if (st.state !== "present") return;
     if (table === "rooms" && (row.archived || looksArchived(st.entry))) return; // planRooms' archive / unarchive
-    const { content, held, bridge } = powerFor(c, table, row, st.entry);
+    const { content, held, bridge, announcer } = powerFor(c, table, row, st.entry);
     if (table === "rooms" && row.discordChannelId && !c.bridgePatterns.length) ops.push(warn("bridge_accounts_unknown", st.id, label, BRIDGE_UNKNOWN(label)));
     const unlisted = unlistedBridgeWarn(c, st.id, label, st.entry);
     if (unlisted) ops.push(unlisted);
@@ -698,9 +769,13 @@ export function planPower(desired, actual) {
     }
     if (bridge.dropped.length) ops.push(warn("bridge_grant_dropped", st.id, label, `${bridge.dropped.join(", ")} ${bridge.dropped.length === 1 ? "is a bridge account" : "are bridge accounts"} in ${label} with a moderator's power or more; ${bridge.dropped.length === 1 ? "that grant was" : "those grants were"} not kept`));
     if (held.length) ops.push(heldWarn(st.id, label, held));
+    if (announcer?.moderates) ops.push(announcerWarn(c, st.id, label, announcer));
     const have = st.entry.powerLevels ?? {};
     if (same(have, content)) return;
+    // The ladder, and the levels the announcements account's seat lowered (they give nobody else anything).
     const ladderOnly = { ...have, users: content.users };
+    if (announcer?.lowered.includes("message")) ladderOnly.events = { ...(have.events ?? {}), "m.room.message": content.events["m.room.message"] };
+    if (announcer?.lowered.includes("notify")) ladderOnly.notifications = { ...(have.notifications ?? {}), room: content.notifications.room };
     if (c.putBack || same(ladderOnly, content)) { ops.push({ op: "setPowerLevels", roomId: st.id, label, content }); return; }
     if (!same(have, ladderOnly)) ops.push({ op: "setPowerLevels", roomId: st.id, label, content: ladderOnly });
     ops.push({ op: "setPowerRules", roomId: st.id, label, content, putBack: PUT_BACK });
@@ -746,7 +821,11 @@ export function planPower(desired, actual) {
  * `banned` (the site ban ended, or became a timeout, which is −1 in planPower). Site state, so it
  * always applies. Any other ban (no reason, or a mod's reason, even one beginning with the marker's
  * words) is a mod's own: never touched, reported as a drift entry `{ kind: "ban", roomId, userId,
- * label }` (not an op). A
+ * label, eventId? }` (not an op; `eventId` the ban's own event when the reader knows it) — unless the
+ * feed's `liftBans` names that room, that person AND that ban event: an admin chose Unban on the
+ * Community page, and the ban is lifted (an `unban` op, which always applies, like a site lift). A
+ * ban placed again since is another event: reported again, never lifted on the old word. A
+ * site-banned person is never lifted this way (a site ban always wins). A
  * feed with no marker (a site older than this): no ban or unban at all, and one warn; reconcile.mjs
  * refuses to apply such a feed.
  */
@@ -754,7 +833,8 @@ export function planMembership(desired, actual) {
   const c = context(desired, actual);
   if (!c.hubId) return [];
   const ops = [];
-  const hidden = new Set([c.service, ...(desired.hiddenUserIds ?? [])]);
+  // The service account, the feed's hidden accounts and the announcements account (context()).
+  const hidden = c.hidden;
   // A bridge bot the room names (its bridge state) is the bridge's, in any room: never removed or banned.
   const exempt = (u, entry) => hidden.has(u) || (entry?.creators ?? []).includes(u) || bridgeBotsOf(c, entry).includes(u);
   const byUser = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
@@ -778,13 +858,24 @@ export function planMembership(desired, actual) {
       ops.push({ op: "kick", roomId: st.id, label, userId: u, reason });
     }
   };
+  // The Unbans an admin decided on (desired.liftBans): room + person → the ban event decided on.
+  const lift = new Map();
+  for (const l of Array.isArray(desired.liftBans) ? desired.liftBans : []) {
+    if (l && typeof l.roomId === "string" && typeof l.userId === "string" && typeof l.eventId === "string" && l.eventId) lift.set(`${l.roomId}\u0000${l.userId}`, l.eventId);
+  }
   const bans = (st, label, { linked = false } = {}) => {
     const members = membersOf(st.entry);
+    const events = asMap(st.entry?.banEvents);
     if (marker) for (const u of [...c.banned].sort()) if (members.get(u) !== "ban" && !exempt(u, st.entry)) ops.push({ op: "ban", roomId: st.id, label, userId: u, reason: marker });
     for (const [u, m] of [...members].sort(byUser)) {
       if (m !== "ban" || c.banned.has(u)) continue;
       if (bySite(st.entry, u)) ops.push({ op: "unban", roomId: st.id, label, userId: u });
-      else if (!(linked && isBridge(u)) && !bridgeBotsOf(c, st.entry).includes(u)) ops.push({ kind: "ban", roomId: st.id, userId: u, label });
+      else if (!(linked && isBridge(u)) && !bridgeBotsOf(c, st.entry).includes(u)) {
+        const ev = events.get(u);
+        const eventId = typeof ev === "string" && ev ? ev : null;
+        if (eventId && lift.get(`${st.id}\u0000${u}`) === eventId) ops.push({ op: "unban", roomId: st.id, label, userId: u });
+        else ops.push({ kind: "ban", roomId: st.id, userId: u, label, ...(eventId ? { eventId } : {}) });
+      }
     }
   };
 
@@ -809,6 +900,9 @@ export function planMembership(desired, actual) {
     const label = roomLabel(row.name);
     const linked = !!row.discordChannelId;
     if (linked && !row.archived) seat(st, label);
+    if (!row.archived && c.announcer && st.id === c.announcer.roomId && !isIn(membersOf(st.entry).get(c.announcer.userId))) {
+      ops.push({ op: "invite", roomId: st.id, label, userId: c.announcer.userId });
+    }
     if (!row.archived) {
       if (row.see === "supporters") sync(st, label, supporterSet, "supporter access ended", { linked });
       else if (SEE_RUNG[row.see]) sync(st, label, rungSet(SEE_RUNG[row.see]), row.see === "mods" ? "no longer a mod" : "no longer staff", { linked });
@@ -898,7 +992,11 @@ export function planAll(desired, actual, { mode } = {}) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode} (report, adopt or apply)`);
   const c = context(desired, actual);
   if (mode === "adopt") return { mode, ...planAdopt(c) };
-  const all = [...planSpaces(desired, actual), ...planRooms(desired, actual), ...planPower(desired, actual), ...planMembership(desired, actual)]
+  // The rooms an admin chose to Adopt on the Community page (desired.adoptRooms): imported as adopt
+  // would, one by one; never the hub (that is the first run's) and never a room a row knows.
+  const adopt = new Set((Array.isArray(desired.adoptRooms) ? desired.adoptRooms : []).filter((r) => typeof r === "string"));
+  const adopted = adopt.size ? planAdopt(c).ops.filter((o) => o.op === "adoptRow" && o.parentRoomId && adopt.has(o.matrixRoomId)) : [];
+  const all = [...planSpaces(desired, actual), ...planRooms(desired, actual), ...planPower(desired, actual), ...planMembership(desired, actual), ...adopted]
     .map((op, i) => ({ op, i }))
     .sort((a, b) => (PHASE[a.op.op] ?? 2) - (PHASE[b.op.op] ?? 2) || a.i - b.i)
     .map(({ op }) => op);

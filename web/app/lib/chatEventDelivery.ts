@@ -39,7 +39,7 @@ export type ChatEventOutcome =
   | { outcome: "delivered"; body: Record<string, unknown> }
   | { outcome: "refused"; status: number; body: Record<string, unknown> }
   | { outcome: "undelivered" }
-  | { outcome: "unconfirmed"; ledgerPending?: true; inFlight?: true };
+  | { outcome: "unconfirmed"; ledgerPending?: true; inFlight?: true; superseded?: true; busy?: true };
 
 type SpendEventPayload = Record<string, unknown> & { kind: string; spendId?: string };
 
@@ -53,11 +53,16 @@ async function attempt(payload: SpendEventPayload): Promise<ChatEventOutcome> {
   if (res.ok) return { outcome: "delivered", body };
   if (res.status === 409) return { outcome: "unconfirmed", inFlight: true };
   if (res.status === 503 && body.error === "ledger_unavailable") return { outcome: "unconfirmed", ledgerPending: true };
+  // stream-api held an account lock past its bound (money.js chatEvent: a deletion of the person the
+  // credit names): NOTHING was done and the spendId released — safe to send again, and soon.
+  if (res.status === 503 && body.error === "busy") return { outcome: "unconfirmed", busy: true };
   if (res.status >= 500 && body.error !== "effects_failed") return { outcome: "unconfirmed" };
   return { outcome: "refused", status: res.status, body };
 }
 
-export async function deliverChatEvent(payload: SpendEventPayload): Promise<ChatEventOutcome> {
+/** `again`: what to send on the timeout's retry (an owed money credit re-reads its row, task 108);
+ *  null = no longer owed, nothing is sent (`superseded`). Absent: the same payload. */
+export async function deliverChatEvent(payload: SpendEventPayload, again?: () => Promise<SpendEventPayload | null>): Promise<ChatEventOutcome> {
   try {
     return await attempt(payload);
   } catch (err) {
@@ -65,8 +70,10 @@ export async function deliverChatEvent(payload: SpendEventPayload): Promise<Chat
     if (kind === "unreachable") return { outcome: "undelivered" };
     if (kind !== "timeout") throw err; // an unrelated bug must reach the error sink, not wear a refund
     if (!payload.spendId) return { outcome: "unconfirmed" };
+    const retry = again ? await again() : payload;
+    if (!retry) return { outcome: "unconfirmed", superseded: true };
     try {
-      return await attempt(payload);
+      return await attempt(retry);
     } catch (err2) {
       const kind2 = networkFailureKind(err2);
       // A second deadline: stream-api is most likely still holding the event for its ledger.
@@ -109,6 +116,10 @@ export async function deliverChatEvent(payload: SpendEventPayload): Promise<Chat
 //                 could, as 'ledger_failed' in stream.unpriced_support for /support/reconcile.
 //   UNCONFIRMED   an unclassifiable 5xx, or still in flight when patience ran out: stream-api MAY
 //                 have credited it — check its journal for the spendId before re-posting.
+//   WAITING       503 `busy` to the end: an account lock (a deletion) held past stream-api's bound;
+//                 nothing was credited and the spendId is free (fix round 2). Retried like
+//                 ledger_unavailable; an owed credit is due again a minute on and the sweep (every two
+//                 minutes) sends it within three (ledgerCredits.ts).
 //
 // Still IN FLIGHT (a deadline, or 409 in_flight): stream-api holds a money event until its ledger
 // answers and retries a failed write for ~108 s (alert.js LEDGER_RETRY_MS × LEDGER_MAX_ATTEMPTS),
@@ -118,6 +129,11 @@ export async function deliverChatEvent(payload: SpendEventPayload): Promise<Chat
 // CELEBRATION_FOLLOW_UP_MS schedule, which outlasts that window (chatEventDelivery.test.ts derives
 // the bound from alert.js). A crash of THIS process during the follow-up loses only the log line —
 // stream-api finishes the work either way.
+//
+// The billing webhooks do not call this directly: their credits go through ledgerCredits.ts, which
+// keeps each one OWED in site.ledger_credits until this answers delivered, and sends it again (a
+// redelivery, the sweep) — so a restart, a crash or an outage longer than the retries above no
+// longer loses a credit (task 96). Its calls pass `owed`, and the final line says so.
 const CELEBRATION_BACKOFF_MS = [1_000, 3_000];
 
 /** @test-only exported so chatEventDelivery.test.ts can hold its total above stream-api's ledger
@@ -128,11 +144,36 @@ type CelebrationOpts = {
   sleep?: (ms: number) => Promise<void>;
   /** Where the in-flight follow-up runs; default: detached (never awaited by the webhook). */
   background?: (p: Promise<void>) => void;
+  /** The credit is kept owed in site.ledger_credits (ledgerCredits.ts), which re-sends it: a final
+   *  failure says so instead of "LOST". */
+  owed?: boolean;
+  /** Called with the follow-up's final outcome when the first answer was "in_flight". */
+  onLate?: (outcome: string) => void;
+  /** An owed credit (ledgerCredits.ts): the body to send, read again before EVERY attempt (the
+   *  first, each retry, the timeout's retry, each follow-up re-ask), so an account erased between
+   *  two attempts is never sent from a copy read before it (task 108). null = no longer owed (taken,
+   *  refused or settled meanwhile): stop, "superseded". */
+  current?: () => Promise<SpendEventPayload | null>;
 };
 
-function logFinal(outcome: string, event: SpendEventPayload): void {
+/** What broadcastChatEvent ended with: "delivered", "in_flight" (a background follow-up runs and
+ *  reports through `onLate`), the final failure ("undelivered", "refused_<status>",
+ *  "ledger_unavailable", "unconfirmed", "error"), or "superseded" (`current` said the credit is no
+ *  longer owed: nothing more was sent). The follow-up ends "delivered_late", "refused_<status>",
+ *  "ledger_unavailable", "unconfirmed_in_flight", "unconfirmed", "superseded" or "error". */
+export type CelebrationOutcome = string;
+
+function logFinal(outcome: string, event: SpendEventPayload, owed = false): void {
   const spend = event.spendId ?? "(none)";
-  if (outcome === "delivered_late") {
+  if (outcome === "busy") {
+    console.warn(
+      "[billing] money credit WAITING — stream-api is holding the account lock of a person this credit names (their account deletion, or too many payments waiting on the same accounts); nothing was credited, the spendId is free, and the site sends it again within three minutes.",
+      "kind=%s spendId=%s", event.kind, spend);
+  } else if (owed && outcome !== "delivered_late") {
+    console.error(
+      "[billing] money credit NOT DELIVERED yet — it stays owed in site.ledger_credits and the site sends it again (Admin Panel → Payments shows it once it is late).",
+      "outcome=%s kind=%s spendId=%s", outcome, event.kind, spend);
+  } else if (outcome === "delivered_late") {
     console.warn("[billing] money celebration landed LATE (stream-api's ledger was slow) — kind=%s spendId=%s", event.kind, spend);
   } else if (outcome === "ledger_unavailable") {
     console.error(
@@ -151,54 +192,65 @@ function logFinal(outcome: string, event: SpendEventPayload): void {
   }
 }
 
-async function followUp(event: SpendEventPayload, sleep: (ms: number) => Promise<void>): Promise<void> {
+async function followUp(event: SpendEventPayload, sleep: (ms: number) => Promise<void>, owed: boolean,
+  current?: () => Promise<SpendEventPayload | null>): Promise<string> {
   let last = "unconfirmed_in_flight";
   for (const gap of CELEBRATION_FOLLOW_UP_MS) {
     await sleep(gap);
     try {
-      const out = await deliverChatEvent(event);
-      if (out.outcome === "delivered") { logFinal("delivered_late", event); return; }
-      if (out.outcome === "refused") { logFinal(`refused_${out.status}`, event); return; }
+      const now = current ? await current() : event;
+      if (!now) return "superseded";
+      const out = await deliverChatEvent(now, current);
+      if (out.outcome === "unconfirmed" && out.superseded) return "superseded";
+      if (out.outcome === "delivered") { logFinal("delivered_late", event, owed); return "delivered_late"; }
+      if (out.outcome === "refused") { logFinal(`refused_${out.status}`, event, owed); return `refused_${out.status}`; }
       last = out.outcome === "unconfirmed" && out.ledgerPending ? "ledger_unavailable"
+        : out.outcome === "unconfirmed" && out.busy ? "busy"
         : out.outcome === "unconfirmed" && out.inFlight ? "unconfirmed_in_flight"
         : out.outcome;
       // An unclassifiable 5xx: the crash may sit after the credit — re-asking learns nothing more.
-      if (out.outcome === "unconfirmed" && !out.inFlight && !out.ledgerPending) break;
+      if (out.outcome === "unconfirmed" && !out.inFlight && !out.ledgerPending && !out.busy) break;
     } catch {
       last = "error";
       break;
     }
   }
-  logFinal(last, event);
+  logFinal(last, event, owed);
+  return last;
 }
 
 export async function broadcastChatEvent(
   event: SpendEventPayload,
   opts?: CelebrationOpts,
-): Promise<void> {
+): Promise<CelebrationOutcome> {
   const sleep = opts?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const attempts = event.spendId ? CELEBRATION_BACKOFF_MS.length + 1 : 1;
   let finalOutcome = "error";
   let inFlight = false;
   for (let i = 0; i < attempts; i++) {
     try {
-      const out = await deliverChatEvent(event);
-      if (out.outcome === "delivered") return;
+      const now = opts?.current ? await opts.current() : event;
+      if (!now) return "superseded";
+      const out = await deliverChatEvent(now, opts?.current);
+      if (out.outcome === "unconfirmed" && out.superseded) return "superseded";
+      if (out.outcome === "delivered") return "delivered";
       finalOutcome = out.outcome === "refused" ? `refused_${out.status}` : out.outcome;
       if (out.outcome === "unconfirmed" && out.ledgerPending) finalOutcome = "ledger_unavailable";
+      if (out.outcome === "unconfirmed" && out.busy) finalOutcome = "busy";
       inFlight = out.outcome === "unconfirmed" && !!out.inFlight;
-      if (out.outcome !== "undelivered" && !(out.outcome === "unconfirmed" && out.ledgerPending)) break;
+      if (out.outcome !== "undelivered" && !(out.outcome === "unconfirmed" && (out.ledgerPending || out.busy))) break;
     } catch {
       break; // an unrelated bug — logged below with the spendId, never rethrown
     }
     if (i < attempts - 1) await sleep(CELEBRATION_BACKOFF_MS[i]!);
   }
   if (inFlight && event.spendId) {
-    const p = followUp(event, sleep).catch((e: unknown) => {
+    const p = followUp(event, sleep, opts?.owed === true, opts?.current).then((last) => opts?.onLate?.(last)).catch((e: unknown) => {
       console.error("[billing] celebration follow-up failed — spendId=%s: %s", event.spendId, e instanceof Error ? e.message : String(e));
     });
     if (opts?.background) opts.background(p); else void p;
-    return;
+    return "in_flight";
   }
-  logFinal(finalOutcome, event);
+  logFinal(finalOutcome, event, opts?.owed === true);
+  return finalOutcome;
 }

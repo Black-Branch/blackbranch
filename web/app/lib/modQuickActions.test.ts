@@ -26,22 +26,25 @@ test("ONE menu component on both rows, its actions from the one helper", () => {
   const menu = stripComments(read("app/components/MessageContextMenu.tsx"));
   assert.match(menu, /from "@\/app\/lib\/modQuickActions";/);
   // Time out and ban act at once (an Undo follows); purge keeps its confirm.
-  assert.match(menu, /run\("", modBanAtOnce\(msg, mins\)\)/);
-  assert.match(menu, /run\("", modBanAtOnce\(msg\)\)/);
+  assert.match(menu, /run\("timeout", \(\) => modBanAtOnce\(msg, mins\)\)/);
+  assert.match(menu, /run\("ban", \(\) => modBanAtOnce\(msg\)\)/);
   assert.doesNotMatch(menu, /Confirm ban/, "no confirm before a ban any more");
-  assert.match(menu, /run\("Purge 24h", modPurge\(msg\)\)/);
+  assert.match(menu, /run\("purge", \(\) => modPurge\(msg\)\)/);
   assert.match(menu, /armed === "purge" \? "Confirm purge \(24h\)\?" : "Purge last 24h"/, "purge is two-step, visibly");
-  assert.match(menu, /\{!inModPanel && \(/, "no Open in mod panel inside the mod panel");
+  assert.match(menu, /\{!inModPanel && target && \(/, "no Open in mod panel inside the mod panel");
   const live = stripComments(read("app/features/chat/ChatMessage.tsx"));
   // The canonical comes from the mod lookup (useModIds): a live line carries only its public id.
-  assert.match(live, /const modIds = useModIds\(msg, !!onModDelete\);/);
-  assert.match(live, /msg=\{onModDelete && msg\.id != null && hasSender \? \{ id: msg\.id, platform: msg\.platform, matrixId: msg\.matrixId \?\? modIds\.matrixId, canonicalId: modIds\.canonicalId \} : undefined\}/,
-    "the live row hands the menu its message — mods only (onModDelete), wherever there is a sender (a highlight card too)");
+  // Asked for a mod's row, and for an admin's (their nicknames key on the same ids, ADR 0148).
+  assert.match(live, /const \{ ids: modIds, state: modLookup, key: modKey \} = useModLookup\(msg, !!onModDelete \|\| nicknamesOn\);/);
+  // Every line but a poll card hands the menu its message (task 111): the menu shows the sender
+  // actions waiting, or off with the reason, when the sender is not known.
+  assert.match(live, /msg=\{onModDelete && msg\.id != null && !isPoll \? \{ id: msg\.id, platform: msg\.platform, matrixId: msg\.matrixId \?\? modIds\.matrixId, canonicalId: modIds\.canonicalId \} : undefined\}\s*lookup=\{modLookup\}/,
+    "the live row hands the menu its message — mods only (onModDelete), on every line but a poll");
   const hist = stripComments(read("app/features/moderation/sections/ChatHistorySection.tsx"));
   assert.match(hist, /<MessageContextMenu[\s\S]{0,200}msg=\{\{ id: menu\.m\.id, platform: menu\.m\.platform, matrixId: menu\.m\.matrixId, canonicalId: menu\.m\.canonicalId \}\}/);
   assert.match(hist, /<MessageContextMenu[\s\S]{0,600}inModPanel/, "the Chat history's menu knows it is in the mod panel");
   const card = stripComments(read("app/components/UserCard.tsx"));
-  assert.match(card, /import \{ timeoutLabel, lastTimeoutMins, rememberTimeoutMins, modBanAtOnce, type ModTargetMsg \} from "@\/app\/lib\/modQuickActions";/, "the card shares the remembered timeout and the at-once ban");
+  assert.match(card, /import \{ timeoutLabel, lastTimeoutMins, rememberTimeoutMins, modBanAtOnce, purgeTarget, readRefusal, type ModTargetMsg \} from "@\/app\/lib\/modQuickActions";/, "the card shares the remembered timeout and the at-once ban");
   assert.doesNotMatch(card, /const LAST_TIMEOUT_KEY/, "no second copy of the key");
 });
 

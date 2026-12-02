@@ -1,4 +1,5 @@
 import { currencySymbol } from "./currency.ts";
+import { STICKER_TOTAL } from "./stickerTotal.generated.mjs";
 // The site currency's client-safe helpers: the payment range, the sticker sizing, the peg
 // conversion and the ledger vocabulary.
 //
@@ -29,12 +30,10 @@ export const TTS_PRICE = 150;
 /** A SIZE BASELINE, NOT A PRICE. The cumulative points on a sticker drive
  *  its rendered scale (stickerBoostScale below), and an unboosted sticker
  *  starts from this number. It is deliberately NOT the sticker's price:
- *    - the price lives in site.store_prices and moves between streams,
- *      and a moving price would silently resize every sticker in history;
- *    - this value is MIRRORED in stream-api, which sizes the OBS overlay with
- *      no shared import — a live price here would desync web from the stream.
+ *  the price lives in site.store_prices and moves between streams, and a
+ *  moving price would silently resize every sticker in history.
  *  Do not turn it into a price. */
-export const STICKER_BASE_COINS = 10;
+export const STICKER_BASE_COINS: number = STICKER_TOTAL.BASE;
 
 /** Sticker boost: re-post an existing sticker at the bottom of the feed,
  *  bigger, for an extra spend (the amount is the viewer's, floored at the
@@ -43,18 +42,19 @@ export const STICKER_BASE_COINS = 10;
  *  exactly that). Size scales with the CUMULATIVE total
  *  EVER spent on that sticker — the original send counts as the starting
  *  balance (STICKER_BASE_COINS above), plus every boost since — saturating at
- *  STICKER_BOOST_CAP. That cap is a SIZE
- *  ceiling only, never a spend limit; boosting past it still charges in full,
- *  it just stops growing. The SIZE constants mirror `stream-api`'s copies
- *  (the OBS overlay needs the size too) — keep both in sync, no shared import
- *  across the two codebases. The floor is NOT mirrored: it lives in the table
- *  and only the web app charges. */
+ *  STICKER_BOOST_CAP, where the sticker is at its largest. A boost is never
+ *  charged for growth past it (task 109, stickerBoostMax below): at its
+ *  largest a boost only re-posts the sticker, at the floor. stream-api keeps
+ *  no copy of these: the OBS chat overlay is web's own page (ChatOverlay), and
+ *  stream-api's sticker pop (overlay-sticker.html) does not size by boost.
+ *  The floor lives in the table and only the web app charges.
+ *  @test-only exported so the boost tests count from the cap instead of repeating it; stickerBoostScale,
+ *  stickerAtLargest and stickerBoostMax are its callers here. */
 export const STICKER_BOOST_CAP = 250;
 const STICKER_BASE_SCALE = 1;
 // A fully-boosted sticker reaches BASE_SCALE + this fraction of the range.
-// This ALSO sizes the OBS overlay sticker — glance at the overlay after
-// changing so a max-boost doesn't overflow the on-stream layout. Tunable knob;
-// dial down if too large.
+// This ALSO sizes the sticker in the OBS chat overlay; wherever it is drawn,
+// stickerFit.ts bounds it to the chat's box. Tunable knob.
 const STICKER_MAX_SCALE = 4.0;
 // Unboosted sticker height, in `em` of the chat font — the chat row renders the
 // sticker <img> at `STICKER_BASE_EM * stickerBoostScale(cumulative) em` as an
@@ -62,7 +62,7 @@ const STICKER_MAX_SCALE = 4.0;
 // deterministic: it does not collapse to whatever the emote's intrinsic 4x
 // pixels happen to be (which varies per emote and would silently cap boost
 // growth). Scales with the chat font via `em`, so a bigger chat text → bigger
-// stickers. Tunable knob.
+// stickers. Tunable knob. Bounded by the chat's own box (stickerFit.ts).
 export const STICKER_BASE_EM = 4.2;
 
 /** 1 (unboosted, i.e. cumulativeCoins === STICKER_BASE_COINS) → STICKER_MAX_SCALE
@@ -72,6 +72,19 @@ export const STICKER_BASE_EM = 4.2;
 export function stickerBoostScale(cumulativeCoins: number): number {
   const t = Math.max(0, Math.min(1, cumulativeCoins / STICKER_BOOST_CAP));
   return STICKER_BASE_SCALE + t * (STICKER_MAX_SCALE - STICKER_BASE_SCALE);
+}
+
+/** The sticker is at its largest: more points grow it no further. */
+export function stickerAtLargest(cumulativeCoins: number): boolean {
+  return cumulativeCoins >= STICKER_BOOST_CAP;
+}
+
+/** The most one boost may spend on a sticker with `cumulativeCoins` so far: the growth it has left,
+ *  and never less than the boost floor (every boost re-posts the sticker, which the floor pays for).
+ *  At its largest that is the floor alone. The boost control offers no more, and the boost route
+ *  refuses more (and charges nothing). Pure. */
+export function stickerBoostMax(cumulativeCoins: number, floor: number): number {
+  return Math.max(floor, STICKER_BOOST_CAP - cumulativeCoins);
 }
 
 /** The points a tip of `cents` pays, at the peg (1 point per USD cent — the
@@ -99,7 +112,7 @@ export function formatCoinsShort(coins: number): string {
 
 /**
  * The parenthetical beside a wallet total: how much of it the holder earned
- * (as opposed to bought) — "1,475q (475q)".
+ * (as opposed to bought) — "1,475q (475q earned)". The word is what says which number is which.
  *
  * ALWAYS RENDERED. Omitting it when the two are equal would hide it from every
  * user who has never bought points — i.e. almost everyone, and exactly the
@@ -118,7 +131,7 @@ export function formatCoinsShort(coins: number): string {
  * rule drift.
  */
 export function earnedParenthetical(earned: number | null): string {
-  return ` (${earned === null ? "…" : formatCoinsShort(earned)})`;
+  return ` (${earned === null ? "…" : formatCoinsShort(earned)} earned)`;
 }
 
 // ── Ledger vocabulary ────────────────────────────────────────────────────────
@@ -151,6 +164,9 @@ export const LEDGER_KINDS = [
   // a won dispute — or a refund attempt that itself failed/was canceled —
   // gives the clawback back.
   "tip", "clawback", "clawback_reversed",
+  // A deleted account's balance, taken to zero in the erase (coinsServer forfeitCoinsForDeletion):
+  // one row for the amount, so the accounting history stays whole.
+  "forfeit",
 ] as const;
 export type LedgerKind = (typeof LEDGER_KINDS)[number];
 
@@ -204,6 +220,7 @@ export function ledgerKindLabel(kind: LedgerKind, sink: SpendSink | null): strin
     // clawback comes back), which is not a dispute. "Returned" is true for
     // both restoring causes.
     case "clawback_reversed": return "Returned";
+    case "forfeit":           return "Removed — account deleted";
   }
 }
 

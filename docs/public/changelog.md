@@ -4,6 +4,183 @@ What each release changed. Every release is signed and listed, with its checksum
 <https://blackbranch.app/releases>. Black Branch is in **preview**: every release so far is a preview
 on the beta channel.
 
+## 0.1.0-preview.6, 2026-12-02
+
+Home becomes a grid you arrange yourself, payments and alerts come through an update, bans made on a
+platform reach your mods, and every piece of the install arrives ready-made and runs under an
+account of its own.
+
+Install and updates: your server downloads every piece and builds nothing, and an update no longer
+loses a payment or an alert.
+
+- **Ready-made images:** the site, the chat and ingest services, the backup tool and the Discord
+  bridge each arrive as an image pinned by digest. The site, the chat service and the ingest
+  service run under an account of their own (number 60790) and the Discord bridge under another
+  (60793), which no login account has. A server installed earlier moves them at its next update or
+  with `sudo blackbranch up`.
+- **The installer** stops, before it installs anything, on a systemd older than 244 or a Docker
+  that runs rootless or remaps user namespaces. Its checksum and signature are also on the public
+  repository's GitHub release, a second place to compare against.
+- **While an update runs,** visitors see an "Updating — back in a moment" page that tries again by
+  itself. Payments that arrive meanwhile (Stripe, PayPal, Ko-fi, Patreon and the platforms' paid
+  chat events) are kept on the server and added once each when the update has finished, whether it
+  succeeded or went back; **Admin Panel > Updates** and `sudo blackbranch status` say how many
+  arrived.
+- **Safer updates:** an update checks for disk room from the sizes the release states, and stops
+  without changing anything if an image cannot be downloaded. `sudo blackbranch update --reconcile`
+  finishes an update that was cut off, and after a power loss the server keeps trying it until the
+  site is back. An update and `sudo blackbranch up` never run side by side, and `update --check`
+  and `--dry-run` only look ([operate.md](operate.md#updates-and-rollback)).
+- **Your first update to this release** is run by 0.1.0-preview.5's own updater, so the "Updating"
+  page and the kept payments start with the update after it: during this one, visitors get an error
+  page, payments are not kept for later (the services that retry send them again), and an overlay
+  reloaded meanwhile does not come back by itself. Update when you are not live. Afterwards, run
+  `sudo blackbranch up` once to move the services to their own account, refresh each alert browser
+  source in OBS once (its **Properties**, **Refresh cache of current page**), and look at
+  **Admin Panel > Payments > Payment history**.
+
+Alerts:
+
+- **An alert during a reconnect:** an alert that fires while an alert source is reconnecting, after
+  a restart or an update, is handed to every alert source that connects within 15 seconds, and each
+  source shows it once, even after a reload. An overlay reloaded during an update stays blank and
+  comes back by itself.
+- **Known gaps:** an alert source still running the page it loaded before this update gets no held
+  alerts until it is refreshed once; after a reconnect, the voice can start a few seconds before
+  the card appears.
+
+Home and tabs:
+
+- **Home is one grid of cards,** from one to four columns, that glide to their new places when the
+  room changes. Your own card (or the sign-in card) is one of them, folded by section, and shows
+  under the live player too; its button reads **Edit profile** and opens the editor in place.
+- **Edit layout** moves, resizes, hides and brings back cards, kept per account and per kind of
+  device, and admins can **Use for everyone**. Two new cards: **Highlights** (the latest pinned chat
+  lines) and **Here now**.
+- **Tabs:** any two side-panel tabs sit side by side (a tab's menu, **Open beside**), and tabs move
+  between the row under the player and the chat column. Each direct message keeps a tab at the top
+  of the live chat. The **Matrix** tab is now **Community**, and the avatar menu's **Chat
+  appearance** is now **Settings**.
+
+Settings:
+
+- **American spelling:** every label is spelled the American way (**Colors**, **Mention color**…),
+  and the search finds either spelling.
+- **New:** Settings > Text > **Pages** and **Windows & menus**; Settings > Colors > **Cards** and
+  **Windows** (with **Sliding window padding** and **Dim the chat behind sliding windows**);
+  Settings > Site & bars > Player > **Picture in picture**; and **Storage on this device**, which
+  keeps pictures on the device.
+- **On a phone:** **Community text** starts at 16 px and the home-screen app starts edge to edge.
+
+Three new modules:
+
+- **Notifications** (on by default): each signed-in person turns on notifications for their own
+  phone or computer (profile card > **Notifications**) for the stream going live, an announcement,
+  a direct message, a mention and, for mods, a new report, with quiet hours and their own ntfy
+  address. Nobody gets one without pressing the button.
+- **Go-live announcements:** a line posted in a community room when you go live, under your own
+  account (**Use my account**) or a separate one. Set it up in **Admin Panel > Utility >
+  Announcements** and run it from the Stream tab's **Announcement** card
+  ([platforms/announce](platforms/announce.md)).
+- **Webhooks** (**Admin Panel > Utility > Webhooks**): money alerts, the stream's start and end and
+  the timer's moments, sent as signed requests to your own addresses, with a test and a delivery
+  log ([platforms/webhooks](platforms/webhooks.md)). Follows, raids and chat commands have no event
+  yet.
+
+The Stream tab:
+
+- **Stream info** sends a title, category and tags to every platform, and YouTube's description,
+  thumbnail and schedule. Your own Twitch and Kick links ask one more permission for it.
+
+Moderation:
+
+- **Finding the person:** a name typed in **Bans**, **Purge messages** or `/ban` finds the person by
+  account name, display name or platform name; when several fit, each is a button and nothing
+  happens until you pick. One result box says what was done, to whom, and each platform's answer in
+  words.
+- **Bans made on a platform:** a ban, timeout or removal made on Twitch, Kick or YouTube is recorded
+  in **Mod history** and on the person's card, and a ban is offered to mods above the chat box with
+  **Ban everywhere** and **Dismiss** (folded behind **Show all** when there are many). The site's
+  own actions coming back from a platform are not recorded twice.
+- **Purges and refusals:** a Kick purge removes 50 messages a press, with **Remove the rest**. When
+  Twitch or Kick refuses a mod who is not a mod there, the site tries once more as the streamer.
+- **Admins:** merging two identities is an admin's action, and an admin can give a person a
+  nickname that only admins see.
+- **Known gaps:** a ban, timeout or unban made on the site is not sent to YouTube yet (its result
+  says "YouTube: could not (missing scope)"); ban on YouTube itself. Bans made on a platform were
+  tested against stand-ins that answer as each platform does, not yet on a live stream of each, and
+  Twitch says nothing when a ban is lifted there, so "Twitch: banned there" can stay on a card.
+
+Community and Discord:
+
+- **Admin Panel > Site > Community** offers encryption for any new channel, and its **Made outside
+  the site** card lists bans and rooms made by hand, with **Keep** or **Unban**, **Adopt** or
+  **Leave out**.
+- **In a channel:** **Search this room**, and **Find a channel** narrows the channel list. An open
+  forum post works like a room: pictures, emotes, reactions, replies, edits, and votes on comments.
+- **Admin Panel > Site > Discord** is the one Discord place, the bridge's own settings included.
+  With the bridge on another machine than your site, **5. Forum** mirrors one site forum with a
+  Discord forum channel both ways, a mod can pause it in **Mod Panel > Lockdown**, and viewers can
+  **Link Discord** so a site ban covers their Discord account in your rooms
+  ([platforms/discord](platforms/discord.md)).
+- **Known gap:** your site's updates bring the bundle's own bridge with them, but not a bridge on
+  another machine. Update that one with your site: while it is older, the Forum card shows **Bridge
+  update needed**, and a deleted account's copies that the bridge would have to search for wait.
+
+Accounts and sign-in:
+
+- **Continue with Twitch** works. A person adds or removes Twitch, Google, Discord or your own
+  sign-in server on the account they already have (profile card > **Devices & Security > Ways to
+  sign in**), and the sign-in service's new-account page offers to sign in to an existing account
+  instead. The sign-in page has its own **Create account** button.
+- **Delete my account** also removes the account's ways to sign in, and clears the person's platform
+  name and id from the records of bans made on a platform. It also looks for the account's copies
+  on Discord from sends that failed or were cut off, removes one only when it is shown to be the
+  person's own, and lists an unclear one for an admin to decide.
+- **Privacy policy:** the Terms & Privacy page says what deleting an account does to the forum's
+  copies on Discord, and what can remain there.
+- **Linking errors** are written sentences ("Could not link account: canceled.").
+
+Money:
+
+- **Patreon:** once you set up a Patreon client (off until then), patrons can **Link Patreon** in
+  their Linked accounts: their pledges are credited to them, and the **Patreon perks** card in
+  **Admin Panel > Payments > Connections** lets a tier give **Supporter**. A new pledge counts once
+  Patreon says its first charge is paid, and a refund of that charge is taken back
+  ([platforms/donations](platforms/donations.md)).
+- **Payment history** (**Admin Panel > Payments**) lists a recorded payment the support bar has not
+  taken yet under **Owed to the support bar** and keeps sending it; a refused one has **Send again**
+  and **Settled by hand**.
+- **Points and store** (**Admin Panel > Payments**) shows the points in circulation, every member's
+  balance and what the store sold. Nothing on the site adds up what one person has paid over time
+  any more.
+- **Tipping:** the tip form has **Hide my username styling**, and a refused PayPal payment tells the
+  viewer they were not charged.
+
+The timer and stickers:
+
+- **A funded night** ignores the pause scene and keeps its end time through a dropped stream or a
+  restart: a restart always loads the clock's newest time, and a failed save is tried again until
+  it lands. What a payment adds is unchanged.
+- **Stickers:** a sticker boost is never charged for growth the sticker cannot get, a boosted
+  sticker always fits the chat, and its size counts only the boosts that stand: after a refused
+  boost is refunded, it goes back to its true size on screen at once.
+- **Labels:** the timer's controls read **Add or remove time**, **Starting length** and **Longest
+  it can run**, and the night has its own **Fund the Night** card.
+
+The Admin Panel:
+
+- **One shape:** every row is a name and its control, with one **Save** per card and a state label
+  such as **Waiting for a restart** or **Applied**. A value the server sets is listed, locked, at
+  the bottom of its card. The panels no longer explain themselves on screen; the docs do.
+- **Finding things:** the search lists the matching settings and marks the one you pick, every
+  place, card and setting has its own address (`/admin?at=…`), and the panel reopens where you left
+  it.
+- **Renamed:** the TTS card **ElevenLabs**, **Rate ($ an hour)**, **Starts at (seconds left)**,
+  **Skip paying supporters** and **Leaderboard on Home**.
+- **Doctor:** 64 checks, with a new row, **Docker: its usual root setup**. A fix line that names a
+  place in the Admin Panel has an **Open it** button.
+
 ## 0.1.0-preview.5, 2026-11-07
 
 Your community's rooms run from the Admin Panel, Discord comes with the install, people can sign in
@@ -16,7 +193,7 @@ sets them, with no Matrix app needed.
   channels and categories. Each channel says in plain sentences who can see it and who can post in
   it, and how long it keeps messages. Encryption is offered when a channel that not everyone can see
   is made, with its costs listed first, and never changes afterwards. The roles (Admin, Staff, Mod,
-  Bot, Supporter, Member, Timed out) take your own names and colours. **Last applied** shows what the
+  Bot, Supporter, Member, Timed out) take your own names and colors. **Last applied** shows what the
   server did, with **Check now** and **Apply now**.
 - **Banner:** the Community page's **Banner** card takes a wide picture (PNG, JPEG or WebP, up to
   2 MB) that heads the channel list with the community's name over it, as a Discord server banner
@@ -121,14 +298,14 @@ Chat:
 
 - **Sending:** a retried line is never posted twice, and a message that spends points is never charged
   twice.
-- **Settings > Colours > Mentions & highlights:** **Mention colour** and **Highlight colour** are two
+- **Settings > Colors > Mentions & highlights:** **Mention color** and **Highlight color** are two
   separate settings.
 - **Admin Panel > Site > Auto-pin:** the crowd auto-pin's numbers (upvotes to pin, how that grows with
   the crowd, the most ever needed, minutes pinned) are yours to set; it never replaces a mod's pin.
 - **The tab icon** has a small red dot while the stream is live.
 - **The user card** has **Hide messages** and **Report** in a row under the name, away from the close
   button.
-- **A tip under a typed name** shows as a plain card, with no account's picture, badges or colour; the
+- **A tip under a typed name** shows as a plain card, with no account's picture, badges or color; the
   payer stays on the money record.
 
 The player:
@@ -159,7 +336,7 @@ The community client:
   Making a new recovery key keeps your message backup.
 - **Layout:** the message you are reading keeps its place when the panel is resized. Home reflows
   with its pane, and Active threads lead with the newest. Avatars use one size scale, with the
-  platform ring centred. People bridged from Discord keep the Discord mark. A tap on an emote shows
+  platform ring centered. People bridged from Discord keep the Discord mark. A tap on an emote shows
   its name.
 
 Direct messages:
@@ -275,7 +452,7 @@ Security and correctness fixes found by code scanning; nothing changes in how th
   only `https:` addresses are used as images.
 - Twitch: a chat-event reconnect is followed only to Twitch's own address.
 - Sign-in: the bearer token is read in time proportional to its length.
-- Emotes are recognised by the address's host, not by a part of the address.
+- Emotes are recognized by the address's host, not by a part of the address.
 - Chat: a YouTube link is unwrapped only from YouTube's own redirect; scraped link previews decode
   their text in one pass and check a post id where the address is built.
 - The HTML sanitizer is updated to 2.18.1 (three advisories fixed).

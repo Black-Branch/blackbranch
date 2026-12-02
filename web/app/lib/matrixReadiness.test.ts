@@ -20,7 +20,7 @@ const CTX = () => readWhole("MatrixClientContext.tsx", /<\/Ctx\.Provider>\s*\);\
 
 test("the four stages are reported in lifecycle order, and every failure marks its stage", () => {
   const src = CTX();
-  assert.match(src, /registerReadiness\(MATRIX_READINESS_KEY, \[\s*\{ id: "token", label: "Checking your session" \},\s*\{ id: "sdk", label: "Loading Matrix" \},\s*\{ id: "crypto", label: "Preparing encryption" \},\s*\{ id: "sync", label: "Syncing the community" \},\s*\]\)/,
+  assert.match(src, /registerReadiness\(MATRIX_READINESS_KEY, \[\s*\{ id: "token", label: "Checking your session" \},\s*\{ id: "sdk", label: `Loading \$\{COMMUNITY\}` \},\s*\{ id: "crypto", label: "Preparing encryption" \},\s*\{ id: "sync", label: "Syncing the community" \},\s*\]\)/,
     "the literal stage sequence, registered once at module level");
   // A stage starts through `enter(…)`: it marks the stage active AND restarts the boot clock.
   assert.match(src, /const enter = \(stage: BootStageId\) => \{\s*matrixReadiness\.advance\(stage, "active"\);\s*watch = bootWatchStep\(watch, \{ type: "enter", stage, at: Date\.now\(\) \}\);\s*\};/);
@@ -162,8 +162,8 @@ test("the surfaces: the community pane and the encryption section boot through B
   assert.equal(boots.length, 2, `the centre AND the directory boot — found ${boots.length}`);
   assert.match(view, /const directoryBooting = showDirectory && !showTimeline && status !== "ready" && status !== "notoken";/,
     "the directory's condition: only where the centre has nothing to show (`!showTimeline`), and never for a signed-out visitor (the centre's sign-in CTA is the funnel)");
-  assert.match(view, /boot=\{directoryBooting \? <BootSequence keys=\{COMMUNITY_BOOT\} label="Joining the community" onRetry=\{retry\} \/> : null\}/,
-    "…handed to ChannelColumn, which renders it in place of the room list");
+  assert.match(view, /boot=\{directoryBooting \? <BootSequence keys=\{COMMUNITY_BOOT\} label="Joining the community" onRetry=\{retry\} \/>\s*: directorySignIn \? <CommunitySignIn \/> : null\}/,
+    "…handed to ChannelColumn, which renders it in place of the room list (and, signed out on a phone, the sign-in line — task 62)");
   const column = readWhole("../features/community/ChannelColumn.tsx", /<\/div>\s*\);\s*}\s*$/);
   assert.match(column, /\{boot \?\? \(mode === "home" \?/, "the boot takes the LIST's slot — the header Bar and the rail beside it are untouched");
   const section = readWhole("../components/MatrixSettings/EncryptionSection.tsx", /<\/div>\s*\);\s*}\s*$/);

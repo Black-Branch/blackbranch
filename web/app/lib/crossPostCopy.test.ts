@@ -21,22 +21,31 @@ test("the sentence pair, verbatim (the legal page carries the same words)", () =
     "Posting is separate: while an account is linked, your messages here are also posted to that platform unless you pick a different destination in the chat box, and a message posted there carries your name there.");
 });
 
-test("the linking panel says both, as two separate paragraphs, from the one source", () => {
+test("the linking panel: the switch for the link, the posting line and who else sees a link (task 104 fix 1)", () => {
   const panel = stripComments(readFileSync(new URL("../components/AccountLinkPanel.tsx", import.meta.url), "utf8"));
-  const a = panel.indexOf("{LINKING_IS_PRIVATE}");
-  const b = panel.indexOf("{POSTING_IS_SEPARATE}");
-  assert.ok(a > 0 && b > a, "linking first, posting second");
-  assert.match(panel.slice(a, b), /<\/p>\s*<p>/, "two paragraphs — the two things are never run together");
+  // The link's privacy is the switch's own name; the posting line says what leaves the site, true in
+  // every state (its cases are rendered in modAccountWords.render.test.ts); moderators see links.
+  const sw = panel.indexOf('name="Show my linked platforms on my profile"');
+  const post = panel.indexOf("{postingLine && <p data-posting-line=\"\">{postingLine}</p>}");
+  const mods = panel.indexOf("Moderators can see which accounts are linked.");
+  assert.ok(sw > 0 && post > sw && mods > post, "the switch, then the posting line, then the moderators line");
+  assert.match(panel, /unless you pick another place with Send to in the chat box\./, "the way out is named");
+  assert.doesNotMatch(panel, /\{LINKING_IS_PRIVATE\}|\{POSTING_IS_SEPARATE\}|hides it again/, "the panel's paragraphs are gone");
   assert.doesNotMatch(panel, /Linking is private by default|The link shows when you show it/,
     "the old copy, which folded posting into 'the link shows when you show it', is gone");
   // END anchor.
   assert.match(panel.trimEnd(), /\n\}$/);
 });
 
-test("About carries the same two sentences, word for word", () => {
+test("About and the legal page print the pair from its ONE source (task 104 fix 1: no second copy to compare)", () => {
   const about = squash(stripComments(readFileSync(new URL("../about/page.tsx", import.meta.url), "utf8")));
-  assert.ok(about.includes(LINKING_IS_PRIVATE), "About lost the linking sentence");
-  assert.ok(about.includes(POSTING_IS_SEPARATE), "About lost the posting sentence");
+  const legal = squash(stripComments(readFileSync(new URL("../legal/LegalDocument.tsx", import.meta.url), "utf8")));
+  for (const [name, page] of [["About", about], ["the legal page", legal]] as const) {
+    assert.match(page, /import \{ LINKING_IS_PRIVATE, POSTING_IS_SEPARATE \} from "@\/app\/lib\/crossPostCopy";/, `${name} imports the pair`);
+    assert.match(page, /\{LINKING_IS_PRIVATE\}(\{" "\})? \{POSTING_IS_SEPARATE\}/, `${name} prints both, linking first`);
+    assert.ok(!page.includes("Linking an account is private:"), `${name} keeps no copy of its own`);
+  }
+  assert.ok(LINKING_IS_PRIVATE.startsWith("Linking an account is private") && POSTING_IS_SEPARATE.startsWith("Posting is separate"));
   assert.doesNotMatch(about, /when you ask it to/, "the old 'only when you ask it to' claim contradicts the default");
 });
 
@@ -68,7 +77,7 @@ test("the panel's OAuth banner uses it, with the chat box's real stored destinat
 
 test("refusalNote: the platform's state and the fix, in one calm sentence", () => {
   assert.equal(refusalNote("kick", "followers-only"),
-    "Kick is followers-only. Follow on Kick to post there, or change Send to.");
+    "Kick only lets followers chat here — Follow on Kick, then send again.");
   assert.equal(refusalNote("twitch", "subscribers-only"),
     "Twitch is subscribers-only. Subscribe on Twitch to post there, or change Send to.");
   assert.equal(refusalNote("kick", "you're banned there"),
@@ -82,9 +91,15 @@ test("refusalNote: the platform's state and the fix, in one calm sentence", () =
 
 test("refusalNoteForms: the full sentence plus shorter forms for a narrow composer, each with the fix", () => {
   assert.deepEqual(refusalNoteForms("kick", "followers-only"), [
-    "Kick is followers-only. Follow on Kick to post there, or change Send to.",
-    "Kick is followers-only — tap Send to",
+    "Kick only lets followers chat here — Follow on Kick, then send again.",
+    "Kick: followers only — tap Send to",
     "Follow on Kick",
+  ]);
+  // ADR 0151: with the channel page known, the streamer is named and a Follow button carries the fix.
+  assert.deepEqual(refusalNoteForms("kick", "followers-only", { url: "https://kick.com/channel", name: "Streamer" }), [
+    "Kick only lets followers chat here — Follow Streamer on Kick, then send again.",
+    "Kick only lets followers chat here",
+    "Kick: followers only",
   ]);
   assert.deepEqual(refusalNoteForms("twitch", "subscribers-only"), [
     "Twitch is subscribers-only. Subscribe on Twitch to post there, or change Send to.",
@@ -103,7 +118,7 @@ test("refusalNoteForms: the full sentence plus shorter forms for a narrow compos
   ]);
   for (const r of ["followers-only", "subscribers-only", "you're banned there", "channel suspended"]) {
     const forms = refusalNoteForms("streamplace", r);
-    assert.match(forms[0]!, /Send to/, "the long form is the full sentence, fix included");
+    assert.match(forms[0]!, /Send to|send again/, "the long form is the full sentence, fix included");
     for (let i = 1; i < forms.length; i++) assert.ok(forms[i]!.length < forms[i - 1]!.length, "each form is shorter than the last");
   }
 });

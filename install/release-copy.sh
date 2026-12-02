@@ -2,7 +2,9 @@
 # What a release is made of — ONE selection, used by install.sh (a checkout or an unpacked release
 # copied onto the box) and by tools/release.mjs (the source tarball a signed release pins):
 #
-#   release-copy.sh <source tree> <destination>
+#   release-copy.sh [--with-test-fixtures] <source tree> <destination>
+#                                             --with-test-fixtures: keep install/fixtures/ (the public
+#                                             cut: its tests need them); a release and a box never do
 #   release-copy.sh --forbidden < paths       the paths (one per line, relative to a tree's root)
 #                                             that install/release-forbidden.txt refuses
 #
@@ -54,6 +56,10 @@ if [ "${1:-}" = --forbidden ]; then forbidden; exit 0; fi
 # so the migration chain before it stays out of a release.
 FIRST_BASELINE_VERSION=146
 
+# install/fixtures/ is what the tests drive (the published preview.5 updater, kept byte for byte): an
+# operator's server never gets an old host command it could run by mistake.
+fixtures=(--exclude='/install/fixtures/')
+if [ "${1:-}" = --with-test-fixtures ]; then fixtures=(); shift; fi
 src="${1:?usage: release-copy.sh <source> <destination>}"; dest="${2:?usage: release-copy.sh <source> <destination>}"
 if [ ! -f "$src/install/compose.yaml" ] || [ ! -d "$src/migrations/baseline" ]; then
   echo "release-copy: $src is not a release or checkout" >&2; exit 1
@@ -111,7 +117,7 @@ rsync -a --delete --checksum --itemize-changes \
   --exclude='node_modules/' --exclude='.next/' --exclude='.git' "${nested[@]}" \
   --include='.env.example' --exclude='.env*' --exclude='CLAUDE.md' --exclude='AGENTS.md' \
   --exclude='/stream-api/owner/' --exclude='/stream-ingest/owner/' --exclude='/web/app/(owner)/' \
-  --exclude='/stream-ingest/config/' "${private[@]}" \
+  --exclude='/stream-ingest/config/' "${private[@]}" "${fixtures[@]}" \
   --include='/config/***' --include='/install/***' --include='/stream-api/***' \
   --include='/stream-ingest/***' --include='/web/***' \
   --include='/migrations/' --include='/migrations/README.md' --include='/migrations/baseline/***' "${newer[@]}" \

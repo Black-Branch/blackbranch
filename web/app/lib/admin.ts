@@ -2,7 +2,7 @@ import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { checkAccountCanonicalsCeiling, checkModerationCeiling, type CeilingOptions } from "./modCeiling";
 import { authRefusal } from "./siteSession";
-import { MOD_GATE_SQL, passesModGate, type ModGateRow } from "./modRole";
+import { MOD_GATE_SQL, actsAsModerator, passesModGate, type ModGateRow } from "./modRole";
 
 // Privilege ceiling for destructive moderation (ban/timeout/purge/merge): only an admin
 // may act on an admin, a moderator or Staff, whether targeted by matrix id or by a linked
@@ -44,6 +44,12 @@ export async function isModUser(): Promise<boolean> {
   return passesModGate(rows[0]);
 }
 
+// Whether an account acts as a moderator now (modRole.ts actsAsModerator): for a route that serves
+// everyone but shows a moderator more — a banned or timed-out mod sees what everyone sees.
+export function isModerator(matrixId: string): Promise<boolean> {
+  return actsAsModerator((sql, params) => pool.query(sql, params), matrixId);
+}
+
 // Returns the signed-in mod/admin's matrix id, or a ready-to-return error
 // Response (401/403) if not. A banned or timed-out mod is refused (modRole.ts).
 export async function requireMod(): Promise<string | Response> {
@@ -52,6 +58,19 @@ export async function requireMod(): Promise<string | Response> {
   const { rows } = await pool
     .query<ModGateRow>(MOD_GATE_SQL, [session.user.id])
     .catch(() => ({ rows: [] as ModGateRow[] }));
-  if (!passesModGate(rows[0])) return new Response("Forbidden", { status: 403 });
+  if (!passesModGate(rows[0])) {
+    const res = new Response("Forbidden", { status: 403 });
+    refusedAccounts.set(res, session.user.id);
+    return res;
+  }
   return session.user.id;
+}
+
+// The signed-in account a requireMod refusal turned away, for the refusal's log line (modRefusal.ts):
+// kept beside the Response, never in it, so nothing of it reaches the person refused.
+const refusedAccounts = new WeakMap<Response, string>();
+
+/** The account id `res` (a requireMod refusal) was refused for: null when signed out. */
+export function refusedAccount(res: Response): string | null {
+  return refusedAccounts.get(res) ?? null;
 }

@@ -105,7 +105,7 @@ export default function PollCard({
             className="shrink-0 tabular-nums font-semibold"
             style={{ fontSize: "var(--text-chat-md)", color: done ? (poll.status === "cancelled" ? "#f87171" : WIN) : ACCENT }}
           >
-            {done ? (poll.status === "cancelled" ? "Cancelled" : "Final") : fmtRemaining(poll.endsAt - nowTick)}
+            {done ? (poll.status === "cancelled" ? "Canceled" : "Final") : fmtRemaining(poll.endsAt - nowTick)}
           </span>
         </div>
         {poll.createdByName && (

@@ -303,7 +303,8 @@ test("a manual retry keeps what the session learned about the transport", () => 
 
 test("three hardenings: MediaSession play goes through tryPlay, the dead needsTap branch is gone, a track without msid still plays", () => {
   const src = readPlayer();
-  assert.match(src, /ms\.setActionHandler\("play", tryPlay\)/);
+  // Through tryPlay — and a lock-screen play is the viewer's, so it clears their pause (task 92).
+  assert.match(src, /ms\.setActionHandler\("play", \(\) => \{ viewerPausedRef\.current = false; tryPlay\(\); \}\)/);
   assert.doesNotMatch(src, /if \(needsTap\) \{ tryPlay\(\); return; \}/, "the tap-to-play button covers the video; this branch was unreachable");
   assert.match(src, /synthetic\.addTrack\(e\.track\)/);
 });
@@ -313,7 +314,10 @@ test("compatibility mode cannot hang on Connecting…", () => {
   // "Connecting…" up forever; the watchdog covers HLS as well as WebRTC.
   const src = readPlayer();
   assert.match(src, /start\(\)\.catch\(\(\) => \{ if \(!cancelled\) giveUp\(\); \}\);/);
-  assert.match(src, /if \(!cancelled && !playedOnce\) giveUp\(\);\s*\}, CONNECT_TIMEOUT_MS\);/);
+  // The start is judged once per CONNECT_TIMEOUT_MS window; a window the page was hidden for is
+  // re-armed rather than judged (task 92, streamplaceReconnect.render.test.ts runs both).
+  assert.match(src, /const judgeStart = \(\) => \{\s*if \(cancelled \|\| playedOnce\) return;/);
+  assert.match(src, /watchdog = setTimeout\(judgeStart, Math\.max\(0, CONNECT_TIMEOUT_MS - \(Date\.now\(\) - windowFrom\)\)\);\s*return;\s*\}\s*giveUp\(\);\s*\};\s*watchdog = setTimeout\(judgeStart, CONNECT_TIMEOUT_MS\);/);
   assert.match(src, /playedOnce = true; clearStall\(\)/, "a real `playing` must disarm the watchdog");
   assert.match(src, /cancelled = true;\s*clearTimeout\(watchdog\);/, "the cleanup must clear the watchdog first");
 });
@@ -417,6 +421,14 @@ test("the player schedules from the ladder and takes its budget from this module
     "the cap applies only through retryBudgetSpent — a session that has played is never capped");
   assert.doesNotMatch(src, /retryCountRef\.current >= MAX_RECONNECTS/, "a raw cap check is back");
   assert.doesNotMatch(src, /const CONNECT_TIMEOUT_MS =/, "the connect deadline must not be redefined in the player");
-  assert.match(src, /watchdogVerdict\(\{ phase, elapsedMs: Date\.now\(\) - startedAt, answeredAtMs: answeredAt, everConnected: everConnectedRef\.current \}\)/,
+  assert.match(src, /watchdogVerdict\(\{\s*phase, elapsedMs: Date\.now\(\) - startedAt, answeredAtMs: answeredAt, everConnected: everConnectedRef\.current,\s*hiddenDuringAttempt: wasHidden\(\),\s*\}\)/,
     "the watchdog is judged by the policy module, by phase");
+});
+
+test("watchdog: an attempt the page was hidden for is retried, never handed the choice panel (ticket #265)", () => {
+  const late = { phase: "connect" as const, elapsedMs: 10 * 60_000, answeredAtMs: 900, everConnected: false };
+  assert.deepEqual(watchdogVerdict(late), { kind: "fallback" }, "visible all along: the choice, as before");
+  assert.deepEqual(watchdogVerdict({ ...late, hiddenDuringAttempt: true }), { kind: "reconnect" });
+  assert.deepEqual(watchdogVerdict({ ...late, elapsedMs: 3000, hiddenDuringAttempt: true }), { kind: "wait", ms: CONNECT_TIMEOUT_MS - 3000 },
+    "hidden changes the verdict at the deadline, not the deadline");
 });

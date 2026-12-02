@@ -69,9 +69,16 @@ test("wiring: Clear saved goes through the same check before the value is remove
   assert.ok(check > 0 && clear > 0 && check < clear, "the check runs before the saved value is removed");
   assert.match(del, /paymentSwitchRefusal\(off, await entitledCountFor\(pool, off\), paymentConfirmParam\(req\.nextUrl\)\)/);
   const cards = stripComments(read("app/features/instance/KeyCards.tsx"));
-  const fn = cards.slice(cards.indexOf("async function clear("), cards.indexOf("async function find("));
+  // Re-pinned by task 101's review (A3): the clear is one function, clearSaved, that the row's Clear
+  // and the locked row's Clear saved both call.
+  const fn = cards.slice(cards.indexOf("async function clearSaved("), cards.indexOf("function ClearUnderLock("));
+  assert.ok(fn.length > 100, "premise: clearSaved is where it was");
   assert.match(fn, /window\.confirm\(paymentSwitchWarning\(j\.provider, j\.count\)\)/);
-  assert.match(fn, /return clear\(j\.count\);/, "the confirmed retry sends the count it showed");
+  assert.match(fn, /return clearSaved\(k, label, note, done, j\.count\);/, "the confirmed retry sends the count it showed");
+  const rowClear = cards.slice(cards.indexOf("async function clear("), cards.indexOf("async function find("));
+  assert.match(rowClear, /clearSaved\(k, label, note,/, "the row's Clear goes through it");
+  const underLock = cards.slice(cards.indexOf("function ClearUnderLock("), cards.indexOf("function ClearUnderLock(") + 900);
+  assert.match(underLock, /clearSaved\(k, label, note,/, "the locked row's Clear saved goes through it");
   assert.doesNotMatch(cards, /onClick=\{clear\}/, "a bare onClick would hand the click event in as the confirmed count");
   assert.match(cards.trimEnd(), /\}$/, "vacuity anchor: the panel file was read to its end");
 });

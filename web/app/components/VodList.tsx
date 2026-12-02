@@ -22,7 +22,7 @@ export default function VodList({
   onPick: (v: Vod) => void;
 }) {
   return (
-    <div className="absolute inset-0 overflow-y-auto no-scrollbar">
+    <div className="absolute inset-0 overflow-y-auto no-scrollbar page-text-scope">
       <ul className="divide-y divide-edge">
         {vods.map((v) => {
           const active = v.id === activeId;

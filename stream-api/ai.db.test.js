@@ -141,3 +141,35 @@ test('AI reports and routes, against a real database', async (t) => {
   assert.equal((await ai.routesView()).slots.find((s) => s.id === 'zz.chat').running, false, 'a silent package still reads as running');
   await ai.stop();
 });
+
+// A slot THIS process once registered (a site plugin's, e.g. the removed radio DJ, ADR 0146) keeps
+// its site.ai_slots row — nothing deletes it. stream-api is the process that would run it, so a row
+// it no longer declares is not a task of this build: GET /ai/routes must not list it (it read as
+// "running" with no route, on every load).
+test('a stream-api slot this process no longer registers is not listed — at the first view, after a restart, on a retry', async (t) => {
+  if (!URL) {
+    assert.ok(!process.env.CI, 'SQL_PARSE_DATABASE_URL must be set in CI — this gate must not skip itself there');
+    t.skip('SQL_PARSE_DATABASE_URL not set');
+    return;
+  }
+  const pool = new Pool({ connectionString: URL, max: 2 });
+  const clean = () => pool.query(`DELETE FROM site.ai_slots WHERE slot_id LIKE 'zz%'`);
+  t.after(async () => { await clean(); await pool.end(); });
+  await clean();
+  await pool.query(`INSERT INTO site.ai_slots (slot_id, package, owner, kind, needs, label, description, last_reported_at)
+    VALUES ('zz.gone', 'stream-api', 'plugin:zzold', 'chat', '{}', 'ZZ gone', 'a removed plugin task', now() - interval '3 days')`);
+  for (const run of ['first', 'restart']) {
+    const ai = createAi({ config: fakeConfig({ 'ai.mode': 'simple' }), env: {}, log: quiet });
+    ai.registerSlots('zzlive', [{ id: 'zz.live', kind: 'chat', label: 'ZZ live' }]);
+    await ai.start({ pool });
+    await pool.query(`INSERT INTO site.ai_slots (slot_id, package, owner, kind, needs, label, description, last_reported_at)
+      VALUES ('zz.live', 'stream-api', 'plugin:zzlive', 'chat', '{}', 'ZZ live', 'registered', now()) ON CONFLICT (slot_id) DO NOTHING`);
+    for (const view of ['view', 'retry']) {
+      const ids = (await ai.routesView()).slots.map((s) => s.id);
+      assert.ok(ids.includes('zz.live'), `${run}/${view}: a registered stream-api plugin slot is missing (vacuity)`);
+      assert.equal(ids.includes('zz.gone'), false, `${run}/${view}: the removed plugin's slot is listed`);
+    }
+    await ai.stop();
+  }
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM site.ai_slots WHERE slot_id = 'zz.gone'`)).rows[0].n, 1, 'the row is kept, not deleted');
+});

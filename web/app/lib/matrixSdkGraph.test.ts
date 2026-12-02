@@ -10,8 +10,8 @@ import { stripComments } from "./testSource.ts";
 // The SDK is the heaviest dependency in the app (~700 KB raw / ~193 KB gz
 // before crypto even loads), and the whole lazy-start design exists so nobody
 // pays for it without Matrix intent: MatrixClientContext loads it via
-// `await import`, and MatrixPanel / MatrixView / MatrixSettings /
-// SecureAccountPromptInner are next/dynamic boundaries.
+// `await import`, and MatrixPanel / MatrixView / MatrixSettings
+// are next/dynamic boundaries.
 //
 // One static VALUE import from the eager graph defeats all of that at once:
 // a module importing { RoomEvent } for a single enum string can carry the SDK

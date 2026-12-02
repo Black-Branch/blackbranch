@@ -1,8 +1,8 @@
 // The support ledger's two new writers against a REAL Postgres (v154), and every consumer's answer:
 //   • POST /support/reverse — a refund or dispute writes a NEGATIVE row keyed to the original
 //     event (idempotent per refund, partial = its share, never more than remains, restorable).
-//     Lifetime support + tier (aggregates → /user/lookup) and sponsor weighting go DOWN; the
-//     per-stream bar (supportbar.init) does NOT move, and nothing reaches the timer or the meter.
+//     The ledger nets it and sponsor weighting goes DOWN; /user/lookup carries no money; the
+//     per-stream bar (supportbar.init) does NOT move, and nothing reaches the timer.
 //   • POST /support/reconcile — an unpriced payment credited under its STORED event_id with no
 //     effects; a re-post of that event is a duplicate before and after.
 // Fixtures are scoped to ids beginning `g1test` and removed before and after.
@@ -68,7 +68,7 @@ test('support ledger reversals and reconciliation against real Postgres', async 
   const frames = [];
   const barAdds = [];
   const alert = createAlert({
-    broadcast: (m) => frames.push(m), bufferPush: () => {}, obs: null, tts: null, lights: null,
+    broadcast: (m) => frames.push(m), bufferPush: () => {}, obs: null, tts: null, outputs: null,
     supportBar: { add: (v) => { barAdds.push(v); return { deltaSeconds: 0 }; } },
     logSupport: recordSupport, logUnpriced: recordUnpriced, persistCard: async () => null,
   });
@@ -99,8 +99,14 @@ test('support ledger reversals and reconciliation against real Postgres', async 
         console.warn = (...a) => { if (/refresh failed/.test(a.join(' '))) failed = true; };
         try {
           await client.query('BEGIN');
+          // The rebuild is an INSERT … SELECT over every person: a person another file deletes while it
+          // runs (a fixture cleanup, an identity merge — not every deleter takes `serially`) fails its
+          // foreign key and aborts this transaction (measured: 3 of 20 full runs). SHARE mode keeps every
+          // writer of stream.users waiting until this transaction rolls back; taken first, so this
+          // transaction holds nothing else they could be waiting on (owner/temperament.db.test.js).
+          await client.query('LOCK TABLE stream.users IN SHARE MODE');
           const db = { query: (...a) => client.query(...a) };
-          await createAggregates({ pool: db, schedule: () => {}, excludeEventTypes: [] }).requestAggregateRefresh();
+          await createAggregates({ pool: db, schedule: () => {} }).requestAggregateRefresh();
           return failed ? null : await read(db);
         } finally {
           Object.assign(console, saved);
@@ -112,10 +118,11 @@ test('support ledger reversals and reconciliation against real Postgres', async 
     }
     throw new Error('the aggregate rebuild failed three times');
   };
-  const supportOf = (canonical) => withRebuilt(async (db) => {
-    const r = await db.query(`SELECT support FROM stream.user_stats WHERE user_id = $1`, [canonical]);
-    return r.rows[0] ? Number(r.rows[0].support) : null;
-  });
+  // What the ledger still counts of the donation: the original row netted with its reversals.
+  // (Task 81: nothing keeps a per-person lifetime total any more; the ledger is the money memory.)
+  const supportOf = async () => Number((await pool.query(
+    `SELECT e.amount_usd + COALESCE((SELECT SUM(x.amount_usd) FROM stream.support_events x WHERE x.reverses_id = e.id), 0) AS net
+       FROM stream.support_events e WHERE e.id = $1`, [orig.id])).rows[0].net);
   const barTotal = () => quietly(() => createSupportBar({ pool, broadcast: () => {}, getStreamId: async () => SESSION, earnTime: () => 0 }).init());
 
   // A native $10 donation (as /chat/event's donation handler sends it).
@@ -127,8 +134,8 @@ test('support ledger reversals and reconciliation against real Postgres', async 
   assert.ok(orig, 'the donation did not write its ledger row — every check below would be vacuous');
   const canonical = orig.user_id;
 
-  await t.test('before any refund: lifetime support and the bar both read the donation', async () => {
-    assert.equal(await supportOf(canonical), 10);
+  await t.test('before any refund: the ledger and the bar both read the donation', async () => {
+    assert.equal(await supportOf(), 10);
     assert.equal(await barTotal(), 10);
   });
 
@@ -149,8 +156,8 @@ test('support ledger reversals and reconciliation against real Postgres', async 
     assert.ok(sponsorResets >= 1, 'the sponsor pool was not rebuilt from the ledger');
   });
 
-  await t.test('consumers after the partial refund: lifetime support and /user/lookup go down; the per-stream bar does not', async () => {
-    assert.equal(await supportOf(canonical), 5, 'lifetime support (aggregates) ignored the reversal');
+  await t.test('consumers after the partial refund: the ledger nets it, /user/lookup carries no money at all; the per-stream bar does not move', async () => {
+    assert.equal(await supportOf(), 5, 'the ledger did not net the reversal');
     assert.equal(await barTotal(), 10, 'the per-stream bar summed the reversal — it must stay untouched');
     const body = await withRebuilt(async (db) => {
       const lroutes = {};
@@ -160,7 +167,8 @@ test('support ledger reversals and reconciliation against real Postgres', async 
       await lroutes['/user/lookup']({ query: { canonicalId: canonical } }, res);
       return out;
     });
-    assert.equal(Number(body.support), 5, '/user/lookup (the tier read) still carries the refunded money');
+    assert.ok(body && body.name !== undefined, 'the lookup answered');
+    assert.equal(Object.hasOwn(body, 'support') || Object.hasOwn(body, 'supportTier'), false, '/user/lookup still carries a lifetime support figure');
   });
 
   await t.test('sponsor weighting nets the reversal onto its original', async () => {
@@ -179,7 +187,7 @@ test('support ledger reversals and reconciliation against real Postgres', async 
     assert.equal(full.body.amountUsd, -5, 'a full reversal after a partial one must take only the remainder');
     const none = await call('/support/reverse', { kind: 'donation', spendId: SPEND, ref: 'stripe:refund:g1test-re2', reason: 'refund' });
     assert.deepEqual(none.body, { ok: true, amountUsd: 0 });
-    assert.equal(await supportOf(canonical), 0);
+    assert.equal(await supportOf(), 0);
   });
 
   await t.test('a won dispute restores what its reversal took, once', async () => {
@@ -187,7 +195,7 @@ test('support ledger reversals and reconciliation against real Postgres', async 
     assert.equal(r.body.amountUsd, 5);
     const again = await call('/support/reverse', { kind: 'donation', spendId: SPEND, ref: 'stripe:dispute:g1test-dp1', reason: 'restore' });
     assert.deepEqual(again.body, { ok: true, deduped: true });
-    assert.equal(await supportOf(canonical), 5);
+    assert.equal(await supportOf(), 5);
   });
 
   await t.test('a refund of a payment the ledger never credited is HELD (202), and writes no ledger row', async () => {

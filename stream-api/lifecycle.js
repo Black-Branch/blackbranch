@@ -6,6 +6,11 @@
 
 const { PLATFORM_LIVENESS: { RESUME_GRACE_MS } } = require('./platformLiveness.generated');
 
+// A stream is live while its newest viewer snapshot (stream-ingest's poller posts one a minute to
+// POST /viewer-snapshot below, the only writer of the table) is younger than this. night-liveness.js
+// reads the same window across a restart: a gap up to it since the last snapshot stands.
+const HEARTBEAT_MS = 10 * 60_000;
+
 // A YouTube video id is exactly 11 URL-safe base64 characters.
 function youtubeVideoId(v) {
   return typeof v === 'string' && /^[A-Za-z0-9_-]{11}$/.test(v) ? v : null;
@@ -39,6 +44,13 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
   // The last resume (liveState's grace for it). In memory: a restart drops it, by which time the
   // poller has long posted the reopened session's first heartbeat.
   let resumed = null; // { streamId, at }
+  // The LIVE YouTube broadcast id, as the latest snapshot said it ({ streamId, id }; id null once
+  // YouTube is confirmed off). Kept here, not in the session row: the row's yt_video_id is the
+  // stream's RECORD (the broadcast "replay the last stream" plays afterwards), and erasing it the
+  // moment YouTube ended — while Twitch or Kick kept the session open — left the ended row blank.
+  // In memory: a restart drops it, and liveState() then reads the record and the last stored
+  // snapshot until the poller's next one (≤ 60 s) arrives.
+  let liveYt = null;
   const activeForcedEnd = () =>
     forcedEnd && now() - forcedEnd.at <= FORCED_END_TTL_MS ? forcedEnd : null;
   // Heartbeat liveness, shared by /stream/current and /bot/stream-state. A
@@ -55,13 +67,21 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
     return f ? { live: false, forcedEndAt: f.at, liveness: liveness() } : { live: false, liveness: liveness() };
   }
 
+  // What the latest snapshot for this session said; before this process has seen one (a restart),
+  // the session's record while the last stored snapshot still counted YouTube viewers — so a
+  // restart mid-stream neither swaps a live embed for the channel form nor revives an ended one.
+  function liveYouTubeId(session, lastSnapshot) {
+    if (liveYt && liveYt.streamId === String(session.stream_id)) return liveYt.id;
+    return lastSnapshot && lastSnapshot.youtube != null ? (session.yt_video_id ?? null) : null;
+  }
+
   async function liveState() {
     const r = await pool.query(
       `SELECT stream_id, started_at, yt_video_id FROM stream.sessions
        WHERE ended_at IS NULL ORDER BY started_at DESC LIMIT 1`
     );
     if (!r.rows.length) return offlineState();
-    const HEARTBEAT_MIN = 10, START_GRACE_MIN = 10;
+    const HEARTBEAT_MIN = HEARTBEAT_MS / 60_000, START_GRACE_MIN = 10;
     const v = await pool.query(
       `SELECT twitch, youtube, kick, streamplace, total,
               (recorded_at > NOW() - INTERVAL '${HEARTBEAT_MIN} minutes') AS fresh
@@ -91,7 +111,7 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
       startedAt: r.rows[0].started_at,
       // The LIVE YouTube broadcast id — null until ingest has confirmed
       // one; the site embeds by id when present, by channel otherwise.
-      ytVideoId: r.rows[0].yt_video_id ?? null,
+      ytVideoId: liveYouTubeId(r.rows[0], v.rows[0]),
       viewers: v.rows[0] ? { twitch: v.rows[0].twitch, youtube: v.rows[0].youtube,
                              kick: v.rows[0].kick, streamplace: v.rows[0].streamplace,
                              total: v.rows[0].total } : null,
@@ -199,14 +219,22 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
       );
       // The live broadcast id rides on every snapshot. Validated HERE,
       // the trust boundary: only an 11-char YouTube id reaches the embed URL;
-      // anything else (absent, '', junk) writes NULL and the site falls back
-      // to the channel form. Every snapshot rewrites the column; stream-ingest
-      // decides when the id is gone (it sends the chat watcher's verified-live
-      // id, '' once YouTube is confirmed off).
-      await pool.query(
-        `UPDATE stream.sessions SET yt_video_id = $2 WHERE stream_id = $1`,
-        [streamId, youtubeVideoId(ytVideoId)]
-      );
+      // anything else (absent, '', junk) counts as "no live broadcast" and the
+      // site falls back to the channel form. stream-ingest decides when the id
+      // is gone (it sends the chat watcher's verified-live id, '' once YouTube
+      // is confirmed off). A confirmed id is also the session's record and is
+      // written onto the row; no id never erases it — YouTube usually ends
+      // before the other platforms, and the ended row must still name the
+      // broadcast. A new broadcast mid-stream (YouTube restarted) replaces it:
+      // the record is the stream's LAST YouTube broadcast.
+      const id = youtubeVideoId(ytVideoId);
+      liveYt = { streamId: String(streamId), id };
+      if (id) {
+        await pool.query(
+          `UPDATE stream.sessions SET yt_video_id = $2 WHERE stream_id = $1`,
+          [streamId, id]
+        );
+      }
       res.json({ ok: true });
     }));
 
@@ -220,4 +248,4 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
   return { liveState, registerLifecycleRoutes };
 }
 
-module.exports = { createLifecycle };
+module.exports = { createLifecycle, HEARTBEAT_MS };

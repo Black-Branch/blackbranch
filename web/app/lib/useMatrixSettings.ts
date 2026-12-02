@@ -10,6 +10,7 @@ import type { Device, EncryptionFlow } from "@/app/lib/matrixCrypto";
 import { useMatrixVerification } from "@/app/lib/useMatrixVerification";
 import { useMatrixEncryptionSetup } from "@/app/lib/useMatrixEncryptionSetup";
 import { getJson } from "@/app/lib/http";
+import { deviceTrust, needsAttention } from "@/app/lib/deviceTrust";
 
 // Re-export the shared types so existing consumers keep importing them from here.
 export type { Device, RestoreProgress, VerifyPhase, EncryptionFlow } from "@/app/lib/matrixCrypto";
@@ -33,6 +34,7 @@ export function useMatrixSettings({
 
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [accountUrl, setAccountUrl] = useState<string | null>(null);
+  const [siteDevices, setSiteDevices] = useState<ReadonlySet<string>>(() => new Set());
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeErrors, setRemoveErrors] = useState<Record<string, string>>({});
 
@@ -117,22 +119,17 @@ export function useMatrixSettings({
   useEffect(() => {
     if (crossSigningOk === null || devices === null) return;
     if (!crossSigningOk) { onEncryptionChange?.("red"); return; }
-    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
     const now = Date.now();
-    const hasOtherIssues = devices.some((d) => {
-      if (d.device_id === currentDeviceId) return false;
-      if (d.verified === false) return true;
-      if (d.last_seen_ts != null && now - d.last_seen_ts > thirtyDays) return true;
-      return false;
-    });
+    const hasOtherIssues = devices.some((d) => needsAttention(d, currentDeviceId, now));
     onEncryptionChange?.(hasOtherIssues ? "yellow" : "green");
   }, [crossSigningOk, devices, currentDeviceId, onEncryptionChange]);
 
   // ── Device fetch ────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    getJson<{ devices?: Device[]; accountUrl?: string }>("/api/matrix/devices")
+    getJson<{ devices?: Device[]; accountUrl?: string; siteDevices?: unknown }>("/api/matrix/devices")
       .then((d) => {
+        setSiteDevices(new Set(Array.isArray(d.siteDevices) ? d.siteDevices.filter((x): x is string => typeof x === "string") : []));
         setDevices(d.devices?.map((dev: Device) => ({ ...dev, verified: null })) ?? []);
         if (d.accountUrl) setAccountUrl(d.accountUrl);
       })
@@ -144,21 +141,15 @@ export function useMatrixSettings({
     const crypto = client.getCrypto?.();
     const userId = client.getUserId();
     if (!crypto || !userId) return;
-    Promise.allSettled(
-      devices.map(async (d) => {
-        const vs = await crypto.getDeviceVerificationStatus(userId, d.device_id).catch(() => null);
-        return { device_id: d.device_id, verified: vs?.crossSigningVerified ?? false };
-      })
-    ).then((results) => {
-      setDevices((prev) => {
-        if (!prev) return prev;
-        const map: Record<string, boolean> = {};
-        for (const r of results) {
-          if (r.status === "fulfilled") map[r.value.device_id] = r.value.verified;
-        }
-        return prev.map((d) => (d.device_id in map ? { ...d, verified: map[d.device_id] } : d));
+    // The account's own key list, fetched fresh: the site's own announcements session (the server's
+    // id) is spared only while it has no keys; every other device is judged as before.
+    void crypto.getUserDeviceInfo([userId], true)
+      .then((m) => new Set(m.get(userId)?.keys() ?? []), () => null)
+      .then((known) => deviceTrust(devices.map((d) => d.device_id), known, currentDeviceId,
+        async (id) => (await crypto.getDeviceVerificationStatus(userId, id).catch(() => null))?.crossSigningVerified ?? false, siteDevices))
+      .then((map) => {
+        setDevices((prev) => (prev ? prev.map((d) => (d.device_id in map ? { ...d, ...map[d.device_id] } : d)) : prev));
       });
-    });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on devices?.LENGTH, never on `devices`: this effect WRITES devices (setDevices below mints a new array), so listing the array itself is an unconditional infinite loop. Verification status is fetched once per device list, which is what the length identifies
   }, [status, client, devices?.length]);
 

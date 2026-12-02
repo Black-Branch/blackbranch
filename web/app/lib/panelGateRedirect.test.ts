@@ -27,7 +27,12 @@ test("each gated panel page checks on the server and redirects before it returns
     const src = stripComments(readFileSync(join(main, page), "utf8"));
     const at = src.search(gate);
     assert.ok(at >= 0, `${page} lost its server-side gate`);
-    assert.ok(at < src.indexOf("return "), `${page} must redirect before its first return`);
+    // Task 62: the one return allowed before the gate is a signed-out visitor's "Sign in to see
+    // this" (SignInToSee), which shows nothing of the page.
+    const signedOut = src.indexOf("if (!(await isSignedIn())) return <SignInToSee />;");
+    assert.ok(signedOut >= 0 && signedOut < at, `${page}: the signed-out answer comes first`);
+    const firstOther = src.indexOf("return ", signedOut + "if (!(await isSignedIn())) return".length);
+    assert.ok(at < firstOther, `${page} must redirect before it returns the page`);
   }
 });
 

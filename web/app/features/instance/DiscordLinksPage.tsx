@@ -8,26 +8,28 @@
 //
 // Every route behind this checks is_admin itself; this component being admin-only is not the guard.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import type { DiscordRoomView, DiscordView } from "@/app/lib/community/discordAdmin";
 import type { BotView } from "@/app/lib/community/discordImportAdmin";
 import type { SetupPage } from "@/app/lib/setup/setupPages";
-import { ago, btn, card, chip, h2, input } from "./parts";
+import { ago, btn, card, h2, input } from "./parts";
+import { SettingRow, StateLabel } from "@/app/components/SettingRows";
 import DiscordBotStep from "./DiscordBotStep";
 import DiscordImportStep from "./DiscordImportStep";
+import DiscordForumCard from "./DiscordForumCard";
 
 const LONG_MS = 120_000;
 const STATE_WORDS = { on: "on", off: "off", waiting: "waiting" } as const;
 const STATE_DOT = { on: "bg-green-400", off: "bg-surface-4", waiting: "bg-amber-400" } as const;
 
 /** The bridge's own word on a room's link. */
-function linkStatus(r: DiscordRoomView): { words: string; tone: string } {
-  if (r.bridged) return { words: "Linked", tone: "text-green-300" };
-  if (r.channelId) return { words: "Waiting for the bridge", tone: "text-amber-300" };
-  if (r.see !== "everyone" || r.post !== "everyone") return { words: "Only rooms everyone can see and post in", tone: "text-muted" };
-  if (!r.made) return { words: "Not made yet", tone: "text-muted" };
-  return { words: "Not linked", tone: "text-muted" };
+function linkStatus(r: DiscordRoomView): { words: string; tone: "good" | "warn" | "plain" } {
+  if (r.bridged) return { words: "Linked", tone: "good" };
+  if (r.channelId) return { words: "Waiting for the bridge", tone: "warn" };
+  if (r.see !== "everyone" || r.post !== "everyone") return { words: "Not open to everyone", tone: "plain" };
+  if (!r.made) return { words: "Not made yet", tone: "plain" };
+  return { words: "Not linked", tone: "plain" };
 }
 
 export default function DiscordLinksPage({ note, guide }: { note: (m: string) => void; guide: SetupPage | null }) {
@@ -45,6 +47,18 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : "could not load"));
   }, []);
   useEffect(() => { load(); }, [load]);
+  // A link the bridge holds that the panel's row does not name yet (made outside the panel): recorded
+  // once, by the same refresh "Check again" makes.
+  const recording = useRef(false);
+  useEffect(() => {
+    if (!view || recording.current || !view.canCall || view.unrecorded < 1) return;
+    recording.current = true;
+    postJson("/api/admin/community/discord/refresh", undefined, "POST", { timeoutMs: LONG_MS })
+      .then((res) => res.json().catch(() => ({})))
+      .then((j: { words?: string; error?: string }) => { if (j.words || j.error) note(j.words ?? j.error ?? ""); })
+      .catch(() => {})
+      .finally(load);
+  }, [view, load, note]);
 
   const act = useCallback(async (key: string, url: string, method: "POST" | "DELETE", body?: unknown) => {
     setBusy(key);
@@ -73,35 +87,39 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
         <div className="flex flex-wrap items-center gap-2">
           <span aria-hidden className={`size-2 rounded-full ${STATE_DOT[view.bridge.state]}`} />
           <h2 className={h2}>Discord bridge: {STATE_WORDS[view.bridge.state]}</h2>
+          {!view.canCall && <StateLabel tone="warn">Not reachable</StateLabel>}
         </div>
         <p className="text-xs text-secondary">{view.bridge.words}</p>
-        {!view.canCall && view.bridge.state !== "off" && (
-          <p className="text-xs text-amber-300">This install cannot ask its server to reach the bridge, so nothing can be linked from here.</p>
+        {/* What to do, true on every install: the controls below stay disabled until a bridge answers. */}
+        {!view.canCall && (
+          <p className="text-xs text-amber-300">A bridge on another machine: set its address and key in the Bridge card below.</p>
         )}
       </section>
 
-      <DiscordBotStep key={botKey} note={note} onBot={setBot} guide={guide} />
-      <DiscordImportStep bot={bot} note={note} onImported={() => { setBotKey((k) => k + 1); load(); }} />
+      {view.remote ? (
+        <section className={card} aria-label="Bridge on another machine" data-discord-remote>
+          <SettingRow layout="line" title name="1–2. The bot and the import" state={<StateLabel>On the bridge&apos;s machine</StateLabel>} />
+        </section>
+      ) : (
+        <>
+          <DiscordBotStep key={botKey} note={note} onBot={setBot} guide={guide} />
+          <DiscordImportStep bot={bot} note={note} onImported={() => { setBotKey((k) => k + 1); load(); }} />
+        </>
+      )}
 
       <section className={`${card} space-y-2`} aria-label="Discord server">
         <h2 className={h2}>3. Link the Discord server</h2>
         {view.guildId ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="mr-auto min-w-0 text-xs text-body">
-              The community is linked to Discord server <span className="font-mono break-all">{view.guildId}</span>. Its name and picture follow the Discord server.
-            </p>
+          <SettingRow layout="line" name={<span className="font-mono">{view.guildId}</span>} state={<StateLabel tone="good">Linked</StateLabel>} control={
             <button type="button" className={btn} disabled={!ready || !!busy}
               onClick={() => {
                 if (window.confirm("Unlink the Discord server? Every room is unlinked, and the bridge's bot LEAVES the Discord server: to link anything again, add the bot to the server again.")) {
                   void act("server", "/api/admin/community/discord/server", "DELETE");
                 }
               }}>{busy === "server" ? "Unlinking…" : "Unlink the server"}</button>
-          </div>
+          } />
         ) : (
           <>
-            <p className="text-xs text-secondary">
-              Add the bridge&apos;s bot to your Discord server first. Then paste the server&apos;s ID here (in Discord, with Developer Mode on: right-click the server, Copy Server ID).
-            </p>
             <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => {
               e.preventDefault();
               void act("server", "/api/admin/community/discord/server", "POST", { guildId: guild.trim() }).then((ok) => { if (ok) setGuild(""); });
@@ -117,19 +135,18 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
       <section className={`${card} space-y-2`} aria-label="Links">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className={`${h2} mr-auto`}>4. Links</h2>
-          <span className="text-2xs text-muted">Read from the bridge {ago(view.linksAt)}</span>
+          {/* Unknown: the table then shows only what this site asked for, and Check again reads it. */}
+          {!view.linksKnown && view.canCall && view.bridge.state !== "off"
+            ? <span role="status" className="inline-flex"><StateLabel tone="warn">Not read from the bridge</StateLabel></span>
+            : <span className="text-2xs text-muted">Read from the bridge {ago(view.linksAt)}</span>}
           <button type="button" className={btn} disabled={!ready || !!busy} onClick={() => void act("refresh", "/api/admin/community/discord/refresh", "POST")}>Check again</button>
         </div>
-        {!view.linksKnown && view.canCall && view.bridge.state !== "off" && (
-          <p role="status" className="text-xs text-amber-300">
-            The site cannot read what the bridge has linked right now, so the table shows only what this site asked for. Press Check again.
+        {view.restricted.length > 0 && (
+          <p role="status" className="text-xs text-amber-300" data-discord-restricted>
+            {view.restricted.map((n) => `#${n}`).join(", ")}: linked on the bridge, not open to everyone. Open {view.restricted.length === 1 ? "it" : "them"} to everyone in Community, or unlink {view.restricted.length === 1 ? "it" : "them"} on the bridge.
           </p>
         )}
-        <p className="text-xs text-secondary">
-          A linked room shows its Discord channel&apos;s messages, and its own reach Discord. Who can post in it, and who can join it, follow Discord.
-          Only a room everyone in the community can see and post in can be linked.
-        </p>
-        {!rooms.length && <p className="text-xs text-muted">The community has no rooms yet.</p>}
+        {!rooms.length && <p className="text-xs text-muted">No rooms yet</p>}
         <ul className="divide-y divide-edge">
           {rooms.map((r) => {
             const st = linkStatus(r);
@@ -139,7 +156,8 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
             return (
               <li key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2" data-link-room={r.name}>
                 <span className="min-w-0 basis-28 grow truncate text-xs font-medium text-body">#{r.name}</span>
-                <span className={`${chip} ${st.tone}`}>{st.words}</span>
+                {/* The same state label as the server's row above (task 105): one look per word. */}
+                <StateLabel tone={st.tone}>{st.words}</StateLabel>
                 {r.channelId ? (
                   <>
                     <span className="min-w-0 basis-full text-2xs text-muted sm:basis-auto">Channel <span className="font-mono break-all">{r.channelId}</span></span>
@@ -165,10 +183,9 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
             );
           })}
         </ul>
-        <p className="text-2xs text-muted">
-          Known limits: a Matrix thread reply reaches Discord as a plain reply; stickers reach Discord as a link; Discord files over 5 MB arrive as links.
-        </p>
       </section>
+
+      <DiscordForumCard note={note} />
     </>
   );
 }

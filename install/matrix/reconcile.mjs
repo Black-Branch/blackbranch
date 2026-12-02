@@ -2,7 +2,7 @@
 // the homeserver holds, planned by reconcile-core.mjs and carried out here. The host runs it in a
 // one-shot container (`blackbranch community reconcile`, unit blackbranch-community@<mode>.service).
 //
-//   node reconcile.mjs --mode report|adopt|apply [--web <url>] [--base <homeserver>] [--once]
+//   node reconcile.mjs --mode report|adopt|apply [--web <url>] [--base <homeserver>] [--once] [--read-only]
 //
 //   report  reads both sides and lists what apply would do. Changes nothing.
 //   adopt   sends the rooms and spaces in the community that no row knows to the site, as rows
@@ -10,6 +10,8 @@
 //   apply   makes the homeserver match the panel. On a fresh install (no hub row yet) it first does
 //           what adopt does, reads the feed again and goes on ("first run: adopted the hub").
 //   --once  one pass, then exit: what it always does (accepted so a caller can say so).
+//   --read-only  with report only: what apply would do, with no trace at all. No run row, and no
+//           room is joined (a room the account is only invited to is read as unreadable and said).
 //
 // Input: the service account's token on stdin (never on the command line; never printed).
 // Environment:
@@ -53,7 +55,7 @@ import { fileURLToPath } from "node:url";
 import { makeClient, HomeserverError } from "./homeserver.mjs";
 import { planAll, describe } from "./reconcile-core.mjs";
 
-const USAGE = "usage: node reconcile.mjs --mode report|adopt|apply [--web <url>] [--base <homeserver>] [--once]";
+const USAGE = "usage: node reconcile.mjs --mode report|adopt|apply [--web <url>] [--base <homeserver>] [--once] [--read-only]";
 const MODES = ["report", "adopt", "apply"];
 const SITE = "/api/internal/community";
 const SITE_TIMEOUT_MS = 30_000;
@@ -107,10 +109,11 @@ const message = (e) => (e instanceof Error ? e.message : String(e));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parseArgs(argv) {
-  const out = { mode: null, web: null, base: null };
+  const out = { mode: null, web: null, base: null, readOnly: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--once") continue;
+    if (a === "--read-only") { out.readOnly = true; continue; }
     if (a === "--mode" || a === "--web" || a === "--base") {
       const v = argv[++i];
       if (!v || v.startsWith("--")) throw new Fatal(`${a} needs a value. ${USAGE}`);
@@ -120,6 +123,7 @@ function parseArgs(argv) {
     throw new Fatal(`unknown argument ${a}. ${USAGE}`);
   }
   if (!MODES.includes(out.mode)) throw new Fatal(USAGE);
+  if (out.readOnly && out.mode !== "report") throw new Fatal("--read-only is for --mode report: adopt and apply write by design");
   return out;
 }
 
@@ -200,11 +204,14 @@ export async function readRoom(hs, roomId, me) {
   const members = new Map();
   // The reason on each ban: the core tells the site's own room bans (its marker) from a mod's.
   const banReasons = new Map();
+  // Each ban's own event: an owner's Keep or Unban on the Community page is about that ban only.
+  const banEvents = new Map();
   const children = [];
   for (const e of byKey.values()) {
     if (e.type === "m.room.member" && typeof e.content?.membership === "string") {
       members.set(e.state_key, e.content.membership);
       if (e.content.membership === "ban" && typeof e.content.reason === "string") banReasons.set(e.state_key, e.content.reason);
+      if (e.content.membership === "ban" && typeof e.event_id === "string" && e.event_id) banEvents.set(e.state_key, e.event_id);
     }
     if (e.type === "m.space.child") {
       children.push({ roomId: e.state_key, order: typeof e.content?.order === "string" ? e.content.order : null, via: Array.isArray(e.content?.via) ? e.content.via : [],
@@ -249,6 +256,7 @@ export async function readRoom(hs, roomId, me) {
     powerLevels: power,
     members,
     banReasons,
+    banEvents,
     tombstone: typeof tomb?.replacement_room === "string" ? tomb : null,
     creators,
     type: create?.content?.type ?? null,
@@ -297,7 +305,7 @@ function acceptable(rid, link, { hubId, known, hub, ours }) {
  *  link walked carries the space it lives in and who sent it. A pending invite to a room outside the
  *  community's links, when the homeserver lists it, is left as it is and said (`notes`:
  *  invite_ignored); one inside them is the core's not_joined instead. */
-async function readActual(hs, feed, me) {
+async function readActual(hs, feed, me, { join = true } = {}) {
   const invites = await pendingInvites(hs, me);
   const hubId = feed.hubRoomId ?? feed.spaces.find((s) => s.kind === "hub")?.matrixRoomId ?? null;
   const known = new Set([...feed.spaces.map((s) => s.matrixRoomId), ...feed.rooms.map((r) => r.matrixRoomId)].filter(Boolean));
@@ -317,7 +325,7 @@ async function readActual(hs, feed, me) {
     seen.set(rid, accept);
     const prior = rooms.get(rid); // looked at once more: a room already read is not read again
     let entry = prior && !prior.unreadable ? prior : await readRoom(hs, rid, me);
-    if (accept && entry?.unreadable) {
+    if (join && accept && entry?.unreadable) {
       invites.delete(rid);
       const j = await hs.request("POST", `/join/${enc(rid)}`, {});
       if (j.status >= 200 && j.status < 300) { say(`joined ${rid}: the community's account was let in`); entry = await readRoom(hs, rid, me); }
@@ -469,16 +477,18 @@ async function main() {
   let site = null;
   let runId = null;
   let code = 2;
+  let readOnly = false;
   try {
     const args = parseArgs(process.argv.slice(2));
     result.mode = args.mode;
+    readOnly = args.readOnly;
     const secret = process.env.STREAM_API_SECRET ?? "";
     if (!secret) throw new Fatal("STREAM_API_SECRET is not set: the site's community feed answers only to it");
     SECRETS.push(secret);
     site = siteClient(args.web ?? process.env.COMMUNITY_WEB_BASE ?? "http://web:3000", secret);
     // The run's row, unfinished, before anything else: the panel refuses a channel delete while a run
     // is going (it may be making that very room), and a timer run has no other trace until it ends.
-    try {
+    if (!args.readOnly) try {
       const j = await site.must("the run's start", "POST", "/runs", { mode: args.mode, startedAt });
       runId = Number.isSafeInteger(j?.id) ? j.id : null;
     } catch (e) {
@@ -514,7 +524,7 @@ async function main() {
     }
     if (me !== feed.serviceUserId) throw new Fatal(`the token signs in as ${me}, but the site's community account is ${feed.serviceUserId}; nothing was changed`);
 
-    let actual = await readActual(hs, feed, me);
+    let actual = await readActual(hs, feed, me, { join: !args.readOnly });
     const readNotes = () => actual.notes ?? [];
     // A fresh install: the setup made the hub room, but nothing has made its row, so the panel's rows
     // (and the setup's channel list, which the site writes with the hub's row) do not exist yet. apply
@@ -549,6 +559,7 @@ async function main() {
       result.ok = true;
       code = args.mode === "report" && result.drift.some((d) => d.op !== "warn") ? 1 : 0;
     }
+    if (readOnly) say("read-only: nothing was joined or written; no run row");
   } catch (e) {
     result.ok = false;
     if (e instanceof SetupPending) {
@@ -570,7 +581,8 @@ async function main() {
   result.drift = scrub(result.drift.map(said));
   result.applied = scrub(result.applied.map(said));
   result.error = result.error === null ? null : redact(result.error);
-  if (site && result.mode) {
+  // A read-only run leaves no row, also when it fails.
+  if (site && result.mode && !readOnly) {
     const end = { finishedAt: new Date().toISOString(), ok: result.ok, drift: result.drift, applied: result.applied, error: result.error };
     let logged = false;
     if (runId !== null) {

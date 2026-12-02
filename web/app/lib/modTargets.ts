@@ -32,7 +32,7 @@ export function normalizeMessageId(v: unknown): string | null {
 /** The author of a chat line (`id` from normalizeMessageId): a native line's site account, a
  *  platform line's canonical; null only when no such line exists. */
 export async function messageAuthor(platform: string, id: string, query: TargetQuery): Promise<string | null> {
-  if (!NUMERIC.test(id)) throw new Error("messageAuthor: the id was not normalised");
+  if (!NUMERIC.test(id)) throw new Error("messageAuthor: the id was not normalized");
   if (isNativePlatform(platform)) {
     const { rows } = await query(`SELECT matrix_id FROM site.chat_messages WHERE id = $1`, [id]);
     return str(rows[0]?.matrix_id);

@@ -20,32 +20,33 @@ globalThis.fetch = (async (_url: string, init?: RequestInit) => {
 }) as typeof fetch;
 
 /** An install view with the Twitch channel and broadcaster id set, no Kick channel. */
-function inst() {
+function inst(twitchId = true) {
   const v = buildInstanceView(null);
   const set = (key: string, display: string) => {
     const k = v.keys.find((x) => x.key === key)!;
     k.packages = k.packages.map((p) => ({ ...p, display, source: "database" }));
   };
   set("platform.twitch.channel", "casey");
-  set("platform.twitch.broadcasterId", "4242");
+  if (twitchId) set("platform.twitch.broadcasterId", "4242");
   return v;
 }
 
-async function mount(go: (id: string) => void = () => {}) {
+async function mount(go: (id: string) => void = () => {}, view = inst()) {
   const el = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(el);
   const root = createRoot(el);
-  await act(async () => { root.render(React.createElement(EmotesPanel as never, { inst: inst(), note: () => {}, go })); });
+  await act(async () => { root.render(React.createElement(EmotesPanel as never, { inst: view, note: () => {}, go })); });
   return { el, done: async () => { await act(async () => { root.unmount(); el.remove(); }); } };
 }
 
-test("every set is listed; Kick's without a Kick channel says so and links Kick", async () => {
+test("every set is listed, grouped by where it comes from; Kick's without a Kick channel says so once and links Kick", async () => {
   const opened: string[] = [];
   const { el, done } = await mount((id) => opened.push(id));
   const ids = [...el.querySelectorAll("[data-set]")].map((x) => x.getAttribute("data-set"));
   assert.deepEqual(ids, ["7tv:global", "bttv:global", "ffz:global", "twitch:channel", "7tv:channel", "bttv:channel", "ffz:channel", "7tv:kick"]);
-  assert.deepEqual([...el.querySelectorAll("[data-missing]")].map((x) => x.getAttribute("data-set")), ["7tv:kick"]);
-  await act(async () => { (el.querySelector('[data-set="7tv:kick"] button') as HTMLButtonElement).click(); });
+  assert.deepEqual([...el.querySelectorAll("[data-emote-group]")].map((g) => g.getAttribute("data-emote-group")), ["global", "twitch", "kick"]);
+  assert.deepEqual([...el.querySelectorAll("[data-missing]")].map((x) => x.getAttribute("data-emote-group")), ["kick"], "the missing channel is the platform's, said once");
+  await act(async () => { (el.querySelector('[data-emote-group="kick"] button') as HTMLButtonElement).click(); });
   assert.deepEqual(opened, ["platforms/kick"]);
   await done();
 });
@@ -55,17 +56,42 @@ test("Check and Refresh ask the mod emote route and show each set's count", asyn
   sent = [];
   await act(async () => { (el.querySelector("[data-emotes-check]") as HTMLButtonElement).click(); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  assert.match(el.querySelector('[data-set="7tv:global"]')?.textContent ?? "", /50 emotes/);
-  assert.match(el.querySelector('[data-set="7tv:channel"]')?.textContent ?? "", /9 emotes, keeping the last 12/);
+  assert.match(el.querySelector('[data-set="7tv:global"]')?.textContent ?? "", /50/);
+  assert.match(el.querySelector('[data-set="7tv:channel"]')?.textContent ?? "", /9, keeping the last 12/);
   await act(async () => { (el.querySelector("[data-emotes-refresh]") as HTMLButtonElement).click(); });
   assert.deepEqual(sent, [{ action: "check" }, { action: "refresh" }]);
   await done();
 });
 
-test("switching a set off and approvals: said to be a later release, no control", async () => {
+test("a missing channel is said once per platform, and no row is a name alone: before Check each set is a value (task 103 fix 1)", async () => {
+  sent = [];
   const { el, done } = await mount();
-  const card = el.querySelector('[aria-label="Approvals"]')!;
-  assert.match(card.textContent ?? "", /later release/);
-  assert.equal(card.querySelectorAll("button, input, [role=switch]").length, 0);
+  assert.equal([...el.querySelectorAll("[data-state-label]")].filter((x) => x.textContent === "No channel").length, 1, "Kick's, once");
+  assert.equal(el.querySelectorAll("[data-emote-group]").length, 3, "vacuity: the three groups");
+  for (const g of el.querySelectorAll("[data-emote-group]")) {
+    const control = g.querySelector("[data-row-control]");
+    assert.ok(control !== null && (control.textContent ?? "").trim().length > 0, `${g.getAttribute("data-emote-group")}: the row carries values`);
+  }
+  assert.equal(sent.length, 0, "nothing is asked on open");
+  await done();
+});
+
+test("what this release does not have is neither offered nor announced: no Approvals card, no 'later release' (task 103)", async () => {
+  const { el, done } = await mount();
+  assert.ok(el.querySelector('[aria-label="Approvals"]') === null, "no card about what is not built");
+  assert.doesNotMatch(el.textContent ?? "", /later release|Press Check|rebuilds itself/);
+  await done();
+});
+
+// Twitch's sets are looked up by two ids (the broadcaster id; the channel name for FFZ). With one held
+// and not the other, the sets left out must not be marked by grey alone: the platform says so.
+test("a platform with only some of its ids still says No channel and links where it is set", async () => {
+  const opened: string[] = [];
+  const { el, done } = await mount((id) => opened.push(id), inst(false));
+  const twitch = el.querySelector('[data-emote-group="twitch"]')!;
+  assert.deepEqual([...twitch.querySelectorAll("[data-set-missing]")].map((x) => x.getAttribute("data-set")), ["twitch:channel", "7tv:channel", "bttv:channel"], "vacuity: three sets lack the broadcaster id, FFZ has its channel");
+  assert.equal([...twitch.querySelectorAll("[data-state-label]")].filter((x) => x.textContent === "No channel").length, 1, "said once for the platform");
+  await act(async () => { (twitch.querySelector("button") as HTMLButtonElement).click(); });
+  assert.deepEqual(opened, ["platforms/twitch"]);
   await done();
 });

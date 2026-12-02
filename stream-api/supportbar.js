@@ -17,7 +17,7 @@ const { NATIVE_SQL } = require('./native-platform');
 // Factory: index.js injects `pool` + `broadcast` + `getStreamId` (async → the
 // active stream_id or null) + `earnTime` (async/sync → seconds this $ actually
 // added to the timer) + optional `onAdd` (fired after earnTime resolves, with
-// a payload — e.g. the "how fucked am I" meter's notifyMoney and the
+// a payload — the money bus, which feeds the
 // Fund-the-Night sponsors pool; exceptions swallowed so a hook never breaks a
 // real contribution) + optional `notionalFor` (sync $ → NOTIONAL seconds, via
 // timer.convertNotional — what the donation is WORTH on the night's curve,

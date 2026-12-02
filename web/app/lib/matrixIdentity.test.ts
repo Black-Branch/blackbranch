@@ -39,7 +39,6 @@ const CLIENT_BOUND: Record<string, string> = {
   "lib/useEncryptionStatus.ts": "cross-signing trust state for the nav dot",
   "lib/useChatSplitView.ts": "RoomEvent.Timeline subscription for the unseen-activity dot",
   "lib/useHiddenIgnoreSync.ts": "writes m.ignored_user_list + account data to match the Behavior hide list; mounted by ChatSidebar, which already holds the client via useChatSplitView",
-  "components/SecureAccountPrompt.tsx": "real crypto state — whether this account is secured",
   "components/MatrixInput.tsx": "uploads and sends events to a room",
   "components/UserVerificationPrompt.tsx": "runs another person's verification on the running client; renders nothing until it is ready and starts nothing",
   "components/MemberCard.tsx": "hands its Verify request (requestVerificationDM, on room.client) to the provider's pending slot",
@@ -191,7 +190,7 @@ test("the always-mounted crypto surfaces answer WITHOUT starting the client", ()
   // viewer. Starting the client to answer "is encryption set up?" would begin
   // /sync, the crypto stores and the unread traffic for someone who never opened
   // the community. That constraint has not moved.
-  for (const rel of ["lib/useEncryptionStatus.ts", "components/SecureAccountPrompt.tsx"]) {
+  for (const rel of ["lib/useEncryptionStatus.ts"]) {
     const f = FILES.find((x) => x.rel === rel);
     assert.ok(f, `${rel} not found`);
     assert.doesNotMatch(f.src, /\buseStartMatrixClient\b/, `${rel} must not start the client`);
@@ -214,7 +213,7 @@ test("the always-mounted crypto surfaces answer WITHOUT starting the client", ()
   assert.match(
     dotFn.slice(0, dotFn.indexOf("\n}")),
     /:\s*"bg-red-400";/,
-    "an unknown verdict must fall through to red — the row already says 'needs setup'",
+    "an unknown verdict must fall through to red — the row already says 'Set up encryption'",
   );
   assert.match(
     enc, /readRememberedVerdict\(/,

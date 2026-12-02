@@ -26,9 +26,18 @@ export function siteIcon(file: SiteIconFile, raw: string = installValue("site.ic
 
 /** The product's own favicon.ico, linked only while the install uses the product's set: an
  *  operator's folder is asked for the five PNGs above and nothing else, so it is never linked to
- *  a file it may not hold (and a site whose folder is the root keeps its head exactly as it was). */
+ *  a file it may not hold (and a site whose folder is the root keeps its head exactly as it was).
+ *  @test-only outside this file: the page reads it through siteIconLinks below; its folder rule is
+ *  pinned on its own (identitySweep.unconfigured.test.ts). */
 export function productFavicon(raw: string = installValue("site.iconSet")): string | null {
   return iconBase(raw) === "/brand" ? "/brand/favicon.ico" : null;
+}
+
+/** The page's own icon links (the tab's icon) — the root layout's, and the chat window's, which
+ *  keeps them beside its own home-screen icon. The product's favicon.ico only with its own set. */
+export function siteIconLinks(): { url: string; type?: string; sizes: string }[] {
+  const ico = productFavicon();
+  return [...(ico ? [{ url: ico, sizes: "16x16 32x32 48x48" }] : []), { url: siteIcon("icon.png"), type: "image/png", sizes: "512x512" }];
 }
 
 /** The product's mark (the Admin Panel and setup page headers) — always the product's, whatever

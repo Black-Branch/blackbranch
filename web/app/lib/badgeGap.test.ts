@@ -26,15 +26,15 @@ test("badgeGap: default follows the indicator gap; a value sets its own", () => 
   assert.match(e, /rmProp\("--chat-badge-gap"\)/, "-1 hands the gap back to the CSS default (the indicator gap)");
   assert.match(e, /setProp\("--chat-badge-gap", v \+ "px"\)/);
   assert.match(e, /label: "Badge gap"/);
-  // A word readout is one short word in the fixed readout box;
-  // its meaning moves to the tooltip, never a four-line wrapped column.
+  // A word readout is one short word in the fixed readout box, never a four-line wrapped column.
+  // Re-pinned by task 101: no tooltip explaining it either (no explainer text in the product).
   assert.match(e, /v < 0 \? "Auto" :/);
-  assert.match(e, /title: "Auto = same as the indicator gap"/);
+  assert.doesNotMatch(e, /title: "/);
 });
 
-test("the settings menu passes a slider's tooltip through to the Slider", () => {
-  assert.match(read("components/ChatSettings.tsx"), /<Slider[\s\S]{0,400}title=\{control\.title\}/);
-  assert.match(reg, /kind: "slider"; label: string;[\s\S]{0,300}title\?: string/);
+test("the settings menu passes no explainer tooltip to the Slider (task 101)", () => {
+  assert.doesNotMatch(read("components/ChatSettings.tsx"), /title=\{control\.title\}/);
+  assert.doesNotMatch(reg, /kind: "slider"; label: string;[\s\S]{0,300}title\?: string/, "the slider entry has no tooltip field");
 });
 
 test("the menu shows each gap where it does something", () => {

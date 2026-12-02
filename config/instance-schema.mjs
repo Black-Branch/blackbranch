@@ -55,8 +55,9 @@ import { MODULES } from './modules.mjs';
  * @property {string[]} [values]
  * @property {'serverName'} [items] list kind: every item must be one (lower-cased; anything else is refused)
  * @property {string} [test]
- * @property {'ai'|'setup'|'rig'} [surface] edited on the AI page, by the setup pages, or by the OBS page's rig panel — not the Credentials page
- * @property {'stream-api'} [writer] written by that process only, never by a PUT
+ * @property {'ai'|'setup'|'rig'|'community'} [surface] edited on the AI page, by the setup pages, by the OBS page's rig panel, or beside the Community player's fallback playlist (the Community embeds window) — not the Credentials page
+ * @property {'stream-api' | 'web'} [writer] written by that process only, never by an edit (web
+ *   says so to stream-api's writer with `byWriter`; the Admin Panel's edits never do)
  * @property {boolean} [nullable]   number kind: null is a value (e.g. "forever")
  * @property {boolean} [integer]
  * @property {number} [min]
@@ -120,7 +121,7 @@ export const INSTANCE_KEYS = [
   { key: 'site.apiOrigin', kind: 'origin', default: null, scope: 'public', module: 'core', secret: false,
     reload: 'restart', tier: 'install', permanent: true, env: ['SITE_API_ORIGIN'], packages: ['web'],
     required: true, label: 'API address',
-    description: 'The public origin of stream-api (https://…): radio audio and art, the content-security policy.' },
+    description: 'The public origin of stream-api (https://…): the rig page, the overlays, webhook addresses and the content-security policy.' },
   { key: 'site.apiWsOrigin', kind: 'wsOrigin', default: null, scope: 'public', module: 'core', secret: false,
     reload: 'restart', tier: 'install', permanent: true, env: ['SITE_API_WS_ORIGIN'], packages: ['web'],
     required: true, label: 'Live socket address',
@@ -230,7 +231,7 @@ export const INSTANCE_KEYS = [
   { key: 'signin.google.enabled', kind: 'bool', default: false, scope: 'server', module: 'core', secret: false, upstreamId: '01M6W7E48RDHCVFV08SQ68SZTB',
     reload: 'restart', hostRendered: true, tier: 'instance', env: ['SIGNIN_GOOGLE_ENABLED'], packages: ['web'],
     label: 'Sign in with Google',
-    description: 'Make the app in the Google Cloud console: APIs & Services → Credentials → Create credentials → OAuth client ID, type Web application. Paste the redirect URL below under Authorised redirect URIs, then copy the client id and secret here.' },
+    description: 'Make the app in the Google Cloud console: APIs & Services → Credentials → Create credentials → OAuth client ID, type Web application. Paste the redirect URL below under Authorized redirect URIs, then copy the client id and secret here.' },
   { key: 'signin.google.clientId', kind: 'string', maxLength: 255, default: null, scope: 'server', module: 'core', secret: false,
     reload: 'restart', hostRendered: true, tier: 'instance', env: ['SIGNIN_GOOGLE_CLIENT_ID'], packages: ['web'],
     label: 'Google client id', description: 'The OAuth client\'s id (it ends in .apps.googleusercontent.com).' },
@@ -349,6 +350,17 @@ export const INSTANCE_KEYS = [
     reload: 'restart', tier: 'install', env: ['DISCORD_BRIDGE_DISPLAYNAME_TEMPLATE'], packages: ['web'],
     label: 'Discord bridge display-name template',
     description: 'The bridge\'s displayname_template. Its fixed tail (e.g. " (Discord)") is stripped for display; its {{if .Bot}}…{{end}} text marks bot accounts. Out Of Your Element adds neither: {{or .Nick .GlobalName .Username}}.' },
+  // A bridge on another machine than the site, where no host can reach into it: the Discord page
+  // talks to that bridge's door (install/ooye/door.js) instead. Unset = the bundle's host does it.
+  // The address is re-checked at every call (web/app/lib/community/discordDoor.ts).
+  { key: 'discordBridge.doorUrl', kind: 'url', default: null, scope: 'server', module: 'discord-bridge', secret: false,
+    reload: 'live', tier: 'instance', env: ['DISCORD_BRIDGE_DOOR_URL'], packages: ['web'],
+    label: 'Bridge on another machine: its address',
+    description: 'Only when the Discord bridge runs on another machine than this site: the address of its door, e.g. http://192.168.1.20:6694. Plain http only to an address on your own network; anything else needs https. Unset = the bridge beside the site (the bundle) is used.' },
+  { key: 'discordBridge.doorKey', kind: 'secret', default: null, scope: 'server', module: 'discord-bridge', secret: true,
+    reload: 'live', tier: 'secret', env: ['DISCORD_BRIDGE_DOOR_KEY'], packages: ['web'],
+    label: 'Bridge on another machine: its key',
+    description: 'The key in that bridge\'s door.key file (at least 32 characters). Kept sealed; never shown again.' },
 
   // ── Community service account (install tier) ─────────────────────────────────────────────
   // The install's own account that makes and keeps the community's rooms: a Synapse application
@@ -369,6 +381,12 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['COMMUNITY_KEEP_ELEMENT_EDITS'], packages: ['web'],
     label: 'Keep changes made in Element',
     description: 'Off: a change made to a community channel outside this panel (in Element, say) is put back the way the panel has it, and the panel says what it put back. On: such a change is kept and only listed, for streamers who also run the community from Element. While this is on, changes made HERE to a channel that already exists (its name, topic, picture, who can see or post in it, how long it keeps messages, where it sits) are not applied either: they are listed as differences too. New channels, who is in which channel, and who is a moderator are still applied.' },
+  // What the Community player shows when nobody is live (task 84, k: "a toggle for replaying last vod"):
+  // the last stream's recording first, then the fallback playlist. Read by web's status answer.
+  { key: 'community.replayLastVod', kind: 'bool', default: false, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['COMMUNITY_REPLAY_LAST_VOD'], packages: ['web'], surface: 'community',
+    label: 'Replay the last stream when nobody is live',
+    description: 'On: when nobody is live, the Community player plays the last stream\'s recording on YouTube first, then the fallback playlist. Off: the fallback playlist only.' },
   // The accounts that belong to a chat bridge (its bot): the community reconciler leaves their power as
   // it is and never removes them. Trusted from here only, never from a room's own bridge state (anyone
   // with state power can write that one). Slice 2 adds the Discord bridge's bot itself.
@@ -507,6 +525,13 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['LEADERBOARD_HIDDEN'], packages: ['web'],
     label: 'Leaderboard boards switched off',
     description: 'The boards the Leaderboard does not offer: points (points earned), credit (the vote score), creditRate (the vote score per 100 messages), streams, messages (top messages), emotes (top emotes). Empty = all of them.' },
+  // Home's cards as everyone starts with them: order, widths, rows, each card's settings — the
+  // stored form of web/app/features/home/widgetLayout.ts. Set from Home (Edit layout, then Use for
+  // everyone), never typed. Each person can still arrange their own on top. Read at every page load.
+  { key: 'home.layout', kind: 'string', maxLength: 256, default: null, scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['HOME_LAYOUT'], packages: ['web'],
+    label: 'Home layout',
+    description: 'The cards on Home, their order, sizes and settings, as everyone starts with them. Set on Home: Edit layout, then Use for everyone. Unset = the product\'s layout.' },
   // The crowd auto-pin: a chat message with enough net upvotes pins itself (web/app/lib/votePolicy.ts,
   // where the default curve's measurement is written down). Read at every vote. Defaults are the
   // product's own numbers.
@@ -646,12 +671,11 @@ export const INSTANCE_KEYS = [
     label: 'Memory word floor', description: 'A message needs at least this many words (emotes removed) to be remembered.' },
 
   // ── Modules ──────────────────────────────────────────────────────────────────────────────
-  // One restart-applied switch per manifest in config/modules.mjs, plus the addresses the OBS and
-  // lights modules dial. No address has a default host: unset OBS = OBS's own default on this
-  // machine; unset Home Assistant = lights stay off.
-  // The two addresses are INSTALL tier (env only): each is where a stored credential is sent
-  // (the HA token as a bearer header, the OBS password's handshake). An address editable from the
-  // dashboard would let whoever edits it collect the credential at a host of their choosing.
+  // One restart-applied switch per manifest in config/modules.mjs, plus the address the OBS module
+  // dials. No address has a default host: unset OBS = OBS's own default on this machine.
+  // The address is INSTALL tier (env only): it is where a stored credential is sent (the OBS
+  // password's handshake). An address editable from the dashboard would let whoever edits it
+  // collect the credential at a host of their choosing.
   ...MODULES.map((m) => ({
     key: `modules.${m.id}`, kind: 'bool', default: m.defaultOn, scope: 'server', module: m.id, secret: false,
     // The website reads its switches at call time; a server process captures them at its start.
@@ -679,7 +703,7 @@ export const INSTANCE_KEYS = [
     label: 'Avatar always-on scene', description: 'A program scene (a break / be-right-back scene) on which the avatar stays visible even when the bot is quiet. Unset = visible only while speaking.' },
   { key: 'timer.pauseScene', kind: 'string', default: null, scope: 'server', module: 'obs', secret: false,
     reload: 'live', tier: 'instance', env: ['TIMER_PAUSE_SCENE'], packages: ['stream-api'],
-    label: 'Timer pause scene', description: 'The stream timer pauses while OBS shows this scene and plays on any other. Unset = scene changes never pause or play the timer.' },
+    label: 'Timer pause scene', description: 'With no night running, the stream timer pauses while OBS shows this scene and plays on any other. A night ignores scenes: it ends at the time it was given. Unset = scene changes never pause or play the timer.' },
   // The rig page's key is derived from STREAM_API_SECRET and this generation (stream-api/rig.js);
   // "Regenerate" on the OBS page raises it. Never the key itself: nothing stores a usable key.
   // The env name only pins a generation (Regenerate then changes nothing, and says so).
@@ -704,9 +728,6 @@ export const INSTANCE_KEYS = [
   { key: 'tts.voiceLoud', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
     reload: 'live', tier: 'instance', env: ['ELEVENLABS_VOICE_LOUD'], packages: ['stream-api'],
     label: 'Loud voice', description: 'The ElevenLabs voice id for shouted lines when "Loud voice for shouting" is on. Unset = the main voice.' },
-  { key: 'homeassistant.url', kind: 'origin', default: null, scope: 'server', module: 'lights', secret: false,
-    reload: 'restart', tier: 'install', env: ['HA_URL'], packages: ['stream-api'],
-    label: 'Home Assistant address', description: 'Where Home Assistant answers (http://host:8123). Unset = the lights stay off.' },
 
   // ── Credentials (secret tier) ────────────────────────────────────────────────────────────
   { key: 'backup.s3.accessKeyId', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
@@ -722,8 +743,8 @@ export const INSTANCE_KEYS = [
     reload: 'restart', hostRendered: true, tier: 'secret', env: ['SIGNIN_GOOGLE_CLIENT_SECRET'], packages: ['stream-api'],
     label: 'Google client secret', description: 'The Google client\'s secret. Read by the server when it renders the sign-in service\'s config, never by the site.' },
   { key: 'signin.discord.clientSecret', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
-    reload: 'restart', hostRendered: true, tier: 'secret', env: ['SIGNIN_DISCORD_CLIENT_SECRET'], packages: ['stream-api'],
-    label: 'Discord client secret', description: 'The Discord application\'s client secret. Read by the server when it renders the sign-in service\'s config, never by the site.' },
+    reload: 'restart', hostRendered: true, tier: 'secret', env: ['SIGNIN_DISCORD_CLIENT_SECRET'], packages: ['stream-api', 'web'],
+    label: 'Discord client secret', description: 'The Discord application\'s client secret. Read by the server when it renders the sign-in service\'s config, and by the site for Linked accounts › Link Discord (the same application: add <site>/api/auth/link/discord/callback to its Redirects too).' },
   { key: 'signin.twitch.clientSecret', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
     reload: 'restart', hostRendered: true, tier: 'secret', env: ['SIGNIN_TWITCH_CLIENT_SECRET'], packages: ['stream-api'],
     label: 'Twitch client secret', description: 'The Twitch application\'s client secret. Read by the server when it renders the sign-in service\'s config, never by the site.' },
@@ -796,21 +817,79 @@ export const INSTANCE_KEYS = [
   { key: 'patreon.webhookSecret', kind: 'secret', default: null, scope: 'server', module: 'patreon', secret: true,
     reload: 'live', tier: 'secret', env: ['PATREON_WEBHOOK_SECRET'], packages: ['stream-api'],
     label: 'Patreon webhook secret', description: 'Verifies that a Patreon pledge webhook is real.' },
+  // "Link Patreon" and Patreon perks (web/app/lib/subscriptions/patreon.ts): a patron links their
+  // Patreon account (who they are, nothing more); what their membership gives here is read from
+  // Patreon with the creator's token, and a Patreon tier gives a site tier only when mapped below.
+  { key: 'patreon.clientId', kind: 'string', maxLength: 200, default: null, scope: 'server', module: 'patreon', secret: false,
+    reload: 'live', tier: 'instance', env: ['PATREON_CLIENT_ID'], packages: ['web'],
+    label: 'Patreon client id', description: 'Your Patreon client (Patreon → the developer portal → My Clients). Lets a patron link their Patreon account.' },
+  { key: 'patreon.clientSecret', kind: 'secret', default: null, scope: 'server', module: 'patreon', secret: true,
+    reload: 'live', tier: 'secret', env: ['PATREON_CLIENT_SECRET'], packages: ['web'],
+    label: 'Patreon client secret', description: 'Pairs with the Patreon client id.' },
+  { key: 'patreon.creatorRefreshToken', kind: 'secret', default: null, scope: 'server', module: 'patreon', secret: true,
+    reload: 'live', tier: 'secret', env: ['PATREON_CREATOR_REFRESH_TOKEN'], packages: ['web'],
+    label: 'Patreon creator refresh token', description: 'From the same client\'s page. The site reads your campaign\'s members with it (never writes), and keeps the renewed token itself; paste a new one only if Patreon stops taking it.' },
+  { key: 'patreon.tierMap', kind: 'string', maxLength: 4000, default: null, scope: 'server', module: 'patreon', secret: false,
+    reload: 'live', tier: 'instance', env: ['PATREON_TIER_MAP'], packages: ['web'],
+    label: 'Patreon perks', description: 'What each Patreon tier gives a linked patron here, as JSON {"<Patreon tier id>":"supporter"}; a tier not named gives nothing. Set it with the tier list above. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them).' },
   { key: 'streamlabs.socketToken', kind: 'secret', default: null, scope: 'server', module: 'streamlabs', secret: true,
     reload: 'restart', tier: 'secret', env: ['STREAMLABS_SOCKET_TOKEN'], packages: ['stream-api'],
     label: 'Streamlabs socket token', description: 'The Streamlabs donation feed.' },
   { key: 'obs.password', kind: 'secret', default: null, scope: 'server', module: 'obs', secret: true,
     reload: 'restart', tier: 'secret', env: ['OBS_WS_PASSWORD'], packages: ['stream-api'],
     test: 'obs', label: 'OBS WebSocket password', description: 'Scenes, sounds and the bot avatar in OBS.' },
-  { key: 'homeassistant.token', kind: 'secret', default: null, scope: 'server', module: 'lights', secret: true,
-    reload: 'live', tier: 'secret', env: ['HA_TOKEN'], packages: ['stream-api'],
-    test: 'homeassistant', label: 'Home Assistant token', description: 'Room lights.' },
   { key: 'ntfy.wakeUrl', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
     reload: 'live', tier: 'secret', env: ['NTFY_WAKE_URL'], packages: ['stream-api'],
     label: 'Urgent alerts topic', description: 'Where critical operator alerts are pushed. The topic URL is the secret.' },
   { key: 'ntfy.quietUrl', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
     reload: 'live', tier: 'secret', env: ['NTFY_QUIET_URL'], packages: ['stream-api'],
     label: 'Quiet alerts topic', description: 'Where non-urgent operator alerts are pushed.' },
+
+  // ── Notifications on devices (the `push` module; web/app/lib/push/) ───────────────────────
+  // The install's own push key (VAPID, RFC 8292): stream-api makes it on its first settings load
+  // when there is none (push-keys.js), so nobody sets it up; web signs and encrypts with it.
+  { key: 'push.vapidKey', kind: 'secret', default: null, scope: 'server', module: 'push', secret: true,
+    reload: 'live', tier: 'secret', env: [], packages: ['stream-api', 'web'], writer: 'stream-api',
+    label: 'Push key', description: 'The private key the site signs its notifications with. Made by the site itself; never typed. Every device turned on under one key stops when the key changes, and asks to be turned on again.' },
+  { key: 'push.extraHosts', kind: 'list', items: 'serverName', default: [], scope: 'server', module: 'push', secret: false,
+    reload: 'live', tier: 'instance', env: ['PUSH_EXTRA_HOSTS'], packages: ['web'],
+    label: 'More push services', description: 'The site sends notifications only to the push services of the common browsers (Google\'s for Chrome and most Android browsers, Mozilla\'s for Firefox, Apple\'s for Safari, Microsoft\'s for Edge). Add the name of another browser\'s push service here when its people see "not one this site sends to"; each name also covers its subdomains.' },
+  // On by default: every guard on an own address holds without the owner (the code typed back
+  // before it is used, two per account, capped tests, public https only, a deadline).
+  { key: 'push.ownAddress', kind: 'bool', default: true, productDefault: true, scope: 'server', module: 'push', secret: false,
+    reload: 'live', tier: 'instance', env: ['PUSH_OWN_ADDRESS'], packages: ['web'],
+    label: 'Own push addresses (ntfy)', description: 'Lets each person also send their notifications to their own ntfy topic, for phones without Google\'s push (a de-Googled Android). They paste the topic\'s address and type back a code from a test before anything else is sent there; at most two per person. Off: nothing is sent to these addresses and the choice is hidden.' },
+
+  // ── Go-live announcements (the `announce` module; web/app/lib/announce/) ──────────────────
+  // The room is picked from the community's rooms on the Announcements page, not typed.
+  { key: 'announce.roomId', kind: 'string', maxLength: 255, default: null, scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_ROOM_ID'], packages: ['web'],
+    label: 'Announcements room', description: 'The room (!…) of the community the announcements are posted in.' },
+  { key: 'announce.template', kind: 'string', maxLength: 1000, default: null, scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_TEMPLATE'], packages: ['web'],
+    label: 'Go-live message',
+    description: 'What is posted when the stream goes live. Placeholders: {streamer} {title} {platforms} {link} {site}. A line whose placeholders are all empty is left out. Unset = "{streamer} is live: {title}", then "On {platforms}", then "{link}".' },
+  { key: 'announce.onGoLive', kind: 'bool', default: false, scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_ON_GO_LIVE'], packages: ['web'],
+    label: 'Announce when the stream goes live', description: 'On = one post per stream, when it goes live on any platform. A drop and reconnect within the hour is the same stream: no second post.' },
+  { key: 'announce.ping', kind: 'bool', default: false, scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_PING'], packages: ['web'],
+    label: 'Ping everyone when the stream goes live', description: 'On = the go-live post starts with @room, which notifies everyone in the room (and is @everyone on a linked Discord channel). The account needs the room\'s power to notify everyone; the community\'s runs give it that, below a moderator\'s.' },
+  // Who the posts go out as: the owner's OWN account (the default; "Use my account" on the
+  // Announcements page asks MAS for a session of it, web/app/lib/announce/announceMe.ts), or a
+  // separate account whose id and token are typed below.
+  { key: 'announce.as', kind: 'enum', values: ['me', 'account'], default: 'me', scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_AS'], packages: ['web'],
+    label: 'Post as', description: 'me = the account of the admin who pressed "Use my account" (their name and picture; the site keeps a session of that account, named "Announcements (…)" in their devices). account = a separate account, its id and token below.' },
+  { key: 'announce.meSession', kind: 'secret', default: null, scope: 'server', module: 'announce', secret: true,
+    reload: 'live', tier: 'secret', env: [], packages: ['web'], writer: 'web',
+    label: 'Your account\'s announcements session', description: 'Made by "Use my account" and ended by "Stop using my account" on the Announcements page; never typed. It can do what that account can.' },
+  { key: 'announce.accountId', kind: 'matrixId', default: null, scope: 'server', module: 'announce', secret: false,
+    reload: 'live', tier: 'instance', env: ['ANNOUNCE_ACCOUNT_ID'], packages: ['web'],
+    label: 'Announcements account', description: 'With Post as = a separate account: the Matrix id (@name:server) the announcements are posted as. The token below must belong to it.' },
+  { key: 'announce.matrixToken', kind: 'secret', default: null, scope: 'server', module: 'announce', secret: true,
+    reload: 'live', tier: 'secret', env: ['ANNOUNCE_MATRIX_TOKEN'], packages: ['web'],
+    label: 'Announcements account token', description: 'With Post as = a separate account: the access token of the announcements account. Whoever holds it can do what that account can. The community\'s runs give the account only the power to post in its room, and to notify everyone while the ping is on. Where posting itself needs a moderator\'s power (a room linked to a read-only Discord channel, or one only Staff post in), Matrix lets that power moderate the room too, and the Doctor says so.' },
 
   // ── First boot ───────────────────────────────────────────────────────────────────────────
   // `setup.completedAt` unset on an install that has a setup link (SETUP_TOKEN_HASH) = the site
@@ -983,7 +1062,7 @@ export function parseInstanceValue(entry, raw) {
     let v = raw;
     if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return { ok: false, error: 'expected JSON' }; } }
     let size = 0;
-    try { size = JSON.stringify(v).length; } catch { return { ok: false, error: 'not serialisable' }; }
+    try { size = JSON.stringify(v).length; } catch { return { ok: false, error: 'not serializable' }; }
     if (size > 32768) return { ok: false, error: 'too large' };
     const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
     const slug = (x) => typeof x === 'string' && /^[a-z0-9-]{1,24}$/.test(x);
@@ -1337,7 +1416,7 @@ export function resolveInstanceValue(entry, env, db) {
  * a key; `fetchImpl` is fetch (injected so tests never touch the network).
  *
  * Returns a CHECK RESULT — `{ ok, code, status?, count?, mode?, missing? }` — or null for a test
- * this shared function does not run ('obs' and 'homeassistant' read state only stream-api has).
+ * this shared function does not run ('obs' reads state only stream-api has).
  * A result is a code from a FIXED set plus numbers and schema key names, never text from the
  * provider: an error body can echo what it was sent, so nothing a provider returns is ever
  * carried. `describeCheck` turns a result into the words the page shows, and

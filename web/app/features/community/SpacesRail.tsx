@@ -18,6 +18,9 @@ import { listThreads } from "@/app/lib/matrixThreads";
 import { GearSix, Chats, House } from "@phosphor-icons/react/dist/ssr";
 import type { DmConversation } from "@/app/lib/dmConversations";
 import { DmRailChips } from "./DmRailChips";
+import { siteName } from "@/app/lib/siteName";
+import { siteIcon } from "@/app/lib/siteIcons";
+import Link from "next/link";
 
 // Square space icon that fills the squircle tile (object-cover), not a circle
 // avatar — so space images sit flush like Discord servers.
@@ -131,6 +134,27 @@ function Tile({
   );
 }
 
+// The full page's way home (task 62): /community is where a DM or mention notification lands, and
+// on a phone nothing else on it leads back to the stream. A link to the front page in the site's
+// own picture and name — the House below is the DM list, not the site. Same tile shape as the
+// rail's other buttons. next/link: both pages share the (main) layout, so the community client and
+// its sync carry over instead of starting again on a full page load.
+function HomeLink({ href }: { href: string }) {
+  const name = `Back to ${siteName()}`;
+  return (
+    <div className="group/r relative w-full flex justify-center">
+      <Link
+        href={href}
+        title={name}
+        aria-label={name}
+        className="relative w-10 h-10 flex items-center justify-center overflow-hidden rounded-[1.4rem] group-hover/r:rounded-2xl bg-surface-2 transition-[border-radius] duration-(--anim-fast) focus-visible:outline focus-visible:outline-edge-bright"
+      >
+        <img src={siteIcon("icon-192.png")} alt="" draggable={false} className="w-full h-full object-cover" />
+      </Link>
+    </div>
+  );
+}
+
 // Global "Threads activity" — every room (across spaces) that has live threads.
 function ThreadsActivity({
   rooms,
@@ -222,6 +246,7 @@ export function SpacesRail({
   hideUserButton,
   conversations = [],
   onOpenConversation,
+  homeHref,
 }: {
   servers: RailServer[];
   activeId: string | "home";
@@ -239,6 +264,8 @@ export function SpacesRail({
   /** The DM list: each unread conversation gets a chip under Home (DmRailChips). */
   conversations?: DmConversation[];
   onOpenConversation?: (c: DmConversation) => void;
+  /** The full page only: the first control links here (the front page). */
+  homeHref?: string;
 }) {
   // A space adds up every channel in it, so the rail shows Discord's server-icon mark in both
   // number modes: the mention count in rose, otherwise a dot (never a space-wide unread total).
@@ -363,6 +390,12 @@ export function SpacesRail({
   return (
     <div className="shrink-0 w-[56px] h-full flex flex-col items-center border-r border-raised/80">
       <div className="flex-1 w-full flex flex-col items-center gap-2 py-3 overflow-y-auto no-scrollbar">
+        {homeHref && (
+          <>
+            <HomeLink href={homeHref} />
+            <span aria-hidden className="w-8 h-px bg-control/80 my-0.5 shrink-0" />
+          </>
+        )}
         {/* Home — DMs + pinned */}
         <Tile
           active={activeId === "home"}

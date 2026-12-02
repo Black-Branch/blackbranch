@@ -6,12 +6,17 @@
 // losing identity's row is deleted after its history is repointed), so the
 // flow is deliberately heavy: pick two, read the preview naming which side
 // survives, type the losing identity's name, then confirm an armed button.
-// Backed by /api/mod/identity/link (mod-gated; server re-checks the name).
+// Backed by /api/mod/identity/link (search + preview mod-gated; the merge itself admin-only; the
+// server re-checks the name).
 
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { useBotName } from "@/app/lib/useBotName";
+import { useIsAdmin } from "@/app/lib/useIsAdmin";
 import { card, h2, btn, timeAgo } from "./shared";
+import { StateLabel } from "@/app/components/SettingRows";
+import { AdminNicknameEditor } from "@/app/components/AdminNick";
+import { NickName } from "@/app/lib/adminNicknames";
 
 type Candidate = {
   userId: string; name: string | null; nickname: string | null;
@@ -19,7 +24,7 @@ type Candidate = {
 };
 type Preview = { targets: Candidate[]; survivorId: string; victimId: string };
 
-const input = "flex-1 min-w-0 rounded-lg border border-edge bg-surface-1 px-3 py-1.5 text-sm text-body placeholder:text-faint outline-none focus:border-edge-strong";
+const input = "flex-1 min-w-0 rounded-lg border border-edge bg-surface-1 px-3 py-1.5 text-sm text-body placeholder:text-muted outline-none focus:border-edge-strong";
 
 const displayName = (c: Candidate) => c.nickname || c.name || c.userId;
 
@@ -51,10 +56,13 @@ function IdentityPicker({ label, selected, excludeId, onSelect }: {
       <div className="flex-1 min-w-0">
         <div className="text-xs text-muted mb-1">{label}</div>
         <div className="flex items-center gap-2 rounded-lg bg-surface-1 px-3 py-2">
-          <span className="min-w-0 flex-1 truncate text-sm text-body font-medium">{displayName(selected)}</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-body font-medium">
+            <NickName name={displayName(selected)} canonicalId={selected.userId} />
+          </span>
           <span className="text-xs text-muted">{selected.platforms.join(", ") || "no platforms"}</span>
           <button className="text-muted hover:text-body text-sm" title="Clear" onClick={() => onSelect(null)}>✕</button>
         </div>
+        <AdminNicknameEditor ids={{ canonicalId: selected.userId }} className="mt-1.5 px-1" />
       </div>
     );
   }
@@ -103,6 +111,8 @@ export default function IdentitySection({ note }: { note: (m: string) => void })
   const [busy, setBusy] = useState(false);
   // The bot's configured name (bot.name); unset = "the bot".
   const botName = useBotName("");
+  // A merge is an admin's (the route refuses anyone else); a moderator still searches and previews.
+  const isAdmin = useIsAdmin() === true;
 
   // Load the merge preview once both sides are picked (async .then only —
   // resets happen in the pick handlers below).
@@ -153,10 +163,6 @@ export default function IdentitySection({ note }: { note: (m: string) => void })
   return (
     <section className={card}>
       <h2 className={h2} data-repeats-place="">Identity links</h2>
-      <p className="text-xs text-muted mb-3">
-        Fold two chat identities into one person (same human on two platforms/accounts).
-        History, stats and {botName || "the bot"}&apos;s read all merge. <span className="text-amber-400">This cannot be undone.</span>
-      </p>
       <div className="flex flex-col sm:flex-row gap-2">
         <IdentityPicker label="Identity A" selected={a} excludeId={b?.userId ?? null} onSelect={pick("a")} />
         <IdentityPicker label="Identity B" selected={b} excludeId={a?.userId ?? null} onSelect={pick("b")} />
@@ -168,6 +174,8 @@ export default function IdentitySection({ note }: { note: (m: string) => void })
             <span className="font-medium">{displayName(survivor)}</span> survives —{" "}
             <span className="font-medium">{displayName(victim)}</span>&apos;s chat history, stats and
             {botName || "the bot"}&apos;s read fold into it, then the identity is deleted.
+            {/* The one consequence, where the merge is decided (task 104 "stays"). */}
+            <span className="ml-1 text-amber-400" data-merge-final="">This cannot be undone.</span>
           </div>
           <ul className="text-xs text-secondary space-y-1">
             {preview.targets.map((t) => (
@@ -178,7 +186,9 @@ export default function IdentitySection({ note }: { note: (m: string) => void })
               </li>
             ))}
           </ul>
-          <div className="flex gap-2 items-center">
+          {!isAdmin ? (
+            <span data-merge-admin-only=""><StateLabel>Admins only</StateLabel></span>
+          ) : <div className="flex gap-2 items-center">
             <input
               className={input}
               placeholder={`Type "${displayName(victim)}" to confirm`}
@@ -192,7 +202,7 @@ export default function IdentitySection({ note }: { note: (m: string) => void })
             >
               {armed ? "Confirm merge?" : "Link identities"}
             </button>
-          </div>
+          </div>}
         </div>
       )}
       {a && b && a.userId === b.userId && (

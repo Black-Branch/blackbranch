@@ -72,8 +72,8 @@ test("the feed over real tables: levels, entitlement (record, trial, gift, lapse
       { userId: id("staff"), level: 75 },
       { userId: id("streamer"), level: 100 },
     ]);
-    assert.deepEqual(feed.supporters.filter(mine), [id("bot"), id("fan"), id("gifted"), id("streamer"), id("trial")],
-      "a Stripe trial entitles; a lapsed record does not; a gift does");
+    assert.deepEqual(feed.supporters.filter(mine), [id("bot"), id("fan"), id("gifted"), id("streamer")],
+      "a Stripe trial does not entitle (a trial is not a payment); a lapsed record does not; a gift does");
     assert.deepEqual(feed.banned.filter(mine), [id("gone")]);
     assert.deepEqual(feed.timedOut.filter((x) => mine(x.userId)).map((x) => x.userId), [id("quiet")]);
     assert.ok(Date.parse(feed.timedOut.find((x) => x.userId === id("quiet"))!.until) > Date.now());
@@ -146,6 +146,8 @@ test("retry: posting runs past 50 keeps the newest 50, and each post answers its
   if (!db) return;
   try {
     await db.query("BEGIN");
+    // Reads the whole run log by id: held against the one test that commits a run row (see runFacts.db.test.ts).
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('test:site.community_runs', 0))");
     const parsed = parseRun({ mode: "report", startedAt: "2026-10-23T12:00:00Z", finishedAt: "2026-10-23T12:00:01Z", ok: false,
       drift: [{ room: "general", field: "topic" }], applied: null, error: "timed out" });
     assert.ok(parsed.ok);

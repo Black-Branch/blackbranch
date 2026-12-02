@@ -16,6 +16,9 @@
 //
 // 3) Offline page — an installed PWA shows a branded page when the network is gone.
 //
+// 4) Notifications (Web Push) — at the end of this file, apart from the caches: it reads nothing
+//    of theirs and they read nothing of it.
+//
 // Everything else — same-origin assets, other API calls, Matrix media (it carries DM
 // pictures; the media proxy's one-day private cache is the rule for those), the chat
 // WebSocket, every other host — falls through untouched.
@@ -218,6 +221,18 @@ self.addEventListener("install", (event) => {
   // Pre-cache the offline page — it must already be here when the network is
   // gone, or the fallback below has nothing to fall back to.
   event.waitUntil(caches.open(PAGE_CACHE).then((c) => c.addAll([OFFLINE_URL])));
+  // The page's own build files (fonts, CSS, scripts) never wait for this worker: every request in
+  // its scope otherwise waits for its fetch event, and while it is busy (the emote warmer's picture
+  // requests on a fresh visit's first reload) the fonts arrived after the first paint and re-wrapped
+  // the chat. The Static Routing API sends them straight to the network; a browser without it
+  // keeps today's path. A refused rule never fails the install.
+  if (typeof event.addRoutes === "function" && typeof URLPattern === "function") {
+    event.waitUntil(
+      Promise.resolve()
+        .then(() => event.addRoutes([{ condition: { urlPattern: new URLPattern({ pathname: "/_next/static/*" }) }, source: "network" }]))
+        .catch(() => {})
+    );
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -390,3 +405,93 @@ async function staleWhileRevalidate(kind, href, req, event) {
     return fetch(req);
   }
 }
+
+// ── 4) Notifications (Web Push) ─────────────────────────────────────────────────
+// Every push shows a notification — a browser that sees a push without one may stop delivering
+// them (Safari ends the subscription after three) — so a message that cannot be read still shows a
+// plain one. Only text is taken from the message, and only a path on this site is ever opened or
+// shown as the icon. A message about a Matrix room carries its id: the next one for that room
+// replaces it (one tag per room) and says how many are waiting; a tap opens that room.
+function pushText(v, max) {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+}
+function sitePath(v) {
+  return typeof v === "string" && /^\/(?!\/)[^\s\\]*$/.test(v) ? v : null;
+}
+function roomId(v) {
+  return typeof v === "string" && /^![\x21-\x7e]{1,254}$/.test(v) ? v : null;
+}
+function readPush(data) {
+  let m = null;
+  try { m = data ? data.json() : null; } catch { m = null; }
+  if (!m || typeof m !== "object") m = {};
+  return {
+    title: pushText(m.title, 100) || self.location.hostname,
+    body: pushText(m.body, 400) || "Open the site to see what's new.",
+    url: sitePath(m.url) || "/",
+    tag: pushText(m.tag, 80),
+    icon: sitePath(m.icon),
+    room: roomId(m.room),
+  };
+}
+
+self.addEventListener("push", (event) => {
+  const n = readPush(event.data);
+  event.waitUntil((async () => {
+    const options = { body: n.body, data: n.room ? { url: n.url, room: n.room, count: 1 } : { url: n.url } };
+    if (n.tag) options.tag = n.tag;
+    if (n.icon) { options.icon = n.icon; options.badge = n.icon; }
+    if (n.room && n.tag) {
+      const shown = await self.registration.getNotifications({ tag: n.tag }).catch(() => []);
+      const before = shown.reduce((a, s) => Math.max(a, (s.data && Number(s.data.count)) || 1), 0);
+      if (before > 0) {
+        options.data.count = before + 1;
+        options.body = `${n.body} (${before + 1} new)`;
+      }
+    }
+    await self.registration.showNotification(n.title, options)
+      .catch(() => self.registration.showNotification(n.title, { body: n.body, data: { url: n.url } }));
+  })());
+});
+
+// The pop-out chat (/chat) installs as an app of its own (app/lib/chatApp.ts CHAT_APP_SCOPE; this
+// worker cannot import it). A tap is about the site, so a window in the chat app's scope is never
+// the one sent there: it is a reading window, and the site opens beside it instead.
+const CHAT_APP_SCOPE = "/chat";
+function inChatApp(href) {
+  try { return new URL(href).pathname.startsWith(CHAT_APP_SCOPE); } catch { return false; }
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const url = new URL(sitePath(data.url) || "/", self.location.origin).href;
+  const room = roomId(data.room);
+  event.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of open) {
+      if (new URL(c.url).origin !== self.location.origin || inChatApp(c.url)) continue;
+      try { await c.focus(); } catch { continue; }
+      // A room opens in the window already showing the site (pushRoomBridge.ts takes it there).
+      if (room) { c.postMessage({ type: "bb:open-room", room, url }); return; }
+      if (c.url !== url && "navigate" in c) await c.navigate(url).catch(() => {});
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});
+
+// The browser replaced this device's subscription (a key change at its push service): tell the
+// site, which moves the device's row to the new one. A device stopped meanwhile stays stopped.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    const old = event.oldSubscription;
+    let next = event.newSubscription;
+    if (!next && old && old.options) next = await self.registration.pushManager.subscribe(old.options).catch(() => null);
+    if (!old || !next) return;
+    await fetch("/api/push", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "renew", oldEndpoint: old.endpoint, subscription: next.toJSON() }),
+    }).catch(() => {});
+  })());
+});

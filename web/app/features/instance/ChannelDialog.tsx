@@ -1,13 +1,15 @@
 "use client";
 
 // A channel's settings, new or existing (Admin Panel › Site › Community). Rules held by the form's
-// shape: encryption is offered only when not everyone can see the channel, only when it is made,
-// and only after its costs are on screen (spec 2026-10-23 §4.4); how long messages are kept is
+// shape: encryption is offered for any audience but only when the channel is made, with its costs
+// on screen (spec 2026-10-23 §4.4; ADR 0155 lifted the 10-24 "not for Everyone" rule — Everyone
+// means the community's members, and a Discord-linked channel cannot be encrypted either way); how long messages are kept is
 // the server's limit (Forever only when the install has none) or 1 day up to the cap (§4.5). The
 // server checks all of it again.
 
 import { useState } from "react";
 import { Choice, Toggle } from "@/app/components/SettingsControls";
+import { LockMark } from "@/app/components/SettingRows";
 import type { PostRule, RoomKind, RoomRow, SeeRule } from "@/app/lib/community/desired";
 import {
   ENCRYPTION_COSTS, FORUM_ENCRYPTION_COST, KIND_WORDS, POST_WORDS, SEE_WORDS, defaultKeepDays, keepMaxDays,
@@ -49,8 +51,8 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
   const [encrypted, setEncrypted] = useState(room?.encrypted ?? false);
   const [busy, setBusy] = useState(false);
 
-  // Encryption exists only where not everyone can see; going back to Everyone takes it away.
-  const canEncrypt = isNew && see !== "everyone";
+  // Encryption is chosen when the channel is made (one-way on Matrix), for any audience.
+  const canEncrypt = isNew;
   const encrypt = canEncrypt && encrypted;
 
   function pickKind(k: RoomKind) {
@@ -148,7 +150,8 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
             </ul>
           </div>
         )}
-        {!isNew && room.encrypted && <p className="text-xs text-muted">Encrypted. This was chosen when the channel was made and cannot be changed.</p>}
+        {/* Chosen when the channel was made, for good: shown locked, not explained (task 103). */}
+        {!isNew && room.encrypted && <p className="flex items-center gap-1.5 text-xs text-body" data-encrypted-locked>Encrypted <LockMark /></p>}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={btn} onClick={onCancel}>Cancel</button>
           <button type="submit" className={btn} disabled={!ok}>{isNew ? "Make channel" : "Save"}</button>

@@ -5,6 +5,7 @@ import {
   openState, pickOption, userText, deskSays, type ConvoState, type SupportMsg,
 } from "./conversation";
 import { GREETINGS, FILE_LAST_BUG, NO_FREE_TEXT, supportFreeText, type FlowNode } from "@/app/lib/support/flows";
+import { filedLine } from "@/app/lib/support/ticketNumber";
 
 // The hook is deliberately thin: all conversation logic lives in the pure
 // reducer (conversation.ts); this layer only owns React state and fires the
@@ -17,12 +18,12 @@ import { GREETINGS, FILE_LAST_BUG, NO_FREE_TEXT, supportFreeText, type FlowNode 
 export type SupportDeps = {
   /** File a user report. Throw "user_not_found"/"ambiguous" to trigger the fallback lines. */
   onReport: (username: string, reason: string) => Promise<void>;
-  onTicket: (kind: "bug" | "other", body: string, transcript: SupportMsg[]) => Promise<void>;
+  /** File a ticket. Resolves to the ticket's number when the route said it, so the line can name it. */
+  onTicket: (kind: "bug" | "other", body: string, transcript: SupportMsg[]) => Promise<number | null | void>;
   /** One free-text LLM turn. Returns the desk's reply text. */
   onFreeText: (text: string, history: SupportMsg[]) => Promise<string>;
 };
 
-const FILED = "Filed. A human reads these — expect a follow-up if it needs one.";
 const REPORT_FILED = "Noted and passed to the mods. Thanks for flagging it.";
 const NO_SUCH_USER = "Couldn't find anyone by that name. Check the spelling as it shows in chat — or file it as a general ticket from the menu.";
 const AMBIGUOUS = "More than one person matches that — give me the exact name as it shows in chat.";
@@ -64,8 +65,8 @@ export function useSupportConversation(deps: SupportDeps) {
       commit({ ...s, options: [], awaiting: "busy" });
       void (async () => {
         try {
-          await depsRef.current.onTicket("bug", lastUser.text, s.msgs);
-          commit(deskSays(stateRef.current ?? s, FILED, { backToRoot: true }));
+          const id = await depsRef.current.onTicket("bug", lastUser.text, s.msgs);
+          commit(deskSays(stateRef.current ?? s, filedLine(id || null), { backToRoot: true }));
         } catch {
           commit(deskSays(stateRef.current ?? s,
             "Couldn't file it — try the Report a bug button instead.", { backToRoot: true }));
@@ -89,8 +90,8 @@ export function useSupportConversation(deps: SupportDeps) {
         await d.onReport(prev.pendingReport.username, trimmed);
         commit(deskSays(advanced, REPORT_FILED, { backToRoot: true }));
       } else if (prev.awaiting === "bug-desc") {
-        await d.onTicket("bug", trimmed, advanced.msgs);
-        commit(deskSays(advanced, FILED, { backToRoot: true }));
+        const id = await d.onTicket("bug", trimmed, advanced.msgs);
+        commit(deskSays(advanced, filedLine(id || null), { backToRoot: true }));
       } else if ((prev.awaiting === "free" || prev.awaiting === "options") && !supportFreeText()) {
         // Nothing here answers a typed question (no AI help desk on this install): say so
         // at once and hand back the menu — never a 30 s hold ending in "can't reach my brain".

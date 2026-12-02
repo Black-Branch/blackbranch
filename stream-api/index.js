@@ -53,9 +53,6 @@ const { createSounds } = require('./sounds');          // coin-store sound alert
 const owner = require('./plugins').loadOwnerPlugin();
 // One plain line either way: no plugin is the normal state of an install, not an alarm.
 console.log(`[plugins] site plugin: ${owner ? owner.id : 'none'}`);
-// Room lights (the owner's `lights` module): alert.js and timer.js flash them when present and
-// started; null in the public build, which both already treat as "no lights".
-const lights = owner?.lights ?? null;
 
 // Internal-caller auth (auth.js): shared-secret OR internal-IP trust, fail-closed
 // enforcement, and the enforce-without-secret startup fatal. createAuth
@@ -72,6 +69,12 @@ const { poolOptions, apiErrorHandler } = require('./db-pool');
 const pool = new Pool(poolOptions(process.env));
 
 pool.on('error', (err) => console.error('[DB] Unexpected pool error:', err.message));
+
+// The webhook output (webhook-out.js, the `webhooks` module): alerts, the stream's start and end and
+// the timer's edges, sent as signed POSTs. Built here so the timer, the lifecycle and the alerts can
+// hand to it; it sends nothing until the module starts (its starter below).
+const { createWebhookOut } = require('./webhook-out');
+const webhookOut = createWebhookOut({ pool });
 // The boot-time first reads (content, timer → sponsors, support bar, poll), each already caught.
 // Held so the drain can let them finish before ending the pool: without that, a stop in the first second
 // prints "[sponsors] init failed: Cannot use a pool after calling end on the pool".
@@ -79,6 +82,7 @@ const bootLoads = [];
 
 // ── App ───────────────────────────────────────────────────────────────────
 const app    = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
 // Capture the raw body (for the Patreon webhook's HMAC). Harmless for the
 // internal JSON routes.
@@ -98,7 +102,7 @@ const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 const { createAggregates } = require('./aggregates');
 // The site plugin's step after each rebuild (its scoring labels); none without a plugin.
 const { requestAggregateRefresh, start: startAggregates, stop: stopAggregates } = createAggregates({
-  pool, excludeEventTypes: SPEND_EVENT_TYPES, afterAggregates: owner?.afterAggregates ?? null,
+  pool, afterAggregates: owner?.afterAggregates ?? null,
 });
 startAggregates();
 
@@ -125,7 +129,7 @@ const pronouns = createPronouns({ pool, resolveCanonical, resolveOrCreate });
 const { createWsHub } = require('./ws-hub');
 // `wss` is taken so shutdown() can terminate the long-lived clients — without
 // that, server.close() never settles (see the shutdown block at the bottom).
-const { wss, msgBuffer, broadcast, sendInternal, bufferPush, bufferReplace, redactBuffered, touchBuffered, routeUpgrade } = createWsHub({
+const { wss, msgBuffer, broadcast, broadcastAlert, sendInternal, bufferPush, bufferReplace, redactBuffered, touchBuffered, routeUpgrade } = createWsHub({
   server,
   isInternalUpgrade,
   // State frames pushed to every client on connect, after `history` — so an
@@ -134,7 +138,8 @@ const { wss, msgBuffer, broadcast, sendInternal, bufferPush, bufferReplace, reda
   // on purpose: `timer` and `sponsors` are constructed below; a connection
   // before then hits the TDZ and ws-hub skips that frame (try/catch).
   connectFrames: [
-    () => timer.snapshot(),
+    // null while the timer holds its outputs for the start-up check (timer.js connectFrame).
+    () => timer.connectFrame(),
     () => sponsors.currentFrame(),
     // The streamer's highlighted message (chat-mod.js /chat/spotlight) — in memory, so a
     // reloaded OBS source or a late-opening tab must be told on connect.
@@ -158,8 +163,7 @@ routeUpgrade(rig.PATH, rig.handleUpgrade);
 // after the pool and the socket exist — is early enough; until its first load lands they
 // answer from env and defaults, exactly as process.env did.
 const { instanceConfig } = require('./instance-config');
-// The AI wrapper (ai.js): the slot registry, routing and usage. The site plugin's radio
-// DJ registered its slot when the plugin loaded (above), so it is listed from boot.
+// The AI wrapper (ai.js): the slot registry, routing and usage.
 const { ai } = require('./ai');
 instanceConfig.init({
   pool, sendInternal,
@@ -195,6 +199,9 @@ const platformStates = createPlatformStates({ broadcast });
 platformStates.registerRoutes(app, { requireInternal, wrap });
 
 const { createLifecycle } = require('./lifecycle');
+// The go-live event's one emitter (go-live.js): stream.go_live_events, read by the website.
+const { createGoLive } = require('./go-live');
+const goLive = createGoLive({ pool });
 const lifecycle = createLifecycle({
   pool, broadcast,
   getLiveness: () => platformStates.snapshot(),
@@ -202,11 +209,20 @@ const lifecycle = createLifecycle({
   // cohort → 0.25×); without this a night opened BEFORE going live keeps last
   // stream's funders at full weight all evening.
   // Same guard as money.js's rebuildSponsorPool; `sponsors` is built below.
-  onStreamStart: () => Promise.resolve(sponsors.reset())
-    .catch((e) => console.warn('[sponsors] reset on stream start:', e.message)),
+  // The go-live event (go-live.js) is recorded here too: one row per stream, never per session.
+  onStreamStart: (streamId) => {
+    webhookOut.emit('stream.start', { streamId: streamId || null });
+    return Promise.all([
+      goLive.record(streamId),
+      Promise.resolve(sponsors.reset()).catch((e) => console.warn('[sponsors] reset on stream start:', e.message)),
+    ]);
+  },
   // The site plugin's stream-end hook (e.g. a bot forced 'on' goes back to following the
   // stream); no plugin = nothing to do.
-  onStreamEnd: () => owner?.onStreamEnd?.(),
+  onStreamEnd: (streamId) => {
+    webhookOut.emit('stream.end', { streamId: streamId || null });
+    return owner?.onStreamEnd?.();
+  },
 });
 const { liveState } = lifecycle;
 lifecycle.registerLifecycleRoutes(app, { requireInternal, wrap });
@@ -231,14 +247,23 @@ const spokenAlerts = { speak: (turn) => (tts.enabled() ? tts.speak(turn) : undef
 // long after both exist. Do NOT "fix" it into a direct reference — supportBar
 // already depends on timer through earnTime, so that would be a real cycle.
 const timer = createTimer({
-  broadcast, obs, pool, lights,
+  broadcast, obs, pool, outputs: webhookOut,
   getBarTotal: () => supportBar.getTotal(),
 });
-// Held, not just fired: sponsors.init() below chains off it (see there).
-const timerReady = timer.init().catch((e) => console.warn('[timer] init:', e.message));
-timer.wireScenePause(); // auto pause on the pause scene (timer.pauseScene), play otherwise
+// Held, not just fired: sponsors.init() below chains off it (see there), and so does everything that
+// can take money or a timer action — the HTTP listener, the Streamlabs socket and the kept money
+// events' replay: the load proves the timer's columns exist (timer.js init), and on a database
+// without them the process exits with one line naming the migration before any of those start.
+// A failed init() is loud and alerting, not survived quietly: the clock goes on (it saves from the
+// moment its row is in memory, timer.js init), but the start-up after the read did not finish.
+const timerReady = timer.init().catch((e) => {
+  console.error(`[timer] init FAILED after the read (the clock saves; check its time): ${e.message}`);
+  require('./notify.js').notify('timer.init-failed', 'Timer start-up failed',
+    'timer.init() threw after the row was read: check the clock in the Mod Panel', { critical: true });
+});
+timer.wireScenePause(); // the marathon pauses on the pause scene (timer.pauseScene); a night ignores scenes
 timer.startHeartbeat();  // periodic resync of (re)connecting overlays + DB freshness
-timer.startLowLights();  // red room flashes inside the low window, lights OUT at zero (no-op while lights are off)
+timer.startEdges();      // timer.low / timer.recovered / timer.zero to the webhook output, once per crossing
 
 // ── Night liveness (night-liveness.js): a sustained outage during an active
 // night must FREEZE it — timer.pauseRetroactive() — rather than let the
@@ -249,7 +274,7 @@ timer.startLowLights();  // red room flashes inside the low window, lights OUT a
 // life for the most recent session — the latest viewer-snapshot heartbeat, or
 // (only when NO snapshot exists at all) the session's ended_at, or null for a
 // cold start with no session at all.
-const { createNightLiveness } = require('./night-liveness');
+const { createNightLiveness, proofReader } = require('./night-liveness');
 const nightLiveness = createNightLiveness({
   timer,
   getLive: async () => {
@@ -281,8 +306,15 @@ const nightLiveness = createNightLiveness({
     const lastLive = r.rows[0]?.last_live;
     return { live: false, lastLiveMs: lastLive ? new Date(lastLive).getTime() : null };
   },
+  // The last proof of life this service recorded inside the night, before it loaded the clock
+  // (night-liveness.js "Across a restart": no snapshot is written while stream-api is down).
+  lastProofBefore: proofReader(pool),
 });
 nightLiveness.start();
+// The time a running night counted while stream-api was down is checked against the proof the
+// stream was on the air as soon as the clock is loaded, not at the watchdog's first poll 30 s later.
+const clockReady = timerReady.then(() => nightLiveness.settleDowntime())
+  .catch((e) => console.warn('[night-liveness] settle:', e.message));
 
 // Fund-the-Night: sponsor credit pool + clock badges (sponsors.js). Depends
 // only on `timer` (already constructed above) + its own DB reads; it hears
@@ -296,13 +328,14 @@ const sponsors = createSponsors({
 // usdPerHour) and through `stream.timer_state` — and until timer.init()
 // resolves, the timer is still holding its coded DEFAULTS, so a race here
 // prices an active night's whole cohort against a night that isn't loaded yet.
-bootLoads.push(timerReady
+// After the downtime settle too (clockReady), so the replay reads the ember it will run on.
+bootLoads.push(clockReady
   .then(() => sponsors.init())
   .catch((e) => console.warn('[sponsors] init:', e.message)));
 sponsors.startHeartbeat();
 
 // The money bus (money-bus.js): the bar banks, broadcasts and credits time, THEN publishes to
-// whoever listens — the sponsor pool here, the meter when its module starts. Each listener is
+// whoever listens — the sponsor pool here. Each listener is
 // guarded on its own, so one consumer's failure cannot cost another's.
 const moneyBus = createMoneyBus();
 const supportBar = createSupportBar({
@@ -315,8 +348,19 @@ const supportBar = createSupportBar({
 bootLoads.push(supportBar.init().catch((e) => console.warn('[supportbar] init:', e.message)));
 subscribeSponsors(moneyBus, sponsors);
 
+// The money hold (money-hold.js; the journal: config/money-journal.mjs): while an update has the
+// front door closed, every money ingress keeps its verified events on disk instead of the ledger,
+// and they are applied once the door opens. Off unless the bundle sets BB_DOOR_DIR and
+// BB_MONEY_JOURNAL_DIR (install/compose.yaml).
+const moneyHold = require('./money-hold').createMoneyHold();
+
 const alert = createAlert({
-  broadcast, bufferPush, supportBar, obs, lights,
+  holding: moneyHold.holding,
+  broadcast, bufferPush, supportBar, obs,
+  // The on-stream alert goes to the alert overlay even when it fires before the overlay is back
+  // (after a restart, or as the front door opens after an update): ws-hub.js broadcastAlert.
+  showAlert: broadcastAlert,
+  outputs: webhookOut,
   tts: spokenAlerts,
   logSupport: recordSupport,
   logUnpriced: recordUnpriced,
@@ -343,8 +387,6 @@ bootLoads.push(pollEngine.init().catch((e) => console.warn('[poll] init:', e.mes
 //    accounting model is the most consequential invariant in the repo.
 const money = createMoney({
   pool, economics, alert, supportBar, timer, tts, sounds, cleanForTTS,
-  // /timer/night's price floor: the owner's meter when it is on, else null — the route reads null as 0.
-  meter: { requiredCentsPerDay: () => owner?.requiredCentsPerDay?.() ?? null },
   persistEventCard, maskBlacklist,
   broadcast, bufferPush, bufferReplace, ttsEnabled: tts.enabled,
   // /timer/night's `start` and /support-bar/reset rebuild the credit pool —
@@ -354,6 +396,7 @@ const money = createMoney({
   // the live bar when the payment's stream is the one live now.
   recordSupport,
   getStreamId: async () => (await liveState()).streamId || null,
+  hold: moneyHold,
 });
 money.registerMoneyRoutes(app, { requireInternal, requireSecret, wrap });
 
@@ -385,9 +428,25 @@ require('./chat-screen').registerChatScreen(app, { requireInternal, wrap });
 
 // Payment-platform receivers → /alert: Ko-fi + Patreon public webhooks, Streamlabs
 // outbound socket. (Public routes auth via each platform's own token/signature.)
-registerPaymentWebhooks({ app, wrap, alert });
+registerPaymentWebhooks({ app, wrap, alert, pool, reverse: money.reverseSupport, hold: moneyHold });
+// "Continue with Twitch": MAS's token request, relayed to Twitch with its scope list made a string
+// (twitch-signin-relay.js says why, and what guards a route MAS reaches without the shared secret).
+// The pair is read per request: the one the host just rendered into MAS's config.
+const { createTwitchSigninRelay, registerTwitchSigninRelay } = require('./twitch-signin-relay');
+const twitchSigninPair = () => ({ clientId: instanceConfig.get('signin.twitch.clientId'), clientSecret: instanceConfig.get('signin.twitch.clientSecret') });
+registerTwitchSigninRelay(app, { wrap, relay: createTwitchSigninRelay({ pair: twitchSigninPair }) });
 // startStreamlabs returns a { stop } handle. Closing it on SIGTERM stops a donation arriving mid-drain, after the pool is gone.
-const streamlabs = startStreamlabs({ alert, ready: instanceConfig.ready }); // connects after the settings layer's first load
+const streamlabs = startStreamlabs({ alert, ready: Promise.all([instanceConfig.ready, timerReady]), hold: moneyHold }); // connects after the settings layer's first load and the timer's
+// The kept money events' replay: after the settings layer's first load (the appliers read it), the
+// timer's load (a replayed payment moves the timer; the port, below, also opens only after it) and
+// the port, and only while the front door is open. No wait after the port: a replayed event's alert
+// that finds no alert overlay connected yet — they come back on their own 3 s retry after a restart,
+// and only once the door opens after an update — is held for the first one that connects
+// (ws-hub.js broadcastAlert).
+let portOpen;
+const listening = new Promise((resolve) => { portOpen = resolve; });
+Promise.all([instanceConfig.ready, timerReady, listening])
+  .then(() => { if (!shuttingDown) moneyHold.start(); }, (e) => console.warn('[money-hold] not started:', e.message));
 
 // ── Profile reads (profiles.js): /user/:id/stats, /user/lookup, /user/:id/context.
 const { registerProfileRoutes } = require('./profiles');
@@ -401,7 +460,7 @@ const chatMod = registerChatMod(app, { pool, msgBuffer, broadcast, redactBuffere
 
 // Poll HTTP surface (poll.js): /poll/current|start|vote|end|creator + /overlay/poll.
 registerPollRoutes(app, { pollEngine, pool, resolveCanonical, requireInternal, wrap });
-// The generic OBS overlays (overlays.js): alert, support bar, support meter, support reminder bubble.
+// The generic OBS overlays (overlays.js): alert, support bar, support reminder bubble.
 require('./overlays').registerOverlayRoutes(app);
 
 // ── Operator-notification relay (notify.js): POST /ops/notify.
@@ -441,6 +500,10 @@ bootLoads.push(instanceConfig.ready.then(function memoryBoot() {
 }));
 memory.startRetention();
 
+// The install's push key (push-keys.js): made on the settings layer's first load when there is
+// none; web sends the notifications with it.
+require('./push-keys').startPushKeys({ config: instanceConfig });
+
 // The stream-side half of self-serve "Delete my account" (account-erase.js): AI memory, linked
 // platform lines, support-event names, the site link. web runs the site half.
 require('./account-erase').createAccountErase({ pool, memory, identity, sponsors, msgBuffer, broadcast, redactBuffered }).registerAccountEraseRoutes(app, { requireSecret, wrap });
@@ -474,9 +537,14 @@ const modules = createModules({
         which: rigSink.which,
       });
     },
+    // The webhook output: its routes exist only while it is on; it resumes its queue at start.
+    webhooks: ({ router }) => {
+      bootLoads.push(webhookOut.start());
+      webhookOut.registerRoutes(router, { requireSecret, wrap });
+    },
   },
-  // The site plugin's modules (lights, meter, radio); absent in the public build = not installed.
-  ownerStarters: owner?.moduleStarters?.({ pool, broadcast, supportBar, timer, liveState, moneyBus, requireInternal, wrap }) ?? {},
+  // The site plugin's modules; absent in the public build = not installed.
+  ownerStarters: owner?.moduleStarters?.() ?? {},
 });
 app.use(modules.router);
 
@@ -486,8 +554,14 @@ app.use(apiErrorHandler); // db-pool.js: a timed-out database answers 503, anyth
 // ── Start ─────────────────────────────────────────────────────────────────
 const listenAt = require('./listen-address').listenAddress();
 if (listenAt.error) { console.error(`[FATAL] ${listenAt.error}`); process.exit(1); }
-server.listen(listenAt.port, listenAt.host, () => {
-  console.log(`[API] Stream API listening on ${listenAt.host}:${listenAt.port} (HTTP + WS)`);
+// After the timer's load (timerReady, above): no payment or timer action is accepted before the
+// timer's columns are proven. A database that cannot be read holds the listener until it can.
+timerReady.then(() => {
+  if (shuttingDown) return;
+  server.listen(listenAt.port, listenAt.host, () => {
+    console.log(`[API] Stream API listening on ${listenAt.host}:${listenAt.port} (HTTP + WS)`);
+    portOpen();
+  });
 });
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────
@@ -511,7 +585,7 @@ server.listen(listenAt.port, listenAt.host, () => {
 // scheduleReconnect(), so disconnecting OBS during a drain ARMS a fresh timer.
 // Of the intervals still running here, every one that touches the pool has its
 // own catch handler, so one firing against a closing pool costs a warning line
-// rather than an unhandled rejection: lifecycle, radio ×2, aggregates (hold the loop open) + the owner bot data surface, timer ×2,
+// rather than an unhandled rejection: lifecycle, aggregates (hold the loop open) + the owner bot data surface, timer ×2,
 // blacklist (already unref'd) + ws-hub (cleared by its own 'close' handler).
 
 // 30 s: inside the bundle's 40 s stop_grace_period (install/compose.yaml) and systemd's 90 s, so a
@@ -577,9 +651,14 @@ async function shutdown(signal) {
     wss.close();
     rig.stop();              // the rig pages' sockets are long-lived too; they reconnect by themselves
     platformStates.stop();   // its 30 s silence timer (unref'd, so it never held the exit — tidy, not load-bearing)
+    nightLiveness.stop();    // no watchdog pause in the middle of the drain; the next process's watchdog takes over
     server.closeIdleConnections();
 
     await closed;
+
+    // The kept money events' replay: no new pass, and the line it is applying finishes while the
+    // pool is still open (its ledger write must land; the line is then marked applied).
+    await moneyHold.stop();
 
     // The aggregate rebuild runs on its own interval, outside any request: stop it FIRST — the
     // statement it is running finishes, the rest of the pass is dropped. Ending the pool under it
@@ -588,6 +667,17 @@ async function shutdown(signal) {
     await banHold.stop();   // its minute rebuild reads the pool too
     await Promise.allSettled(bootLoads);
     await ai.stop();        // the last minute of AI usage counts, flushed while the pool is open
+    await webhookOut.stop(); // no delivery starts now; a running one's queries finish (bounded)
+
+    // The night clock, saved as the process stops: the next process counts from this save, so a
+    // deploy restart moves a running night's end by nothing. LAST, because everything above can
+    // still move the clock (a money route in flight, a kept money line, the boot loads).
+    await timer.stop();
+
+    // A ban, timeout or unban a platform reported in the last 20 s waits in memory before it is
+    // recorded (chat-mod.js): written now, while the pool is open, so a deploy restart never drops
+    // it. No request can add one now (the server is closed). Bounded by the grace above.
+    await chatMod.flushPlatformEvents();
 
     // No new queries can arrive now. end() waits for checked-out clients, which
     // is what lets an in-flight merge transaction reach its COMMIT.

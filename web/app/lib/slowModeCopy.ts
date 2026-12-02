@@ -1,17 +1,11 @@
 // What the slow-mode controls say, by where the setting is copied. Today only Twitch takes a copy
 // (platformMod/twitch.ts setSlowModeOnTwitch, 3–120 s there), and only on an install with a Twitch
-// channel; everywhere else the setting is the site's own. Pure (slowModeCopy.test.ts).
+// channel; everywhere else the setting is the site's own. The section shows it as a label ("Also on
+// Twitch", task 104), never a line under the presets. Pure (slowModeCopy.test.ts).
 
 /** Where slow mode is copied on this install: the platform labels, [] = nowhere. */
 export function slowModeMirrors(v: { twitchBroadcasterId: string | null }): string[] {
   return v.twitchBroadcasterId ? ["Twitch"] : [];
-}
-
-/** The line under the presets. */
-export function slowModeHint(site: string, mirrors: readonly string[]): string {
-  return mirrors.includes("Twitch")
-    ? `Applies to ${site} chat for non-mods and is copied to Twitch (3–120s there).`
-    : `Applies to ${site} chat for non-mods.`;
 }
 
 /** The note after a change. */

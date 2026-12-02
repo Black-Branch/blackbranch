@@ -9,6 +9,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "rea
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FIELD, Toggle } from "@/app/components/SettingsControls";
+import { LockMark } from "@/app/components/SettingRows";
 import { deviceIdForSignIn } from "@/app/lib/deviceId";
 import type { SetupView } from "@/app/lib/setup/setupServer";
 import type { FormField } from "@/app/lib/setup/setupValidate";
@@ -48,7 +49,8 @@ async function call(path: string, body?: unknown): Promise<{ ok: boolean; status
     return { ok: false, status: 0, json: { error: "the site did not answer — try again in a moment" } };
   }
 }
-const errorOf = (j: Json, fallback = "that did not work") => (typeof j.error === "string" ? j.error : fallback);
+// An answer's own words, else a plain sentence: never raw data (task 101, third review item 2).
+const errorOf = (j: Json, fallback = "That didn't work. Try again.") => (typeof j.error === "string" && j.error.trim() && !/[{}]/.test(j.error) ? j.error : fallback);
 
 async function startSignIn(loginHint: string | null): Promise<string | null> {
   const deviceId = await deviceIdForSignIn();
@@ -305,7 +307,7 @@ function SiteIcons({ data }: { data: Json }) {
         else if (Date.now() > until) { clearInterval(timer.current!); setState("unanswered"); }
       }, 2000);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "that did not work"); setState("idle");
+      setErr(e instanceof Error ? e.message : "That didn't work. Try again."); setState("idle");
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -460,13 +462,20 @@ type Field = SetupStepView["fields"][number];
 
 /** One value on a setup page: its control, what it is, and its own Check — the value's shape
  *  first, then (when the step has one) the provider's live test of what is saved. */
-function FieldRow({ f, value, isSet, onChange, check, result }: {
+function FieldRow({ f, value, isSet, locked = false, onChange, check, result }: {
   f: Field; value: string; isSet: boolean; onChange: (v: string) => void; check: () => void; result: string | undefined;
+  /** Set by the server's environment (task 101): shown with the lock mark, never as a field that can only fail. */
+  locked?: boolean;
 }) {
   return (
-    <div className="space-y-1">
-      <label className={label} htmlFor={`bb-${f.key}`}>{f.label}</label>
-      {f.kind === "bool" ? (
+    <div className="space-y-1" data-setup-field={f.key}>
+      <label className={label} htmlFor={locked ? undefined : `bb-${f.key}`}>{f.label}</label>
+      {locked ? (
+        <div className="flex min-h-7 items-center gap-1.5 text-xs text-body" data-setup-locked>
+          <LockMark />
+          <span className="min-w-0 break-all">{f.secret ? (isSet ? "set" : "not set") : f.kind === "bool" ? (value === "true" ? "On" : "Off") : value || "not set"}</span>
+        </div>
+      ) : f.kind === "bool" ? (
         <div className="flex items-center gap-2">
           <Toggle on={value === "true"} onToggle={() => onChange(value === "true" ? "false" : "true")} label={f.label} />
           <span className="text-xs text-body">{value === "true" ? "On" : "Off"}</span>
@@ -492,7 +501,10 @@ function FieldRow({ f, value, isSet, onChange, check, result }: {
 function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data: Json; back: boolean; onBack: () => void; save: (d: Json) => Promise<void> }) {
   const page = data.page as SetupPage | null;
   const isSet = (data.isSet as Record<string, boolean>) ?? {};
+  const locked = (data.locked as Record<string, boolean>) ?? {};
   const [values, setValues] = useState<Record<string, string>>((data.values as Record<string, string>) ?? {});
+  // What the page sends: never a locked value (the server writes only what changed, setupWrites.ts).
+  const sent = () => Object.fromEntries(Object.entries(values).filter(([k]) => !locked[k]));
   const [skipped, setSkipped] = useState<string[]>(((data.skipped as string[]) ?? []).map((s) => s.split(":")[1] ?? ""));
   const [checks, setChecks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -508,7 +520,7 @@ function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data
     if (!typed && !isSet[key] && !s.fields.some((f) => isSet[f.key] || (values[f.key] ?? "").trim())) { say(key, "nothing to check yet — paste a value"); return; }
     say(key, "checking…");
     // The live test reads what is stored, so the page is saved first (without moving on).
-    const saved = await call("/api/setup/step", { step: stepId, data: { values, skipped }, stay: true });
+    const saved = await call("/api/setup/step", { step: stepId, data: { values: sent(), skipped }, stay: true });
     if (!saved.ok) { say(key, `✗ ${errorOf(saved.json)}`); return; }
     const r = await call("/api/setup/test", { key: s.test });
     const results = (r.json.results as { package: string; ok: boolean; detail: string }[] | undefined) ?? [];
@@ -518,11 +530,11 @@ function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data
     <form className="space-y-3" onSubmit={async (e) => {
       e.preventDefault(); setErr(null);
       const fields = page.steps.flatMap((s) => s.fields);
-      const bad = fields.find((f) => formatProblem(f.key, values[f.key] ?? ""));
+      const bad = fields.find((f) => !locked[f.key] && formatProblem(f.key, values[f.key] ?? ""));
       if (bad) { setErr(`${bad.label}: ${formatProblem(bad.key, values[bad.key] ?? "")}`); return; }
       const missing = page.steps.filter((s) => s.need === "required" && !skipped.includes(s.id) && s.fields.some((f) => !isSet[f.key] && !(values[f.key] ?? "").trim()));
       if (missing.length) { setErr(`fill "${missing[0]!.title}", or tick "skip for now"`); return; }
-      setBusy(true); await save({ values, skipped }); setBusy(false);
+      setBusy(true); await save({ values: sent(), skipped }); setBusy(false);
     }}>
       <section className={card}>
         <h2 className="text-sm font-semibold text-body">{page.label}</h2>
@@ -535,7 +547,7 @@ function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data
         <section className={card}>
           <SetupStepGuide step={s} />
           {s.fields.map((f) => (
-            <FieldRow key={f.key} f={f} value={values[f.key] ?? ""} isSet={!!isSet[f.key]} result={checks[f.key]}
+            <FieldRow key={f.key} f={f} value={values[f.key] ?? ""} isSet={!!isSet[f.key]} locked={!!locked[f.key]} result={checks[f.key]}
               onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} check={() => void check(s, f.key)} />
           ))}
           <div className="flex flex-wrap items-center gap-3">

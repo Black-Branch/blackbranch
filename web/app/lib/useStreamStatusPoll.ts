@@ -32,6 +32,9 @@ export function useStreamStatusPoll(
   sourceRef: RefObject<string>,
   /** Where "everything went off" lands: the first registered fallback, else "live" (playerSource.edgeTab). */
   offlineTab: PlayerTab,
+  /** The offline player's state from the server render (StreamView's `initialPlayer`), or null.
+   *  Seeds the state below, so the first poll confirms what is painted instead of changing it. */
+  initial: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[] } | null = null,
 ) {
   const [live, setLive] = useState(isLive);
   // The live YouTube broadcast id (v115) — seeded by the server render, kept
@@ -39,12 +42,12 @@ export function useStreamStatusPoll(
   // (ingest's idle cadence + debounce), which flips the YouTube source once;
   // null while offline.
   const [ytVideoId, setYtVideoId] = useState<string | null>(initialYtVideoId);
-  const [community, setCommunity] = useState<CommunityStatus | null>(null);
+  const [community, setCommunity] = useState<CommunityStatus | null>(initial?.community ?? null);
   // Every community streamer the viewer may choose (featured first); StreamView keeps the pick.
-  const [communities, setCommunities] = useState<CommunityStatus[]>([]);
+  const [communities, setCommunities] = useState<CommunityStatus[]>(initial?.communities ?? []);
   // The community fallback playlist (v77). Only ever populated by the server
   // when nobody is live, which is exactly when the player uses it.
-  const [loopVideos, setLoopVideos] = useState<LoopVideo[]>([]);
+  const [loopVideos, setLoopVideos] = useState<LoopVideo[]>(initial?.loopVideos ?? []);
   // Live viewer total — seeded by the server render, refreshed by the 30s
   // status poll below so the "N watching" count tracks the stream instead of
   // freezing at page-load. Kept when a poll omits the number (snapshot gap).
@@ -54,7 +57,9 @@ export function useStreamStatusPoll(
   // without it keeps the last one — usePlatformStates keeps the newest anyway.
   const [liveness, setLiveness] = useState<PublicSnapshot | null>(null);
   const liveWasOn = useRef(isLive);
-  const primaryWasOn = useRef(isLive);
+  // Seeded with what is painted: the first poll's edge is then a real change, not the server's
+  // own answer arriving a second time (StreamView seeds `tab` from the same facts).
+  const primaryWasOn = useRef(isLive || !!initial?.community || (initial?.loopVideos.length ?? 0) > 0);
 
   // The tab title carries the one fact a backgrounded viewer wants — is the
   // stream on. Owned here because this hook owns live state,

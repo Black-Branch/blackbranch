@@ -13,8 +13,9 @@ import { signupState, signupLine, federatedLine } from "./signInOptions.ts";
 import { stripComments } from "../../../lib/testSource.ts";
 const { default: SignInForm } = await import("./SignInForm.tsx");
 
-const html = (federated: "off" | "on" | "allowlist", signup: "open" | "closed" | "unknown") =>
+const html = (federated: "off" | "on" | "allowlist", signup: "open" | "closed" | "paused" | "unknown") =>
   renderToStaticMarkup(createElement(SignInForm, { options: { federated, signup } }));
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test("federated sign-in off (the default): no box, no divider, no Matrix id field", () => {
   const out = html("off", "open");
@@ -26,7 +27,7 @@ test("federated sign-in off (the default): no box, no divider, no Matrix id fiel
 
 test("on: the box is offered; allowlist: it says only some servers may use it", () => {
   const on = html("on", "open");
-  assert.match(on, /or use a Matrix account from another server/);
+  assert.match(on, /Have a Matrix account on another server\?/);
   assert.match(on, /data-federated="on"/);
   assert.doesNotMatch(on, /Only accounts on the servers this site allows/);
   const allow = html("allowlist", "open");
@@ -34,20 +35,60 @@ test("on: the box is offered; allowlist: it says only some servers may use it", 
   assert.match(allow, /Only accounts on the servers this site allows can sign in this way\./);
 });
 
-test("the new-account line follows the sign-up state", () => {
-  assert.match(html("off", "open"), /data-signup-line="open"[^>]*>New here\? Signing in creates your free [^<]* account\.</);
+// Task 65: one clear path. Sign-up open: "Create account" beside "Sign in", equal, and it lands on
+// the account server's own register screen (prompt=create). Closed or not known: no button that
+// would lead nowhere, and the line says which.
+test("sign-up open: Sign in and an equal Create account; closed or not known: Sign in alone", () => {
+  const open = html("off", "open");
+  const buttons = [...open.matchAll(/<button[^>]*class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => [m[2], m[1]]);
+  const signIn = buttons.find(([t]) => t === "Sign in");
+  const create = buttons.find(([t]) => t === "Create account");
+  assert.ok(signIn && create, `both buttons: ${JSON.stringify(buttons.map(([t]) => t))}`);
+  assert.equal(create![1], signIn![1], "equal: the same button, not a small link");
+  assert.match(open, /data-signup-line="open"[^>]*>New here\? Create account makes your free [^<]* account\.</);
+  for (const state of ["closed", "paused", "unknown"] as const) {
+    assert.doesNotMatch(html("off", state), />Create account</, state);
+  }
   assert.match(html("off", "closed"), /New accounts are not open on [^<]* right now — existing accounts can sign in\./);
-  assert.doesNotMatch(html("off", "closed"), /creates your free/);
-  assert.match(html("off", "unknown"), /if [^<]* is taking new accounts, the sign-in page lets you make one\./i);
+  // The raid switch on: the callback's own sentence, before anyone makes an account to be refused.
+  assert.match(html("off", "paused"), /data-signup-line="paused"[^>]*>New accounts are paused on this site right now\.</);
+  // Not knowable: no promise either way — no line at all (the old "If … is taking new accounts").
+  assert.doesNotMatch(html("off", "unknown"), /data-signup-line|taking new accounts|not open/);
 });
 
-test("sign-up state: the bundle's rule (closed until setup is done, unset = closed); elsewhere not known", () => {
-  assert.equal(signupState({ bundle: true, registration: "open", setupDone: true }), "open");
-  assert.equal(signupState({ bundle: true, registration: null, setupDone: true }), "closed", "unset = closed");
-  assert.equal(signupState({ bundle: true, registration: "open", setupDone: false }), "closed", "always closed while setup runs");
-  assert.equal(signupState({ bundle: false, registration: "open", setupDone: true }), "unknown", "a homeserver run elsewhere keeps its own setting");
+test("the other-server sign-in stays, folded below this site's own: not the first thing a newcomer reads", () => {
+  const on = html("on", "open");
+  const own = on.indexOf(">Create account<");
+  const other = on.indexOf("Matrix account on another server");
+  assert.ok(own >= 0 && other > own, "this site's buttons come first");
+  assert.match(on, /<details[^>]*data-federated="on"[^>]*><summary[^>]*>Have a Matrix account on another server\?<\/summary>/, "folded behind its own line");
+  assert.doesNotMatch(on, /<details[^>]*open/, "closed until asked");
+  assert.match(on, new RegExp(esc('placeholder="@you:matrix.org"')), "the box itself is unchanged");
+});
+
+const OPEN_GATE = { allowed: true, existing: false } as const;
+const PAUSED = { allowed: false, reason: "signups_disabled" } as const;
+const UNREADABLE = { allowed: false, reason: "unavailable" } as const;
+test("sign-up state: the bundle's rule (closed until setup is done, unset = closed); elsewhere what the server advertises", () => {
+  const st = (o: { bundle: boolean; registration: string | null; setupDone: boolean; advertised: boolean | null }, gate: Parameters<typeof signupState>[0]["gate"] = OPEN_GATE) => signupState({ ...o, gate });
+  assert.equal(st({ bundle: true, registration: "open", setupDone: true, advertised: true }), "open");
+  assert.equal(st({ bundle: true, registration: "open", setupDone: true, advertised: null }), "open", "the bundle's own setting stands when discovery is down");
+  assert.equal(st({ bundle: true, registration: "open", setupDone: true, advertised: false }), "closed", "the bundle ties password and provider sign-up together: MAS saying no means no");
+  assert.equal(st({ bundle: true, registration: null, setupDone: true, advertised: true }), "closed", "unset = closed");
+  assert.equal(st({ bundle: true, registration: "open", setupDone: false, advertised: true }), "closed", "always closed while setup runs");
+  // A homeserver run elsewhere (not by the bundle) keeps its own setting; the site reads what it advertises.
+  assert.equal(st({ bundle: false, registration: "open", setupDone: true, advertised: true }), "open");
+  // N3: MAS lists `create` only for PASSWORD sign-up; such a server may still take new people through
+  // Google/Discord/Twitch, which the site cannot read there. Not knowable — never "closed".
+  assert.equal(st({ bundle: false, registration: null, setupDone: true, advertised: false }), "unknown");
+  assert.equal(st({ bundle: false, registration: "open", setupDone: true, advertised: null }), "unknown", "not stated: not known");
+  // N1: the raid switch wins everywhere, through the callback's own gate; an unreadable gate is no promise.
+  for (const o of [{ bundle: true, registration: "open", setupDone: true, advertised: true }, { bundle: false, registration: null, setupDone: true, advertised: true }]) {
+    assert.equal(st(o, PAUSED), "paused");
+    assert.equal(st(o, UNREADABLE), "unknown");
+  }
   assert.equal(federatedLine("off"), null);
-  assert.equal(signupLine("open", "Site").includes("Site"), true);
+  assert.equal(signupLine("open", "Site")?.includes("Site"), true);
 });
 
 test("the page reads the settings per request and passes them in", () => {
@@ -56,6 +97,11 @@ test("the page reads the settings per request and passes them in", () => {
   assert.match(page, /federated: federatedSignInMode\(\),/);
   assert.match(page, /registration: instanceString\("matrix\.registration"\),/);
   assert.match(page, /bundle: hostRequestsAvailable\(\),/);
+  assert.match(page, /advertised: \(await authMetadataOrNull\(\)\)\?\.signupAdvertised \?\? null,/);
+  // N1: the SAME gate the callbacks run (lockdown.ts), for nobody in particular — one predicate, not a copy.
+  assert.match(page, /import \{ checkSignupAllowed \} from "@\/app\/lib\/lockdown";/);
+  assert.match(page, /gate: await checkSignupAllowed\(null\),/);
+  assert.doesNotMatch(page, /lockdown_now|signups_disabled/, "no second reading of the switch");
   assert.match(page, /<SignInForm options=\{\{[\s\S]*\}\} \/>\s*\);\s*\}\s*$/, "read to its end");
 });
 

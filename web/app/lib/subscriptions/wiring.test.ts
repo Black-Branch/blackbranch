@@ -53,11 +53,13 @@ test("1: the transition function is imported only by provider-verified paths (th
     && /["'][^"']*subscriptions\/state(\.ts)?["']|["']\.\/state(\.ts)?["']/.test(stripComments(read(f)))
     && (f.startsWith("app/lib/subscriptions/") || /subscriptions\/state/.test(stripComments(read(f)))));
   // S2 adds its drain and link callback here, each with the provider check that guards it.
-  assert.deepEqual(importers.sort(), ["app/lib/subscriptionSync.ts", "app/lib/subscriptions/paypal.ts"]);
-  // …and that importer runs only behind Stripe's signature check: the route verifies before its switch.
+  assert.deepEqual(importers.sort(), ["app/lib/subscriptionSync.ts", "app/lib/subscriptions/patreon.ts", "app/lib/subscriptions/paypal.ts"]);
+  // …and that importer runs only behind Stripe's signature check: the route verifies before it keeps
+  // (the money hold, task 79) or applies the switch (stripeWebhookApply.ts — subStatusWiring.test.ts
+  // pins its importers).
   const route = stripComments(read("app/api/billing/webhook/route.ts"));
   assert.ok(route.indexOf("stripe.webhooks.constructEvent(raw, sig, secret)") > 0);
-  assert.ok(route.indexOf("stripe.webhooks.constructEvent(raw, sig, secret)") < route.indexOf("switch (event.type)"), "the reconciler runs only after verification");
+  assert.ok(route.indexOf("stripe.webhooks.constructEvent(raw, sig, secret)") < route.indexOf("await applyStripeEvent(event)"), "the reconciler runs only after verification");
 });
 
 test("1 (S3): the PayPal adapter writes only from the verified webhook and its re-check; the viewer's routes cannot reach a write", () => {
@@ -82,13 +84,59 @@ test("1 (S3): the PayPal adapter writes only from the verified webhook and its r
     assert.ok(names.length > 0, `${f} imports nothing from the adapter`);
     for (const n of names) assert.ok(["paypalSubscriptionOffer", "startPaypalSubscription", "cancelPaypalSubscriptions"].includes(n), `${f} imports ${n}`);
   }
-  // The webhook route dispatches to the adapter only after verify-webhook-signature said SUCCESS.
+  // The webhook route dispatches to the adapter only after verify-webhook-signature said SUCCESS:
+  // verify, then keep (the money hold, task 79) or apply; the switch is applyPaypalEvent, imported by
+  // the route and by the money hold's replay in instrumentation.ts (lines the route kept after verifying).
   const hook = stripComments(read("app/api/billing/paypal/webhook/route.ts"));
   const verified = hook.indexOf("if (!verified)");
-  assert.ok(verified > 0 && verified < hook.indexOf("switch (event.event_type)"));
+  assert.ok(verified > 0 && verified < hook.indexOf("keepMoneyEvent(") && hook.indexOf("keepMoneyEvent(") < hook.indexOf("await applyPaypalEvent(event)"));
+  const apply = stripComments(read("app/lib/paypalWebhookApply.ts"));
   for (const h of ["onPaypalSubscriptionEvent(event)", "onPaypalSaleCompleted(event)", "onPaypalSaleRefunded(event)", "onPaypalSaleReversed(event)", "onPaypalSaleDisputeResolved(event)"]) {
-    assert.ok(hook.indexOf(h) > hook.indexOf("switch (event.event_type)"), `${h} must be inside the verified switch`);
+    assert.ok(apply.indexOf(h) > apply.indexOf("switch (event.event_type)") && apply.indexOf("switch (event.event_type)") > 0, `${h} must be inside the verified switch`);
   }
+  const importers = ALL.filter((f) => /["'][^"']*\/paypalWebhookApply(\.ts)?["']/.test(stripComments(read(f))));
+  assert.deepEqual(importers, ["app/api/billing/paypal/webhook/route.ts"]);
+  assert.match(stripComments(read("instrumentation.ts")), /paypal: \(\{ raw \}\) => applyPaypalEvent\(JSON\.parse\(String\(raw\)\)\),/);
+});
+
+test("1 (task 71): the Patreon adapter writes only what Patreon says, read by the creator's token; the viewer's routes reach only link, unlink, check and status", () => {
+  const raw = read("app/lib/subscriptions/patreon.ts");
+  assert.match(raw, /setInterval\(\(\) => \{ void loop\.tick\(\)[^\n]*\}, DRAIN_EVERY_MS\);\s*\}\s*$/, "END of patreon.ts not read");
+  const s = stripComments(raw);
+  // writeTransition in ONE place, observe(), after a Patreon read (or a page read by the sweep);
+  // releaseRecords in ONE place, unlink().
+  assert.equal([...s.matchAll(/\bwriteTransition\(/g)].length, 1);
+  assert.equal([...s.matchAll(/\breleaseRecords\(/g)].length, 1);
+  const at = (name: string) => s.search(new RegExp(`async function ${name}\\(`));
+  const observe = s.slice(at("observe"), at("link"));
+  assert.ok(observe.indexOf("await api.getMember(memberId, ctx.lane)") > 0);
+  assert.ok(observe.indexOf("await api.getMember(memberId, ctx.lane)") < observe.indexOf("writeTransition("), "the member is read before it is written");
+  assert.ok(observe.indexOf("member.campaignId !== await api.campaignId()") < observe.indexOf("writeTransition("), "another campaign's member is refused first");
+  // Unlink: ONE durable intent. Under the Patreon user's lock, in the step that writes the mark, the
+  // mark is read and — only when there is none — what refuses is asked (round 13: never from a read
+  // outside that lock); then the link is marked (its mark is this unlink's token), then the stream side
+  // (a failure leaves the intent), then the link row (only while it still carries this mark) and the records go.
+  assert.match(s.slice(at("unlink"), at("eachPage")),
+    /link:patreon:\$\{userId\}[\s\S]*const decided = await busyAs\(locked\([\s\S]*SELECT unlinking_at IS NOT NULL AS m FROM site\.subscription_accounts[\s\S]*if \(!accepted\) \{\s*const refusal = await deps\.unlinkRefusal\?\.\(matrixId, \(sql, params\) => c\.query\(sql, params\)[\s\S]*SET unlinking_at = COALESCE\(unlinking_at, clock_timestamp\(\)\)[\s\S]*await deps\.unlinkStream\(matrixId, marked\);\s*if \(!stream\.ok\) \{[\s\S]*DELETE FROM site\.subscription_accounts WHERE provider = 'patreon' AND matrix_id = \$1 AND unlinking_at = \$2::timestamptz[\s\S]*releaseRecords\(c, matrixId, "patreon"/);
+  // …and nothing asks the refusal, or reads the mark, before that locked step.
+  const head = s.slice(at("unlink"), s.indexOf("const decided = await busyAs(locked("));
+  assert.ok(head.length > 0 && !/unlinkRefusal|unlinking_at IS NOT NULL/.test(head), "Unlink decides from a read outside its lock again");
+  // Nothing in it moves money.
+  assert.doesNotMatch(s, /\/chat\/event|\/support\/|deliverChatEvent|broadcastChatEvent|support_events/);
+  // The viewer's routes import only the viewer's functions.
+  const allowed = new Set(["linkPatreon", "unlinkPatreon", "checkPatreon", "patreonStatusFor"]);
+  for (const f of ["app/api/billing/patreon/route.ts", "app/api/billing/patreon/check/route.ts", "app/api/billing/patreon/callback/route.ts"]) {
+    const r = stripComments(read(f));
+    const names = [...r.matchAll(/import \{([^}]*)\} from "@\/app\/lib\/subscriptions\/patreon"/g)].flatMap((m) => m[1]!.split(",").map((x) => x.trim()).filter(Boolean));
+    assert.ok(names.length > 0, `${f} imports nothing from the adapter`);
+    for (const n of names) assert.ok(allowed.has(n), `${f} imports ${n}`);
+  }
+  // The callback links only through finishLink, which checks the state and the session first.
+  const fin = stripComments(read("app/lib/patreonLink.ts"));
+  const body = fin.slice(fin.indexOf("export async function finishLink("), fin.indexOf("export function redirectFor("));
+  assert.ok(body.indexOf("st.state !== a.query.state") > 0 && body.indexOf("st.matrixId !== a.sessionUser") > 0);
+  assert.ok(body.indexOf("st.matrixId !== a.sessionUser") < body.indexOf("exchangeCode("), "the session is checked before Patreon is asked");
+  assert.ok(body.indexOf("exchangeCode(") < body.indexOf("a.link("));
 });
 
 test("2: nothing but the transition function writes site.subscription_records (deletion's DELETE excepted)", () => {
@@ -99,7 +147,7 @@ test("2: nothing but the transition function writes site.subscription_records (d
     if (kinds.length) writers[f] = kinds;
   }
   assert.deepEqual(writers, {
-    "app/lib/subscriptions/state.ts": ["INSERT INTO"],
+    "app/lib/subscriptions/state.ts": ["INSERT INTO", "DELETE FROM"],
     "app/lib/accountDeletion.ts": ["DELETE FROM"],
   });
   // The INSERT is inside writeTransition, the one writer.
@@ -108,6 +156,12 @@ test("2: nothing but the transition function writes site.subscription_records (d
   const s = stripComments(state);
   const fn = s.slice(s.indexOf("export async function writeTransition("), s.indexOf("export function createSubscriptionState("));
   assert.match(fn, /INSERT INTO site\.subscription_records/, "the INSERT moved out of writeTransition");
+  // The DELETE is releaseRecords' (a viewer's own unlink: removes access only), and never touches a
+  // billed provider's payment records.
+  const rel = s.slice(s.indexOf("export async function releaseRecords("), s.indexOf("export async function heldRecordIds("));
+  assert.match(rel, /if \(BILLED_PROVIDERS\.includes\(provider\)\) throw/);
+  assert.match(rel, /DELETE FROM site\.subscription_records WHERE matrix_id = \$1 AND provider = \$2 AND provider <> ALL\(\$3::text\[\]\)`,\s*\[viewer, provider, BILLED_PROVIDERS\]/);
+  assert.equal([...s.matchAll(/DELETE FROM site\.subscription_records/g)].length, 1);
   // Deletion removes only the records of services the site does not bill.
   const del = stripComments(read("app/lib/accountDeletion.ts"));
   assert.match(del, /DELETE FROM site\.subscription_records WHERE matrix_id = \$1 AND provider <> ALL\(\$2::text\[\]\)`, \[matrixId, BILLED_PROVIDERS\]/);
@@ -119,12 +173,17 @@ test("3: every SQL reader of the records uses the one fragment; the moved reader
     "app/lib/accountDeletion.ts",              // the erase (writer test above)
     "app/lib/billingServer.ts",                // the badge re-point — through entitledRecordsSql
     "app/lib/subscriptions/entitlement.ts",    // the fragment's home, the viewer's own listing, still-bills
+    "app/lib/subscriptions/patreon.ts",        // the Patreon adapter: records by key, the viewer's own; entitlement through the fragment
     "app/lib/subscriptions/paypal.ts",         // the PayPal adapter: records by key, same-service, re-check pick — never entitlement
     "app/lib/subscriptions/state.ts",          // the writer
   ]);
-  // "Already a Supporter elsewhere" is entitlement, so it is the fragment's.
+  // "Already subscribed elsewhere" is about HOLDING a subscription (a card trial counts), so it reads
+  // the fragment's base, and the fragment is that base plus the trial rule — one definition of "live".
   const elsewhere = stripComments(read("app/lib/subscriptions/entitlement.ts"));
-  assert.match(elsewhere.slice(elsewhere.indexOf("export async function entitledElsewhere(")), /^[\s\S]*?\$\{entitledRecordsSql\("r", "\$2"\)\}/);
+  assert.match(elsewhere.slice(elsewhere.indexOf("export async function subscribedElsewhere(")), /^[\s\S]*?\$\{subscribedRecordsSql\("r", "\$2"\)\}/);
+  // Both are built from the same live-record base (one definition of "live").
+  assert.match(elsewhere.slice(elsewhere.indexOf("function subscribedRecordsSql(")), /^[\s\S]*?return `\(\$\{liveRecordSql\(alias, sourcesParam\)\}/);
+  assert.match(elsewhere.slice(elsewhere.indexOf("export function entitledRecordsSql(")), /^[\s\S]*?return `\(\$\{liveRecordSql\(alias, sourcesParam\)\}\s+AND \(\(\$\{alias\}\.provider_status <> 'trialing'/);
   const ent = stripComments(read("app/lib/subscriptions/entitlement.ts"));
   for (const name of ["ENTITLED_VIEWERS_SQL", "VIEWER_TIERS_SQL"]) {
     const at = ent.indexOf(`export const ${name} =`);

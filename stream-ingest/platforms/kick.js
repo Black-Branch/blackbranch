@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { launchBrowser } from '../lib/browser.js';
 import { processMessage } from '../lib/pipeline.js';
 import { normalizeKickEvent } from '../lib/alerts.js';
-import { postAlert, postPlatformDelete } from '../lib/api.js';
+import { postAlert, postPlatformDelete, postPlatformUnban } from '../lib/api.js';
 import { instanceConfig } from '../lib/instanceConfig.js';
 import { payloadShape, shapedId } from '../lib/logShape.js';
 import { noteHint } from '../lib/liveHints.js';
@@ -33,6 +33,36 @@ const KICK_STREAM_HINTS = new Map([
   ['App\\Events\\StopStreamBroadcast', 'stop'],
 ]);
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const KICK_CHAT_MODES_EVENT = 'App\\Events\\ChatroomUpdatedEvent';
+const KICK_MODE_KEYS = [
+  ['followers', 'followers_mode'], ['subscribers', 'subscribers_mode'], ['slow', 'slow_mode'],
+  ['emotes', 'emotes_mode'], ['account_age', 'account_age'],
+];
+
+/**
+ * The streamer's chat modes as ONE journal line, from Kick's `ChatroomUpdatedEvent` (sent when
+ * a mode is switched on kick.com): `followers=on(1m) subscribers=off slow=off emotes=off
+ * account_age=on(1440m)`. On/off and minutes only — the event carries no person. It dates the
+ * moment followers-only went on, which a viewer's refused Kick copies are read against (ADR 0151;
+ * on 11-06 the switch at 18:47 PT showed only as `keys=[…]`).
+ * @param {unknown} dataStr the event's data (a JSON string or an object)
+ * @returns {string}
+ */
+export function kickChatModesLine(dataStr) {
+  let d = dataStr;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return payloadShape(dataStr); } }
+  if (!d || typeof d !== 'object') return payloadShape(dataStr);
+  const parts = KICK_MODE_KEYS.map(([label, key]) => {
+    const m = d[key];
+    if (!m || typeof m !== 'object' || typeof m.enabled !== 'boolean') return `${label}=?`;
+    const raw = m.min_duration ?? m.message_interval;
+    const n = Number(raw);
+    const unit = key === 'slow_mode' ? 's' : 'm';
+    return `${label}=${m.enabled ? 'on' : 'off'}${m.enabled && raw != null && Number.isFinite(n) ? `(${n}${unit})` : ''}`;
+  });
+  // A shape we do not read at all still says where its fields went.
+  return parts.every((p) => p.endsWith('=?')) ? payloadShape(d) : parts.join(' ');
+}
 
 function idsFrom(data) {
   const chatroomId = data?.chatroom?.id;
@@ -279,10 +309,11 @@ export function handleKickMonetization(eventName, dataStr) {
 const KICK_MODERATION_EVENTS = new Set([
   'App\\Events\\MessageDeletedEvent',
   'App\\Events\\UserBannedEvent',
+  'App\\Events\\UserUnbannedEvent',
 ]);
 
-// Pure parser (exported for tests): Kick moderation event → the
-// postPlatformDelete payload, or null for shapes we don't mirror.
+// Pure parser (exported for tests): Kick moderation event → the site mirror's payload (kind 'unban'
+// goes to postPlatformUnban, everything else to postPlatformDelete), or null for shapes we don't mirror.
 export function parseKickModeration(eventName, dataStr) {
   let d;
   try { d = JSON.parse(dataStr); } catch { return null; }
@@ -291,13 +322,45 @@ export function parseKickModeration(eventName, dataStr) {
     const msgId = d?.message?.id ?? d?.messageId ?? null;
     return msgId ? { platform: 'kick', platformMsgId: String(msgId) } : null;
   }
-  if (eventName === 'App\\Events\\UserBannedEvent') {
-    // Observed shape: { id, user: {id, username, slug}, banned_by, expires_at? }.
+  if (eventName === 'App\\Events\\UserBannedEvent' || eventName === 'App\\Events\\UserUnbannedEvent') {
+    // Observed shape: { id, user: {id, username, slug}, banned_by: {id, username, slug}, permanent,
+    // created_at } for a ban; a timeout adds an end (expires_at, or duration in minutes) with
+    // permanent false. The unban event names unbanned_by. What Kick says that the others do not: WHO
+    // did it. What it may leave out: the length of a timeout (then it is a timeout of unknown length).
     const userId = d?.user?.id != null ? String(d.user.id) : undefined;
     const username = d?.user?.username || d?.user?.slug || undefined;
-    return (userId || username) ? { platform: 'kick', platformUserId: userId, username } : null;
+    if (!userId && !username) return null;
+    const out = { platform: 'kick', platformUserId: userId, username };
+    const unban = eventName === 'App\\Events\\UserUnbannedEvent';
+    const by = unban ? d?.unbanned_by : d?.banned_by;
+    if (unban) out.kind = 'unban';
+    else {
+      const start = kickTime(d?.created_at);
+      const end = kickTime(d?.expires_at);
+      const mins = Number(d?.duration);
+      const timed = d?.permanent === false || end != null || (Number.isFinite(mins) && mins > 0);
+      out.kind = timed ? 'timeout' : 'ban';
+      if (timed) {
+        const secs = end != null ? Math.round((end - (start ?? Date.now())) / 1000) : Number.isFinite(mins) && mins > 0 ? Math.round(mins * 60) : NaN;
+        if (Number.isFinite(secs) && secs > 0) out.durationSeconds = secs;
+      }
+    }
+    if (by?.id != null) out.byPlatformUserId = String(by.id);
+    const byName = by?.username || by?.slug;
+    if (byName) out.byName = String(byName).slice(0, 64);
+    const at = kickTime(d?.created_at);
+    if (!unban && at != null) out.at = new Date(at).toISOString();
+    return out;
   }
   return null;
+}
+
+/** A Kick time (epoch seconds or milliseconds, or a date string) as epoch ms, or null. */
+function kickTime(v) {
+  let ms = NaN;
+  if (typeof v === 'number' && Number.isFinite(v)) ms = v < 1e12 ? v * 1000 : v;
+  else if (typeof v === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(v)) ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 // Kick's own time on a moderation event, as ISO, or 'none'. Kick documents no field for it, so
@@ -306,11 +369,8 @@ export function parseKickModeration(eventName, dataStr) {
 function kickEventTime(dataStr) {
   let d;
   try { d = JSON.parse(dataStr); } catch { return 'none'; }
-  const v = d?.created_at ?? d?.timestamp;
-  let ms = NaN;
-  if (typeof v === 'number' && Number.isFinite(v)) ms = v < 1e12 ? v * 1000 : v;
-  else if (typeof v === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(v)) ms = Date.parse(v);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : 'none';
+  const ms = kickTime(d?.created_at ?? d?.timestamp);
+  return ms != null ? new Date(ms).toISOString() : 'none';
 }
 
 // One Kick moderation event (home connection only): ONE journal line the moment it arrives, then
@@ -331,7 +391,8 @@ export function handleKickModeration(eventName, dataStr, receivedAt = new Date()
   const target = payload.platformMsgId ? `msg=${shapedId(payload.platformMsgId)}` : `user=${shapedId(payload.platformUserId)}`;
   const kind = eventName.slice(eventName.lastIndexOf('\\') + 1);
   console.log(`[kick] moderation ${kind} ${target} kickAt=${kickEventTime(dataStr)} receivedAt=${receivedAt.toISOString()} ${payloadShape(dataStr)}`);
-  return postPlatformDelete(payload).then(() => true, (e) => {
+  // An unban to its own route (task 112): never the ban route, whatever stream-api version answers.
+  return (payload.kind === 'unban' ? postPlatformUnban(payload) : postPlatformDelete(payload)).then(() => true, (e) => {
     console.warn(`[kick] moderation mirror failed event=${eventName} id=${shapedId(payload.platformMsgId ?? payload.platformUserId)} keys=[${Object.keys(payload).join(',')}]: ${e.message}`);
     return false;
   });
@@ -541,6 +602,9 @@ export async function startKick(opts = {}) {
     } else if (!onMessage && KICK_MODERATION_EVENTS.has(event)) {
       // Home connection only: log it, then mirror Kick-side deletes/bans into site chat.
       handleKickModeration(event, data);
+    } else if (!onMessage && event === KICK_CHAT_MODES_EVENT) {
+      // Home connection only: the streamer switched a chat mode on kick.com.
+      console.log(`[kick] chat modes ${kickChatModesLine(data)}`);
     } else if (!onMessage && KICK_STREAM_HINTS.has(event)) {
       // Home connection only: a relay's channel going live or off is not ours.
       console.log(`[kick] ${event.slice(event.lastIndexOf('\\') + 1)} — checking now`);

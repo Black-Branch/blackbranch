@@ -6,13 +6,11 @@
 // axis is a horizontal scroller too — and a hidden scrollbar (`no-scrollbar`)
 // hides that until a swipe moves the column.
 //
-// What overflows: a boosted sticker, `STICKER_BASE_EM × STICKER_MAX_SCALE` em of
-// chat font, rendered with `max-width: none` on purpose — a heavily-boosted
-// sticker grows past the row's width rather than being squeezed by a cap.
-// Oversized emotes take the same override in renderText.
+// What overflowed: a boosted sticker (bounded to its row since task 109, see
+// stickerFit.ts) and oversized emotes, which take `max-width: none` in renderText.
 //
-// The fix is the container, not the sticker: clipping the container keeps the
-// growth and crops it at the column edge instead of dragging the column along.
+// The fix is the container: clipping it crops anything wider at the column edge
+// instead of dragging the column along.
 //
 // `clip`, not `hidden`. `hidden` makes the element a scroll container in its
 // own right (programmatically scrollable, and a containing block for fixed
@@ -77,16 +75,13 @@ test("every chat scroller clips horizontally instead of scrolling sideways", () 
   }
 });
 
-test("the sticker keeps its uncapped width — the container is what changed", () => {
-  // Guards the fix from the other side: capping the sticker instead would
-  // remove growth that is intended, and the container clip already stops the
-  // sideways scroll.
+test("the sticker fits its row: its width is bounded by the row, not left to the clip", () => {
+  // Task 109 (k, 2026-11-24): a boosted sticker never outgrows the chat. The clip above stays (it
+  // is what keeps anything else from sliding the column), and the sticker itself is bounded to its
+  // row with its proportions kept (stickerFit.ts, stickerFit.test.ts).
   const msg = read("../features/chat/ChatMessage.tsx");
   const sticker = msg.slice(msg.indexOf("sticker-grow"));
-  assert.match(
-    sticker.slice(0, sticker.indexOf("/>")),
-    /maxWidth: "none"/,
-    "the sticker's width cap is back — the sideways drag must be fixed at the scroll container, " +
-    "not by shrinking a sticker someone paid to enlarge"
-  );
+  const tag = sticker.slice(0, sticker.indexOf("/>"));
+  assert.match(tag, /\.\.\.stickerImgSize\(/, "the sticker's size comes from the bounded rule");
+  assert.doesNotMatch(tag, /maxWidth: "none"/, "the unbounded width is back: a boosted sticker runs past its row");
 });

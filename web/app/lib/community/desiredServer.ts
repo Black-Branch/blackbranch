@@ -2,7 +2,8 @@
 // behind GET /api/internal/community/desired and the run log behind POST
 // /api/internal/community/runs. Both answer only the internal secret.
 // Spec: docs/superpowers/specs/2026-10-23-community-management-discord-design.md §4.1-4.3, §4.11.
-import { readDesired, type RoleRow, type RoomRow, type SpaceRow } from "./desired.ts";
+import { feedDecisions } from "./outsideChangesServer.ts";
+import { readDesired, type DesiredState, type RoleRow, type RoomRow, type SpaceRow } from "./desired.ts";
 import { columnEntitledSql, subscriptionSources } from "../subscriptions/entitlement.ts";
 import type { Provider } from "../subscriptions/types.ts";
 import { instanceBool, instanceList, instanceResolve, instanceString } from "../instanceConfigServer.ts";
@@ -12,8 +13,14 @@ import { SITE_BAN_REASON } from "../siteBanReason.ts";
 import { instanceEntry } from "../instanceSchema.generated.mjs";
 import { hostFile } from "../hostRequests.ts";
 import { bridgeLinksFrom, linkedGuildOf, NO_LINKS, type BridgeLinks } from "./discordLinks.ts";
+import { announceMode } from "../announce/announceMode.ts";
+import { doorBridgeAccounts, doorBridgeLinks, doorConfigFrom, type DoorConfig } from "./discordDoor.ts";
+import { PUPPET_HOLDERS_SQL } from "../discordPuppets.ts";
+import { discordGhostPattern } from "../discordSender.ts";
 
 /** The reconciler's whole input (install/matrix reconcile reads this JSON as is). */
+type Announcer = { userId: string; roomId: string; ping: boolean };
+
 export type DesiredFeed = {
   serverName: string;
   hubRoomId: string | null;
@@ -48,6 +55,15 @@ export type DesiredFeed = {
   /** The hub is linked to a Discord server (the bridge's guild_space names it): its name and picture then
    *  follow the Discord server's, which the bridge sets at every sync. */
   discordSpaceLinked: boolean;
+  /** The go-live announcements account and its room, while that module is on with both set: the
+   *  reconciler invites it there and seats it with the power to post, and to notify the room while
+   *  `ping` (announce.ping) is on — below a moderator's wherever Matrix allows it. */
+  announcer?: Announcer;
+  /** Room bans made outside the site that an admin chose to Unban on the Community page, by their ban
+   *  event: the reconciler lifts each while the room's ban is still that one (task 85). */
+  liftBans: { roomId: string; userId: string; eventId: string }[];
+  /** Rooms not in the panel that an admin chose to Adopt: the next apply imports them. */
+  adoptRooms: string[];
 };
 
 /** What the host says about the Discord bridge's accounts (results/discord-bridge.json, written by its render
@@ -70,6 +86,11 @@ export type FeedEnv = {
   retentionCapDays: number;
   /** community.bridgeAccounts as saved. */
   bridgeAccounts: string[];
+  /** announce.accountId + announce.roomId + announce.ping while the `announce` module is on (else absent). */
+  announcer?: Announcer | null;
+  /** The site's own Discord-bridge ghost pattern (discordSender.ts), null while the bridge module is
+   *  off: a person's ban covers their bridge puppet only for an account the site itself calls a ghost. */
+  ghostPattern?: string | null;
   now?: number;
 };
 
@@ -103,10 +124,17 @@ const SUPPORTERS_SQL = `
    ORDER BY u.matrix_id`;
 
 // §4.11: a ban with no end is a room ban; one with an end is the one timeout (level −1 until then).
+// A person's ban or timeout also covers the Discord bridge's account for them (ADR 0158): the puppet of
+// their Discord link, or of the Discord id a deleted account's restriction still holds
+// (discordPuppets.ts PUPPET_HOLDERS_SQL). $1 = the site's ghost pattern (NULL: the bridge module is off).
 const BANS_SQL = `
-  SELECT matrix_id, expires_at
-    FROM site.bans
-   WHERE expires_at IS NULL OR expires_at > now()`;
+  WITH live AS (
+    SELECT matrix_id, expires_at
+      FROM site.bans
+     WHERE expires_at IS NULL OR expires_at > now())
+  SELECT matrix_id, expires_at FROM live
+  UNION ALL
+  SELECT holders.puppet_mxid, live.expires_at FROM live JOIN ${PUPPET_HOLDERS_SQL} USING (matrix_id)`;
 
 type PersonRow = { matrix_id: string; is_admin: boolean; is_staff: boolean; is_mod: boolean; is_bot: boolean };
 type IdRow = { matrix_id: string };
@@ -119,10 +147,16 @@ const sorted = (ids: Iterable<string>) => [...new Set(ids)].sort();
  *  @test-only exported for the fixture and real-Postgres tests; the route reaches it through desiredFeedResponse */
 export async function buildDesiredFeed(db: Queryable, env: FeedEnv, bridge: BridgeAccounts = NO_BRIDGE, links: BridgeLinks | null = NO_LINKS): Promise<DesiredFeed> {
   const desired = await readDesired(db);
-  const [people, supporters, bans] = await Promise.all([
+  const [people, supporters, bans, decided] = await Promise.all([
     db.query<PersonRow>(PEOPLE_SQL),
     db.query<IdRow>(SUPPORTERS_SQL, [env.sources]),
-    db.query<BanRow>(BANS_SQL),
+    db.query<BanRow>(BANS_SQL, [env.ghostPattern ?? null]),
+    // The owner's Unbans and Adopts (outsideChangesServer.ts). Unreadable, none this run: that only
+    // waits (nothing is lifted or imported on a guess), and it is said.
+    feedDecisions(db).catch((e: unknown) => {
+      console.error("[community] the Community page's decisions could not be read for the feed:", e instanceof Error ? e.message : e);
+      return { liftBans: [], adoptRooms: [] };
+    }),
   ]);
 
   const now = env.now ?? Date.now();
@@ -180,6 +214,9 @@ export async function buildDesiredFeed(db: Queryable, env: FeedEnv, bridge: Brid
     bridgeUserPatterns: [...bridge.userPatterns],
     discordBot: bridge.bot,
     discordSpaceLinked: !!bridge.bot && !!links && !!linkedGuildOf(links, hubRoomId),
+    ...(env.announcer && MATRIX_USER_ID.test(env.announcer.userId) && !bannedSet.has(env.announcer.userId) ? { announcer: { ...env.announcer } } : {}),
+    liftBans: decided.liftBans,
+    adoptRooms: decided.adoptRooms,
   };
 }
 
@@ -196,13 +233,23 @@ export function bridgeAccountsFrom(j: unknown, serverName: string): BridgeAccoun
   return { bot, userPatterns: patterns };
 }
 
-/** The Discord bridge's accounts as the host last rendered them. */
+/** The door of a Discord bridge on another machine, as set now (discordDoor.ts): null = none is set,
+ *  and the bundle's host is the way to the bridge. Read at every use. */
+export function doorConfigNow(): DoorConfig | null | "bad" {
+  return doorConfigFrom(instanceString("discordBridge.doorUrl"), instanceString("discordBridge.doorKey"));
+}
+
+/** The Discord bridge's accounts: as its door says them, or as the host last rendered them. */
 async function readBridgeAccounts(serverName: string): Promise<BridgeAccounts> {
+  const door = doorConfigNow();
+  if (door !== null) return doorBridgeAccounts(door, serverName, instanceString("discordBridge.usernameTemplate"));
   return bridgeAccountsFrom(await hostFile("discord-bridge.json").catch(() => null), serverName);
 }
 
-/** What the Discord bridge has linked, as the host last read it; null when that cannot be read. */
+/** What the Discord bridge has linked: from its door, or as the host last read it; null when that cannot be read. */
 export async function readBridgeLinks(): Promise<BridgeLinks | null> {
+  const door = doorConfigNow();
+  if (door !== null) return doorBridgeLinks(door);
   return bridgeLinksFrom(await hostFile("discord-bridge-links.json").catch(() => null));
 }
 
@@ -230,9 +277,14 @@ export type CommunityLadder = {
   staffIds: string[];
   /** The Bot rung: site.users.is_bot, bot.matrixId and the extra staff accounts. */
   botIds: string[];
+  /** The Admin Panel's order (Matrix room id → its order key) for the rooms this viewer may be told
+   *  about (panelOrder). The site's channel list sorts by it (matrixRooms.ts): a Discord-bridged
+   *  room's link belongs to the bridge, which rewrites it without an `order` whenever the Discord
+   *  channel changes, so the panel's order can never be kept on the Matrix side for those (task 84). */
+  order: Record<string, string>;
 };
 
-export async function readCommunityLadder(db: Queryable, env: FeedEnv): Promise<CommunityLadder> {
+export async function readCommunityLadder(db: Queryable, env: FeedEnv, viewer: { admin: boolean } = { admin: false }): Promise<CommunityLadder> {
   const desired = await readDesired(db);
   const people = (await db.query<PersonRow>(PEOPLE_SQL)).rows;
   const hiddenIds = hiddenUserIdsOf(env);
@@ -244,7 +296,38 @@ export async function readCommunityLadder(db: Queryable, env: FeedEnv): Promise<
     roles: desired.roles,
     staffIds: shown(people.filter((u) => u.is_staff).map((u) => u.matrix_id)),
     botIds: shown([...people.filter((u) => u.is_bot).map((u) => u.matrix_id), ...env.botIds]),
+    order: panelOrder(desired, viewer),
   };
+}
+
+/**
+ * Matrix room id → the panel's order key, for what THIS viewer may be told (the answer goes to every
+ * signed-in member). The site holds no per-viewer "may see this room" rule — who can see a room is
+ * decided on the chat server, from the memberships the reconciler keeps — so a copy here would be a
+ * second rule that drifts. What a row alone decides is used instead:
+ *  • a member: only rooms EVERYONE may see and the panel has published (see "everyone" + published:
+ *    the rooms on the community's public list), never a staff, mod, supporter or invite-only room,
+ *    never an unpublished one; a room left out sorts by its own link, as before;
+ *  • an admin: every live room (they see the whole panel anyway);
+ *  • categories: only those holding a room the viewer gets (at any depth).
+ * Archived rooms are in nobody's answer.
+ */
+export function panelOrder(desired: Pick<DesiredState, "spaces" | "rooms">, viewer: { admin: boolean }): Record<string, string> {
+  const out: Record<string, string> = {};
+  const holding = new Set<number>();
+  for (const r of desired.rooms) {
+    if (r.archived || !r.matrixRoomId || !r.orderKey) continue;
+    if (!viewer.admin && !(r.see === "everyone" && r.published)) continue;
+    out[r.matrixRoomId] = r.orderKey;
+    holding.add(r.spaceId);
+  }
+  const parent = new Map(desired.spaces.map((s) => [s.id, s.parentId]));
+  // A category inside a category: the outer one holds what the inner one holds.
+  for (const id of [...holding]) {
+    for (let p = parent.get(id) ?? null; p !== null && !holding.has(p); p = parent.get(p) ?? null) holding.add(p);
+  }
+  for (const s of desired.spaces) if (s.kind === "category" && s.matrixRoomId && s.orderKey && holding.has(s.id)) out[s.matrixRoomId] = s.orderKey;
+  return out;
 }
 
 /** The forum reader's id: the one the site names, else the install's reader when web holds its
@@ -282,7 +365,18 @@ export function feedEnv(): FeedEnv {
     // Unreadable: the schema's own default, the one source (no second copy here).
     retentionCapDays: typeof cap === "number" ? cap : Number(instanceEntry(CAP_KEY)?.default),
     bridgeAccounts: instanceList("community.bridgeAccounts"),
+    announcer: announcerOf(),
+    ghostPattern: discordGhostPattern(),
   };
+}
+
+/** The separate announcements account's seat. Posting as the owner's own account seats nobody: the
+ *  owner posts with their own power, which the runs never change for this. */
+function announcerOf(): Announcer | null {
+  if (announceMode() !== "account") return null;
+  const userId = instanceString("announce.accountId");
+  const roomId = instanceString("announce.roomId");
+  return instanceBool("modules.announce") && userId && roomId ? { userId, roomId, ping: instanceBool("announce.ping") } : null;
 }
 
 // ── The run log ───────────────────────────────────────────────────────────────────────────────

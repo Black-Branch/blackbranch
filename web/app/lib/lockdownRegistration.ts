@@ -22,10 +22,13 @@
 // or after the lockdown's last write, and until then the Lockdown screen says "not applied yet".
 // Only on a bundle install: a homeserver the bundle does not run is managed outside Black Branch,
 // and nothing here can reach it — the Lockdown screen says so.
+// And never over the server's own environment: when MATRIX_REGISTRATION sets sign-up there, the
+// value is LOCKED (serverLock.ts) — the writer would refuse the write, so nothing is written, and
+// the lever says plainly that sign-up is set on the server and was not changed (task 101).
 
 import pool from "../../lib/db.ts";
 import { hostRequestsAvailable, hostResult, requestRenderFor } from "./hostRequests.ts";
-import { reloadInstanceConfig } from "./instanceConfigServer.ts";
+import { instanceResolve, reloadInstanceConfig } from "./instanceConfigServer.ts";
 
 /** The `updated_by` the lockdown writes under — how a later reconcile knows the value is its own. */
 const LOCKDOWN_WRITER = "lockdown";
@@ -41,6 +44,8 @@ type Facts = {
 type Retry = { attempts: number; nextAt: number };
 type Deps = {
   bundle: () => boolean;
+  /** Sign-up as the server's own environment sets it ("open" / "closed"), or null when it does not. */
+  serverSet: () => "open" | "closed" | null;
   read: () => Promise<Facts>;
   write: (value: "open" | "closed") => Promise<boolean>;
   clear: () => Promise<boolean>;
@@ -53,6 +58,7 @@ type Deps = {
 
 export type RegistrationState =
   | { managed: "outside" }
+  | { managed: "server"; registration: "open" | "closed" }
   | { managed: "bundle"; registration: "open" | "closed"; closedByLockdown: boolean; applied: boolean };
 
 /** @test-only exported so lockdownRegistration.test.ts runs it against a real Postgres. */
@@ -74,6 +80,10 @@ G.__lockdownRenderRetry ??= { attempts: 0, nextAt: 0 };
 
 const realDeps: Deps = {
   bundle: () => hostRequestsAvailable(),
+  serverSet: () => {
+    const r = instanceResolve("matrix.registration");
+    return r.source !== "env" ? null : r.value === "open" ? "open" : "closed";
+  },
   read: async () => {
     const { rows } = await pool.query(READ_SQL, [LOCKDOWN_WRITER]);
     const r = rows[0] as (Omit<Facts, "closedThisLockdown" | "lastWrite"> & { closed_this_lockdown?: boolean; last_write?: Date | string | null }) | undefined;
@@ -125,6 +135,8 @@ function renderAsked(deps: Deps): void {
 /** What the Lockdown screen shows about homeserver sign-up. Reads only. */
 export async function lockdownRegistrationState(deps: Deps = realDeps): Promise<RegistrationState> {
   if (!deps.bundle()) return { managed: "outside" };
+  const server = deps.serverSet();
+  if (server) return { managed: "server", registration: server };
   const f = await deps.read();
   return {
     managed: "bundle", registration: f.registration === "open" ? "open" : "closed", closedByLockdown: closedByLockdown(f),
@@ -148,9 +160,11 @@ export async function lockdownDoctorFact(deps: Deps = realDeps): Promise<Lockdow
 }
 
 /** Bring homeserver sign-up in line with the lever (see the header). Never throws; returns what it did. */
-export async function syncLockdownRegistration(deps: Deps = realDeps): Promise<"outside" | "none" | "closed" | "restored" | "retried" | "failed"> {
+export async function syncLockdownRegistration(deps: Deps = realDeps): Promise<"outside" | "server" | "none" | "closed" | "restored" | "retried" | "failed"> {
   try {
     if (!deps.bundle()) return "outside";
+    // Set by the server's environment: nothing to write (it would be refused), nothing to put back.
+    if (deps.serverSet()) return "server";
     const f = await deps.read();
     if (f.locked && f.registration === "open" && !f.closedThisLockdown) {
       if (!(await deps.write("closed"))) return "failed";

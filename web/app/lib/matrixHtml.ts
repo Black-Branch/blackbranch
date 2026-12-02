@@ -455,3 +455,16 @@ export function treeHasEmbed(nodes: MxNode[]): boolean {
   }
   return false;
 }
+
+/**
+ * True when a bridged event IS Discord's unfurl of a link: the bridge (OOYE, since 2026-11-07)
+ * sends each embed as its own m.notice whose formatted body opens with one plain <blockquote>
+ * (title link, description, fields, footer; no class). It is a preview, so no link inside it may
+ * become a card of its own (task 100: "multiple previews because of links within the previews").
+ * The caller checks the sender is a bridge ghost: a site account's notice keeps its cards.
+ */
+export function isBridgedUnfurl(msgtype: unknown, nodes: MxNode[]): boolean {
+  if (msgtype !== "m.notice") return false;
+  const first = nodes.find((n) => n.t === "el" || n.text.trim() !== "");
+  return first?.t === "el" && first.tag === "blockquote";
+}

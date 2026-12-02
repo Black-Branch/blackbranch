@@ -147,9 +147,9 @@ export function useMatrixEncryptionSetup({
   async function applyRecoveryKey() {
     const input = recoveryKeyInput.trim();
     if (!input) return;
-    if (!client || status !== "ready") { setRestoreError("Matrix not connected yet."); return; }
+    if (!client || status !== "ready") { setRestoreError("Not connected yet — try again in a moment."); return; }
     const crypto = client.getCrypto?.();
-    if (!crypto) { setRestoreError("Encryption not initialised."); return; }
+    if (!crypto) { setRestoreError("Encryption not initialized."); return; }
 
     setRestoring(true);
     setRestoreNeedsFreshDevice(false);
@@ -257,9 +257,9 @@ export function useMatrixEncryptionSetup({
     // a click that did nothing during the lazy-load warmup (latent; the UI's
     // "checking" fence made it unreachable in practice, but a guard that can
     // fire must say so).
-    if (!client || status !== "ready") { setSetupError("Matrix not connected yet."); return; }
+    if (!client || status !== "ready") { setSetupError("Not connected yet — try again in a moment."); return; }
     const crypto = client.getCrypto?.();
-    if (!crypto) { setSetupError("Encryption not initialised."); return; }
+    if (!crypto) { setSetupError("Encryption not initialized."); return; }
 
     setSetupStep("generating");
     setSetupError(null);
@@ -295,9 +295,9 @@ export function useMatrixEncryptionSetup({
   }
 
   async function generateAndSetupEncryption(forceNew = false) {
-    if (!client || status !== "ready") { setSetupError("Matrix not connected yet."); return; }
+    if (!client || status !== "ready") { setSetupError("Not connected yet — try again in a moment."); return; }
     const crypto = client.getCrypto?.();
-    if (!crypto) { setSetupError("Encryption not initialised."); return; }
+    if (!crypto) { setSetupError("Encryption not initialized."); return; }
 
     // First-time setup may only run when the account truly has no identity;
     // anything else must restore or explicitly reset. The UI enforces this,

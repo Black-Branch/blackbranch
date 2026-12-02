@@ -1,6 +1,7 @@
-// The shared tab registry — tabs as equal-in-kind, consumed by BOTH hosts: the
-// desktop bottom dock and the mobile chat tab bar. This file is the MODEL only
-// — keys, labels, arm/close rules, persistence. Each host renders its own
+// The shared tab registry — the page tabs as equal-in-kind, consumed by BOTH
+// hosts: the row under the video (the dock) and the chat bar. This file holds
+// keys, labels and the pinned rule; WHERE each tab sits, and in what order, is
+// the tab layout (tabLayout.ts). Each host renders its own
 // content per key (a registry-level render cannot close over StreamView's
 // props without a context god-object). tabRegistry.test.ts derives from
 // SITE_TABS that every host guards every key — adding a tab starts here or
@@ -11,15 +12,17 @@
 // (approach-mount). Both halves are literal `=== "key" &&` guards, never a
 // hidden class — a slot whose content is not mounted is an empty pane-width
 // spacer, so the pager's geometry never shifts under a gesture.
+// A tab in a half of the side panel's split (splitPair.ts) is on screen, so it renders while it is
+// in the half and the split is on screen, and unmounts when it leaves, like the active tab.
 // Passing-through mounts are transient by construction (`snap-stop: always`
 // means one pane per swipe). An APPROACH never latches Matrix: only a commit
 // or a tab click sets `matrixOpened`, which is what keeps a Matrix/forum tab
 // from restarting the /sync long-poll on page load or on a swipe past it (the
 // lazy-start guard, matrixIdentity.test.ts).
 //
-// Persistence vs display are SEPARATE: readArmed keeps keys the host cannot
+// Persistence vs display are SEPARATE: the layout keeps keys the host cannot
 // currently show (e.g. "vods" before any VOD loads) so arming survives;
-// partitionTabs splits that for display and clampOpen picks a showable open tab.
+// tabLayout `shownIn` filters for display and clampOpen picks a showable open tab.
 //
 // Adding a tab is deliberately THREE edits, each of which refuses to be
 // forgotten: a SITE_TABS entry (here), a readiness answer per host (the
@@ -30,20 +33,23 @@ export type SiteTabKey = "home" | "forums" | "news" | "vods" | "stream";
 export type SiteTabDef = {
   key: SiteTabKey;
   label: string;
-  /** Drawn BEFORE the pinned Live/Matrix pair on the phone (Home).
-   *  Desktop needs nothing: the dock draws in registry order. */
+  /** Drawn BEFORE the Live/Matrix pair in the phone's DEFAULT row (Home);
+   *  after that the person's order rules (tabLayout.ts). */
   leading?: true;
-  /** Always armed and never closable (Home): readArmed puts a missing pinned
-   *  key back in front, closeTab refuses it, and neither host draws a ✕ on it
-   *  (`closable: !isPinnedTab(key)`). */
+  /** Always armed and never closable (Home): the layout puts a missing pinned
+   *  key back, refuses to close it, and neither host draws a ✕ on it. It
+   *  MOVES like any tab. */
   pinned?: true;
+  /** This tab cannot take a half of the side panel's split (splitPair.ts), and why — one sentence a
+   *  person reads, shown as the "Open beside …" menu row's disabled hint. Absent = any half. No tab
+   *  carries it today (task 95: no two panes share a connection, a poll or a player). */
+  noSplit?: string;
 };
 
-// @test-only the registry's own functions are its only production readers —
-// hosts get their labels from partitionTabs, deliberately, so that no host can
-// re-filter this list into a second availability rule. Exported because the
-// guard tests enumerate it: every key here must have a render guard in BOTH
-// hosts, and that test has to be able to see the list to check it.
+// Hosts never read this list: they draw what the layout's `shownIn` returns,
+// so no host can re-filter it into a second availability rule. Read by
+// tabLayout.ts (labels, defaults, the + picker) and by the guard tests, which
+// check every key has a render guard in BOTH hosts.
 export const SITE_TABS: readonly SiteTabDef[] = [
   { key: "home", label: "Home", leading: true, pinned: true },
   { key: "forums", label: "Forums" },
@@ -77,10 +83,11 @@ export function isSiteTabKey(v: unknown): v is SiteTabKey {
   return typeof v === "string" && ALL_KEYS.includes(v);
 }
 
-/** Stored JSON list → armed keys. Unknown keys drop, dupes collapse, order
- *  kept. `[]` is a VALID stored choice (user closed everything closable);
- *  only nothing-stored / unparseable falls back. Pinned keys (Home) are
- *  always present. */
+/** An old armed list (`dock_armed` / `chat_armed`, before the tab layout) →
+ *  armed keys; tabLayout.ts reads a device's old rows through it. Unknown keys
+ *  drop, dupes collapse, order kept. `[]` is a VALID stored choice (user closed
+ *  everything closable); only nothing-stored / unparseable falls back. Pinned
+ *  keys (Home) are always present. */
 export function readArmed(raw: string | null, fallback: readonly SiteTabKey[]): SiteTabKey[] {
   if (raw !== null) {
     try {
@@ -91,49 +98,11 @@ export function readArmed(raw: string | null, fallback: readonly SiteTabKey[]): 
   return withPinned([...fallback]);
 }
 
-export function writeArmed(list: readonly SiteTabKey[]): string {
-  return JSON.stringify(list);
-}
-
-export function armTab(list: readonly SiteTabKey[], key: SiteTabKey): SiteTabKey[] {
-  return list.includes(key) ? [...list] : [...list, key];
-}
-
-export function closeTab(list: readonly SiteTabKey[], key: SiteTabKey): SiteTabKey[] {
-  if (isPinnedTab(key)) return [...list];
-  return list.filter((k) => k !== key);
-}
-
 /** Per key: has this tab anything to show in THIS host right now? Only the
  *  host holds the data, so the host answers — but EXHAUSTIVELY, by type. A new
  *  SiteTabKey fails to compile in every host until each has made a decision,
  *  the same discipline stream-api's COIN_KINDS table uses for money. */
 export type TabReadiness = Record<SiteTabKey, boolean>;
-
-/**
- * Split the registry into the three lists a host's tab row needs.
- * - `shown`   — armed AND ready, in the user's ARMED order, so `shown[0]` is
- *               the tab they armed first (the open-choice fallback).
- * - `tabs`    — the row to draw, in REGISTRY order, so the row does not
- *               reshuffle as tabs are armed and closed.
- * - `unarmed` — what the `+` picker offers: ready but not armed.
- *
- * A tab that is armed but not ready stays armed and is simply not drawn —
- * persistence ≠ display (see readArmed).
- */
-export function partitionTabs(armed: readonly SiteTabKey[], ready: TabReadiness): {
-  shown: SiteTabKey[];
-  tabs: SiteTabDef[];
-  unarmed: SiteTabDef[];
-} {
-  const available = SITE_TABS.filter((t) => ready[t.key]);
-  const shown = armed.filter((k) => ready[k]);
-  return {
-    shown,
-    tabs: available.filter((t) => shown.includes(t.key)),
-    unarmed: available.filter((t) => !armed.includes(t.key)),
-  };
-}
 
 /** Keep an open choice on a showable tab: not shown → first shown → null.
  *  null (collapsed) is preserved — a space change never uncollapses. */
@@ -152,32 +121,11 @@ export function openAfterClose(
   return remaining[0] ?? null;
 }
 
-/** The phone row's two halves: leading tabs go before Live, the rest after
- *  Matrix. Both keep registry order. ChatSidebar builds `paneKeys` from this
- *  and ChatTabBar builds its items from the same call, so pane index and tab
- *  index agree by construction (the pager reads a fractional index against
- *  both). */
-export function splitLeading<T extends SiteTabDef>(tabs: readonly T[]): { leading: T[]; rest: T[] } {
-  return { leading: tabs.filter((t) => t.leading), rest: tabs.filter((t) => !t.leading) };
-}
-
-/** The one-time arm at a tab's release: a device that already had an armed
- *  list gets the tab added ONCE per host; the flag says never again — closing
- *  the tab afterwards is respected. Per host, because the two lists are
- *  separate and a device whose first post-release load was narrow must not
- *  spend the dock's one arm on the phone row. Home's flag is
- *  "home_armed_v1:<host>"; Forums arms in the dock only. */
+/** The one-time arm at a tab's release (tabLayout `armOnceIn`): a device
+ *  that already had a layout gets the tab added ONCE per scope; the flag says
+ *  never again — closing the tab afterwards is respected. "dock" is the
+ *  computer's flag, "chat" the phone row's (names kept from before the layout,
+ *  so a device's spent flags stay spent). Forums arms on the computer only. */
 export function armFlagKey(key: SiteTabKey, host: "dock" | "chat"): string {
   return `${key}_armed_v1:${host}`;
-}
-
-/** The armed string to store, or null when there is nothing to write (fresh
- *  device — the fallback already carries the key — or the flag is set). The
- *  host sets the flag either way. */
-export function armOnce(
-  raw: string | null, flag: string | null, fallback: readonly SiteTabKey[], key: SiteTabKey,
-): string | null {
-  if (flag === "1" || raw === null) return null;
-  const list = readArmed(raw, fallback);
-  return list.includes(key) ? null : writeArmed(armTab(list, key));
 }

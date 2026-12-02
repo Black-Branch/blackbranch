@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { siteName } from "@/app/lib/siteName";
 import { postJsonOrThrow, HttpError } from "@/app/lib/http";
 import { Window } from "@/app/components/chrome";
 
@@ -44,7 +43,11 @@ export default function PollComposer({ onClose }: { onClose: () => void }) {
       });
       onClose();
     } catch (e) {
-      if (e instanceof HttpError && e.status === 403) {
+      if (e instanceof HttpError && e.status === 403 && e.message === "banned") {
+        setError("You can't start a poll while you're timed out or banned.");
+      } else if (e instanceof HttpError && e.status === 422) {
+        setError("The word filter stopped this poll — reword it and try again.");
+      } else if (e instanceof HttpError && e.status === 403) {
         setError("Polls are a Supporter perk — subscribe to start one!");
       } else if (e instanceof HttpError && e.status === 409) {
         setError("A poll is already running — wait for it to finish.");
@@ -133,9 +136,6 @@ export default function PollComposer({ onClose }: { onClose: () => void }) {
         >
           {busy ? "Starting…" : "Start poll"}
         </button>
-        <p className="mt-2 text-2xs text-muted leading-snug">
-          Everyone can vote — on {siteName()} by tapping, on Twitch/YouTube/Kick by typing the option number in chat.
-        </p>
       </div>
     </Window>
   );

@@ -16,10 +16,10 @@ Links:
 
 ## 2. Pause the timer on a scene (optional)
 
-The stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. The rig page tells the site which scene is on, so its page permission must be at least "Read access to user information". Type the name exactly as OBS shows it.
+With no night running, the stream timer pauses while OBS shows this scene (a break scene, say) and plays on any other. A night ignores scenes: it ends at the time it was given. The rig page tells the site which scene is on, so its page permission must be at least "Read access to user information". Type the name exactly as OBS shows it.
 
 This step fills:
 
-- **Timer pause scene**. The stream timer pauses while OBS shows this scene and plays on any other. Unset = scene changes never pause or play the timer.
+- **Timer pause scene**. With no night running, the stream timer pauses while OBS shows this scene and plays on any other. A night ignores scenes: it ends at the time it was given. Unset = scene changes never pause or play the timer.
 
 You can skip this step and come back to it from the Admin Panel.

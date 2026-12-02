@@ -360,7 +360,6 @@ export default function ProfileEditor({
         <div className="flex items-center justify-between mt-1">
           <p className="text-3xs text-muted">
             Recommended 800×200 · max 6 MB
-            {bannerMxc && <> · dimmed edges are cropped on narrow cards</>}
           </p>
           {bannerMxc && (
             <button
@@ -390,7 +389,7 @@ export default function ProfileEditor({
           <button
             type="button"
             onClick={() => !uploading && fileRef.current?.click()}
-            title="Click to change your avatar"
+            aria-label="Change avatar"
             className="relative group w-16 h-16 rounded-full overflow-hidden shrink-0 ring-1 ring-edge"
           >
             <img
@@ -496,8 +495,8 @@ export default function ProfileEditor({
               value={styleSet.style?.gradientColor ?? "#ffffff"}
               onChange={e => applyGradientColor(e.target.value)}
               className="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0 shrink-0"
-              title="Second gradient colour — your name blends into this"
-              aria-label="Second gradient colour"
+              title="Second gradient color"
+              aria-label="Second gradient color"
             />
           )}
         </div>
@@ -556,7 +555,7 @@ export default function ProfileEditor({
             })}
           </div>
         ) : (
-          <p className="text-3xs text-muted">You don’t own any styles yet.</p>
+          <p className="text-3xs text-muted">No styles yet</p>
         )}
         <button
           type="button"
@@ -599,24 +598,25 @@ export default function ProfileEditor({
 
       {/* Bio */}
       <div>
-        <label className="text-3xs text-muted uppercase tracking-wide mb-1.5 block">
+        <label htmlFor="profile-bio" className="text-3xs text-muted uppercase tracking-wide mb-1.5 block">
           About you{bioSaving && <span className="ml-1 text-muted">saving…</span>}
         </label>
         <input
+          id="profile-bio"
           type="text"
           maxLength={200}
           value={bio}
-          placeholder="One line, up to 200 characters"
           onChange={(e) => setBio(e.target.value)}
           onBlur={() => void saveBio()}
           className="w-full px-2 py-1.5 text-2xs rounded border border-edge bg-surface-1 text-strong placeholder:text-muted"
         />
       </div>
 
-      {/* Badge slots — equip your unlocked badges into your unlocked slots */}
+      {/* Badge slots — equip your unlocked badges into your unlocked slots. The section's label is
+          this one, like every section above it: the row's own label is off here. */}
       <div>
         <label className="text-3xs text-muted uppercase tracking-wide mb-1.5 block">Badges</label>
-        <BadgeSlots matrixId={matrixId} editable />
+        <BadgeSlots matrixId={matrixId} editable label={false} />
         <button
           type="button"
           // dispatchClaimable, not a bare CustomEvent: the hub's one-host

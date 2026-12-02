@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pool from "@/lib/db";
-import { requireMod, assertCanModerate, assertCanModerateAccount } from "@/app/lib/admin";
+import { requireMod, refusedAccount, assertCanModerate, assertCanModerateAccount } from "@/app/lib/admin";
 import { appendModLog } from "@/app/lib/modlog";
 import { fanOutBan, fanOutUnban } from "@/app/lib/platformMod";
 import { applyModRole } from "@/app/lib/modRole";
@@ -14,21 +14,30 @@ import { purgeWithBan, NO_PURGE } from "@/app/lib/modPurge";
 import { purgeDeps } from "@/app/lib/modPurgeServer";
 import { banPurges, clickedLineOf, PURGE_MAX_MINUTES } from "@/app/lib/modRequests";
 import { banLiftRefusal } from "@/app/lib/modUnban";
+import { moderationTarget } from "@/app/lib/discordPuppetsServer";
+import { namedTarget, reachedText, siteAccountId, unavailableResponse } from "@/app/lib/modNamedTarget";
+import { logModRefusal, whyOf } from "@/app/lib/modRefusal";
 
-// GET ?targetId= — current ban/timeout status of a user (mod only)
+// GET ?targetId= — current ban/timeout status of a user (mod only). `linkedAccount`: the target is a
+// Discord bridge account that belongs to a site account (their Discord link, ADR 0158), so a ban or
+// unban here is that person's — the member card says so before the mod confirms (task 70 F1). Mods
+// see links whatever the person's switch says; the account itself is never named here.
 export async function GET(req: NextRequest) {
   const mod = await requireMod();
   if (mod instanceof Response) return mod;
 
-  const targetId = req.nextUrl.searchParams.get("targetId");
+  const asked = req.nextUrl.searchParams.get("targetId");
+  const targetId = await moderationTarget(asked);
   if (!targetId) return new Response("Bad Request", { status: 400 });
+  if (targetId === "unavailable") return unavailable();
+  const linkedAccount = targetId !== asked;
 
   const { rows } = await pool.query(
     `SELECT expires_at FROM site.bans WHERE matrix_id = $1 AND (expires_at IS NULL OR expires_at > NOW())`,
     [targetId]
   );
-  if (rows.length === 0) return Response.json({ banned: false });
-  return Response.json({ banned: true, expiresAt: rows[0].expires_at });
+  if (rows.length === 0) return Response.json({ banned: false, linkedAccount });
+  return Response.json({ banned: true, expiresAt: rows[0].expires_at, linkedAccount });
 }
 
 // A canonical stream id (12-hex) names a platform-only chatter — or, when it is LINKED, the site
@@ -42,22 +51,18 @@ async function linkedAccounts(canonicalId: string): Promise<string[]> {
   return siteAccountsOf(canonicalId, (sql, params) => pool.query<{ matrix_id: string }>(sql, params));
 }
 
-const unavailable = () =>
-  new Response("Moderation check unavailable — try again shortly", { status: 503, headers: { "Retry-After": "5" } });
-
-const CANONICAL_RE = /^[0-9a-f]{12}$/i;
+const unavailable = unavailableResponse;
+const ROUTE = "/api/mod/ban";
 
 // A ban names a site ACCOUNT (site.bans → site.users). A target with no account row — the
 // homeserver's own @system user, a typo, a room id — would reach the INSERT and answer 500 with
 // no mod-log line. Refused first, in words.
 const NOT_A_MEMBER = "That isn't an account on this site — there is nothing to ban.";
-async function isSiteAccount(matrixId: string): Promise<boolean> {
-  const { rows } = await pool.query(`SELECT 1 FROM site.users WHERE matrix_id = $1`, [matrixId]);
-  return rows.length > 0;
-}
 
-function canonicalOf(body: { canonicalId?: unknown } | null): string | null {
-  return typeof body?.canonicalId === "string" && CANONICAL_RE.test(body.canonicalId) ? body.canonicalId.toLowerCase() : null;
+/** Log the refusal (modRefusal.ts) and send it. */
+function refused(res: Response, e: { action: string; by: string | null; target: string | null; why: string }): Response {
+  logModRefusal({ ...e, route: ROUTE, status: res.status });
+  return res;
 }
 
 type BanAction = {
@@ -130,12 +135,21 @@ async function banAccount(targetId: string, a: BanAction): Promise<BanResult> {
 
 export async function POST(req: NextRequest) {
   const mod = await requireMod();
-  if (mod instanceof Response) return mod;
+  if (mod instanceof Response) return refused(mod, { action: "ban", by: refusedAccount(mod), target: null, why: whyOf(mod, "not_a_mod") });
 
   const body = await req.json().catch(() => null);
-  if (!body) return new Response("Bad Request", { status: 400 });
-  const durationMinutes: number | null = body.durationMinutes || null;
-  const targetId = typeof body.targetId === "string" ? body.targetId : null;
+  const durationMinutes: number | null = body?.durationMinutes || null;
+  const verb = durationMinutes ? "timeout" : "ban";
+  const log = { action: verb, by: mod };
+  if (!body) return refused(new Response("Bad Request", { status: 400 }), { ...log, target: null, why: "bad_request" });
+  // What the moderator typed, or the ids a control already holds (modNamedTarget.ts).
+  const named = await namedTarget(body, { action: verb, route: ROUTE, by: mod });
+  if (named instanceof Response) return named;
+  // A linked Discord puppet is its person (ADR 0158): resolved BEFORE the ceiling, so the ceiling
+  // judges the person.
+  const resolved = await moderationTarget(named.targetId);
+  if (resolved === "unavailable") return refused(unavailable(), { ...log, target: named.targetId, why: "unavailable" });
+  let targetId = resolved;
   const reason = typeof body.reason === "string" ? body.reason.slice(0, 500) : null;
 
   const expiresAt = durationMinutes
@@ -155,7 +169,16 @@ export async function POST(req: NextRequest) {
   // otherwise there is no site.bans row to write (FK → site.users): the
   // canonical's own mod_log row is its standing here (config/canonical-standing.mjs)
   // and the platforms get the same action through the fan-out.
-  const canonicalId = canonicalOf(body);
+  const canonicalId = named.canonicalId;
+  if (!targetId && !canonicalId) return refused(new Response("Name who to ban.", { status: 400 }), { ...log, target: null, why: "no_target" });
+
+  if (targetId) {
+    // A failed read is not "no account": it answers 503 (try again), never a false refusal.
+    const member = await siteAccountId(targetId).catch(() => undefined);
+    if (member === undefined) return refused(unavailable(), { ...log, target: targetId, why: "unavailable" });
+    if (!member) return refused(new Response(NOT_A_MEMBER, { status: 404 }), { ...log, target: targetId, why: "not_an_account" });
+    targetId = member;
+  }
 
   // Privilege ceiling: a non-admin mod may not ban/timeout the owner or another mod,
   // whether named by matrix id or by a linked platform canonical. Checked on
@@ -163,13 +186,7 @@ export async function POST(req: NextRequest) {
   const guardTarget = targetId ?? canonicalId;
   if (guardTarget) {
     const denied = await assertCanModerate(mod, guardTarget);
-    if (denied) return denied;
-  }
-  if (targetId) {
-    // A failed read is not "no account": it answers 503 (try again), never a false refusal.
-    const member = await isSiteAccount(targetId).catch(() => null);
-    if (member === null) return unavailable();
-    if (!member) return new Response(NOT_A_MEMBER, { status: 404 });
+    if (denied) return refused(denied, { ...log, target: guardTarget, why: whyOf(denied) });
   }
 
   // Groups this action's mod-log rows with its platform rows, so the mod who acted can read back
@@ -178,7 +195,8 @@ export async function POST(req: NextRequest) {
 
   let targets: string[] = targetId ? [targetId] : [];
   if (!targetId && canonicalId) {
-    try { targets = await linkedAccounts(canonicalId); } catch { return unavailable(); }
+    // The "together" choice pressed: each of its accounts; else every account linked to the canonical.
+    try { targets = named.accountIds ?? await linkedAccounts(canonicalId); } catch { return refused(unavailable(), { ...log, target: canonicalId, why: "unavailable" }); }
     if (targets.length === 0) {
       // This row IS the chatter's standing (config/canonical-standing.mjs): a failed write throws.
       await pool.query(CANONICAL_ACTION_SQL,
@@ -189,30 +207,35 @@ export async function POST(req: NextRequest) {
       const noAccounts: string[] = [];
       const { purged, purgeFailed } = purge ? await purgeWithBan(purgeDeps(mod, canonicalId), { targetId: canonicalId, accounts: noAccounts, windowMinutes: PURGE_MAX_MINUTES, batchId, alongside, clicked: clicked === "invalid" ? null : clicked, clickedSkipped: clicked === "invalid" }) : NO_PURGE;
       // No site row to read: what the platforms held before is theirs to know (previous: null).
-      return Response.json({ ok: true, applied: true, expiresAt, platformOnly: true, previous: null, batchId, platforms, purged, purgeFailed, clickedSkipped: clicked === "invalid" });
+      return Response.json({ ok: true, applied: true, target: canonicalId, who: named.who, expiresAt, platformOnly: true, previous: null, batchId, platforms, purged, purgeFailed, clickedSkipped: clicked === "invalid" });
     }
   }
   if (targets.length === 0) {
-    return new Response("Bad Request", { status: 400 });
+    return refused(new Response("Name who to ban.", { status: 400 }), { ...log, target: null, why: "no_target" });
   }
 
   // Each account's ban, timeout or unban is also written onto the canonicals linked to it: the
   // ceiling covers every one of them (a canonical shared with a moderator's account), before any write.
   for (const account of targets) {
     const denied = await assertCanModerateAccount(mod, account);
-    if (denied) return denied;
+    if (denied) return refused(denied, { ...log, target: account, why: whyOf(denied) });
   }
   // A permanent ban placed above this mod's rank (modUnban.ts) is not theirs to replace: writing
   // over it would make it theirs, and then theirs to lift.
   const above = await banLiftRefusal(mod, { kind: "replace", accounts: targets }, (sql, params) => pool.query(sql, params));
-  if (above) return above;
+  if (above) return refused(above, { ...log, target: targets[0] ?? null, why: whyOf(above, "placed_above") });
   const action: BanAction = { mod, durationMinutes, expiresAt, reason, override: body.override === true, batchId, covered: targets };
   const results: BanResult[] = [];
   for (const t of targets) results.push(await banAccount(t, action));
   // The panel's answer (Undo's previous ban, a kept longer ban) is the FIRST account's; any account
   // the action reached counts as applied.
   const first = results[0]!;
-  if (!results.some((r) => r.applied)) return Response.json({ ok: true, applied: false, kept: first.kept });
+  if (!results.some((r) => r.applied)) {
+    // Nothing changed: a stronger ban already stands. Logged like a refusal — the moderator pressed
+    // and nothing new happened.
+    logModRefusal({ ...log, route: ROUTE, target: targets[0] ?? null, status: 200, why: first.kept === "permanent" ? "kept_permanent" : "kept_longer" });
+    return Response.json({ ok: true, applied: false, kept: first.kept, who: (await reachedText(targets, named)) ?? named.who });
+  }
   // The accounts the ban reached, pushed to the chat path at once.
   await pushChatBan(chatBanBody({ matrixIds: targets.filter((_, i) => results[i]!.applied), canonicalId, expiresAt, lift: false }));
   // The community reconciler turns the row into a room ban or a timeout in every room.
@@ -224,58 +247,72 @@ export async function POST(req: NextRequest) {
   // A reduction leaves a linked identity's OWN ban standing (only a full Unban lifts it): say how many.
   // Counted once per identity: a canonical shared by two of the accounts is one identity.
   const identitiesKeepBan = new Set(results.flatMap((r) => r.keptIdentities ?? [])).size;
-  return Response.json({ ok: true, applied: true, expiresAt, previous: first.previous, batchId, platforms, accounts: targets.length, identitiesKeepBan, purged, purgeFailed, clickedSkipped: clicked === "invalid" });
+  // An action that reached several site accounts says so, naming each (never one name for two people).
+  const who = (await reachedText(targets, named)) ?? named.who;
+  return Response.json({ ok: true, applied: true, target: targetId ?? canonicalId, who, expiresAt, previous: first.previous, batchId, platforms, accounts: targets.length, accountIds: targets, identitiesKeepBan, purged, purgeFailed, clickedSkipped: clicked === "invalid" });
 }
 
 export async function DELETE(req: NextRequest) {
   const mod = await requireMod();
-  if (mod instanceof Response) return mod;
+  if (mod instanceof Response) return refused(mod, { action: "unban", by: refusedAccount(mod), target: null, why: whyOf(mod, "not_a_mod") });
+  const log = { action: "unban", by: mod };
 
   const body = await req.json().catch(() => null);
-  const targetId = typeof body?.targetId === "string" ? body.targetId : null;
+  const named = await namedTarget(body, { action: "unban", route: ROUTE, by: mod });
+  if (named instanceof Response) return named;
+  // A linked Discord puppet is its person, as in POST (before the ceiling).
+  const resolved = await moderationTarget(named.targetId);
+  if (resolved === "unavailable") return refused(unavailable(), { ...log, target: named.targetId, why: "unavailable" });
+  let targetId = resolved;
+  if (targetId) {
+    const member = await siteAccountId(targetId).catch(() => undefined);
+    if (member === undefined) return refused(unavailable(), { ...log, target: targetId, why: "unavailable" });
+    if (member) targetId = member;
+  }
 
   // Canonical target — mirror of the POST branch: linked → the site unban of every linked
   // account (each lift also unbans the canonicals linked to it); unlinked → an unban row on the
   // canonical and the platform fan-out.
-  const canonicalId = canonicalOf(body);
+  const canonicalId = named.canonicalId;
+  if (!targetId && !canonicalId) return refused(new Response("Name who to unban.", { status: 400 }), { ...log, target: null, why: "no_target" });
 
   // Privilege ceiling, as POST: a mod must not lift an admin's ban or timeout of another mod
   // (or of the owner), named by matrix id or by a linked canonical.
   const guardTarget = targetId ?? canonicalId;
   if (guardTarget) {
     const denied = await assertCanModerate(mod, guardTarget);
-    if (denied) return denied;
+    if (denied) return refused(denied, { ...log, target: guardTarget, why: whyOf(denied) });
   }
 
   const batchId = randomUUID();
   let targets: string[] = targetId ? [targetId] : [];
   if (!targetId && canonicalId) {
-    try { targets = await linkedAccounts(canonicalId); } catch { return unavailable(); }
+    try { targets = named.accountIds ?? await linkedAccounts(canonicalId); } catch { return refused(unavailable(), { ...log, target: canonicalId, why: "unavailable" }); }
     if (targets.length === 0) {
       // The unlinked chatter's own standing ban, as an account's (modUnban.ts).
       const above = await banLiftRefusal(mod, { kind: "lift", accounts: [], canonicals: [canonicalId] }, (sql, params) => pool.query(sql, params));
-      if (above) return above;
+      if (above) return refused(above, { ...log, target: canonicalId, why: whyOf(above, "placed_above") });
       await pool.query(CANONICAL_ACTION_SQL, ["unban", canonicalId, mod, null, null, null, batchId]);
       const platforms = fanOutUnban(mod, canonicalId, batchId);
       await pushChatBan(chatBanBody({ matrixIds: [], canonicalId, expiresAt: null, lift: true }));
-      return Response.json({ ok: true, platformOnly: true, batchId, platforms });
+      return Response.json({ ok: true, platformOnly: true, target: canonicalId, who: named.who, batchId, platforms });
     }
   }
   if (targets.length === 0) {
-    return new Response("Bad Request", { status: 400 });
+    return refused(new Response("Name who to unban.", { status: 400 }), { ...log, target: null, why: "no_target" });
   }
 
   // Each account's ban, timeout or unban is also written onto the canonicals linked to it: the
   // ceiling covers every one of them (a canonical shared with a moderator's account), before any write.
   for (const account of targets) {
     const denied = await assertCanModerateAccount(mod, account);
-    if (denied) return denied;
+    if (denied) return refused(denied, { ...log, target: account, why: whyOf(denied) });
   }
   // A permanent ban placed above this mod's rank (an admin's, Staff's) needs that rank to lift — the
   // account's and every standing one on its linked canonicals, which the lift unbans too: the ban
   // took a mod's role away, so the ceiling above (the role NOW) would let any mod undo it.
   const above = await banLiftRefusal(mod, { kind: "lift", accounts: targets }, (sql, params) => pool.query(sql, params));
-  if (above) return above;
+  if (above) return refused(above, { ...log, target: targets[0] ?? null, why: whyOf(above, "placed_above") });
   const platforms = new Set<string>();
   for (const t of targets) {
     // Lifted and recorded in one statement: the reconciler lifts only the room bans the site lifted,
@@ -289,5 +326,5 @@ export async function DELETE(req: NextRequest) {
   await pushChatBan(chatBanBody({ matrixIds: targets, canonicalId, expiresAt: null, lift: true }));
 
   await requestReconcile();
-  return Response.json({ ok: true, batchId, platforms: [...platforms] });
+  return Response.json({ ok: true, target: targetId ?? canonicalId, who: (await reachedText(targets, named)) ?? named.who, batchId, platforms: [...platforms], accounts: targets.length });
 }

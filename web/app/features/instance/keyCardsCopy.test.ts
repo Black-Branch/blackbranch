@@ -1,5 +1,5 @@
-// The Admin Panel's rows say why and when: an install key's row carries
-// the lock line and what to do instead; a module switch lists, per service, when it applies.
+// The Admin Panel's rows, read as source: no explainer text (task 101) — a locked value is its lock
+// mark, a pending restart its state word and button; the anchor at the top reads to the end.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -8,29 +8,32 @@ import { join } from "node:path";
 const src = readFileSync(join(import.meta.dirname, "KeyCards.tsx"), "utf8");
 
 test("read to the end (anchor)", () => {
-  assert.match(src, /<section key=\{g\.title\} className=\{card\} aria-label=\{g\.title\}>\{title\}\{body\}<\/section>\s*\);\s*\}\)\}\s*<\/>\s*\);\s*\}\s*$/);
+  // Re-pinned by task 88: the card is its own component (KeyCard); KeyCards ends by drawing one per group.
+  // Re-pinned by task 103: a card no longer takes the place's name (its head never hides).
+  assert.match(src, /return <KeyCard key=\{g\.id\} g=\{g\} keys=\{keys\} view=\{view\} guides=\{mine\} onChanged=\{onChanged\} note=\{note\} \/>;\s*\}\)\}\s*<\/>\s*\);\s*\}\s*$/);
 });
 
-test("an install key says, on the row, that it is set in the environment and how to change it", () => {
-  assert.match(src, /🔒 Set in the website&apos;s environment, so it can&apos;t be changed here\. To change it: set/);
-  assert.match(src, /then restart the website\./);
-  assert.doesNotMatch(src, /rebuild/i, "nothing is built in");
-  assert.match(src, /🔒 Set on the server only, so it can&apos;t be changed here\./);
-  assert.match(src, /Not set on this install — the part that uses it stays off or uses its default\./);
+// Re-pinned by task 101 (no explainer text in the product): a locked value is its name, its value
+// and the lock mark — no line on where it is changed, no "?" with server instructions.
+test("a locked value says nothing about the server: no instructions, no blackbranch, no environment names", () => {
+  assert.doesNotMatch(src, /Set on the server/);
+  assert.doesNotMatch(src, /blackbranch (set|restart)/);
+  assert.doesNotMatch(src, /&apos;s environment/);
+  assert.doesNotMatch(src, /LockedHelp/);
+  assert.match(src, /const locked = \(k: KeyView\) => k\.tier === "install" \|\| !!g\.readOnly \|\| lockedByServer\(k\);/, "an env-set value is locked like an install value");
 });
 
-test("a module switch says when it applies in each service, and offers a restart where the host can", () => {
-  assert.match(src, /web: "at once \(the next page load\)"/);
-  assert.match(src, /"stream-api": "at its next restart"/);
-  assert.match(src, /"stream-ingest": "at its next restart"/);
-  assert.match(src, /waiting for a restart/);
+test("a pending restart is a state word and the Restart button — never a list of when each service applies", () => {
+  assert.doesNotMatch(src, /at its next restart/);
+  assert.doesNotMatch(src, /at once \(the next page load\)/);
+  assert.match(src, /<StateLabel tone="warn">Waiting for a restart<\/StateLabel>/);
   assert.match(src, /postJson\("\/api\/admin\/restart", \{ service \}\)/);
+  assert.match(src, /<PendingRestart pending=\{pend\} canRestart=\{view\.canRestart === true\}/);
 });
 
-test("the rest of a row waits behind Details; warnings and the pending-restart banner stay outside it", () => {
-  assert.match(src, /<Fold id=\{k\.key\}>/);
-  assert.match(src, /aria-label="Where each service gets it"[\s\S]*<\/Fold>/, "the per-service chips are inside the fold");
-  assert.match(src, /The services do not hold the same value\.[\s\S]*<Fold id/, "the disagreement warning comes before the fold");
-  assert.match(src, /Pending restart — saved settings are not in effect everywhere yet\./);
-  assert.match(src, /<PendingRestart pending=\{pend\} canRestart=\{view\.canRestart === true\}/);
+test("a row is its name and its control: no hint, no \"?\", no help content; a disagreement is a state word", () => {
+  assert.doesNotMatch(src, /HelpButton|hintShown|const more = \(/);
+  assert.doesNotMatch(src, /ServiceChips|Where each service gets it/);
+  assert.match(src, /<StateLabel tone="warn"><span data-disagree>Not the same everywhere<\/span><\/StateLabel>/);
+  assert.doesNotMatch(src, /Pending restart — saved settings/);
 });

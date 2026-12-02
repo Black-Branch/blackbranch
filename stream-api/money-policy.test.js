@@ -71,7 +71,11 @@ function harness({ poolQuery, ttsEnabled = true, supportBar, broadcast, fireStre
   const calls = [];
   const log = (fn, x) => { calls.push({ fn, ...x }); };
   const money = createMoney({
-    pool: { query: poolQuery || (async () => ({ rows: [{}], rowCount: 1 })) },
+    pool: (() => {
+      const query = poolQuery || (async () => ({ rows: [{}], rowCount: 1 }));
+      // A boost's update runs on its own connection under the sticker's lock (task 113): the same answers.
+      return { query, connect: async () => ({ query, release() {} }) };
+    })(),
     economics: {
       stripeNet: (usd) => { log('stripeNet', { usd }); return usd * NET; },
       formatUSD: (u) => `$${u.toFixed(2)}`,
@@ -247,7 +251,9 @@ test('index.js hands COIN_KINDS to every support_events fold as excludeEventType
   // The key is pinned on the FIRST line of each call, by literal — slicing a
   // call to its closing `);` is unreliable here (supportBar's onAdd arrow
   // contains `);` of its own before the end of the call).
-  assert.match(src, /createAggregates\(\{\s*pool, excludeEventTypes: SPEND_EVENT_TYPES,/, 'createAggregates folds support_events without the exclusion');
+  // The aggregate rebuild no longer folds support_events at all (task 81 — no lifetime support;
+  // aggregate-refresh.test.js proves it reads no ledger), so it takes no exclusion list.
+  assert.match(src, /createAggregates\(\{\s*pool, afterAggregates:/, 'createAggregates is handed something new — does it read the ledger again?');
   assert.match(src, /createSponsors\(\{\s*pool, broadcast, timer, excludeEventTypes: SPEND_EVENT_TYPES,/, 'createSponsors folds support_events without the exclusion');
   assert.match(src, /createSupportBar\(\{\s*pool, broadcast, excludeEventTypes: SPEND_EVENT_TYPES,/, 'createSupportBar folds support_events without the exclusion');
 });

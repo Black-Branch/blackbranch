@@ -23,7 +23,6 @@ export default function MarksSection({ note }: { note: (m: string) => void }) {
   return (
     <section className={card} aria-label="Suspicious marks">
       <h2 className={h2}>Marked by automod</h2>
-      <p className="mt-0.5 mb-2 text-xs text-muted">People with repeated risky messages. Only mods see this; it changes nothing about what they can post.</p>
       <ul className="space-y-2">
         {marks.map((m) => (
           <li key={m.id} className="flex items-start gap-3 rounded-lg bg-surface-1 px-3 py-2">

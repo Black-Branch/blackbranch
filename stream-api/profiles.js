@@ -34,7 +34,7 @@ const IDENTITY_LINES = `user_id = $1 AND lower(username) = $3::text
 
 /** One identity's figures — the same ones, by the same formulas, as web's card shows a stranger
  *  (web/app/lib/publicProfile.ts IDENTITY_STATS_SQL): karma = the last 100 scored lines (default
- *  0.5), membership and sub tier from the newest line. The aggregate tiers (support, regularity,
+ *  0.5), membership and sub tier from the newest line. The aggregate tiers (regularity,
  *  word count, intelligence) and a plugin's label are figures of the WHOLE person, so they are not
  *  here. $1 = the canonical, $2 = the platform, $3 = the handle (lower case). */
 const IDENTITY_SQL = `WITH l AS (
@@ -95,7 +95,6 @@ function registerProfileRoutes(app, { pool, requireInternal, wrap, profileExtras
       karma:            parseFloat(row.karma),
       activity:         parseInt(row.activity),
       streams:          parseInt(row.streams),
-      support:          parseFloat(row.support),
       isMember:         row.is_member,
       subTier:          row.sub_tier || null,
       variance:         row.std_karma   >  0    ? parseFloat(row.std_karma) : null,
@@ -105,7 +104,6 @@ function registerProfileRoutes(app, { pool, requireInternal, wrap, profileExtras
       intelLabelRank:   row.intel_label_rank  != null ? parseInt(row.intel_label_rank)  : null,
       intelLabelCount:  row.intel_label_count != null ? parseInt(row.intel_label_count) : null,
       wordCountTier:    row.word_count_tier   || null,
-      supportTier:      row.support_tier      || null,
       regularityTier:   row.regularity_tier   || null,
       avgMessageWords:  row.avg_message_words != null ? parseFloat(row.avg_message_words) : null,
     };

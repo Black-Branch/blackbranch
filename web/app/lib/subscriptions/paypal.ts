@@ -52,7 +52,7 @@ import {
 } from "../paypalSubscriptions.ts";
 import { TIERS, type TierSlug } from "../tiers.ts";
 import { writeTransition, type TransitionResult } from "./state.ts";
-import { entitledElsewhere, subscriptionSources } from "./entitlement.ts";
+import { subscribedElsewhere, subscriptionSources } from "./entitlement.ts";
 import { paypalObservation, saleIdOf, saleMoney, tierForPlan } from "./paypalRecords.ts";
 import type { Provider } from "./types.ts";
 
@@ -143,6 +143,9 @@ const SUBSCRIBE_IN_PROGRESS_MIN = 10;
 
 const lockViewer = (c: PoolClient, viewer: string) =>
   c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`billing:viewer:${viewer}`]);
+
+/** The waits before sending a card again that met stream-api's 503 `busy` (ensureCredited). */
+const BUSY_RETRY_MS = [1_000, 3_000];
 
 /** @parked consumed by the production binding below and by subscriptions/paypal.test.ts;
  *  exported so the test can drive a real database with a fake PayPal and stream-api. */
@@ -345,7 +348,7 @@ export function createPaypalSubscriptions(deps: Deps) {
     if (!p.matrix_id) return refuseCredit(p, "its subscription belongs to no viewer");
     const who = p.matrix_id ? await deps.identity(p.matrix_id) : null;
     const tierName = p.tier && Object.hasOwn(TIERS, p.tier) ? TIERS[p.tier as TierSlug].name : TIERS.supporter.name;
-    const out = await deps.deliver({
+    const card = {
       kind: "sub",
       spendId: p.spend_id,
       subscriber: who?.username ?? null,
@@ -359,7 +362,18 @@ export function createPaypalSubscriptions(deps: Deps) {
       // PayPal's own net (or its published rate when the sale reports no fee): stream-api credits it
       // instead of estimating a Stripe fee on a charge that was never Stripe's (§8.2).
       ...(p.currency === "usd" && p.net_cents != null && p.net_cents > 0 ? { netUsd: p.net_cents / 100 } : {}),
-    });
+    };
+    // stream-api's 503 `busy` (fix round 2): an account lock it holds for this subscriber — their
+    // account deletion, or its queue for the account full — past its bound; nothing was done and the
+    // spendId is free, and it frees in seconds. Sent again here first (1 s, 3 s), so a short hold never turns into a PayPal redelivery;
+    // still busy after that, it throws like any card stream-api could not take now: this row is not
+    // swept by anything, so PayPal's redelivery is what sends it again.
+    let out = await deps.deliver(card);
+    for (const wait of BUSY_RETRY_MS) {
+      if (!(out.outcome === "unconfirmed" && out.busy)) break;
+      await new Promise((r) => setTimeout(r, wait));
+      out = await deps.deliver(card);
+    }
     let credit: "landed" | "refused";
     if (out.outcome === "delivered") credit = p.currency === "usd" ? "landed" : "refused"; // a non-USD charge is a card, not a credit
     // A refusal is final only when stream-api judged the card itself (a validation 4xx). A 5xx
@@ -368,7 +382,7 @@ export function createPaypalSubscriptions(deps: Deps) {
     // again — stored as refused, the sale would never be credited, nor its refund reversed
     // (owner review B, 2026-10-21).
     else if (out.outcome === "refused" && out.status >= 400 && out.status < 500 && out.status !== 401 && out.status !== 403) credit = "refused";
-    else throw new Error(`paypal sale ${p.payment_id}: stream-api did not take its card (${out.outcome}${out.outcome === "refused" ? ` ${out.status}` : ""}); PayPal redelivers`);
+    else throw new Error(`paypal sale ${p.payment_id}: stream-api did not take its card (${out.outcome}${out.outcome === "refused" ? ` ${out.status}` : ""}${out.outcome === "unconfirmed" && out.busy ? " busy" : ""}); PayPal redelivers`);
     await deps.pool.query(
       `UPDATE site.subscription_payments SET credit = $2 WHERE provider = 'paypal' AND payment_id = $1 AND credit = 'pending'`,
       [p.payment_id, credit]);
@@ -553,7 +567,7 @@ export function createPaypalSubscriptions(deps: Deps) {
     // Offered only on a price read now: an inactive plan or a failed read hides the button.
     const state = configured && plan ? await deps.api.plan(plan).catch(() => "inactive" as const) : "inactive";
     const price = state === "inactive" ? null : state;
-    const elsewhere = viewer && price ? await entitledElsewhere(deps.pool, viewer, "paypal", sources()) : null;
+    const elsewhere = viewer && price ? await subscribedElsewhere(deps.pool, viewer, "paypal", sources()) : null;
     return { offered: Boolean(price), price: price ? { amount: price.amount, currency: price.currency } : null, elsewhere };
   }
 
@@ -579,7 +593,7 @@ export function createPaypalSubscriptions(deps: Deps) {
             AND (status IN ('active', 'past_due', 'paused') OR (status = 'pending' AND renews)) LIMIT 1`, [viewer]);
       if (same.rows.length) { await client.query("ROLLBACK"); return { ok: false, status: 409, error: "already_subscribed" }; }
       if (!a.alsoElsewhere) {
-        const other = await entitledElsewhere(client, viewer, "paypal", sources());
+        const other = await subscribedElsewhere(client, viewer, "paypal", sources());
         if (other) { await client.query("ROLLBACK"); return { ok: false, status: 409, error: "subscribed_elsewhere", ...other }; }
       }
       // A subscribe started moments ago has no record yet (none exists until PayPal's webhook), so

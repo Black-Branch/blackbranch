@@ -1,6 +1,6 @@
 # The RELEASE-CANDIDATE rehearsal: on ONE fresh runner, real signed releases are cut from this checkout
-# with a throwaway key — the site's image built once and pushed to a registry on the runner, the feed
-# served on the runner — and then:
+# with a throwaway key — each release's own images built from its tree and pushed to a registry on the
+# runner (never a public one), the feed served on the runner — and then:
 #   1. release A installed with the stamped one-line form (curl … | sudo bash -s -- …), and the first-boot
 #      path proved: every service healthy, the setup page and the homeserver answering, setup's first step
 #      (the first admin) through the site's own API, the update health check passing with that admin
@@ -8,6 +8,10 @@
 #   2. `blackbranch update --apply B` (B = one changed file): the box runs B, healthy, data kept.
 #   3. `blackbranch update --apply C` (C's stream-api closes every viewer's socket): its health check fails and
 #      the box goes back to B and its data, and says so.
+#   4. (job from-published, a second fresh runner) the last PUBLISHED release, read from the live feed and
+#      checked with the project's key, installed with its own one-line installer, its first admin made, then
+#      updated to this candidate by its own updater: the jump real installs make. The candidate's images
+#      are not published: the old updater pulls them by digest from the runner's own registry.
 # Every step is install/ci/release-candidate.sh, which runs the same way by hand on a throwaway machine.
 #
 # NOT on every push (it takes a runner for most of an hour): by hand — Actions → release-candidate →
@@ -45,11 +49,11 @@ jobs:
         run: |
           nproc; free -m; df -h / "$RUNNER_TEMP"
           docker version --format 'docker {{.Server.Version}}'; docker compose version; docker buildx version
-      - name: Prepare — a throwaway key, a local registry and feed, the site's image
-        timeout-minutes: 30
+      - name: Prepare — a throwaway key, a local registry and feed, the third-party digests
+        timeout-minutes: 10
         run: install/ci/release-candidate.sh prepare .
-      - name: Cut release A
-        timeout-minutes: 5
+      - name: Cut release A (its images built and pushed to the local registry)
+        timeout-minutes: 40
         run: install/ci/release-candidate.sh cut A
       - name: Install A with the one-line form
         timeout-minutes: 20
@@ -58,17 +62,68 @@ jobs:
         timeout-minutes: 20
         run: install/ci/release-candidate.sh check-install
       - name: Cut release B (one changed file)
-        timeout-minutes: 5
+        timeout-minutes: 20
         run: install/ci/release-candidate.sh cut B
       - name: Update A → B
         timeout-minutes: 25
         run: install/ci/release-candidate.sh update-good
       - name: Cut release C (its stream-api closes every viewer's socket)
-        timeout-minutes: 5
+        timeout-minutes: 20
         run: install/ci/release-candidate.sh cut C
       - name: Update B → C fails its health check and rolls back to B
         timeout-minutes: 25
         run: install/ci/release-candidate.sh update-bad
+      - name: Peak memory and disk
+        if: always()
+        run: install/ci/release-candidate.sh usage report
+      - name: Logs (on failure)
+        if: failure()
+        run: install/ci/release-candidate.sh logs
+
+  # The jump real installs make: the last PUBLISHED release (the live feed, its real tarball, its own
+  # installer and updater, checked with the project's key) installed on a fresh runner, then updated to
+  # this candidate (D) by that release's own updater — its database to this one's.
+  from-published:
+    name: update the last published release to this candidate on a fresh runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RC_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A hosted runner starts with about 14 GB free. This job builds the candidate's images (about 6 GB
+      # of build cache stays), installs the published release (about 3.5 GB) and then asks THAT release's
+      # updater to update; 0.1.0-preview.5's refuses under 5 GB free, and 4.7 GB were left. What is
+      # removed is the runner image's own toolchains, which nothing here uses; setup-node below fetches
+      # the one Node this job runs.
+      - name: The runner's room (its unused toolchains removed, then the limits this job has to fit in)
+        run: |
+          df -h /
+          sudo rm -rf /opt/hostedtoolcache /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup
+          nproc; free -m; df -h / "$RUNNER_TEMP"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: The last published release — the live feeds, checked with the project's key
+        timeout-minutes: 5
+        run: install/ci/release-candidate.sh published .
+      - name: Prepare — a throwaway key, a local registry and feed, the third-party digests
+        timeout-minutes: 10
+        run: install/ci/release-candidate.sh prepare .
+      - name: Cut the candidate as D, above the published release (its images to the local registry)
+        timeout-minutes: 40
+        run: install/ci/release-candidate.sh cut D
+      - name: Install the published release with its own one-line installer
+        timeout-minutes: 20
+        run: install/ci/release-candidate.sh install-published
+      - name: The published release runs, healthy, with its first admin
+        timeout-minutes: 20
+        run: install/ci/release-candidate.sh check-published
+      - name: Update the published release → D, by its own updater
+        timeout-minutes: 25
+        run: install/ci/release-candidate.sh update-from-published
       - name: Peak memory and disk
         if: always()
         run: install/ci/release-candidate.sh usage report

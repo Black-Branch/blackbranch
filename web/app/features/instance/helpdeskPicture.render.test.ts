@@ -23,7 +23,10 @@ test("a bot account: its picture from the public avatar route, and the account n
   const card = el.querySelector("[data-helpdesk-picture]")!;
   assert.equal(card.getAttribute("data-helpdesk-picture"), "bot");
   assert.equal(card.querySelector("img")?.getAttribute("src"), "/api/avatar/public/bot");
-  assert.match(card.textContent ?? "", /sign in to the community as @helper:site\.test and set its avatar/);
+  // Whose picture it is, as a value; how to change it is the wiki's (task 103).
+  assert.equal(card.querySelector("[data-state-label]")?.textContent, "Bot account's picture");
+  assert.equal(card.querySelector("[data-helpdesk-bot]")?.textContent, "@helper:site.test");
+  assert.doesNotMatch(card.textContent ?? "", /sign in to the community|set its avatar/);
   await done();
 });
 
@@ -34,7 +37,7 @@ test("the bot has no picture (the route answers 404): the site icon takes its pl
   const card = el.querySelector("[data-helpdesk-picture]")!;
   assert.equal(card.getAttribute("data-helpdesk-picture"), "site-icon");
   assert.equal(card.querySelector("img")?.getAttribute("src"), "/brand/icon-192.png", "the product's set: this test install names no icon folder");
-  assert.match(card.textContent ?? "", /shows the site icon: the bot account has no picture/);
+  assert.equal(card.querySelector("[data-state-label]")?.textContent, "Site icon");
   await done();
 });
 
@@ -60,7 +63,8 @@ test("the bot picture's 404 landed before React listened (a server-rendered pane
 test("no bot account: the site icon from the first frame, never a request for a picture nobody has", async () => {
   const { el, done } = await mount(null);
   assert.equal(el.querySelector("img")?.getAttribute("src"), "/brand/icon-192.png");
-  assert.match(el.textContent ?? "", /the bot account \(AI → Chat Bot\)/);
+  assert.ok(el.querySelector("[data-helpdesk-bot]") === null, "no bot account: no id shown");
+  assert.doesNotMatch(el.textContent ?? "", /AI → Chat Bot/, "no pointer sentence (task 103)");
   await done();
 });
 

@@ -37,7 +37,8 @@ test("the history route exports the query, and its GET is only the HTTP shape of
   assert.match(src, /loadChatHistory\(\{ before: Date\.now\(\), limit, viewer \}\)/, "the newest page = now, back `limit` rows");
   assert.match(src, /return Response\.json\(await loadChatHistory\(\{ before, limit, cursor, viewer \}\)\);/);
   // The mod-transparency rule moved with the viewer, not away from it.
-  assert.match(src, /isMod = !!\(modRows\[0\]\?\.is_mod \|\| modRows\[0\]\?\.is_admin\);/);
+  // Through the mod gate (modGateReaders.test.ts): a timed-out mod reads the public history.
+  assert.match(src, /const isMod = me \? await isModerator\(me\) : false;\s*return \{ me, isMod \};/);
 });
 
 test("every page that mounts a chat reads the newest page on the server, capped like the live buffer", () => {
@@ -45,7 +46,7 @@ test("every page that mounts a chat reads the newest page on the server, capped 
     ["chat/page.tsx", /\/>;\s*}\s*$/, /<ChatWindow scaleFactor=\{scaleFactor\} initialMessages=\{messages\}/],
     ["(main)/page.tsx", /\);\s*}\s*$/, /initialMessages=\{messages\}/],
     ["popout/page.tsx", /\);\s*}\s*$/, /initialMessages=\{messages\}/],
-    ["overlay/chat/page.tsx", /\/>;\s*}\s*$/, /<ChatOverlay scaleFactor=\{scaleFactor\} initialMessages=\{messages\}/],
+    ["overlay/chat/page.tsx", /<\/AdminNicknamesOff>;\s*}\s*$/, /<ChatOverlay scaleFactor=\{scaleFactor\} initialMessages=\{messages\}/],
   ];
   for (const [rel, tail, mount] of pages) {
     const src = read(rel, tail);

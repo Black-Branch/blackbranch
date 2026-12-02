@@ -6,19 +6,21 @@
 // to bring it; each role's rung. Confirm writes the rows; the server builds them. A second import shows
 // only what is new or changed, and never makes a channel twice. Every route behind this checks is_admin itself.
 
+import { Fold } from "@/app/components/chrome";
 import { useCallback, useMemo, useState } from "react";
 import { postJson } from "@/app/lib/http";
 import type { BotView, ImportReadView } from "@/app/lib/community/discordImportAdmin";
 import { diffImport, proposeCommunity, TIER_WORDS, TIERS, type ImportChoices, type Tier } from "@/app/lib/community/discordImport";
 import { POST_WORDS, SEE_WORDS } from "@/app/lib/community/communityWords";
 import type { PostRule, SeeRule } from "@/app/lib/community/desired";
+import { StateLabel } from "@/app/components/SettingRows";
 import { btn, card, chip, h2, h3, input } from "./parts";
 
 const LONG_MS = 120_000;
 const select = `${input} h-6 bg-surface-2`;
 const SOURCE_WORDS: Readonly<Record<string, string>> = {
   booster: "Server Boosters", twitch: "Twitch, linked on Discord", youtube: "YouTube, linked on Discord", platform: "a platform linked on Discord",
-  patreon: "the Patreon bot (by the role's name)", "ko-fi": "the Ko-fi bot (by the role's name)", named: "the role's name",
+  patreon: "the Patreon bot", "ko-fi": "the Ko-fi bot", named: "its name",
 };
 const FIELD_WORDS = { name: "name", see: "who can see", post: "who can post" } as const;
 const ruleWords = (field: "name" | "see" | "post", v: string) => (field === "see" ? SEE_WORDS[v as SeeRule] ?? v : field === "post" ? POST_WORDS[v as PostRule] ?? v : `#${v}`);
@@ -67,9 +69,6 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
   return (
     <section className={`${card} space-y-2`} aria-label="Import from Discord">
       <h2 className={h2}>2. Import the Discord server</h2>
-      <p className="text-xs text-secondary">
-        The server reads your Discord server&apos;s categories, channels and roles (it changes nothing on Discord) and shows what the community would become. Edit it, then confirm.
-      </p>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void readNow(); }}>
         {servers.length > 0 ? (
           <select className={select} aria-label="Discord server" value={pick} onChange={(e) => setGuildId(e.target.value)} disabled={!!busy}>
@@ -81,26 +80,27 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
         )}
         <button type="submit" className={btn} disabled={!!busy || !can || !pick.trim()}>{busy === "read" ? "Reading…" : read ? "Read again" : "Read the server"}</button>
       </form>
-      {!can && <p className="text-xs text-muted">Save the bot token first, and let Discord let the bot in (step 1).</p>}
+      {/* What stops it, as a state: step 1 is not done (task 103). */}
+      {!can && <StateLabel>Needs step 1</StateLabel>}
       {bot?.imported && !read && (
-        <p className="text-xs text-secondary">Imported from <span className="font-medium">{bot.imported.guildName}</span> on {new Date(bot.imported.importedAt).toLocaleString()}. Read it again to bring what is new.</p>
+        <p className="text-xs text-secondary">Imported from <span className="font-medium">{bot.imported.guildName}</span> · {new Date(bot.imported.importedAt).toLocaleString()}</p>
       )}
 
       {read && proposal && diff && (
         <div className="space-y-3" data-import-proposal>
           <p className="text-xs text-body" role="status">
             <span className="font-medium">{proposal.guild.name}</span>: {proposal.spaces.length} categor{proposal.spaces.length === 1 ? "y" : "ies"}, {proposal.rooms.length} channel{proposal.rooms.length === 1 ? "" : "s"}, {proposal.kept.length} kept on Discord.
-            {" "}Emoji: {proposal.emoji.static} of {proposal.emoji.limit} still, {proposal.emoji.animated} of {proposal.emoji.limit} animated{proposal.emoji.fits ? "" : " (more than the server's boost level allows)"}.
+            {" "}Emoji: {proposal.emoji.static} of {proposal.emoji.limit} still, {proposal.emoji.animated} of {proposal.emoji.limit} animated{proposal.emoji.fits ? "" : " (over the limit)"}.
           </p>
           {proposal.needsChoice.length > 0 && (
             <div className="space-y-1 rounded-md border border-amber-400/40 p-2" aria-label="Needs your choice">
               <h3 className={h3}>Needs your choice ({proposal.needsChoice.length})</h3>
-              <p className="text-2xs text-secondary">No sentence says exactly what Discord does here. Each is set to the nearest one that lets in nobody Discord keeps out; change it if you like.</p>
               {proposal.needsChoice.map((n) => (
-                <details key={n.discordId} className="text-2xs text-body">
-                  <summary className="cursor-pointer break-all">#{n.name}: {n.words.join(" ")}</summary>
-                  <ul className="mt-1 list-disc pl-4 font-mono text-muted">{n.overwrites.map((o) => <li key={o} className="break-all">{o}</li>)}</ul>
-                </details>
+                <div key={n.discordId} className="text-2xs">
+                  <Fold summary={`#${n.name}: ${n.words.join(" ")}`}>
+                    <ul className="list-disc pl-4 font-mono text-muted">{n.overwrites.map((o) => <li key={o} className="break-all">{o}</li>)}</ul>
+                  </Fold>
+                </div>
               ))}
             </div>
           )}
@@ -141,7 +141,7 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
                       <p className="text-2xs text-amber-300">Differs: {st.changes.map((ch) => `${FIELD_WORDS[ch.field]} is ${ruleWords(ch.field, ch.here)} here, ${ruleWords(ch.field, ch.discord)} on Discord`).join("; ")}.</p>
                     )}
                     {r.note && <p className="text-2xs text-secondary">{r.note}</p>}
-                    {st.clash && <p className="text-2xs text-amber-300">A channel named #{r.name} is already in {spaceName}: bringing this one makes a second.</p>}
+                    {st.clash && <StateLabel tone="warn">#{r.name} is already in {spaceName}</StateLabel>}
                   </li>
                 );
               })}
@@ -165,15 +165,11 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
             </div>
           )}
           {diff.gone.length > 0 && (
-            <p className="text-2xs text-secondary">No longer on Discord, kept here: {diff.gone.map((g) => `#${g.name}`).join(", ")}. Archive them on the Community page if you no longer want them.</p>
+            <p className="text-2xs text-secondary">No longer on Discord: {diff.gone.map((g) => `#${g.name}`).join(", ")}</p>
           )}
 
           <div className="space-y-1">
             <h3 className={h3}>Roles</h3>
-            <p className="text-2xs text-secondary">
-              Each Discord role on this community&apos;s ladder, for the sentences above. This is a one-time mapping: roles here are the site&apos;s from now on.
-              A Supporter role on Discord does not make anyone a supporter here; it says where your supporters come from.
-            </p>
             <ul className="divide-y divide-edge">
               {proposal.roleMap.map((role) => (
                 <li key={role.id} className="flex flex-wrap items-center gap-2 py-1" data-import-role={role.name}>
@@ -183,7 +179,7 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
                       {TIERS.map((k) => <option key={k} value={k}>{TIER_WORDS[k]}</option>)}
                     </select>
                   )}
-                  {role.ask && <span className={`${chip} text-amber-300`}>Mod or Staff? It can manage channels on Discord</span>}
+                  {role.ask && <StateLabel tone="warn">Manages channels on Discord</StateLabel>}
                   {role.source && <span className="basis-full text-2xs text-muted sm:basis-auto">from {SOURCE_WORDS[role.source] ?? role.source}</span>}
                 </li>
               ))}

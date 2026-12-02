@@ -253,7 +253,8 @@ test("while a PayPal order is locked, every TipForm control — presets, custom 
 
   assert.ok(!m.host.textContent?.includes("Finish in the PayPal window"), "sanity: not locked yet");
   act(() => { h.configs[0]!.onClick(undefined, {}); });
-  assert.ok(m.host.textContent?.includes("Finish in the PayPal window — the amount is locked until you do."), "the lock line must show once locked");
+  assert.ok(m.host.textContent?.includes("Finish in the PayPal window."), "the lock line must show once locked");
+  assert.ok(!m.host.textContent?.includes("the amount is locked until you do"), "the lock line is one short what-to-do (task 105)");
 
   const presets = [...m.host.querySelectorAll("button")].filter((b) => /^\$\d+$/.test(b.textContent ?? ""));
   assert.ok(presets.length === 4, `vacuity anchor: expected 4 preset buttons, found ${presets.length}`);

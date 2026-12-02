@@ -1,10 +1,10 @@
 "use client";
 
 import { CHAT_FONT } from "@/app/lib/chatFont";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Room } from "matrix-js-sdk";
 import { ClientEvent } from "matrix-js-sdk";
-import { Bar } from "@/app/components/chrome";
+import { Bar, FoldRegion } from "@/app/components/chrome";
 import { Avatar } from "@/app/components/Avatar";
 import { UnreadDot, useUnreadMode } from "./parts";
 import type { UnreadMode } from "@/app/lib/settingsRegistry";
@@ -14,7 +14,8 @@ import { conversationActions, partnerFace, type DmConversation } from "@/app/lib
 import { DmActionsMenu } from "@/app/components/DmActionsMenu";
 import { NewMessageSearch } from "./NewMessageSearch";
 import { senderLabel } from "@/app/lib/discordSender";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
+import { NickName } from "@/app/lib/adminNicknames";
 import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
 import {
   roomUnreads,
@@ -33,6 +34,7 @@ import { useMatrixClient } from "@/app/lib/MatrixClientContext";
 import { roomNotifySetting, type RuleSet } from "@/app/lib/pushRules";
 import { mxcToScaled, onScaledError } from "@/app/lib/matrixMedia";
 import { useSpaceBanner } from "./useSpaceBanner";
+import { filterChannels } from "@/app/lib/channelFilter";
 
 // Community › Channel list, read once by the column and handed to every row:
 // the unread mode (dots, number on mentions, counts), and whether a muted channel (bell = Off — the
@@ -63,14 +65,19 @@ function ChannelRow({
   prefs: ListPrefs;
 }) {
   const { total, highlight } = roomUnreads(room);
-  const unread = total > 0;
+  const muted = prefs.muted(room);
+  // Muted (Discord's rule): its lines do not light it up; a mention still does.
+  const shown = muted ? highlight : total;
+  const unread = shown > 0;
   const forum = isForumRoom(room);
+  // Muted: the mark and name are dimmed; a mention's number keeps its colour.
+  const dim = muted && !active ? " opacity-50" : "";
   // The row's own button, passed to onMenu as the menu's anchor — a repeat
   // right-click/long-press on this SAME row must not fire the menu's own
   // outside-click first and re-open it (same fix as the header bell).
   const rowRef = useRef<HTMLButtonElement>(null);
   const longPress = useLongPress((pos) => onMenu(room, pos.x, pos.y, rowRef.current));
-  if (prefs.hideMuted && !active && prefs.muted(room)) return null;
+  if (prefs.hideMuted && !active && muted) return null;
   return (
     <button
       ref={rowRef}
@@ -85,7 +92,10 @@ function ChannelRow({
       // position. Do not "fix" this by dropping the explicit handler below —
       // it is what makes a plain desktop right-click open the menu at all.
       onContextMenu={(e) => { e.preventDefault(); onMenu(room, e.clientX, e.clientY, rowRef.current); }}
-      className={`group/c w-full text-left flex items-center gap-1.5 rounded-md pl-2 pr-2 py-1 mx-1 transition-colors ${
+      data-unread={unread ? "" : undefined}
+      data-muted={muted ? "" : undefined}
+      // Sized by .mx-channel-row (globals.css): the density scale's text and list gap (Discord's pitch).
+      className={`mx-channel-row group/c w-full text-left flex items-center gap-1.5 rounded-md pl-2 pr-2 mx-1 transition-colors ${
         active
           ? "bg-surface-2 text-strong"
           : unread
@@ -95,21 +105,16 @@ function ChannelRow({
       style={{ width: "calc(100% - 0.5rem)" }}
     >
       {forum ? (
-        <span className="text-muted group-hover/c:text-secondary shrink-0 flex items-center" title="Forum">
+        <span className={`text-muted group-hover/c:text-secondary shrink-0 flex items-center${dim}`} title="Forum">
           <Chats size={13} weight="bold" />
         </span>
       ) : (
-        <span className="text-muted group-hover/c:text-secondary shrink-0" style={{ fontSize: "var(--text-chat-lg)" }}>
-          #
-        </span>
+        <span className={`text-muted group-hover/c:text-secondary shrink-0${dim}`}>#</span>
       )}
-      <span
-        className={`truncate min-w-0 flex-1 text-shadow-chat ${unread && !active ? "font-medium" : ""}`}
-        style={{ fontSize: CHAT_FONT }}
-      >
+      <span data-channel-name="" className={`truncate min-w-0 flex-1 text-shadow-chat${unread && !active ? " font-semibold" : ""}${dim}`}>
         {room.name || room.roomId}
       </span>
-      <UnreadDot total={total} highlight={highlight} mode={prefs.mode} className="w-1.5 h-1.5 shrink-0" />
+      <UnreadDot total={shown} highlight={highlight} mode={prefs.mode} className="w-1.5 h-1.5 shrink-0" />
     </button>
   );
 }
@@ -160,9 +165,9 @@ function DMRow({
             className={`truncate min-w-0 text-shadow-chat ${total > 0 && !active ? "font-semibold" : "font-medium"}`}
             style={{ fontSize: CHAT_FONT }}
           >
-            {face.label}
+            <NickName name={face.label} matrixId={conv.partner} />
             {face.fromDiscord && (
-              <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
+              <NameMark platform="discord" className="ml-1" />
             )}
           </span>
           {conv.pinned && <PushPin size={11} weight="fill" className="shrink-0 text-muted" aria-label="Pinned" />}
@@ -262,6 +267,7 @@ function Group({
   onMenu,
   prefs,
   depth = 0,
+  filtering = false,
 }: {
   node: SpaceNode;
   selected: Room | null;
@@ -269,9 +275,13 @@ function Group({
   onMenu: OnMenu;
   prefs: ListPrefs;
   depth?: number;
+  /** The filter box holds a query: show the matches even in a collapsed category (its own state is kept). */
+  filtering?: boolean;
 }) {
   const storageKey = `mx-space:${node.space.roomId}`;
   const [collapsed, setCollapsed] = useState(() => lsGet(storageKey) === "1");
+  const regionId = useId();
+  const open = !collapsed || filtering;
   const unreads = aggregateUnreads(allChannelsInNode(node));
 
   function toggle() {
@@ -287,8 +297,9 @@ function Group({
       <button
         type="button"
         onClick={toggle}
-        className="w-full flex items-center gap-1 px-2.5 py-0.5 uppercase tracking-wider font-semibold text-muted hover:text-body-dim transition-colors"
-        style={{ fontSize: "var(--text-chat-xs)" }}
+        aria-expanded={open}
+        aria-controls={regionId}
+        className="mx-channel-cat w-full flex items-center gap-1 px-2.5 py-0.5 uppercase tracking-wider font-semibold text-muted hover:text-body-dim transition-colors"
       >
         <CaretDown
           size={10}
@@ -296,18 +307,18 @@ function Group({
           className={`shrink-0 transition-transform ${collapsed ? "-rotate-90" : ""}`}
         />
         <span className="truncate text-left">{node.space.name}</span>
-        {collapsed && <UnreadDot total={unreads.total} highlight={unreads.highlight} mode={prefs.mode} className="w-1.5 h-1.5 shrink-0" />}
+        {collapsed && !filtering && <UnreadDot total={unreads.total} highlight={unreads.highlight} mode={prefs.mode} className="w-1.5 h-1.5 shrink-0" />}
       </button>
-      {!collapsed && (
+      <FoldRegion open={open} id={regionId} label={node.space.name} lazy>
         <div className="mt-0.5">
           {node.channels.map((room) => (
             <ChannelRow key={room.roomId} room={room} active={selected?.roomId === room.roomId} onSelect={onSelect} onMenu={onMenu} prefs={prefs} />
           ))}
           {node.subSpaces.map((sub) => (
-            <Group key={sub.space.roomId} node={sub} selected={selected} onSelect={onSelect} onMenu={onMenu} prefs={prefs} depth={depth + 1} />
+            <Group key={sub.space.roomId} node={sub} selected={selected} onSelect={onSelect} onMenu={onMenu} prefs={prefs} depth={depth + 1} filtering={filtering} />
           ))}
         </div>
-      )}
+      </FoldRegion>
     </div>
   );
 }
@@ -357,20 +368,30 @@ export function ChannelColumn({
   const unreadMode = useUnreadMode();
   const hideMuted = useSetting("chatStyle_mxHideMuted") === "1";
   // A mute made here or in another client lands as an account-data echo of
-  // m.push_rules; re-render on it so a muted channel leaves the list at once.
+  // m.push_rules; re-render on it so a muted channel dims (or leaves the list) at once.
   const { client } = useMatrixClient();
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    if (!client || !hideMuted) return;
+    if (!client) return;
     const onAccountData = () => bump();
     client.on(ClientEvent.AccountData, onAccountData);
     return () => { client.off(ClientEvent.AccountData, onAccountData); };
-  }, [client, hideMuted]);
+  }, [client]);
   const rules = client?.pushRules as RuleSet | undefined;
   const prefs: ListPrefs = { mode: unreadMode, hideMuted, muted: (r) => roomNotifySetting(rules, r.roomId) === "none" };
   // The space's banner heads its list with the name over it, as Discord's server banner does.
   // Spaces only: never Direct Messages, never a category.
   const bannerMxc = useSpaceBanner(mode === "space" ? server?.room ?? null : null);
+  // The filter box over the channel list; another space starts unfiltered.
+  const [query, setQuery] = useState("");
+  const [queryKey, setQueryKey] = useState(server?.id ?? null);
+  if (queryKey !== (server?.id ?? null)) {
+    setQueryKey(server?.id ?? null);
+    setQuery("");
+  }
+  const filtering = query.trim() !== "";
+  const shownServer = server ? filterChannels(server, query) : null;
+  const members = mode === "space" && server?.room ? server.room.getJoinedMemberCount() : null;
   const bannerSrc = mxcToScaled(bannerMxc);
   const header = (
     <Bar slot="top" name="mx-header" center={
@@ -396,6 +417,20 @@ export function ChannelColumn({
           <div className="absolute inset-x-0 top-0">{header}</div>
         </div>
       ) : header}
+
+      {members !== null && (
+        <p data-member-count="" className="mx-channel-cat shrink-0 px-3 pt-2 text-muted">
+          {new Intl.NumberFormat().format(members)} {members === 1 ? "member" : "members"}
+        </p>
+      )}
+      {mode === "space" && server && !boot && (
+        <div className="shrink-0 px-2 pt-2">
+          <input type="search" data-channel-filter="" value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
+            placeholder="Find a channel" aria-label="Find a channel"
+            className="mx-channel-filter w-full rounded-md bg-surface-2 border border-edge px-2 text-sm text-body placeholder:text-muted outline-none focus-visible:outline focus-visible:outline-edge-bright" />
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto no-scrollbar py-2">
         {/* Before the client is ready there are no rooms to list, and an empty
@@ -459,17 +494,17 @@ export function ChannelColumn({
               </>
             )}
           </>
-        ) : server ? (
+        ) : shownServer ? (
           <>
-            {server.channels.map((room) => (
+            {shownServer.channels.map((room) => (
               <ChannelRow key={room.roomId} room={room} active={selected?.roomId === room.roomId} onSelect={onSelect} onMenu={onMenu} prefs={prefs} />
             ))}
-            {server.subSpaces.map((sub) => (
-              <Group key={sub.space.roomId} node={sub} selected={selected} onSelect={onSelect} onMenu={onMenu} prefs={prefs} />
+            {shownServer.subSpaces.map((sub) => (
+              <Group key={sub.space.roomId} node={sub} selected={selected} onSelect={onSelect} onMenu={onMenu} prefs={prefs} filtering={filtering} />
             ))}
-            {server.channels.length === 0 && server.subSpaces.length === 0 && (
+            {shownServer.channels.length === 0 && shownServer.subSpaces.length === 0 && (
               <p className="px-3 py-1 text-muted" style={{ fontSize: "var(--text-chat-md)" }}>
-                No channels yet
+                {filtering ? "No channels match" : "No channels yet"}
               </p>
             )}
           </>

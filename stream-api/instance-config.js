@@ -35,6 +35,15 @@ const {
 
 const SELF = 'stream-api';
 const OTHERS = ['web', 'stream-ingest'];
+// A save refused because a service's environment sets the key (lockRefusal), and one refused
+// because stream-ingest could not be asked. Person-facing: the Admin Panel shows them as they are.
+const LOCKED_ERROR = 'Locked: set on the server.';
+const UNASKED_ERROR = 'Could not check this setting on every service. Try again in a moment.';
+/** How long after this process starts a key stream-ingest reads waits for stream-ingest's first
+ *  report (it reports on connecting, normally within 5–15 s). Inside the window an unreported key is
+ *  refused with UNASKED_ERROR, which is then true; after it, a key never reported is not locked —
+ *  stream-ingest is down, and its environment cannot change without a restart, which reports. */
+const INGEST_GRACE_MS = 60_000;
 const CIPHER_PREFIX = 'v1:';
 const READY_TIMEOUT_MS = 10_000;
 const RETRY_MS = 30_000;
@@ -58,7 +67,7 @@ function readMasterKey(env) {
 
 /** `v1:<iv>:<tag>:<ct>`, base64url. The key NAME is the additional authenticated data, so a
  *  ciphertext moved onto another row fails authentication instead of decrypting.
- *  @test-only exported so the cipher's properties (AAD, tamper, fresh IV) are tested directly. */
+ *  Exported: webhook-out.js keeps its endpoints' signing secrets with it. */
 function encryptSecret(name, plaintext, mk) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', mk, iv);
@@ -68,7 +77,7 @@ function encryptSecret(name, plaintext, mk) {
 }
 
 /** Throws on a malformed value, a wrong key, a tampered value or a value from another row.
- *  @test-only exported so the cipher's refusals are tested directly. */
+ *  Exported with encryptSecret (webhook-out.js). */
 function decryptSecret(name, stored, mk) {
   if (typeof stored !== 'string' || !stored.startsWith(CIPHER_PREFIX)) throw new Error('not a v1 ciphertext');
   const [ivB, tagB, ctB] = stored.slice(CIPHER_PREFIX.length).split(':');
@@ -119,7 +128,7 @@ function createInstanceConfig({
   let pool = null;
   let sendInternal = () => 0;
   let notify = () => {};
-  let localChecks = {};          // { obs: () => result, homeassistant: async () => result }
+  let localChecks = {};          // { obs: () => result }
   let onAiReport = null;         // (package, body.ai) => Promise — the AI wrapper's (ai.js)
   let writeGuard = null;         // (key, value | undefined) => Promise<null | {error} | {clearSecrets}> — ai.js's
   let plain = {};                // key → value (instance tier rows)
@@ -261,7 +270,9 @@ function createInstanceConfig({
    *  `ready` settles on the first load's outcome or after READY_TIMEOUT_MS — a DB blip at boot
    *  must not stop the process; until a load lands, env and defaults answer, and
    *  `state().loaded` says so. */
+  let startedAt = null;           // ms of init(): the grace window for stream-ingest's first report
   function init(deps) {
+    startedAt = now();
     checkMaster();
     pool = deps.pool;
     if (deps.sendInternal) sendInternal = deps.sendInternal;
@@ -311,12 +322,14 @@ function createInstanceConfig({
   }
 
   function refuse(status, error) { return { status, body: { error } }; }
-  function checkWritable(key, updatedBy, internal = false) {
+  /** `byWriter`: the process making the write says it is the key's declared writer (another
+   *  process holding the secret — web for announce.meSession). The Admin Panel's edits never say so. */
+  function checkWritable(key, updatedBy, internal = false, byWriter = null) {
     const e = entryOf(key);
     if (!e) return { refusal: refuse(404, `unknown key ${key}`) };
     if (e.tier === 'install') return { refusal: refuse(400, `${key} is install-tier: it is set in env by the installer, not here`) };
     // A key with a declared writer (memory.state) is written by that process's own flows only.
-    if (e.writer && !internal) return { refusal: refuse(400, `${key} is written by ${e.writer} itself, not by an edit`) };
+    if (e.writer && !internal && !(e.writer !== SELF && byWriter === e.writer)) return { refusal: refuse(400, `${key} is written by ${e.writer} itself, not by an edit`) };
     if (typeof updatedBy !== 'string' || !updatedBy.trim() || updatedBy.length > 200) {
       return { refusal: refuse(400, 'updatedBy (who is making this change) is required') };
     }
@@ -326,9 +339,68 @@ function createInstanceConfig({
     return { entry: e };
   }
 
+  /** A value a service's own environment sets is LOCKED (task 101): a save would be stored and
+   *  then ignored where the environment wins — the owner saved a Patreon token three times that
+   *  way. This is the one writer every path reaches (the Admin Panel, the setup pages, the
+   *  lockdown, the announce flows, this process's own flows), so the refusal lives here: this
+   *  process's own environment, and stream-ingest's as its last report says. Web's own
+   *  environment is web's writer's check (instanceAdminServer.ts), the one place that can see it.
+   *  Fails CLOSED for a moment only: a key stream-ingest reads, with no report from it yet, is
+   *  refused with "try again" for INGEST_GRACE_MS after this process starts, never stored blind;
+   *  after that a key never reported is not locked (second review, item 1). A key no environment can set (`env: []`, every pattern
+   *  key) is never locked. Clearing is never refused: a saved value hidden under a lock can go. */
+  function lockRefusal(key, value = undefined) {
+    const e = entryOf(key);
+    if (!e || e.tier === 'install' || !e.env.length) return null;
+    const locked = { status: 409, body: { error: LOCKED_ERROR, locked: true } };
+    // The value an environment forces, saved where another service reads the saved value, changes
+    // nothing where the environment wins and nothing is ignored (third review, item 1: memory forced
+    // on in one service). A credential is never compared: its report carries `…abcd` only.
+    const same = (forcedTo) => value !== undefined && !e.secret && JSON.stringify(forcedTo) === JSON.stringify(value);
+    if (e.packages.includes(SELF)) { const r = resolveEntry(e); if (r.source === 'env' && !same(r.value)) return locked; }
+    if (e.packages.includes('stream-ingest')) {
+      const st = reports.get('stream-ingest')?.keys?.[key];
+      if (!st) return ingestGrace() ? refuse(503, UNASKED_ERROR) : null;
+      if (st.source === 'env' && !same(st.display)) return locked;
+    }
+    return null;
+  }
+
+  /** The grace window after this process started is open: a key stream-ingest reads that its
+   *  report does not name yet cannot be saved yet (the Admin Panel shows it so). */
+  function ingestGrace() {
+    return startedAt === null || now() - startedAt < INGEST_GRACE_MS;
+  }
+
+  /** The value stored for a plain key in this layer (undefined when none is): what a service with
+   *  no environment for it reads. Not a secret's (secrets are never handed out here). */
+  function stored(key) {
+    return Object.prototype.hasOwnProperty.call(plain, key) ? plain[key] : undefined;
+  }
+
+  /** Which services read a key, and what the environments of those that set it force it to: this
+   *  process's own, and stream-ingest's as its report says. A flow that writes the key reads this to
+   *  tell "forced the way I want it everywhere" from "forced in one service, read from the saved
+   *  value in another" from "forced against me" (memory.js memoryFlagDecision). Web's environment is
+   *  not known here: a key web reads is never "forced everywhere" from this side. */
+  function forced(key) {
+    const e = entryOf(key);
+    if (!e) return { readers: [], forced: {} };
+    const out = {};
+    if (e.env.length) {
+      if (e.packages.includes(SELF)) { const r = resolveEntry(e); if (r.source === 'env') out[SELF] = r.value; }
+      const st = e.packages.includes('stream-ingest') ? reports.get('stream-ingest')?.keys?.[key] : null;
+      if (st && st.source === 'env') out['stream-ingest'] = st.display;
+    }
+    return { readers: [...e.packages], forced: out };
+  }
+
   // ── writes ───────────────────────────────────────────────────────────────────────────────
-  async function write(key, value, updatedBy, { internal = false } = {}) {
-    const { entry: e, refusal } = checkWritable(key, updatedBy, internal);
+  /** `ifAbsent` (a secret only, a process's own write): store it only when the key holds nothing —
+   *  two writers racing each make one, and the database keeps the first (push-keys.js). Answers
+   *  `{ ok, kept: true }` when one was already stored. */
+  async function write(key, value, updatedBy, { internal = false, ifAbsent = false, byWriter = null } = {}) {
+    const { entry: e, refusal } = checkWritable(key, updatedBy, internal, byWriter);
     if (refusal) return refusal;
     const parsed = parseInstanceValue(e, value);
     if (!parsed.ok) return refuse(400, `${key}: ${parsed.error}`);
@@ -338,7 +410,12 @@ function createInstanceConfig({
     const guard = writeGuard && !internal ? await writeGuard(key, parsed.value) : null;
     if (guard && guard.error) return refuse(guard.status || 400, guard.error);
     const toClear = guard && Array.isArray(guard.clearSecrets) ? guard.clearSecrets.filter((k) => entryOf(k)?.secret) : [];
+    if (ifAbsent && !(e.secret && internal)) return refuse(400, 'ifAbsent is for a process\'s own credential');
+    // Last before anything is stored: a value that is wrong in itself says so first.
+    const lock = lockRefusal(key, parsed.value);
+    if (lock) return lock;
     let alsoClear = [];
+    let kept = false;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -346,13 +423,14 @@ function createInstanceConfig({
       if (e.secret) {
         const ct = encryptSecret(key, parsed.value, master.key);
         const l4 = lastFour(parsed.value);
-        await client.query(
+        const r = await client.query(
           `INSERT INTO site.instance_secrets (key, ciphertext, last4, updated_by, updated_at)
            VALUES ($1, $2, $3, $4, now())
-           ON CONFLICT (key) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, last4 = EXCLUDED.last4,
-             updated_by = EXCLUDED.updated_by, updated_at = now()`,
+           ON CONFLICT (key) ${ifAbsent ? 'DO NOTHING' : `DO UPDATE SET ciphertext = EXCLUDED.ciphertext, last4 = EXCLUDED.last4,
+             updated_by = EXCLUDED.updated_by, updated_at = now()`}`,
           [key, ct, l4, updatedBy.trim()]);
-        await client.query(
+        kept = ifAbsent && r.rowCount === 0;
+        if (!kept) await client.query(
           `INSERT INTO site.instance_history (key, tier, action, last4, updated_by) VALUES ($1, 'secret', 'set', $2, $3)`,
           [key, l4, updatedBy.trim()]);
       } else {
@@ -376,11 +454,11 @@ function createInstanceConfig({
     }
     const failed = await afterWrite([key, ...alsoClear]);
     if (failed) return failed;
-    return { status: 200, body: { ok: true, key, ...(alsoClear.length ? { cleared: alsoClear } : {}), self: e.packages.includes(SELF) ? selfStatus()[key] ?? null : null } };
+    return { status: 200, body: { ok: true, key, ...(kept ? { kept: true } : {}), ...(alsoClear.length ? { cleared: alsoClear } : {}), self: e.packages.includes(SELF) ? selfStatus()[key] ?? null : null } };
   }
 
-  async function clear(key, updatedBy) {
-    const { entry: e, refusal } = checkWritable(key, updatedBy);
+  async function clear(key, updatedBy, { byWriter = null } = {}) {
+    const { entry: e, refusal } = checkWritable(key, updatedBy, false, byWriter);
     if (refusal) return refusal;
     const guard = writeGuard ? await writeGuard(key, undefined) : null;
     if (guard && guard.error) return refuse(guard.status || 400, guard.error);
@@ -597,6 +675,8 @@ function createInstanceConfig({
       self: selfStatus(),
       reports: Object.fromEntries(reports),
       tests: tests.map((t) => ({ key: t.key, package: t.package, testedAt: t.tested_at, ok: t.ok, detail: t.detail, source: t.source, last4: t.last4 })),
+      // The grace window is open: a key stream-ingest reads and has not reported cannot be saved yet.
+      ingestGrace: ingestGrace(),
       // What this process can do that an older one cannot: web asks before it relies on it.
       features: ['test-unrecorded'],
     };
@@ -637,12 +717,12 @@ function createInstanceConfig({
     });
     app.put('/config/:key', requireSecret, wrap(async (req, res) => {
       noStore(res);
-      const r = await write(req.params.key, req.body?.value, req.body?.updatedBy);
+      const r = await write(req.params.key, req.body?.value, req.body?.updatedBy, { byWriter: typeof req.body?.byWriter === 'string' ? req.body.byWriter : null });
       res.status(r.status).json(r.body);
     }));
     app.delete('/config/:key', requireSecret, wrap(async (req, res) => {
       noStore(res);
-      const r = await clear(req.params.key, req.body?.updatedBy);
+      const r = await clear(req.params.key, req.body?.updatedBy, { byWriter: typeof req.body?.byWriter === 'string' ? req.body.byWriter : null });
       res.status(r.status).json(r.body);
     }));
     app.post('/config/report', requireSecret, wrap(async (req, res) => {
@@ -663,14 +743,14 @@ function createInstanceConfig({
   }
 
   /** This process's own write to a key it is the declared writer of (memory.state). */
-  function writeInternal(key, value, updatedBy) {
-    return write(key, value, updatedBy, { internal: true });
+  function writeInternal(key, value, updatedBy, { ifAbsent = false } = {}) {
+    return write(key, value, updatedBy, { internal: true, ifAbsent });
   }
 
-  return { init, ready, loaded, get, resolve, registerConfigRoutes, write, writeInternal, clear, report, test, snapshot, secretsFor, load, ask, onWrite };
+  return { init, ready, loaded, get, resolve, registerConfigRoutes, write, writeInternal, clear, lockRefusal, forced, stored, report, test, snapshot, secretsFor, load, ask, onWrite };
 }
 
 /** The process singleton every stream-api module reads through. */
 const instanceConfig = createInstanceConfig();
 
-module.exports = { instanceConfig, createInstanceConfig, encryptSecret, decryptSecret };
+module.exports = { instanceConfig, createInstanceConfig, encryptSecret, decryptSecret, readMasterKey, INGEST_GRACE_MS };

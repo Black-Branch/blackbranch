@@ -80,13 +80,15 @@ async function renderCard(opts: {
   scope: unknown[];
   isMod?: boolean;
   onFetch?: (url: string, init?: RequestInit) => void;
+  /** What /api/mod/ban answers (GET and POST alike). */
+  ban?: unknown;
 }) {
   resetStorage();
   serveRoutes(
     {
       "/api/me": { signedIn: true, isMod: opts.isMod ?? true },
       "/api/presence": { counts: { onSite: 0, inCommunity: 0 }, users: {} },
-      "/api/mod/ban": { ok: true },
+      "/api/mod/ban": opts.ban ?? { ok: true },
     },
     opts.onFetch
   );
@@ -182,6 +184,26 @@ test("the first press only asks; nothing is sent until the second, and the site 
   await cleanup();
 });
 
+test("after the site ban, the card says how each platform answered, and it stays (task 111)", async () => {
+  const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@cleo:example.tv": { pl: 0 } });
+  const { cleanup } = await renderCard({ target: fakeMember("@cleo:example.tv", 0), room, scope: [room] });
+  serveRoutes({
+    "/api/mod/platform-actions": { actions: [
+      { id: 1, platform: "twitch", action: "ban", ok: true, status: 400, detail: "already_banned" },
+      { id: 2, platform: "kick", action: "ban", ok: false, status: null, detail: "no_capable_token" },
+      { id: 3, platform: "youtube", action: "ban", ok: false, status: null, detail: "waiting_for_stream" },
+    ] },
+    "/api/mod/ban": { ok: true, applied: true, batchId: "bm", platforms: ["twitch", "kick", "youtube"] },
+    "/api/me": { isMod: true },
+  });
+  await act(async () => { buttonByText(/^Ban$/)!.click(); });
+  await act(async () => { buttonByText(/Confirm ban/)!.click(); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  const text = dom.window.document.body.textContent ?? "";
+  assert.match(text, /Twitch: already banned there · Kick: could not \(missing scope\) · YouTube: waiting for the next stream/);
+  await cleanup();
+});
+
 test("a banned member is offered Unban instead of Ban", async () => {
   const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@bad:example.tv": { pl: 0, membership: "ban" } });
   const { cleanup } = await renderCard({ target: fakeMember("@bad:example.tv", 0, "ban"), room, scope: [room] });
@@ -199,18 +221,60 @@ test("a Discord member is warned that this does nothing on Discord", async () =>
   await cleanup();
 });
 
-test("a Discord member's ban confirm does NOT claim a site/platform reach it never has", async () => {
-  // siteBan() short-circuits for a ghost before it ever reaches the network
-  // (defect #6), so the confirm disclosing "the site and platforms" would
-  // be false for exactly this member.
+test("ghost_unlinked: a Discord member who belongs to no site account — the confirm claims no site/platform reach, and no site ban is asked", async () => {
+  // The mod-only answer says this bridged account is nobody's (task 70 F1): the rooms only, and the
+  // card does not send a site ban it knows would be refused.
+  const posts: string[] = [];
   const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@discord_1:example.tv": { pl: 0 } });
   const { cleanup } = await renderCard({
-    target: fakeMember("@discord_1:example.tv", 0), room, scope: [room],
+    target: fakeMember("@discord_1:example.tv", 0), room, scope: [room], ban: { banned: false, linkedAccount: false },
+    onFetch: (url, init) => { if (url.startsWith("/api/mod/ban") && init?.method) posts.push(init.method); },
   });
   await act(async () => { buttonByText(/^Ban$/)!.click(); });
   const confirm = buttonByText(/Confirm ban from 1 channel/);
   assert.ok(confirm);
-  assert.doesNotMatch(confirm!.textContent ?? "", /site and platforms/);
+  assert.equal(confirm!.textContent, "Confirm ban from 1 channel?");
+  assert.equal(dom.window.document.querySelector("[data-ghost-linked]"), null);
+  await act(async () => { confirm!.click(); });
+  assert.deepEqual(posts, [], "a site ban was sent for an account that is nobody's");
+  assert.match(dom.window.document.body.textContent ?? "", /they have no account here/);
+  await cleanup();
+});
+
+test("ghost_linked: a Discord member who belongs to a site account — the card says so, and Ban says the person's site and platform ban before it is pressed", async () => {
+  const posts: string[] = [];
+  const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@discord_2:example.tv": { pl: 0 } });
+  const { cleanup } = await renderCard({
+    target: fakeMember("@discord_2:example.tv", 0), room, scope: [room], ban: { banned: false, linkedAccount: true, ok: true },
+    onFetch: (url, init) => { if (url.startsWith("/api/mod/ban") && init?.method) posts.push(init.method); },
+  });
+  assert.ok(dom.window.document.querySelector("[data-ghost-linked]"), "the card does not say the account belongs to a site account");
+  await act(async () => { buttonByText(/^Ban$/)!.click(); });
+  const confirm = buttonByText(/Confirm ban from 1 channel/);
+  assert.equal(confirm!.textContent,
+    "Confirm ban from 1 channel? This Discord account belongs to a site account: that person is also banned on the site and the platforms.");
+  await act(async () => { confirm!.click(); });
+  assert.deepEqual(posts, ["POST"], "the person's site ban was not asked");
+  await cleanup();
+});
+
+test("ghost_unknown: when the answer could not be had, every ghost's confirm states the conditional reach — never a bare room ban", async () => {
+  const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@discord_3:example.tv": { pl: 0 } });
+  const { cleanup } = await renderCard({ target: fakeMember("@discord_3:example.tv", 0), room, scope: [room], ban: { ok: true } });
+  await act(async () => { buttonByText(/^Ban$/)!.click(); });
+  assert.equal(buttonByText(/Confirm ban/)!.textContent,
+    "Confirm ban from 1 channel? If this Discord account belongs to a site account, that person is also banned on the site and the platforms.");
+  await cleanup();
+});
+
+test("ghost_linked_unban: Unban on a linked Discord member says the person's site ban is lifted too", async () => {
+  const { room } = fakeRoom({ "@mod:example.tv": { pl: 50 }, "@discord_4:example.tv": { pl: 0, membership: "ban" } });
+  const { cleanup } = await renderCard({
+    target: fakeMember("@discord_4:example.tv", 0, "ban"), room, scope: [room], ban: { banned: true, linkedAccount: true, ok: true },
+  });
+  await act(async () => { buttonByText(/^Unban$/)!.click(); });
+  assert.equal(buttonByText(/Confirm unban/)!.textContent,
+    "Confirm unban in 1 channel? This Discord account belongs to a site account: that person's site ban is lifted too.");
   await cleanup();
 });
 

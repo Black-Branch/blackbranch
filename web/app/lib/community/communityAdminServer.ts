@@ -1,11 +1,12 @@
 // The Community page's routes, wired to this process: the pool, the host's drop box and the
 // install's settings. SERVER ONLY. The handlers themselves are communityAdmin.ts.
 import pool from "@/lib/db";
-import { hostRequestsAvailable, hostResult, requestHost } from "../hostRequests";
+import { hostResult } from "../hostRequests";
 import { instanceBool, instanceList, instanceResolve } from "../instanceConfigServer";
 import { instanceEntry } from "../instanceSchema.generated.mjs";
 import type { AskResult, CommunityDeps } from "./communityAdmin";
 import { decodeSetupChannels } from "./setupChannels";
+import { askRun, canAskRun } from "./reconcileRun";
 
 const CAP_KEY = "community.retentionCapDays";
 
@@ -24,7 +25,7 @@ export function setupChannelsNow() {
 /** Off (community.reconciler false) the host is not asked: a save is kept until it is turned on. */
 async function askApply(): Promise<AskResult> {
   if (!instanceBool("community.reconciler")) return { ok: false, error: "the reconciler is off on this install" };
-  return requestHost("community-reconcile");
+  return askRun("apply");
 }
 
 /** The deps every save uses: the pool, an apply request, the retention cap. */
@@ -35,8 +36,8 @@ export function communityDeps(admin: string): CommunityDeps {
 /** The Run now buttons: an apply (only while the reconciler is on) or a report. */
 export function askMode(mode: "report" | "apply"): Promise<AskResult> {
   if (mode === "apply") return askApply().then((r) => (r.ok ? r : { ok: false, error: "Changes are applied by the reconciler when it is turned on." }));
-  if (!hostRequestsAvailable()) return Promise.resolve({ ok: false, error: "This install cannot start a check from here." });
-  return requestHost("community-report");
+  if (!canAskRun()) return Promise.resolve({ ok: false, error: "This install cannot start a check from here." });
+  return askRun("report");
 }
 
 /** The read: settings and the host's last answer beside the rows. */
@@ -44,7 +45,7 @@ export function communityViewDeps() {
   return {
     pool, retentionCapDays,
     reconciler: instanceBool("community.reconciler"),
-    canAsk: hostRequestsAvailable(),
+    canAsk: canAskRun(),
     host: () => hostResult("community-reconcile"),
     hostReport: () => hostResult("community-report"),
   };

@@ -1,16 +1,5 @@
-// What a settings row says and holds: the one-line hint, the value it starts from, a list's
-// add/remove, which services still run an old value, and how far a host-applied setting has got.
-// Pure.
-
-/** The first sentence (the hint) and everything after it. A description with one sentence has no rest. */
-export function splitHint(description: string | null | undefined): { hint: string; rest: string } {
-  const text = (description ?? "").trim();
-  // A sentence ends at . ! or ? followed by a space and a capital, a digit or a quote — so "e.g. x"
-  // and "1.5 s" do not cut it short.
-  const m = /^([\s\S]*?[.!?])\s+(?=[A-Z0-9"“(⚠])/.exec(text);
-  if (!m) return { hint: text, rest: "" };
-  return { hint: m[1]!, rest: text.slice(m[0].length).trim() };
-}
+// What a settings row holds: the value it starts from, a list's add/remove, which services still run
+// an old value, and how far a host-applied setting has got. Pure.
 
 type Row = {
   key: string; label: string; kind: string; tier: string; defaultValue?: unknown;
@@ -99,12 +88,6 @@ export function draftOf(k: Row): string {
   return v === null || v === undefined || typeof v === "object" ? "" : String(v);
 }
 
-/** Where to change a host-applied setting on a homeserver the bundle does not run. */
-export const MANAGED_ELSEWHERE: Record<string, string> = {
-  "matrix.federation": "Federation is set in the homeserver's own config (its federation listener, and which servers it federates with).",
-  "matrix.registration": "Sign-up is set in the homeserver's sign-in service (with MAS: password registration in its config).",
-};
-
 /** A host-applied setting's progress after a save: the host's last render answers the save once it
  *  is no older than it. */
 export function hostApplyState(k: Row, render: { ok: boolean; at: string; message: string } | null | undefined):
@@ -115,4 +98,77 @@ export function hostApplyState(k: Row, render: { ok: boolean; at: string; messag
   // The host's answer carries whole seconds: allow the one it rounds away.
   if (!render || Number.isNaN(done) || done < saved - 1_000) return { state: "applying" };
   return render.ok ? { state: "applied", at: render.at } : { state: "failed", message: render.message };
+}
+
+/** The five switches the schema names for switching OFF, named here for what On does (the panels
+ *  redesign's rule 7). Only what the row SAYS changes: the key, what is stored and what it means
+ *  stay as they are. An `invert` switch shows On while its stored value is false, and a flip stores
+ *  the stored sense (switchShownOn / storedForShown); the two lists already show one switch per
+ *  thing with on = offered, so only their name changes. `hint` is search words only (adminFind.ts):
+ *  the schema's sentence reads in the old sense ("On = … never …"); no row shows it (task 101). */
+export const ON_NAMES: Readonly<Record<string, { label: string; hint: string; invert: boolean }>> = {
+  "chat.autoPin.off": { label: "Auto-pin", invert: true, hint: "On = a message with enough upvotes pins itself. Off = only a moderator pins." },
+  "chat.spotlight.off": { label: "Streamer highlight", invert: true, hint: "On = an admin can click a chat message to highlight it for everyone. Off = clicking does nothing, and a highlight showing now is taken down." },
+  "leaderboard.off": { label: "Leaderboard on Home", invert: true, hint: "On = Home shows the Leaderboard card." },
+  "player.embedsOff": { label: "Sources the watch page offers", invert: false, hint: "Each source switched on is offered on the watch page. The Stream tab switches the same setting; the last one on stays on." },
+  "leaderboard.hidden": { label: "Boards the Leaderboard offers", invert: false, hint: "Each board switched on is offered on the Leaderboard." },
+};
+
+/** The name a row shows: its On name where rule 7 renamed it, else the schema's label. */
+export function rowLabel(k: { key: string; label: string }): string {
+  return ON_NAMES[k.key]?.label ?? k.label;
+}
+
+/** Whether a switch shows On, from what is stored. */
+export function switchShownOn(key: string, stored: boolean): boolean {
+  return ON_NAMES[key]?.invert ? !stored : stored;
+}
+
+/** What to store for a switch to show `on`. */
+export function storedForShown(key: string, on: boolean): boolean {
+  return ON_NAMES[key]?.invert ? !on : on;
+}
+
+/** How wide a row's box is (rule 1), from its kind and what it holds now: a number a few
+ *  characters; an address, a key, a list a long line; a name a third of one unless it holds more. */
+export function boxWidthFor(k: { key: string; kind: string; secret?: boolean }, value: string): "number" | "short" | "long" {
+  if (k.kind === "number") return "number";
+  if (k.secret || ["secret", "url", "origin", "list"].includes(k.kind)) return "long";
+  return value.length > 28 ? "long" : "short";
+}
+
+type GuideKey = { key: string; stored?: { display: unknown } | null; tests: readonly { ok: boolean }[]; packages: readonly { package: string; display?: unknown }[] };
+type GuidePage = { steps: readonly { test?: string | null; fields: readonly { key: string }[] }[] };
+
+/** Whether a setup guide's connection works (rule 6: its steps fold then, and stay open until):
+ *  every check its steps run has passed on its last run; a guide with no check, once every field it
+ *  asks for holds a value. A guide that asks for nothing never counts as done. */
+export function guideDone(page: GuidePage, keys: readonly GuideKey[]): boolean {
+  const byKey = new Map(keys.map((k) => [k.key, k]));
+  const checks = [...new Set(page.steps.map((s) => s.test).filter((t): t is string => !!t))];
+  if (checks.length) return checks.every((t) => { const ts = byKey.get(t)?.tests ?? []; return ts.length > 0 && ts.every((x) => x.ok); });
+  const fields = page.steps.flatMap((s) => s.fields.map((f) => f.key));
+  if (!fields.length) return false;
+  return fields.every((f) => {
+    const k = byKey.get(f);
+    if (!k) return false;
+    const v = k.stored ? k.stored.display : (k.packages.find((p) => p.package === "web") ?? k.packages[0])?.display;
+    return !(v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0));
+  });
+}
+
+/** The card a setup guide sits in (rule 6: after the switch, before the boxes): the card holding
+ *  its module's switch, else the first card holding one of its fields — never a card that is only a
+ *  switch (that card is drawn first on its own, and the guide follows it). Null: it stays where the
+ *  page put it. */
+export function guideCard<G extends { id: string; keys: readonly string[] }>(list: string, page: GuidePage, groups: readonly G[]): G | null {
+  const cards = groups.filter((g) => !g.keys.every((k) => k.startsWith("modules.")));
+  const [kind, id] = list.split(":");
+  if (kind === "module") {
+    const home = groups.find((g) => g.keys.includes(`modules.${id}`));
+    // A switch that is a card of its own: the guide follows that card, where the page puts it.
+    if (home) return cards.includes(home) ? home : null;
+  }
+  const fields = page.steps.flatMap((s) => s.fields.map((f) => f.key));
+  return cards.find((g) => g.keys.some((k) => fields.includes(k))) ?? null;
 }

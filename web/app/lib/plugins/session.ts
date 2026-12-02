@@ -4,14 +4,16 @@
 import { signOutHooks } from "@owner/session";
 import { forgetFetchedEvents } from "../fetchedEvents.ts";
 import { forgetKeyWaits } from "../keyWait.ts";
+import { forgetAdminPlace } from "../adminLeftAt.ts";
 
 /**
  * Forget what the plugin keeps for the signed-in person (a sign-out, an account switch, a revoked
- * session) — and the events the site fetched for them (reply quotes, pins). Each hook is guarded
+ * session) — and the events the site fetched for them (reply quotes, pins), and the Admin Panel place
+ * they left (adminLeftAt.ts). Each hook is guarded
  * on its own: one failing must not stop the sign-out.
  */
 export function runSignOutHooks(): void {
-  for (const h of [forgetFetchedEvents, forgetKeyWaits, ...signOutHooks]) {
+  for (const h of [forgetFetchedEvents, forgetKeyWaits, forgetAdminPlace, ...signOutHooks]) {
     try { h(); } catch { /* a plugin's cleanup must never block signing out */ }
   }
 }

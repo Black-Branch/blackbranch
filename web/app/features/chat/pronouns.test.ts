@@ -39,7 +39,7 @@ test("nothing set, or anything outside the three, draws nothing", () => {
 
 test("the chat row draws the mark AFTER the name, raised in its corner like the donation clock", () => {
   const row = read("./ChatMessage.tsx");
-  assert.match(row, /\{username\}\s*<\/span>[^<]{0,400}<PronounMark pronouns=\{msg\.pronouns\} \/>\s*[\s\S]{0,400}<SponsorClockBadge username=\{msg\.username\} \/>/);
+  assert.match(row, /\{shownName\}\s*<\/span>[^<]{0,400}<PronounMark pronouns=\{msg\.pronouns\} \/>\s*[\s\S]{0,400}<SponsorClockBadge username=\{msg\.username\} \/>/);
   assert.doesNotMatch(row, /<PronounMark pronouns=\{msg\.pronouns\} \/>\s*\{\/\* Opens the user card/, "the old spot before the name");
   const mark = renderToStaticMarkup(createElement(PronounMark, { pronouns: "she/her" }));
   assert.match(mark, /vertical-align:0\.45em/, "raised like the clock (SponsorClockBadge)");

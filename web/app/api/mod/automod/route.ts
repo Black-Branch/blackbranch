@@ -3,8 +3,9 @@ import { requireMod } from "@/app/lib/admin";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { AUTOMOD_QUEUE_SQL } from "@/app/lib/automodQueueSql";
 import { instanceBool } from "@/app/lib/instanceConfigServer";
+import { openOffers, type OpenOffers } from "@/app/lib/platformEvents";
 
-// GET — actionable held rows from EVERY producer (Twitch AutoMod holds plus
+// GET — actionable held rows from EVERY producer (and the bans made on a platform, offered below) (Twitch AutoMod holds plus
 // our own blocklist / account_age / link_gate rows), for both mod surfaces:
 // the mod panel section AND the inline chat bar, via useAutomodQueue's shared
 // ~5s poll (mod-only data stays off the public WS bus).
@@ -61,6 +62,15 @@ export async function GET() {
       confidence: r.confidence == null ? null : Number(r.confidence),
     })),
     automod: await automodStatus(),
+    // A ban made ON a platform, offered to moderators (task 112): Ban everywhere / Dismiss in the
+    // same bar. A failed read is no offer this time, never a broken queue.
+    // What a moderator can clear (the ceiling, decided in the one query), and how many people in all.
+    ...(await openOffers((sql, p) => pool.query(sql, p))
+      .then((o): { platformBans: OpenOffers["offers"]; platformBansTotal: number } => ({ platformBans: o.offers, platformBansTotal: o.total }))
+      .catch((e) => {
+        console.warn(`[mod/automod] the platforms' bans could not be read: ${(e as Error)?.message ?? e}`);
+        return { platformBans: [], platformBansTotal: 0 };
+      })),
     // The AI automod switch, for the Mod Panel's on/off.
     aiEnabled: instanceBool("automod.enabled"),
   });

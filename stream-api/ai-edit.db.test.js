@@ -21,6 +21,12 @@ const { Pool } = require('pg');
 const { createInstanceConfig } = require('./instance-config');
 const { createAi } = require('./ai');
 
+/** stream-ingest's report that none of its values come from its environment: without one, a key it
+ *  reads is refused with "try again" (instance-config.js lockRefusal fails closed, task 101). */
+const ingestReportsNoEnv = (cfg) => cfg.report({ package: 'stream-ingest', state: { loaded: true },
+  keys: Object.fromEntries(require('./instanceSchema.generated.js').INSTANCE_KEYS.filter((e) => e.packages.includes('stream-ingest'))
+    .map((e) => [e.key, { source: 'unset', envName: null, display: null, error: null }])) });
+
 const URL = process.env.SQL_PARSE_DATABASE_URL || '';
 const MK = 'cd'.repeat(32);
 const LOCAL_KEY = 'sk-local-THIS-MUST-NEVER-APPEAR-7a7a';
@@ -70,6 +76,7 @@ test('AI edits against real Postgres', async (t) => {
     return f.type === 'config_ai_probe' ? 0 : 1;
   };
   assert.equal(await cfg.init({ pool, sendInternal, writeGuard: (k, v) => ai.writeGuard(k, v) }), true);
+  await ingestReportsNoEnv(cfg);
   await ai.start({ pool });
   t.after(() => ai.stop());
   const put = (k, v) => cfg.write(k, v, 'test:admin');

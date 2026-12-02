@@ -9,7 +9,11 @@ import { postJson } from "@/app/lib/http";
 // subscription unlocks one). The fixed mod badge sits off-slot. When `editable`
 // (the signed-in user viewing their own slots), an unlocked badge from the catalog
 // can be equipped into a selected unlocked slot; otherwise it's a read-only view.
-export default function BadgeSlots({ matrixId, editable = false }: { matrixId: string; editable?: boolean }) {
+export default function BadgeSlots({ matrixId, editable = false, label = true }: {
+  matrixId: string; editable?: boolean;
+  /** The row's own "Badges" label. Off where the host already labels the section (Edit profile). */
+  label?: boolean;
+}) {
   const badges = useBadges();
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -37,7 +41,7 @@ export default function BadgeSlots({ matrixId, editable = false }: { matrixId: s
     <div className="space-y-2">
       {/* Slot row */}
       <div className="flex items-center gap-1.5">
-        <span className="text-3xs uppercase tracking-wide text-muted shrink-0 mr-0.5">Badges</span>
+        {label && <span className="text-3xs uppercase tracking-wide text-muted shrink-0 mr-0.5">Badges</span>}
         {modBadge && (
           <img
             src={modBadge.imageUrl}
@@ -55,7 +59,8 @@ export default function BadgeSlots({ matrixId, editable = false }: { matrixId: s
             return (
               <span
                 key={i}
-                title="Locked slot — subscribe to unlock a badge slot"
+                role="img"
+                aria-label="Locked slot, for Supporters"
                 className="h-6 w-6 rounded flex items-center justify-center bg-surface-1 text-muted text-2xs select-none"
               >
                 🔒
@@ -68,7 +73,7 @@ export default function BadgeSlots({ matrixId, editable = false }: { matrixId: s
               type="button"
               disabled={!editable}
               onClick={() => setSelected(i)}
-              title={editable ? (def ? `${def.name} — click to select this slot` : "Empty slot — click to select") : def?.name}
+              title={def ? def.name : editable ? "Empty slot" : undefined}
               className={`h-6 w-6 rounded flex items-center justify-center transition-colors ${
                 isSel ? "bg-surface-4 ring-1 ring-edge-bright" : "bg-surface-1 hover:bg-surface-3"
               } ${editable ? "cursor-pointer" : "cursor-default"}`}
@@ -127,9 +132,6 @@ export default function BadgeSlots({ matrixId, editable = false }: { matrixId: s
             );
           })}
         </div>
-      )}
-      {editable && slotCount === 0 && (
-        <p className="text-3xs text-muted">Subscribe to unlock a badge slot.</p>
       )}
       {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
     </div>

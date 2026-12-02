@@ -11,13 +11,12 @@ import { ArrowDown, ArrowUp, ChatsCircle, Hash, Megaphone } from "@phosphor-icon
 import { orderKeyBetween, type RoomKind, type RoomRow, type SpaceRow } from "@/app/lib/community/desired";
 import { keepWords, rulesSentence } from "@/app/lib/community/communityWords";
 import ChannelDialog, { type ChannelValues } from "./ChannelDialog";
-import { btn, card, chip, h2, input } from "./parts";
+import { btn, card, chip, h2, iconBtn, input, ROW_ICON } from "./parts";
 
 /** Sends one change; resolves true when it was saved. */
 export type Save = (url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) => Promise<boolean>;
 
 const KIND_ICON: Record<RoomKind, typeof Hash> = { text: Hash, announcement: Megaphone, forum: ChatsCircle };
-const iconBtn = `${btn} w-6 px-0 inline-flex items-center justify-center`;
 
 type Group = { space: SpaceRow; depth: number; label: string };
 
@@ -54,6 +53,10 @@ function keyAt(list: readonly { orderKey: string }[], to: number): string | null
 }
 
 type Ask = { kind: "archive" | "delete"; room: RoomRow } | null;
+
+/** The rules a channel has unless it was given its own: everyone sees, everyone who sees posts, and
+ *  no days of its own (the server's limit). Said once above the list. */
+const CHANNEL_DEFAULT = { see: "everyone", post: "everyone" } as const;
 
 export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
   spaces: readonly SpaceRow[]; rooms: readonly RoomRow[]; cap: number; save: Save; note: (m: string) => void;
@@ -112,7 +115,8 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
         <button type="button" className={btn} onClick={() => setNewCat("")}>New category</button>
         <button type="button" className={btn} disabled={!places.length} onClick={() => setDialog("new")}>New channel</button>
       </div>
-      <p className="mt-0.5 text-xs text-muted">Drag a channel to order it within its category, or use the arrows.</p>
+      {/* What every channel shares, said once (the row rules' rule 7); a channel says only what differs. */}
+      <p className="mt-1 text-xs text-secondary" data-channel-defaults>Unless a channel says otherwise: {rulesSentence(CHANNEL_DEFAULT)} · {keepWords(null, cap)}</p>
 
       {newCat !== null && (
         <form role="dialog" aria-label="New category" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-edge bg-surface-2 p-3"
@@ -132,9 +136,7 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
       )}
 
       {!groups.length && (
-        <p className="mt-3 text-xs text-muted">
-          Nothing here yet. Make a category, then add channels to it. The rooms your community already has show here once they are imported.
-        </p>
+        <p className="mt-3 text-xs text-muted">No channels yet.</p>
       )}
 
       <div className="mt-3 space-y-3">
@@ -159,8 +161,8 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                     <span className="mr-auto text-2xs font-semibold uppercase tracking-wide text-body-dim">{g.label}</span>
                     {isCat && (
                       <>
-                        <button type="button" className={iconBtn} aria-label={`Move ${g.label} up`} onClick={() => void moveCategory(g, -1)}><ArrowUp size={12} /></button>
-                        <button type="button" className={iconBtn} aria-label={`Move ${g.label} down`} onClick={() => void moveCategory(g, 1)}><ArrowDown size={12} /></button>
+                        <button type="button" className={iconBtn} aria-label={`Move ${g.label} up`} onClick={() => void moveCategory(g, -1)}><ArrowUp size={ROW_ICON} /></button>
+                        <button type="button" className={iconBtn} aria-label={`Move ${g.label} down`} onClick={() => void moveCategory(g, 1)}><ArrowDown size={ROW_ICON} /></button>
                         <button type="button" className={btn} onClick={() => setRenaming({ id: g.space.id, name: g.space.name })}>Rename</button>
                         {empty && !g.space.matrixRoomId && (
                           <button type="button" className={btn} onClick={() => void save(`/api/admin/community/spaces/${g.space.id}`, "DELETE")}>Delete</button>
@@ -180,14 +182,14 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                       onDrop={(e) => drop(e, r)}
                       className={`rounded-md px-1.5 py-1 hover:bg-surface-2 ${r.archived ? "opacity-60" : ""} ${dragId === r.id ? "outline outline-1 outline-edge-bright" : ""}`}>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Icon size={14} className="shrink-0 text-muted" aria-label={r.kind} />
+                        <Icon size={ROW_ICON} className="shrink-0 text-muted" aria-label={r.kind} />
                         <span data-name className="min-w-0 truncate text-sm text-body">{r.name}</span>
                         {r.encrypted && <span className={chip}>Encrypted</span>}
                         {r.discordChannelId && <span className={chip}>Linked to Discord</span>}
                         {r.archived && <span className={chip}>Archived</span>}
                         <span className="ml-auto flex flex-wrap items-center gap-1">
-                          <button type="button" className={iconBtn} aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => void move(r, r.spaceId, i - 1)}><ArrowUp size={12} /></button>
-                          <button type="button" className={iconBtn} aria-label={`Move ${r.name} down`} disabled={i === list.length - 1} onClick={() => void move(r, r.spaceId, i + 1)}><ArrowDown size={12} /></button>
+                          <button type="button" className={iconBtn} aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => void move(r, r.spaceId, i - 1)}><ArrowUp size={ROW_ICON} /></button>
+                          <button type="button" className={iconBtn} aria-label={`Move ${r.name} down`} disabled={i === list.length - 1} onClick={() => void move(r, r.spaceId, i + 1)}><ArrowDown size={ROW_ICON} /></button>
                           {places.length > 1 && (
                             <select className={`${input} h-6 w-24 basis-24 flex-none bg-surface-2`} aria-label={`Move ${r.name} to`} value=""
                               onChange={(e) => { const to = Number(e.target.value); if (to && to !== r.spaceId) void move(r, to, inSpace(to).length); }}>
@@ -202,8 +204,8 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                           {!r.matrixRoomId && <button type="button" className={btn} onClick={() => { setAsk({ kind: "delete", room: r }); setTyped(""); }}>Delete</button>}
                         </span>
                       </div>
-                      <p data-sentence className="mt-0.5 text-2xs text-secondary">{rulesSentence(r)}</p>
-                      <p className="text-2xs text-muted">{keepWords(r.retentionDays, cap)}</p>
+                      {(r.see !== CHANNEL_DEFAULT.see || r.post !== CHANNEL_DEFAULT.post) && <p data-sentence className="mt-0.5 text-2xs text-secondary">{rulesSentence(r)}</p>}
+                      {r.retentionDays !== null && <p className="text-2xs text-muted">{keepWords(r.retentionDays, cap)}</p>}
                       {ask?.room.id === r.id && (
                         <div role="dialog" aria-label={`${ask.kind === "archive" ? "Archive" : "Delete"} #${r.name}`} className="mt-1.5 rounded-md border border-edge bg-surface-2 p-2">
                           {ask.kind === "archive" ? (
@@ -211,7 +213,6 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                           ) : (
                             <>
                               <p className="text-xs text-body">Delete #{r.name} and its messages for everyone? Type the channel name to confirm.</p>
-                              <p className="mt-0.5 text-xs text-secondary">This channel was never created on the server, so nothing else is removed.</p>
                               <input className={`${input} mt-1.5 w-full`} value={typed} aria-label="Channel name to confirm" onChange={(e) => setTyped(e.target.value)} />
                             </>
                           )}

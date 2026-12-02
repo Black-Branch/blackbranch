@@ -13,6 +13,8 @@
 import pool from "@/lib/db";
 import { encToken, decToken } from "@/app/lib/tokenCrypto";
 import { getPlatformConfig } from "@/app/lib/platformOAuth";
+import { orderLinks, type LinkRow } from "@/app/lib/linkOrder";
+import { IDENTITY_ONLY_SQL } from "@/app/lib/platformAccountLink";
 
 type AccountRow = {
   id: string;
@@ -51,13 +53,16 @@ export function createPlatformTokens(deps: Deps = realDeps) {
   // Deduplicate concurrent refresh calls for the same account row.
   const inFlight = new Map<string, Promise<string | null>>();
 
-  async function loadAccount(matrixId: string, platform: string): Promise<AccountRow | null> {
+  // `accountId` names the platform account: one site account can hold two links for a platform
+  // (the unique key is the platform account), so a caller gets the token of the link it chose
+  // (linkOrder.ts) or none, never whichever row comes first.
+  async function loadAccount(matrixId: string, platform: string, accountId: string): Promise<AccountRow | null> {
     const { rows } = await deps.query<AccountRow>(
       `SELECT id, provider, access_token, refresh_token, expires_at, refresh_failed_at
        FROM site.accounts
-       WHERE matrix_id = $1 AND provider = $2 AND type = 'oauth'
+       WHERE matrix_id = $1 AND provider = $2 AND type = 'oauth' AND provider_account_id = $3
        LIMIT 1`,
-      [matrixId, platform]
+      [matrixId, platform, accountId]
     );
     return rows[0] ?? null;
   }
@@ -117,12 +122,12 @@ export function createPlatformTokens(deps: Deps = realDeps) {
   }
 
   /**
-   * Retrieve a valid platform access token for the given Matrix user and platform.
+   * Retrieve a valid platform access token for the given Matrix user's link `accountId`.
    * Automatically refreshes if expired. Returns null if not linked, refresh fails, or the
    * platform already refused this link's refresh (it needs reconnecting).
    */
-  return async function getAccessToken(matrixId: string, platform: string): Promise<string | null> {
-    const row = await loadAccount(matrixId, platform);
+  return async function getAccessToken(matrixId: string, platform: string, accountId: string): Promise<string | null> {
+    const row = await loadAccount(matrixId, platform, accountId);
     if (!row) return null;
 
     const access = deps.dec(row.access_token);
@@ -147,10 +152,23 @@ export function createPlatformTokens(deps: Deps = realDeps) {
 const G = globalThis as typeof globalThis & { __platformTokens?: ReturnType<typeof createPlatformTokens> };
 
 /**
- * Retrieve a valid platform access token for the given Matrix user and platform.
- * Automatically refreshes if expired. Returns null if not linked, refresh fails, or the link
- * needs reconnecting (see the header).
+ * Retrieve a valid platform access token for the given Matrix user's link `accountId` (pick it from
+ * linkedAccounts). Automatically refreshes if expired. Returns null if not linked, refresh fails,
+ * or the link needs reconnecting (see the header).
  */
-export function getAccessToken(matrixId: string, platform: string): Promise<string | null> {
-  return (G.__platformTokens ??= createPlatformTokens())(matrixId, platform);
+export function getAccessToken(matrixId: string, platform: string, accountId: string): Promise<string | null> {
+  return (G.__platformTokens ??= createPlatformTokens())(matrixId, platform, accountId);
+}
+
+/** This person's links for one platform, in the one order they are tried (linkOrder.ts). */
+export async function linkedAccounts(matrixId: string, platform: string): Promise<LinkRow[]> {
+  const { rows } = await pool.query<{ provider_account_id: string; scope: string | null; refresh_failed_at: Date | null; linked_at: Date | null; identity_only: boolean }>(
+    `SELECT provider_account_id, scope, refresh_failed_at, linked_at, ${IDENTITY_ONLY_SQL} AS identity_only FROM site.accounts a
+      WHERE matrix_id = $1 AND provider = $2 AND type = 'oauth'`,
+    [matrixId, platform]
+  );
+  return orderLinks(rows.map((r) => ({
+    accountId: r.provider_account_id, scope: r.scope, refreshFailed: r.refresh_failed_at !== null,
+    linkedAt: r.linked_at ? new Date(r.linked_at).getTime() : 0, identityOnly: r.identity_only === true,
+  })));
 }

@@ -38,6 +38,16 @@ export function switchToWaiting(s: DmState): DmState {
   return { current: next, queue: [...rest, ...back] };
 }
 
+/** A tap on a DM tab whose conversation waits (ticket #235): that one shows, and the one showing
+ *  waits at the back with its typed line, as with the band's chip — which only ever takes the
+ *  first. The same state when nobody waits for `partner`. */
+export function switchTo(s: DmState, partner: string): DmState {
+  const at = s.queue.findIndex((q) => q.person.matrixId === partner);
+  if (at < 0) return s;
+  const back = s.current && s.current.phase === "open" && !s.current.blocked ? [s.current] : [];
+  return { current: s.queue[at]!, queue: [...s.queue.filter((_, i) => i !== at), ...back] };
+}
+
 /** A line typed for conversation `seq` that was switched away (it waits in the queue): it waits
  *  with it, and comes back to the box when it shows again. Null when `seq` is not waiting. */
 export function keepWaiting(s: DmState, seq: number, text: string): DmState | null {

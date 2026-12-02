@@ -25,10 +25,10 @@ import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 //  chat_settings      chat-mod.js                        web          slow mode
 //  showSticker        money.js                           overlay
 //  stickerMove        money.js                           web          re-sorted ChatMsg row
+//  stickerTotal       chat-mod.js (/chat/sticker-total)  web          a sticker's size, in place
 //  showSupportBubble  lifecycle.js                       overlay      support-bubble.html
 //  resetSupportBar    supportbar.js                      overlay      support-bar.html
 //  updateSupportBar   supportbar.js                      overlay      support-bar.html
-//  meterState         meter.js emit()                    overlay      meter.html only
 //  showAlert          alert.js                           overlay      alert-overlay.html; presentation only
 //  timerState         timer.js snapshot()                web+overlay  heartbeat: deltaSec 0
 //  sponsorState       sponsors.js buildFrame()           web+overlay  credit.html + the chat clock badge
@@ -80,6 +80,9 @@ export type StreamFrame =
   // ── sticker / support / alert (consumer: web + overlay) ─────────────────────
   | { type: "showSticker"; emoteUrl: string; emoteName: string; username: string; ts: number }
   | StickerMoveFrame
+  /** A sticker's stored size changed with no boost to show (a refused boost released and refunded):
+   *  the row's `boostCoins` becomes this, in place: no move, no grow-in, no entrance. */
+  | { type: "stickerTotal"; platform: string; messageId: WireId; boostCoins: number }
   | { type: "showSupportBubble" }
   | { type: "resetSupportBar" }
   /**
@@ -99,16 +102,12 @@ export type StreamFrame =
       label: string;
       tier: string;
       months: string;
+      /** Stamped by the hub (stream-api ws-hub.js broadcastAlert): a random part of the server's start and
+       *  a counter, nothing of the payment. An alert overlay skips an id it has shown. */
+      alertId: string;
     }
   /** Support-bar running total (supportbar.js:47). `total`/`delta` are numbers. */
   | { type: "updateSupportBar"; username: string; total: number; delta: number }
-  /**
-   * Meter state (meter.js `broadcast()`). Ratio-only frame for the OBS meter overlay
-   * (`meter.html`) — no dollar figures on the wire by design. The site meta bar does not
-   * render it. Broadcast on every change AND as a periodic heartbeat. All ratios clamped [0,2]
-   * server-side; null means unknown (don't render).
-   */
-  | { type: "meterState"; pace: number | null; tonight: number | null; staleSec: number | null }
   /**
    * Marathon timer state (timer.js `snapshot()`). Broadcast on every change AND
    * as a periodic heartbeat — `deltaSec` is 0 for the heartbeat and non-zero to
@@ -278,11 +277,11 @@ const REGISTERED: Record<StreamFrameType, true> = {
   chat_settings: true,
   showSticker: true,
   stickerMove: true,
+  stickerTotal: true,
   showSupportBubble: true,
   resetSupportBar: true,
   showAlert: true,
   updateSupportBar: true,
-  meterState: true,
   timerState: true,
   sponsorState: true,
   badges_changed: true,

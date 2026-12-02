@@ -9,8 +9,8 @@ import { mountHook } from "./testDom.ts";
 
 await import("./testTsx.ts");
 const {
-  recordFailures, skippedPlatforms, retryDestination, dismissRefusalNote,
-  useRefusalNote, useSkippedPlatforms, resetRefusals, TRANSIENT_WINDOW_MS,
+  recordFailures, skippedPlatforms, retryDestination, dismissRefusalNote, recordDelivered,
+  useRefusalNote, useSkippedPlatforms, resetRefusals, TRANSIENT_WINDOW_MS, FOLLOW_RETRY_MS,
 } = await import("./platformRefusals.ts");
 
 test.beforeEach(() => resetRefusals());
@@ -33,11 +33,11 @@ test("a persistent refusal: one note, the platform skipped, nothing to mark on t
   let out: { marked: string[] } = { marked: ["unset"] };
   await v.act(() => { out = recordFailures([followers], 1_000); });
   assert.deepEqual(out.marked, [], "a persistent refusal is explained by the note, not on the line");
-  assert.deepEqual(skippedPlatforms(), ["kick"]);
+  assert.deepEqual(skippedPlatforms(1_000), ["kick"]);
   assert.equal(v.current.note?.kind, "persistent");
   assert.equal(v.current.note?.platform, "kick");
-  assert.equal(v.current.note?.text, "Kick is followers-only. Follow on Kick to post there, or change Send to.");
-  assert.deepEqual(v.current.note?.forms, ["Kick is followers-only. Follow on Kick to post there, or change Send to.", "Kick is followers-only — tap Send to", "Follow on Kick"],
+  assert.equal(v.current.note?.text, "Kick only lets followers chat here — Follow on Kick, then send again.");
+  assert.deepEqual(v.current.note?.forms, ["Kick only lets followers chat here — Follow on Kick, then send again.", "Kick: followers only — tap Send to", "Follow on Kick"],
     "longest first; the composer shows the longest that fits");
   await v.unmount();
 });
@@ -73,14 +73,14 @@ test("the Send-to menu reads each skipped platform's state", async () => {
 test("re-selecting the platform clears its skip (and its note); picking All clears every skip", async () => {
   const v = await view();
   await v.act(() => { recordFailures([followers, { platform: "twitch", error: "refused", reason: "subscribers-only" }], 1_000); });
-  assert.deepEqual(skippedPlatforms().sort(), ["kick", "twitch"]);
+  assert.deepEqual(skippedPlatforms(1_000).sort(), ["kick", "twitch"]);
   await v.act(() => retryDestination("twitch"));
-  assert.deepEqual(skippedPlatforms(), ["kick"]);
+  assert.deepEqual(skippedPlatforms(1_000), ["kick"]);
   assert.equal(v.current.skips.has("twitch"), false, "the menu stops showing the state");
   await v.act(() => retryDestination(null));
-  assert.deepEqual(skippedPlatforms(), ["kick"], "the site holds no skip to clear");
+  assert.deepEqual(skippedPlatforms(1_000), ["kick"], "the site holds no skip to clear");
   await v.act(() => retryDestination("all"));
-  assert.deepEqual(skippedPlatforms(), []);
+  assert.deepEqual(skippedPlatforms(1_000), []);
   assert.equal(v.current.note, null, "a retried platform's note goes with its skip");
   await v.unmount();
 });
@@ -97,7 +97,7 @@ test("a transient failure: shown at most once per platform per window, every suc
   assert.equal(notes.size, 1, "ten failures inside the window show ONE note");
   assert.equal(v.current.note?.kind, "transient");
   assert.equal(v.current.note?.text, "Posted here — Twitch isn't live.");
-  assert.deepEqual(skippedPlatforms(), [], "a transient failure never skips the platform");
+  assert.deepEqual(skippedPlatforms(1_000), [], "a transient failure never skips the platform");
   await v.act(() => dismissRefusalNote());
   await v.act(() => { recordFailures([notLive], 1_000 + TRANSIENT_WINDOW_MS - 1); });
   assert.equal(v.current.note, null, "still inside the window: quiet");
@@ -142,7 +142,7 @@ test("infrastructure, line went to several platforms (alone = null): no note, no
   for (let i = 0; i < 5; i++) await v.act(() => { out = recordFailures([ytQuota], 1_000 + i, null); });
   assert.equal(v.current.note, null, "nothing in the composer");
   assert.deepEqual(out.marked, [], "no ⊘ on the line");
-  assert.deepEqual(skippedPlatforms(), [], "the platform is not skipped — the next copy is tried");
+  assert.deepEqual(skippedPlatforms(1_000), [], "the platform is not skipped — the next copy is tried");
   assert.equal(v.current.skips.size, 0, "the Send-to menu shows no state for it");
   await v.unmount();
 });
@@ -155,8 +155,8 @@ test("infrastructure beside a transient and a persistent failure: those keep the
   assert.equal(noteText(v), "Posted here — Twitch isn't live.", "the note names Twitch alone — YouTube's quota is not in it");
   await v.act(() => dismissRefusalNote());
   await v.act(() => { recordFailures([ytQuota, followers], 2_000, null); });
-  assert.equal(noteText(v), "Kick is followers-only. Follow on Kick to post there, or change Send to.");
-  assert.deepEqual(skippedPlatforms(), ["kick"]);
+  assert.equal(noteText(v), "Kick only lets followers chat here — Follow on Kick, then send again.");
+  assert.deepEqual(skippedPlatforms(1_000), ["kick"]);
   await v.unmount();
 });
 
@@ -177,7 +177,7 @@ test("infrastructure, YouTube picked alone: exactly one plain line, once per ses
   }
   assert.equal(notes.size, 1, "ten quota-outs across the night: one line, even past the transient window");
   assert.equal(v.current.note, null, "a dismissed line stays dismissed");
-  assert.deepEqual(skippedPlatforms(), [], "re-sending to YouTube is allowed");
+  assert.deepEqual(skippedPlatforms(1_000), [], "re-sending to YouTube is allowed");
   await v.unmount();
 });
 
@@ -222,6 +222,91 @@ test("RESTART: a fresh page load (a new module instance) shows the line again, a
     }
     assert.equal(ids.size, 1, `${load} load: the line once`);
     assert.equal(v.current?.text, YT_LINE);
+    await v.unmount();
+  }
+});
+
+// ── Followers-only with a Follow button (ADR 0151, task 34) ──────────────────
+// The 11-06 sender: every Kick copy refused for followers-only. ONE note with a Follow button
+// to the channel page; Kick is skipped silently; one line every FOLLOW_RETRY_MS tries Kick again,
+// so a person who followed somewhere else is back on Kick without doing anything here; a copy
+// that lands clears it all.
+
+const FOLLOW = { url: "https://kick.com/channel", name: "Streamer" };
+const followersWithButton = { ...followers, follow: FOLLOW };
+const KICK_LONG = "Kick only lets followers chat here — Follow Streamer on Kick, then send again.";
+
+test("followers-only with a channel page: the sentence names the streamer and the note carries a Follow button to it", async () => {
+  const v = await view();
+  await v.act(() => { recordFailures([followersWithButton], 1_000); });
+  assert.equal(v.current.note?.text, KICK_LONG);
+  assert.deepEqual(v.current.note?.action, { label: "Follow on Kick", href: "https://kick.com/channel" });
+  assert.deepEqual(skippedPlatforms(1_000), ["kick"]);
+  await v.unmount();
+});
+
+test("once per session, not per line: 58 refused lines show ONE note", async () => {
+  const v = await view();
+  const ids = new Set<number>();
+  for (let i = 0; i < 58; i++) {
+    await v.act(() => { recordFailures([followersWithButton], 1_000 + i * 60_000); });
+    if (v.current.note) ids.add(v.current.note.id);
+  }
+  assert.equal(ids.size, 1);
+  await v.unmount();
+});
+
+test("pressing Follow tries Kick on the very next line (the skip lifts) and closes the note", async () => {
+  const v = await view();
+  await v.act(() => { recordFailures([followersWithButton], 1_000); });
+  await v.act(() => retryDestination("kick"));
+  assert.deepEqual(skippedPlatforms(2_000), []);
+  assert.equal(v.current.note, null);
+  await v.unmount();
+});
+
+test("RETRY: a skipped followers-only platform is tried again after FOLLOW_RETRY_MS; refused again it is skipped silently", async () => {
+  const v = await view();
+  await v.act(() => { recordFailures([followersWithButton], 1_000); });
+  await v.act(() => dismissRefusalNote());
+  assert.deepEqual(skippedPlatforms(1_000 + FOLLOW_RETRY_MS - 1), ["kick"], "inside the window: skipped");
+  assert.deepEqual(skippedPlatforms(1_000 + FOLLOW_RETRY_MS), [], "past it: this line tries Kick");
+  await v.act(() => { recordFailures([followersWithButton], 1_000 + FOLLOW_RETRY_MS); });
+  assert.equal(v.current.note, null, "the refused retry brings no second note");
+  assert.deepEqual(skippedPlatforms(1_000 + FOLLOW_RETRY_MS + 1), ["kick"], "and the window starts again");
+  await v.unmount();
+});
+
+test("a later copy that lands clears the note and the skip — and a later refusal is explained again", async () => {
+  const v = await view();
+  await v.act(() => { recordFailures([followersWithButton], 1_000); });
+  await v.act(() => recordDelivered(["twitch"]));
+  assert.equal(v.current.note?.platform, "kick", "another platform landing changes nothing for Kick");
+  await v.act(() => recordDelivered(["kick"]));
+  assert.equal(v.current.note, null);
+  assert.deepEqual(skippedPlatforms(2_000), []);
+  assert.equal(v.current.skips.size, 0, "the Send-to menu no longer says followers-only");
+  await v.act(() => { recordFailures([followersWithButton], 3_000); });
+  assert.equal(noteText(v), KICK_LONG, "an unfollow later is new information");
+  await v.unmount();
+});
+
+test("other persistent refusals keep their skip for the session (no retry): a ban is not tried every few minutes", async () => {
+  await (async () => { recordFailures([{ platform: "kick", error: "refused", reason: "you're banned there" }], 1_000); })();
+  assert.deepEqual(skippedPlatforms(1_000 + 10 * FOLLOW_RETRY_MS), ["kick"]);
+});
+
+test("RESTART: a fresh page load shows the followers-only note again, once", async () => {
+  for (const load of ["first", "second"]) {
+    const fresh = await import(`./platformRefusals.ts?follow=${load}`) as typeof import("./platformRefusals.ts");
+    const v = await mountHook(() => fresh.useRefusalNote());
+    const ids = new Set<number>();
+    for (let i = 0; i < 3; i++) {
+      await v.act(() => { fresh.recordFailures([followersWithButton], 1_000 + i); });
+      if (v.current) ids.add(v.current.id);
+    }
+    assert.equal(ids.size, 1, `${load} load: the note once`);
+    assert.equal(v.current?.action?.href, FOLLOW.url);
     await v.unmount();
   }
 });

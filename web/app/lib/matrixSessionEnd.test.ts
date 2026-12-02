@@ -40,7 +40,8 @@ test("the store prefix is the one the client opens its store under", () => {
 test("MatrixClientContext acts on the verdict: a sign-out keeps stores and the device id; a wipe is scoped", () => {
   const raw = readFileSync(join(import.meta.dirname, "MatrixClientContext.tsx"), "utf8");
   const src = stripComments(raw);
-  assert.match(src, /const end = sessionEndFrom\(res\.status, body\);/);
+  // One function acts on a verdict, for the token route and every other route (sessionEndSignal.ts).
+  assert.match(src, /async function applySessionEnd\(status: number, body: unknown\): Promise<void> \{\s*const end = sessionEndFrom\(status, body\);/);
   const signedOut = src.slice(src.indexOf("async function handleSignedOut("), src.indexOf("async function handleRevokedSession("));
   assert.ok(signedOut.length > 50, "handleSignedOut not found");
   assert.doesNotMatch(signedOut, /clearDeviceId|deleteMatrixDatabases|clearAllMatrixDatabases/, "a sign-out must keep the store and device id");

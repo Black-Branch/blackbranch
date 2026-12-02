@@ -115,8 +115,9 @@ test("the top slot keeps one height whether it shows 'Loading earlier messages�
 test("EncryptionBanner's box is present from the first render", async () => {
   // The app-wide verdict is read synchronously (the remembered one before Matrix has checked): a
   // device known to be unverified has the line in its FIRST render, never a late insertion.
+  // Since task 62 that line is the encryption ask ("Set up encryption", encryptionAsk.render.test.ts).
   const red = await mount(React.createElement(EncryptionBanner, { encrypted: true, verdict: "red", onEnable: async () => {} }));
-  assert.match(red.q("[data-encryption-banner]")?.textContent ?? "", /Session unverified/, "in the first render");
+  assert.match(red.q("[data-encryption-banner]")?.textContent ?? "", /Set up encryption/, "in the first render");
   await red.unmount();
   // Nothing to say — and no empty box held — for: a verified device; "yellow" (THIS device is
   // verified, another of the account's is not: Devices & Security's business, not a DM's); and an

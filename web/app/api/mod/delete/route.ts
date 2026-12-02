@@ -7,6 +7,7 @@ import { fanOutDelete } from "@/app/lib/platformMod";
 import { deleteSiteMessageEverywhere } from "@/app/lib/siteMessageDelete";
 import { NextRequest } from "next/server";
 import { normalizePlatform } from "@/app/lib/nativePlatform";
+import { dropHomeHighlights } from "@/app/lib/homeHighlightsServer";
 
 // POST { platform, messageId } — a mod deletes one line. The id is normalised once and checked
 // against the moderation ceiling (the line's author) before anything is written: modDelete.ts.
@@ -23,11 +24,13 @@ export async function POST(req: NextRequest) {
     query: (sql, params) => pool.query(sql, params),
     ceiling: (actor, target) => assertCanModerate(actor, target),
     deleteNative: deleteSiteMessageEverywhere,
+    // stream-api flags the platform line; once it has, a line that was pinned is off Home's
+    // Highlights on the next read (a site line is dropped inside deleteSiteMessageEverywhere).
     streamDelete: (messageId, p) => streamApiFetch(`/chat/delete`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messageId, platform: p }),
-    }),
+    }).finally(() => dropHomeHighlights()),
     log: (target) => appendModLog({ action: "delete", target, by: mod }),
     fanOut: (messageId, p) => fanOutDelete(mod, messageId, p),
   });

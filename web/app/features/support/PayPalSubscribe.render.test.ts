@@ -191,5 +191,5 @@ test("a PayPal subscriber sees their line and an on-site Cancel, which writes no
   assert.equal(button(h, "Manage subscription"), undefined, "the Stripe portal is for a card subscription only");
   await act(async () => { button(h, "Cancel")!.click(); await sleep(10); });
   assert.deepEqual(state.posts.map((p) => p.url), ["/api/billing/paypal/subscription/cancel"]);
-  assert.match(text(h), /Cancelled\. PayPal confirms it in a moment/);
+  assert.match(text(h), /Canceled\. PayPal confirms it in a moment/);
 });

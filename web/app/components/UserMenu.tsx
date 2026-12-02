@@ -112,6 +112,8 @@ export default function UserMenu({
     // The link-account nudge jumps straight to Linked accounts.
     onLinkedAccounts: () => open(PAGES.accounts),
     onChatAppearance: () => open(PAGES.appearance),
+    // Settings › Behavior › Notifications jumps to this device's notifications.
+    onNotifications: () => open(PAGES.notifications),
     // Matrix → site reconcile (fired on client-ready) may have pulled in an
     // avatar changed externally; refresh the displayed thumbnail in place.
     onProfileSynced: () => { setAvatarVer(bumpAvatarVersion()); },
@@ -129,6 +131,9 @@ export default function UserMenu({
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.get("linked") || (p.get("error") && p.get("platform"))) open(PAGES.accounts);
+    // "Add a way to sign in" lands on "/" with ?signin_way= (signinWays.ts addReturnPath): its list and
+    // its words are on Devices & Security (SignInWaysSection reads and strips the params).
+    else if (p.get("signin_way")) open(PAGES.security);
     // A signed-out Subscribe/Gift click parked its intent before the sign-in
     // redirect (StreamView.openSupport) — resume it here, the
     // first signed-in mount after the round trip, so the user lands back in
@@ -182,7 +187,9 @@ export default function UserMenu({
         onPointerEnter={warmCard}
         onFocus={warmCard}
         title={`${displayName} — profile`}
-        className="relative shrink-0 mr-1"
+        // An invisible 44px-tall tap area on a touch screen (globals.css .composer-hit, task 89).
+        className="composer-hit relative shrink-0 mr-1"
+        data-hit-r="gap-mr1"
         // Avatar scales with the chat font size (2em of the chat size ≈ 28px
         // at the default 0.875rem)
         style={{ fontSize: CHAT_FONT }}

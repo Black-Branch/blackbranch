@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { dom } from "../../lib/testDom.ts";
 const { BoardsWidget } = await import("./widgets/BoardsWidget.tsx");
 const { FACE_IDS, FACES, WINDOW_IDS } = await import("../../lib/boardFaces.ts");
-const { homeWidgets } = await import("./homeLayout.ts");
+const { HomeView } = await import("./HomeView.tsx");
 const { INSTANCE_KEYS } = await import("../../lib/instanceSchema.generated.mjs");
 
 const label = (id: string) => FACES.find((f) => f.id === id)!.label;
@@ -21,8 +21,15 @@ const html = (hidden?: string[]) => renderToStaticMarkup(createElement(BoardsWid
 const chip = (id: string) => new RegExp(`>${label(id)}</button>`);
 
 test("switched off: Home has no Leaderboard card; on (or unsaid): it has", () => {
-  assert.ok(homeWidgets({ vods: false }).some((w) => w.id === "boards"), "on by default");
-  assert.ok(!homeWidgets({ vods: false, boards: false }).some((w) => w.id === "boards"));
+  const page = (leaderboard?: { on: boolean; hidden: string[] }) => renderToStaticMarkup(createElement(HomeView, {
+    data: { status: null, lastStream: null, news: null, vods: null, threads: null, boards: boards(), platforms: [], generatedAt: "2026-09-25T12:00:00.000Z", ...(leaderboard ? { leaderboard } : {}) },
+    loading: false, error: false, active: false, signedIn: false, variant: "grid", selectedVodId: null,
+    onPickVod: () => {}, onWatchCommunity: () => {}, onOpenNews: () => {},
+  }));
+  assert.match(page(), /data-widget="boards"/, "on by default (a body that does not say)");
+  assert.match(page({ on: true, hidden: [] }), /data-widget="boards"/);
+  assert.doesNotMatch(page({ on: false, hidden: [] }), /data-widget="boards"/);
+  assert.match(page({ on: false, hidden: [] }), /data-widget="threads"/, "the rest of Home stays");
   const off = INSTANCE_KEYS.find((e) => e.key === "leaderboard.off");
   assert.equal(off?.default, false, "a new install shows the Leaderboard");
   assert.deepEqual(INSTANCE_KEYS.find((e) => e.key === "leaderboard.hidden")?.values, ["points", "credit", "creditRate", "streams", "messages", "emotes"]);

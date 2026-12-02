@@ -39,6 +39,39 @@ if [ -n "${SUITES_DB_URL:-}" ]; then
   export SQL_PARSE_DATABASE_URL="$SUITES_DB_URL"
 fi
 
+# The web suite's memory cap: an uncapped web suite once took the owner's editor down (out of memory).
+# It runs inside a systemd user scope with MemoryMax=8G where one can be made, and as it is where one
+# cannot (a CI runner, a container): a probe decides, never a guess. A caller that already holds this
+# run under a cap of 8G or less is left alone: a new user scope is a sibling of the caller's cgroup, not
+# a child, so it would run the suite OUTSIDE the caller's cap. (PUBLIC_SUITES_CGROUP_ROOT and
+# PUBLIC_SUITES_SELF_CGROUP stand in for /sys/fs/cgroup and /proc/self/cgroup in its test.)
+WEB_MEMORY_MAX=8G WEB_MEMORY_MAX_BYTES=$((8 * 1024 * 1024 * 1024))
+held_under_cap() {
+  local root="${PUBLIC_SUITES_CGROUP_ROOT:-/sys/fs/cgroup}" rel dir max
+  rel=$(sed -n 's/^0:://p' "${PUBLIC_SUITES_SELF_CGROUP:-/proc/self/cgroup}" 2>/dev/null) || return 1
+  [ -n "$rel" ] || return 1
+  dir="$root${rel%/}"
+  while [ "${#dir}" -gt "${#root}" ]; do
+    max=""; [ -r "$dir/memory.max" ] && read -r max < "$dir/memory.max"
+    if [[ "$max" =~ ^[0-9]+$ ]] && [ "$max" -le "$WEB_MEMORY_MAX_BYTES" ]; then return 0; fi
+    dir="${dir%/*}"
+  done
+  return 1
+}
+with_memory_cap() {
+  if held_under_cap; then
+    echo "   already under a memory cap of $WEB_MEMORY_MAX or less: the suite runs inside it"
+    "$@"
+  elif command -v systemd-run >/dev/null 2>&1 \
+      && timeout 30 systemd-run --user --scope -p MemoryMax="$WEB_MEMORY_MAX" --quiet true >/dev/null 2>&1; then
+    echo "   memory cap $WEB_MEMORY_MAX (systemd-run --user --scope)"
+    systemd-run --user --scope -p MemoryMax="$WEB_MEMORY_MAX" --quiet "$@"
+  else
+    echo "   no memory cap: systemd-run --user cannot make a scope here (a CI runner or a container) — the suite runs as it is"
+    "$@"
+  fi
+}
+
 failed=()
 for s in "${suites[@]}"; do
   echo "== suite: $s"
@@ -46,7 +79,7 @@ for s in "${suites[@]}"; do
     stream-api|stream-ingest)
       (cd "$tree/$s" && { [ -d node_modules ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error; } && node --test) || failed+=("$s") ;;
     web)
-      (cd "$tree/web" && { [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error; } && npm test) || failed+=("$s") ;;
+      (cd "$tree/web" && { [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error; } && with_memory_cap npm test) || failed+=("$s") ;;
     install)
       (cd "$tree" && node --test install/) || failed+=("$s") ;;
     *) echo "public-suites: unknown suite $s" >&2; exit 2 ;;

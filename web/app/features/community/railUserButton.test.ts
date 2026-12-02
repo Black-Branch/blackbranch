@@ -22,5 +22,7 @@ test("the rail avatar hides exactly when a UserMenu is mounted beside it", () =>
     "the gate rides the SAME truth that already hides the timeline's UserMenu");
 
   const sidebar = read("app", "features", "chat", "ChatSidebar.tsx");
-  assert.match(sidebar, /hideUserMenu=\{split && isSignedIn\}/, "split WITH a signed-in viewer is what puts a UserMenu beside the rail — signed out the composer is a sign-in CTA and the avatar must stay");
+  // Task 95 moved this pin: any two tabs can be split, so the term is "the live column is on screen
+  // beside Community" (both halves), not `split` (which may now pair Live with a page tab).
+  assert.match(sidebar, /hideUserMenu=\{liveVisible && matrixVisible && isSignedIn\}/, "the live column on screen beside Community, WITH a signed-in viewer, is what puts a UserMenu beside the rail — signed out the composer is a sign-in CTA and the avatar must stay");
 });

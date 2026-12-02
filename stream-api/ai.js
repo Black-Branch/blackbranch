@@ -350,6 +350,9 @@ function createAi({
     }));
     for (const r of rows) {
       const fromSelf = r.package === 'stream-api';
+      // A row this process wrote for a slot it no longer registers (a removed site-plugin task: the
+      // radio DJ, ADR 0146) is no task of this build — the row is kept, the task is not listed.
+      if (fromSelf && !slots[r.slot_id]) continue;
       const at = fromSelf ? t : ingest && r.package === 'stream-ingest' ? ingest.at : new Date(r.last_reported_at).getTime();
       const decl = fromSelf ? slots[r.slot_id] : ingest && r.package === 'stream-ingest' ? ingest.slots.find((x) => x.id === r.slot_id) : null;
       out.push({

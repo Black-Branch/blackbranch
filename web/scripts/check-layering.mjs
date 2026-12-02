@@ -113,8 +113,8 @@ function* walk(dir) {
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/[^\n]*/g, "$1 ");
 
 // The classes a rule actually styles are the ones in its SUBJECT — the last
-// compound selector. `.player-radio .player-area { display: flex }` styles
-// .player-area, not .player-radio, and `.no-scrollbar::-webkit-scrollbar
+// compound selector. `.player-fill .player-area { display: flex }` styles
+// .player-area, not .player-fill, and `.no-scrollbar::-webkit-scrollbar
 // { display: none }` styles a scrollbar box that no utility can reach. Reading
 // every class in the selector instead is what makes a naive sweep cry wolf.
 function subjectClasses(selectorList) {

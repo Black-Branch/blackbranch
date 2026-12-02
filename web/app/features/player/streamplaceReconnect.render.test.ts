@@ -113,7 +113,8 @@ async function flush() {
   await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
 }
 
-async function mount(t: { mock: typeof mock }, opts: { transport?: "hls"; smooth?: boolean } = {}) {
+type Media = { streamTitle: string; streamerName: string; streamerAvatar: string | null };
+async function mount(t: { mock: typeof mock }, opts: { transport?: "hls"; smooth?: boolean; autoPip?: "0" | "1"; media?: Media } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   FakePC.all = [];
   rows.length = 0;
@@ -121,11 +122,12 @@ async function mount(t: { mock: typeof mock }, opts: { transport?: "hls"; smooth
   dom.window.localStorage.clear();
   if (opts.transport) dom.window.localStorage.setItem("player_transport", opts.transport);
   if (opts.smooth) dom.window.localStorage.setItem("chatStyle_playerSmooth", "1");
+  if (opts.autoPip) dom.window.localStorage.setItem("chatStyle_playerAutoPip", opts.autoPip);
   const host = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => {
-    root.render(React.createElement(StreamplaceThinPlayer, { startMuted: true, channel: "casey.example", onFallback: () => {} }));
+    root.render(React.createElement(StreamplaceThinPlayer, { startMuted: true, channel: "casey.example", onFallback: () => {}, ...(opts.media ? { media: opts.media } : {}) }));
   });
   await flush();
   const tick = async (ms: number) => { await act(async () => { t.mock.timers.tick(ms); }); await flush(); };
@@ -422,5 +424,250 @@ test("fullscreen: an engine whose requestFullscreen() returns nothing — the ta
   await flush();
   assert.deepEqual(calls, ["req", "exit"]);
   assert.equal(thrown.length, 0, `thrown: ${thrown.map(String).join(" | ")}`);
+  await p.unmount();
+});
+
+// ── the page put away (ticket #265) ──────────────────────────────────────────
+// A phone viewer: "I can't minimize the stream and do other things on my phone while I continue
+// to watch it, audio, and video both shut off." What a phone's BROWSER does on hide cannot run
+// in jsdom (app/lib/playerBackground.ts names each engine's rule and its source); what runs here
+// is OUR side: nothing of ours stops the player on hide, a pause the browser made is undone on
+// return, a frozen background clock is not a verdict, and Picture in Picture is asked for on
+// leaving where the viewer's setting says so.
+
+function setHidden(hidden: boolean) {
+  const doc = dom.window.document;
+  Object.defineProperty(doc, "visibilityState", { value: hidden ? "hidden" : "visible", configurable: true });
+  Object.defineProperty(doc, "hidden", { value: hidden, configurable: true });
+  doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+}
+function restoreVisibility() {
+  const doc = dom.window.document as unknown as Record<string, unknown>;
+  delete doc.visibilityState;
+  delete doc.hidden;
+}
+
+/** A video whose paused state the test owns: jsdom's is always `true` and its play() is absent. */
+function controllable(v: HTMLVideoElement) {
+  let paused = false;
+  const calls = { play: 0, pause: 0 };
+  Object.defineProperty(v, "paused", { get: () => paused, configurable: true });
+  (v as unknown as { play: () => Promise<void> }).play = () => { calls.play += 1; paused = false; return Promise.resolve(); };
+  (v as unknown as { pause: () => void }).pause = () => { calls.pause += 1; paused = true; v.dispatchEvent(new dom.window.Event("pause")); };
+  /** The browser's own pause (iOS backgrounding): no call of ours, just the event. */
+  const browserPause = () => { paused = true; v.dispatchEvent(new dom.window.Event("pause")); };
+  return { calls, browserPause };
+}
+
+/** navigator.mediaSession and MediaMetadata, recording what the player hands them. */
+function fakeMediaSession(t: { after: (fn: () => void) => void }) {
+  const handlers: Record<string, ((...a: unknown[]) => unknown) | null> = {};
+  const ms = {
+    metadata: null as unknown,
+    playbackState: "none",
+    setActionHandler(name: string, fn: ((...a: unknown[]) => unknown) | null) { handlers[name] = fn; },
+  };
+  const nav = dom.window.navigator as unknown as Record<string, unknown>;
+  Object.defineProperty(nav, "mediaSession", { value: ms, configurable: true });
+  g.MediaMetadata = class { constructor(init: Record<string, unknown>) { Object.assign(this, init); } };
+  t.after(() => { delete nav.mediaSession; delete g.MediaMetadata; });
+  return { ms, handlers };
+}
+
+test("hide: nothing of ours pauses, mutes, reconnects or tears down a playing player", async (t) => {
+  t.after(restoreVisibility);
+  const p = await playing(t);
+  const v = p.video();
+  const c = controllable(v);
+  const pc = p.pc();
+  const mutedBefore = v.muted;
+  await act(async () => { setHidden(true); });
+  await p.tick(5 * 60_000);
+  assert.equal(c.calls.pause, 0, "no pause() of ours");
+  assert.equal(v.muted, mutedBefore, "no mute of ours");
+  assert.equal(pc.closed, false, "the connection stays up");
+  assert.equal(FakePC.all.length, 1, "no renegotiation");
+  assert.equal(rows.length, 0, `no decision row: ${rows.join(" | ")}`);
+  assert.ok(p.host.querySelector("video"), "still mounted");
+  await act(async () => { setHidden(false); });
+  await p.tick(1000);
+  assert.equal(pc.closed, false);
+  assert.equal(c.calls.play, 0, "it was never paused, so nothing restarts it");
+  await p.unmount();
+});
+
+test("hide: a pause the browser made in the background is undone on return; the viewer's own pause stays", async (t) => {
+  t.after(restoreVisibility);
+  const p = await playing(t);
+  const v = p.video();
+  const c = controllable(v);
+  await act(async () => { setHidden(true); c.browserPause(); });
+  await flush();
+  await act(async () => { setHidden(false); });
+  await flush();
+  assert.equal(c.calls.play, 1, "back on the page: it plays again by itself");
+  assert.equal(v.paused, false);
+
+  // The viewer pauses, then leaves and comes back: still paused.
+  const button = p.host.querySelector('button[title="Pause"]') as HTMLButtonElement | null;
+  assert.ok(button, "the Pause button");
+  await act(async () => { button.click(); });
+  await flush();
+  assert.equal(v.paused, true);
+  await act(async () => { setHidden(true); });
+  await flush();
+  await act(async () => { setHidden(false); });
+  await flush();
+  assert.equal(c.calls.play, 1, "a viewer's pause is never undone");
+  await p.unmount();
+});
+
+test("hide: a pause from the lock screen is the viewer's — not undone on return", async (t) => {
+  t.after(restoreVisibility);
+  const { handlers } = fakeMediaSession(t);
+  const p = await playing(t);
+  const v = p.video();
+  const c = controllable(v);
+  await act(async () => { setHidden(true); });
+  await act(async () => { handlers.pause?.(); });
+  await flush();
+  assert.equal(v.paused, true);
+  await act(async () => { setHidden(false); });
+  await flush();
+  assert.equal(c.calls.play, 0, "the lock screen's pause holds");
+  await p.unmount();
+});
+
+test("watchdog: a first connect left in the background is retried on return, never 'Can't connect'", async (t) => {
+  t.after(restoreVisibility);
+  const p = await mount(t);
+  assert.ok(p.pc().answered);
+  await act(async () => { p.pc().setState("connecting"); });
+  // The phone goes in a pocket mid-connect; its clock runs on while the page is frozen.
+  await act(async () => { setHidden(true); });
+  await p.tick(CONNECT_TIMEOUT_MS);
+  assert.doesNotMatch(p.text(), /Can't connect/, "a frozen page's slow connect is not a network that blocks WebRTC");
+  assert.ok(rows.some((r) => /^player reconnect: watchdog — pc=connecting\/connecting phase=connect attempt=0 .* page=hidden$/.test(r)),
+    `the row says the page was hidden: ${rows.join(" | ")}`);
+  await act(async () => { setHidden(false); });
+  await p.tick(reconnectDelayMs(1));
+  assert.equal(FakePC.all.length, 2, "tried again");
+  await p.unmount();
+});
+
+test("compatibility mode: a start left in the background is judged after the page returns, not while it is away", async (t) => {
+  t.after(restoreVisibility);
+  const proto = dom.window.HTMLMediaElement.prototype as unknown as { canPlayType: (s: string) => string };
+  const canPlayType = proto.canPlayType;
+  proto.canPlayType = () => "maybe"; // the native (Safari) path
+  t.after(() => { proto.canPlayType = canPlayType; });
+  const p = await mount(t, { transport: "hls" });
+  await act(async () => { setHidden(true); });
+  await p.tick(CONNECT_TIMEOUT_MS * 3);
+  assert.doesNotMatch(p.text(), /Can't reach the stream/, "no verdict on a start that ran in the background");
+  await act(async () => { setHidden(false); });
+  await p.tick(CONNECT_TIMEOUT_MS);
+  assert.match(p.text(), /Can't reach the stream/, "a visible start that never plays still ends in the choice");
+  await p.unmount();
+});
+
+test("auto picture in picture: on by default on a phone — the attribute and the Media Session action", async (t) => {
+  fakePhone(t);
+  const { handlers } = fakeMediaSession(t);
+  const p = await playing(t);
+  const v = p.video();
+  assert.ok(v.hasAttribute("autopictureinpicture"), "the attribute is on");
+  assert.equal(typeof handlers.enterpictureinpicture, "function", "Chrome may ask the page for Picture in Picture on leaving");
+  let asked = 0;
+  (v as unknown as { requestPictureInPicture: () => Promise<unknown> }).requestPictureInPicture = () => { asked += 1; return Promise.resolve({}); };
+  await act(async () => { await handlers.enterpictureinpicture?.({ action: "enterpictureinpicture" }); });
+  assert.equal(asked, 1, "the action opens the player's own video in Picture in Picture");
+  await p.unmount();
+  assert.equal(handlers.enterpictureinpicture, null, "unmounting hands the action back");
+});
+
+test("auto picture in picture: a phone viewer who switched it off — neither the attribute nor the action", async (t) => {
+  fakePhone(t);
+  const { handlers } = fakeMediaSession(t);
+  const p = await mount(t, { autoPip: "0" });
+  await act(async () => { p.pc().setState("connected"); });
+  await flush();
+  assert.equal(p.video().hasAttribute("autopictureinpicture"), false);
+  assert.ok(!handlers.enterpictureinpicture, "no action registered");
+  // Switched back on from Settings while the player is up.
+  dom.window.localStorage.setItem("chatStyle_playerAutoPip", "1");
+  await act(async () => { dom.window.dispatchEvent(new dom.window.CustomEvent("bb:setting", { detail: "chatStyle_playerAutoPip" })); });
+  await flush();
+  assert.ok(p.video().hasAttribute("autopictureinpicture"), "the switch applies live");
+  assert.equal(typeof handlers.enterpictureinpicture, "function");
+  await p.unmount();
+});
+
+test("auto picture in picture: off by default on a computer", async (t) => {
+  const pip = dom.window.document as unknown as Record<string, unknown>;
+  Object.defineProperty(pip, "pictureInPictureEnabled", { value: true, configurable: true });
+  t.after(() => { delete pip.pictureInPictureEnabled; });
+  const { handlers } = fakeMediaSession(t);
+  const p = await playing(t);
+  assert.equal(p.video().hasAttribute("autopictureinpicture"), false, "a desktop tab switch does not pop a window unasked");
+  assert.ok(!handlers.enterpictureinpicture);
+  await p.unmount();
+});
+
+test("media session: the lock screen names the stream, and play/pause are wired", async (t) => {
+  const { ms, handlers } = fakeMediaSession(t);
+  const p = await mount(t, { media: { streamTitle: "Late show", streamerName: "Casey", streamerAvatar: "https://cdn.example/a.png" } });
+  await act(async () => { p.pc().setState("connected"); });
+  await flush();
+  const md = ms.metadata as { title?: string; artist?: string; artwork?: { src: string }[] } | null;
+  assert.equal(md?.title, "Late show");
+  assert.equal(md?.artist, "Casey");
+  assert.equal(md?.artwork?.[0]?.src, "https://cdn.example/a.png");
+  assert.equal(typeof handlers.play, "function");
+  assert.equal(typeof handlers.pause, "function");
+  await p.unmount();
+});
+
+/** A touch phone (deviceClass "mobile") with the Picture in Picture API. */
+function fakePhone(t: { after: (fn: () => void) => void }) {
+  const w = dom.window as unknown as Record<string, unknown>;
+  const had = w.matchMedia;
+  w.matchMedia = (q: string) => ({ matches: q.includes("pointer: coarse") || q.includes("max-width"), addEventListener() {}, removeEventListener() {} });
+  const doc = dom.window.document as unknown as Record<string, unknown>;
+  Object.defineProperty(doc, "pictureInPictureEnabled", { value: true, configurable: true });
+  t.after(() => { w.matchMedia = had; delete doc.pictureInPictureEnabled; });
+}
+
+// ── the narrow bar's options menu (task 92 follow-up; playerBarFits.render.test.ts holds the sizes) ──
+test("narrow bar: the options menu holds Compatibility mode and the stats, and both still work", async (t) => {
+  const p = await playing(t);
+  const open = async (title: string) => {
+    const b = p.host.querySelector(`button[title="${title}"]`) as HTMLButtonElement | null;
+    assert.ok(b, `the ${title} button`);
+    await act(async () => { b.click(); });
+    await flush();
+  };
+  const item = (text: string) => [...p.host.querySelectorAll('[aria-label="Player options menu"] button')]
+    .find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+  await open("Quality");
+  assert.ok(item("Source") && item("Audio only"), "the renditions, as before");
+  const stats = item("Connection stats");
+  assert.ok(stats, "the stats toggle");
+  await act(async () => { stats.click(); });
+  await flush();
+  assert.match(p.text(), /connection/i, "the stats panel opened");
+  await open("Quality");
+  const compat = item("Compatibility mode (HLS)");
+  assert.ok(compat);
+  await act(async () => { compat.click(); });
+  await flush();
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "hls", "the same switch as the row's HLS button");
+  // In compatibility mode the narrow menu is the only way back to low latency on a phone.
+  await open("Player options");
+  const back = item("Low-latency");
+  assert.ok(back, "the way back");
+  await act(async () => { back.click(); });
+  await flush();
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
   await p.unmount();
 });

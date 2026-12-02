@@ -14,6 +14,7 @@
 // (the codebase already does this wherever a lib module is unit-tested).
 import { postJson } from "./http.ts";
 import { shouldReloadForChunkError } from "./chunkReload.ts";
+import { pageUrlFor } from "./clientErrorPolicy.ts";
 
 /** Where the error was caught. Kept short — it is stored verbatim. */
 export type ClientErrorSource =
@@ -23,7 +24,8 @@ export type ClientErrorSource =
   | "onerror"            // an uncaught throw that reached window
   | "unhandledrejection"
   | "chrome-token"       // lib/chrome/chromeTokens — a registered <length> token read back as calc() text (no @property support); the dock fell back to the initial value
-  | "player";            // features/player — a stall, reconnect or end the in-house player decided on (playerTelemetry.ts)
+  | "player"             // features/player — a stall, reconnect or end the in-house player decided on (playerTelemetry.ts)
+  | "paypal";            // features/support/PayPalButton — a refused, failed or cancelled PayPal/Venmo step (paypalOutcome.ts)
 
 // ── Client-side throttles ───────────────────────────────────────────────────
 // The server rate-limits by IP, but a render loop can fire hundreds of times a
@@ -39,10 +41,12 @@ export type ClientErrorSource =
 const REPEAT_MS = 30_000;         // same message: at most one report per this long
 const MAX_PER_LOAD = 10;          // general reports per page load
 const MAX_PLAYER_PER_LOAD = 20;   // player reports per page load — counted separately
+const MAX_PAYPAL_PER_LOAD = 20;   // PayPal button outcomes (cancels included) — counted separately too
 
 const lastSent = new Map<string, number>();
 let sentThisLoad = 0;
 let playerSentThisLoad = 0;
+let paypalSentThisLoad = 0;
 
 /** @test-only clientError.test.ts feeds reportClientError a list of hostile
  *  values in one process; without a reset between them the per-load budget
@@ -51,6 +55,7 @@ export function _resetClientErrorThrottle(): void {
   lastSent.clear();
   sentThisLoad = 0;
   playerSentThisLoad = 0;
+  paypalSentThisLoad = 0;
 }
 
 /** Has this message been reported too recently, or have we sent too many —
@@ -59,6 +64,8 @@ export function _resetClientErrorThrottle(): void {
 function shouldSkip(source: string, key: string, now: number): boolean {
   if (source === "player") {
     if (playerSentThisLoad >= MAX_PLAYER_PER_LOAD) return true;
+  } else if (source === "paypal") {
+    if (paypalSentThisLoad >= MAX_PAYPAL_PER_LOAD) return true;
   } else if (sentThisLoad >= MAX_PER_LOAD) {
     return true;
   }
@@ -120,6 +127,7 @@ export function reportClientError(
     if (shouldSkip(source, key, now)) return;
     lastSent.set(key, now);
     if (source === "player") playerSentThisLoad += 1;
+    else if (source === "paypal") paypalSentThisLoad += 1;
     else sentThisLoad += 1;
 
     void postJson("/api/client-error", {
@@ -129,7 +137,8 @@ export function reportClientError(
       message: message.slice(0, 1000),
       ...(stack ? { stack: stack.slice(0, 8000) } : {}),
       ...(digest ? { digest } : {}),
-      pageUrl: window.location?.href?.slice(0, 500),
+      // A PayPal outcome keeps the path only: a tip page's query can carry the amount (review S1).
+      pageUrl: pageUrlFor(source, window.location?.href)?.slice(0, 500),
     }, "POST", { keepalive: true }).catch(() => {
       // Reporting an error must not produce one. If the sink is down, the
       // console line that every call site still writes is what is left.

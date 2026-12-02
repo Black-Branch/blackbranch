@@ -4,6 +4,7 @@
 // Pure — the route queries, this shapes; node --test reads it.
 import { SPEND_SINKS } from "./coins.ts";
 import { isNativePlatform } from "./nativePlatform.ts";
+import type { SettledRow } from "./ledgerCredits.ts";
 
 export type PaymentRow = {
   key: string; time: string; who: string; kind: string | null;
@@ -51,6 +52,21 @@ export function problemRow(r: ProblemRow): PaymentRow {
     link: r.payment_intent_id
       ? `https://dashboard.stripe.com/payments/${r.payment_intent_id}`
       : r.subscription_id ? `https://dashboard.stripe.com/subscriptions/${r.subscription_id}` : null,
+  };
+}
+
+const CREDIT_KIND: Record<string, string> = { donation: "donation", gift: "gift", sub: "subscription" };
+
+/** A refused credit an admin settled by hand (ledgerCredits.ts, v194): at the time it was settled,
+ *  WHO is the admin who did it, and its reference is the credit's spendId. */
+export function settledRow(r: SettledRow): PaymentRow {
+  const m = /^@([^:]+):/.exec(r.settledBy);
+  return {
+    key: `s:${r.spendId}`, time: r.settledAt, who: r.settledByName || m?.[1] || r.settledBy,
+    kind: CREDIT_KIND[r.kind] ?? r.kind, amount: r.amountCents, currency: r.currency,
+    // A send in flight landed after it was settled (review L2): stream-api credited it too.
+    outcome: r.deliveredAt ? "settled_delivered" : "settled", source: "site",
+    points: false, reasonText: r.spendId, link: null,
   };
 }
 

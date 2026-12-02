@@ -35,3 +35,9 @@ export const Q_NARROW = `(max-width: ${NARROW_BREAKPOINT - 1}px)`;
 export const Q_DEVICE_MOBILE = "(pointer: coarse) and (max-width: 1024px)";
 export const Q_POINTER_COARSE = "(pointer: coarse)";
 export const Q_TOUCH_PRIMARY = "(pointer: coarse) and (hover: none)";
+
+// Two more questions that are not about the device: the width under which the phone looks apply
+// (globals.css's `@media (max-width: 607px)` rules), and whether this is the installed app.
+// The pre-paint in layout.tsx restates both (it cannot import); statusBar.test.ts runs it.
+export const Q_PHONE_EDGE = "(max-width: 607px)";
+export const Q_STANDALONE = "(display-mode: standalone)";

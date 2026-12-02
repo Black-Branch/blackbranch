@@ -233,7 +233,7 @@ test("celebration: an ordinary unclassifiable 5xx is still not retried", async (
 // (deduped re-asks on its spendId) for longer than that window, and every log line says what is
 // actually known.
 
-const errorsAndWarnings = async (fn: () => Promise<void>) => {
+const errorsAndWarnings = async (fn: () => Promise<unknown>) => {
   const lines: string[] = [];
   const saved = { error: console.error, warn: console.warn };
   console.error = (...a: unknown[]) => { lines.push(`E ${a.join(" ")}`); };
@@ -293,4 +293,124 @@ test("F2: an unclassifiable 5xx is reported UNCONFIRMED, a refusal LOST", async 
   stubFetch(() => json(400, { error: "bad kind" }));
   const b = await errorsAndWarnings(() => broadcastChatEvent({ kind: "donation", spendId: "donation:cs_4xx", amount: 500 }, noSleep));
   assert.match(b, /LOST/);
+});
+
+// The review of task 79, should-fix 1: a credit that reaches stream-api just after an update closed the
+// front door is KEPT there (on disk, credited once the door opens) and answered 200 { ok, held }. That
+// is a delivery — the payment's route may answer its provider ok — and broadcastChatEvent neither
+// retries it nor logs a loss.
+test("a credit stream-api KEPT while the door is closed (200 held) is delivered: no retry, no LOST line", async () => {
+  let calls = 0;
+  stubFetch(() => { calls++; return json(200, { ok: true, held: true }); });
+  const out = await deliverChatEvent({ kind: "donation", spendId: "donation:cs_held", amount: 500, currency: "usd" });
+  assert.equal(out.outcome, "delivered");
+  const errors: unknown[] = [];
+  const saved = console.error;
+  console.error = (...a: unknown[]) => { errors.push(a); };
+  try {
+    await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_held", amount: 500, currency: "usd" }, { sleep: async () => {}, background: () => {} });
+  } finally { console.error = saved; }
+  assert.equal(calls, 2, "one attempt each, no retry");
+  assert.deepEqual(errors, [], "nothing logged as lost or unconfirmed");
+});
+
+// Task 96: the owed-credit ledger (ledgerCredits.ts) marks a credit delivered only on what this
+// answers, so the answer is returned — and a credit it keeps owed is never logged as LOST.
+test("task 96: broadcastChatEvent returns what it ended with — delivered, a final failure, or in_flight then onLate", async () => {
+  stubFetch(() => json(200, { ok: true }));
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_r1", amount: 500 }, noSleep), "delivered");
+  stubFetch(() => json(400, { error: "bad kind" }));
+  const refused = await errorsAndWarnings(async () => {
+    assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_r2", amount: 500 }, noSleep), "refused_400");
+  });
+  assert.match(refused, /LOST/, "without `owed` the old line stands");
+  let n = 0;
+  stubFetch(() => (++n === 1 ? json(409, { error: "in_flight" }) : json(200, { ok: true, deduped: true })));
+  let late = "";
+  let bg: Promise<void> | null = null;
+  const first = await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_r3", amount: 500 },
+    { sleep: async () => {}, background: (p) => { bg = p; }, owed: true, onLate: (o) => { late = o; } });
+  assert.equal(first, "in_flight");
+  await bg;
+  assert.equal(late, "delivered_late", "the follow-up's final answer reaches the ledger");
+});
+
+test("task 96: a credit kept owed says so on a final failure, never LOST", async () => {
+  stubFetch(() => Promise.reject(new TypeError("fetch failed")));
+  const log = await errorsAndWarnings(async () => {
+    assert.equal(await broadcastChatEvent({ kind: "gift", spendId: "gift:cs_r4", amount: 500 }, { sleep: async () => {}, owed: true }), "undelivered");
+  });
+  assert.doesNotMatch(log, /LOST/);
+  assert.match(log, /NOT DELIVERED yet — it stays owed in site\.ledger_credits/);
+  assert.match(log, /gift:cs_r4/);
+});
+
+test("task 108: an owed credit's every attempt sends `current()`; null stops it, nothing more is sent", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const stubBodies = (answer: (n: number) => Promise<Response>) => stubFetch(((_u: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return answer(bodies.length);
+  }) as never);
+  // The inline retries: each attempt asks again.
+  let version = 0;
+  const current = async () => ({ kind: "donation", spendId: "donation:cs_c1", amount: 500, donor: `v${++version}` });
+  stubBodies((n) => (n < 3 ? Promise.reject(new TypeError("fetch failed")) : json(200, { ok: true })));
+  await errorsAndWarnings(async () => {
+    assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_c1", amount: 500, donor: "v0" }, { sleep: async () => {}, owed: true, current }), "delivered");
+  });
+  assert.deepEqual(bodies.map((b) => b.donor), ["v1", "v2", "v3"], "never the body read before the first attempt");
+  // The timeout's immediate retry asks again too.
+  bodies.length = 0; version = 0;
+  stubBodies((n) => (n === 1 ? Promise.reject(new DOMException("timed out", "TimeoutError")) : json(200, { ok: true })));
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_c1", amount: 500 }, { sleep: async () => {}, owed: true, current }), "delivered");
+  assert.deepEqual(bodies.map((b) => b.donor), ["v1", "v2"]);
+  // No longer owed (taken, refused or settled meanwhile): stop — before the first send, before a retry, in the follow-up.
+  bodies.length = 0;
+  stubBodies(() => json(200, { ok: true }));
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_c2", amount: 500 }, { sleep: async () => {}, owed: true, current: async () => null }), "superseded");
+  assert.equal(bodies.length, 0);
+  let calls = 0;
+  stubBodies(() => Promise.reject(new TypeError("fetch failed")));
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_c3", amount: 500 },
+    { sleep: async () => {}, owed: true, current: async () => (++calls === 1 ? { kind: "donation", spendId: "donation:cs_c3" } : null) }), "superseded");
+  assert.equal(bodies.length, 1, "one attempt, then stopped");
+  bodies.length = 0; calls = 0;
+  stubBodies(() => json(409, { error: "in_flight" }));
+  let late = ""; let bg: Promise<void> | null = null;
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_c4", amount: 500 },
+    { sleep: async () => {}, background: (p) => { bg = p; }, owed: true, onLate: (o) => { late = o; },
+      current: async () => (++calls === 1 ? { kind: "donation", spendId: "donation:cs_c4" } : null) }), "in_flight");
+  await bg;
+  assert.equal(late, "superseded", "the follow-up stops too");
+  assert.equal(bodies.length, 1);
+});
+
+// Fix round 2, item 3: stream-api's 503 `busy` (money.js chatEvent) — an account lock held past its
+// bound (a deletion of the person the credit names). Nothing was done and the spendId was released, so
+// a re-send is processed, not deduped: it is retried at once like a ledger refusal (the lock frees in
+// seconds), and a final one says so — never "LOST", never a plain UNCONFIRMED.
+test("fix round 2: 503 busy is its own outcome — retried, and a final one says the account is busy", async () => {
+  const busy = () => json(503, { ok: false, error: "busy", kind: "donation" });
+  stubFetch(busy);
+  const out = await deliverChatEvent({ kind: "donation", spendId: "donation:cs_b1", amount: 500 });
+  assert.deepEqual(out, { outcome: "unconfirmed", busy: true });
+  let n = 0;
+  stubFetch(() => (++n < 3 ? busy() : json(200, { ok: true })));
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_b2", amount: 500 }, { sleep: async () => {}, owed: true }), "delivered");
+  assert.equal(n, 3, "busy, busy, then delivered: retried");
+  stubFetch(busy);
+  const log = await errorsAndWarnings(async () => {
+    assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_b3", amount: 500 }, { sleep: async () => {}, owed: true }), "busy");
+  });
+  assert.doesNotMatch(log, /LOST|UNCONFIRMED/);
+  assert.match(log, /account lock/);
+  assert.match(log, /donation:cs_b3/);
+  // In the follow-up too: a re-ask that meets the lock keeps asking.
+  let m = 0;
+  stubFetch(() => (++m === 1 ? json(409, { error: "in_flight" }) : m === 2 ? busy() : json(200, { ok: true })));
+  let late = ""; let bg: Promise<void> | null = null;
+  assert.equal(await broadcastChatEvent({ kind: "donation", spendId: "donation:cs_b4", amount: 500 },
+    { sleep: async () => {}, background: (p) => { bg = p; }, owed: true, onLate: (o) => { late = o; } }), "in_flight");
+  await bg;
+  assert.equal(late, "delivered_late");
 });

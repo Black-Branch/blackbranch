@@ -24,7 +24,8 @@ function detectStandalone(): boolean {
   );
 }
 
-function detectIos(): boolean {
+/** iPhone, iPod or iPad (iPadOS 13+ included). Also read by the Live menu's background-play line. */
+export function detectIos(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
   const iOS = /iPad|iPhone|iPod/.test(ua);

@@ -79,6 +79,7 @@ A full replay of the chain into an empty database leaves rows in these tables:
 | `site.chat_settings` | 1 | **seed** | slow mode is saved with `UPDATE … WHERE id = 1`; no row, no slow mode |
 | `site.lockdown` | 1 | **seed** | the link-gate setting is saved with `UPDATE … WHERE id = 1` |
 | `stream.timer_state` | 1 | **seed** | the timer is saved with `UPDATE … WHERE id = 1`; values are column defaults |
+| `site.forum_mirror` | 1 | **seed** (v188) | the forum mirror's pairing is saved with `UPDATE … WHERE id = 1`; its defaults are OFF and unpaired |
 | `site.store_prices` | 5 | dropped — fills itself | prices are an install's own; the app writes its defaults into an empty store |
 | `site.store_price_state` | 1 | dropped — fills itself | written by the app with the store defaults |
 | `site.badges` | 1 | dropped — install data | badge art is an install's own; billing grants no subscriber badge until an admin flags one |

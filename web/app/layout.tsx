@@ -12,13 +12,15 @@ import { BackDebugOverlay } from "./components/chrome";
 import { BadgesProvider } from "./lib/BadgesContext";
 import { SponsorClockProvider } from "./lib/SponsorClockContext";
 import { siteName } from "@/app/lib/siteName";
-import { siteIcon, productFavicon } from "@/app/lib/siteIcons";
+import { siteIcon, siteIconLinks } from "@/app/lib/siteIcons";
 import { installValue } from "@/app/lib/installValues";
 import { installValuesAttribute } from "@/app/lib/installValuesServer";
 import { INSTALL_ATTRIBUTE } from "@/app/lib/installValues";
 import { connection } from "next/server";
 import { carryLegacyStorageScript } from "@/app/lib/legacyStorage";
+import { inkScript } from "@/app/lib/textInk";
 import { matrixBaseUrl } from "@/app/lib/matrixConfig";
+import { statusBarColour, PAGE_DEFAULTS } from "@/app/lib/panelColours";
 
 // ─── Fonts ────────────────────────────────────────────────────────────────────
 // Every Google family the site offers is self-hosted in fonts/google/ (fonts.css + files/,
@@ -56,8 +58,6 @@ const mplusRounded = localFont({ variable: "--font-mplus-rounded", display: "swa
 // where there is no install at all.
 export function generateMetadata(): Metadata {
   const description = installValue("site.description") || `${siteName()} — a live stream and its community, with chat unified across every platform.`;
-  // The product's favicon.ico, only while the install uses the product's own icon set.
-  const productIco = productFavicon();
   return {
     metadataBase: new URL(installValue("site.origin")),
     title: siteName(),
@@ -70,10 +70,7 @@ export function generateMetadata(): Metadata {
     // The install's icons (install key site.iconSet; unset = the product's own set, which also has a
     // favicon.ico). The manifest link comes from app/manifest.ts, which Next links by itself.
     icons: {
-      icon: [
-        ...(productIco ? [{ url: productIco, sizes: "16x16 32x32 48x48" }] : []),
-        { url: siteIcon("icon.png"), type: "image/png", sizes: "512x512" },
-      ],
+      icon: siteIconLinks(),
       apple: siteIcon("apple-touch-icon.png"),
     },
     openGraph: {
@@ -92,8 +89,9 @@ export function generateMetadata(): Metadata {
   };
 }
 
+// No themeColor here: the one <meta name="theme-color"> is rendered in <head> below, so the
+// pre-paint and the settings registry update it instead of racing a second one.
 export const viewport: Viewport = {
-  themeColor: "#0c1020",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -145,6 +143,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       "h-app overflow-hidden antialiased",
     ].join(" ")}>
       <head>
+        {/* The phone's status and gesture bars. The untouched theme in a browser tab; the
+            pre-paint below rewrites it for this viewer's theme and the installed app. */}
+        <meta name="theme-color" content={statusBarColour({ ...PAGE_DEFAULTS, bgDir: "glow", barAlpha: 1, edge: false }) ?? PAGE_DEFAULTS.bgStart} />
         {/* Warm the cross-origin connections the app opens immediately: the API origin
             (chat WebSocket + API — gates the chat-message LCP), the Matrix homeserver (the
             /sync long-poll), and the four emote CDNs (7TV dominant; Twitch, BTTV, and
@@ -181,11 +182,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             not a registry entry (allowlisted in the guard). */}
         <script dangerouslySetInnerHTML={{ __html: `
           ${carryLegacyStorageScript()}
+          ${inkScript()}
           (function(){
             var _OV=false; try{ _OV=location.pathname==='/chat'||location.pathname==='/overlay/chat'; }catch(e){}
             var _SC=_OV?'ov:':'', _rLS=window.localStorage;
             // Behavior settings these pages never offer follow the SITE live (registry SITE_SCOPED_LS).
-            var _SITE={'chatStyle_mentionSound':1,'chatStyle_mentionHl':1,'chatStyle_upvoteHl':1,'chatStyle_eventHl':1,'chatStyle_spotlight':1,'chatStyle_ownTint':1,'chatStyle_profanityFilter':1,'chatStyle_hideBots':1,'chatStyle_firstMark':1,'chatStyle_unreadDots':1,'chatStyle_mxDeleted':1,'chatStyle_mxEditedTag':1,'chatStyle_mxUnread':1,'chatStyle_mxHideMuted':1,'chatStyle_mxReceipts':1,'chatStyle_mxTyping':1,'chatStyle_mxReturnKey':1};
+            var _SITE={'chatStyle_mentionSound':1,'chatStyle_mentionHl':1,'chatStyle_upvoteHl':1,'chatStyle_eventHl':1,'chatStyle_spotlight':1,'chatStyle_ownTint':1,'chatStyle_profanityFilter':1,'chatStyle_hideBots':1,'chatStyle_firstMark':1,'chatStyle_unreadDots':1,'chatStyle_dmTabs':1,'chatStyle_dmTabRequests':1,'chatStyle_dmTabDots':1,'chatStyle_dmTabMax':1,'chatStyle_mxDeleted':1,'chatStyle_mxEditedTag':1,'chatStyle_mxUnread':1,'chatStyle_mxHideMuted':1,'chatStyle_mxReceipts':1,'chatStyle_mxTyping':1,'chatStyle_mxReturnKey':1,'home_grid':1,'home_layout':1};
             // /chat window + /overlay/chat OBS source = isolated "ov:" keyspace (mirrors
             // settingsRegistry.settingGet): a read falls back to the site value and
             // lazily seeds the scoped key, so first paint doesn't flash and the
@@ -248,14 +250,48 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               document.documentElement.style.setProperty('--frame-color', _rgba(_fc || '#ffffff', _fon));
             }
             var _fw = parseFloat(localStorage.getItem('theme_frameWidth')); if (!isNaN(_fw)) document.documentElement.style.setProperty('--frame-width', _fw + 'px');
+            /* Windows (registry winBorder*, winRadius, win*Shadow, winSlidePad): each restores its one
+               property; absent, globals.css "Window look" keeps today's look. */
+            var _wbc = localStorage.getItem('theme_winBorderColor'), _wbo = localStorage.getItem('theme_winBorderOpacity');
+            if (_wbc || _wbo) {
+              var _wbon = parseFloat(_wbo || '0.1'); if (isNaN(_wbon) || _wbon < 0 || _wbon > 1) _wbon = 0.1;
+              var _wbh = /^#[0-9a-fA-F]{6}$/.test(_wbc || '') ? _wbc : '#ffffff';
+              document.documentElement.style.setProperty('--win-border-color', _rgba(_wbh, _wbon));
+            }
+            var _wbw = parseFloat(localStorage.getItem('theme_winBorderWidth')); if (_wbw >= 0 && _wbw <= 8) document.documentElement.style.setProperty('--win-border-width', _wbw + 'px');
+            var _wrd = parseFloat(localStorage.getItem('theme_winRadius')); if (_wrd >= 0 && _wrd <= 32) document.documentElement.style.setProperty('--win-radius', _wrd + 'px');
+            var _wfs = parseFloat(localStorage.getItem('theme_winFloatShadow')); if (_wfs >= 0 && _wfs <= 2) document.documentElement.style.setProperty('--win-float-shadow-k', String(_wfs));
+            var _wsp = parseFloat(localStorage.getItem('theme_winSlidePad')); if (_wsp >= 0 && _wsp <= 32) document.documentElement.style.setProperty('--win-slide-pad', _wsp + 'px');
+            var _wss = parseFloat(localStorage.getItem('theme_winSlideShadow')); if (_wss >= 0 && _wss <= 2) { document.documentElement.style.setProperty('--win-slide-dim-k', String(_wss)); if (_wss === 0) document.documentElement.classList.add('win-dim-off'); }
             var _pgap = parseFloat(localStorage.getItem('theme_panelGap')); if (!isNaN(_pgap)) document.documentElement.style.setProperty('--panel-gap', _pgap + 'px');
-            /* Edge to edge: the mark only; the phone rule in globals.css sets --panel-gap: 0 and no frame under 608 px. */
-            if (localStorage.getItem('theme_phoneEdgeToEdge') === '1') document.documentElement.classList.add('phone-edge');
+            /* Edge to edge: the mark only; the phone rule in globals.css sets --panel-gap: 0 and no frame under 608 px.
+               Absent, it is on in the installed app (STANDALONE_DEFAULTS in settingsRegistry.ts). */
+            var _pe = localStorage.getItem('theme_phoneEdgeToEdge');
+            var _mm = function(q){ return !!(window.matchMedia && window.matchMedia(q).matches); };
+            var _edge = _pe === null ? _mm('(display-mode: standalone)') : _pe === '1';
+            if (_edge) document.documentElement.classList.add('phone-edge');
+            /* The status and gesture bars: mirror of statusBarColour() in app/lib/panelColours.ts, step for step. */
+            var _sbHex = function(h){ return /^#[0-9a-fA-F]{6}$/.test(h || '') ? [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)] : null; };
+            var _sbA = _sbHex(_s || '#0c1020'), _sbB = _sbHex(_e || '#08080a'), _sbT = _sbHex(_pt);
+            if (_sbA && _sbB && _sbT) {
+              var _sbM = _gd === 'right' ? 0.5 : _gd === 'diag-down' ? 0.25 : _gd === 'diag-up' ? 0.75 : 0;
+              var _sbE = _edge && _mm('(max-width: 607px)');
+              var _sbC = '#';
+              for (var _i = 0; _i < 3; _i++) {
+                var _p = _sbA[_i] + (_sbB[_i] - _sbA[_i]) * _sbM;
+                if (_sbE) _p = (_sbT[_i] * _bs + _p * (1 - _bs)) * (1 - 0.22);
+                var _hx = Math.round(_p).toString(16);
+                _sbC += _hx.length < 2 ? '0' + _hx : _hx;
+              }
+              var _mt = document.querySelector('meta[name="theme-color"]');
+              if (!_mt) { _mt = document.createElement('meta'); _mt.setAttribute('name', 'theme-color'); document.head.appendChild(_mt); }
+              _mt.setAttribute('content', _sbC);
+            }
           } catch(e) {}
           try {
             var _fs = localStorage.getItem('chatFontSize');
             if (_fs) document.documentElement.style.setProperty('--chat-font-size', _fs);
-            if (localStorage.getItem('chatStyle_mxPhoneText') === '16') document.documentElement.style.setProperty('--mx-font-size', '1rem');
+            if (localStorage.getItem('chatStyle_mxPhoneText') !== 'chat') document.documentElement.style.setProperty('--mx-font-size', '1rem'); // default 16 px (task 41); only a stored Same as chat skips it
             var _lh = parseFloat(localStorage.getItem('chatStyle_lineHeight'));
             if (_lh > 0) document.documentElement.style.setProperty('--chat-line-height', String(_lh)); // guard mirrors registry flt(_, n>0)
             var _fw = parseInt(localStorage.getItem('chatStyle_fontWeight'), 10);
@@ -464,6 +500,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             var _gfc=localStorage.getItem('theme_giftColor');
             if(_gfc){document.documentElement.style.setProperty('--gift-color', _gfc);
               var _gi=_ink(_gfc); if(_gi) document.documentElement.style.setProperty('--gift-ink', _gi);}
+            // Card colour (registry applyCard): the same #rgb / #rrggbb shape; its text is the readable-text block's card scope.
+            var _cdc=localStorage.getItem('theme_cardColor');
+            if(_cdc && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(_cdc)){document.documentElement.style.setProperty('--card-bg', _cdc);
+              document.documentElement.classList.add('card-custom');}
             var _pi=localStorage.getItem('chatStyle_platformIndicator');
             if(_pi==='dot'||_pi==='icon'||_pi==='none') document.documentElement.classList.add('chat-pi-'+_pi);
             if (localStorage.getItem('chatStyle_platformPalette')==='brand') {
@@ -494,6 +534,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             if(_shws>0) document.documentElement.style.setProperty('--wordmark-size', 'calc(0.875rem * ' + _shws + ')');
             var _shtl=parseFloat(localStorage.getItem('shell_titleSize'));
             if(_shtl>0) document.documentElement.style.setProperty('--title-size', 'calc(0.875rem * ' + _shtl + ')');
+            // Pages and Windows & menus (registry pageSize/windowSize/pageFont/windowFont): a factor each,
+            // and a font that marks <html> only while one is picked.
+            var _pgs=parseFloat(localStorage.getItem('shell_pageSize'));
+            if(_pgs>0) document.documentElement.style.setProperty('--page-scale', String(_pgs));
+            var _wns=parseFloat(localStorage.getItem('shell_windowSize'));
+            if(_wns>0) document.documentElement.style.setProperty('--window-scale', String(_wns));
+            var _pgf=localStorage.getItem('shell_pageFont');
+            if(_pgf && _pgf!=='inherit'){document.documentElement.style.setProperty('--page-font', _pgf);document.documentElement.classList.add('page-font-on');}
+            var _wnf=localStorage.getItem('shell_windowFont');
+            if(_wnf && _wnf!=='inherit'){document.documentElement.style.setProperty('--window-font', _wnf);document.documentElement.classList.add('window-font-on');}
           } catch(e) {}
           try {
             function _nHex(s){s=s.trim().replace(/^#/,'');if(/^[0-9a-fA-F]{3}$/.test(s))s=s[0]+s[0]+s[1]+s[1]+s[2]+s[2];return /^[0-9a-fA-F]{6}$/.test(s)?'#'+s:null;}
@@ -521,6 +571,17 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             if(_gh){var _gr=parseInt(_gh.slice(1,3),16),_gg=parseInt(_gh.slice(3,5),16),_gbb=parseInt(_gh.slice(5,7),16);
               document.documentElement.style.setProperty('--glass-bg',_go>=1?_gh:'rgba('+_gr+','+_gg+','+_gbb+','+_go.toFixed(2)+')');}
             document.documentElement.style.setProperty('--glass-blur',_gb+'px');
+          } catch(e) {}
+          try {
+            /* Readable text: the registry's applyInk, by running the SAME function (textInk.ts inkProps,
+               its source injected above as _inkProps) over the colours the blocks above restored.
+               Never on the /chat window or the OBS overlay (their backdrop is the stream). */
+            if (!_OV) {
+              var _ip=_inkProps({bgStart:_s||'',bgEnd:_e||'',panelTint:_pt,barAlpha:_bs,bodyAlpha:_ys,
+                glassColor:_gc,glassAlpha:_go,cardColor:_cdc||'',palette:localStorage.getItem('chatStyle_platformPalette')||''},_inkDesign);
+              for (var _ik in _ip) document.documentElement.style.setProperty(_ik,_ip[_ik]);
+              document.documentElement.classList.add('ink-on');
+            }
           } catch(e) {}
           })();
         `}} />

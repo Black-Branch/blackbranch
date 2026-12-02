@@ -14,7 +14,7 @@ const lookup = {
   support: 1234.56, isMember: true, subTier: "t1", camp: "Gadget", temperamentLabel: "Gadget",
   labelRank: 3, labelCount: 20, variance: 0.4, extremePct: 5, intelligence: 0.71,
   intelligenceTier: "sharp", intelLabelRank: 2, intelLabelCount: 11, wordCountTier: "chatty",
-  supportTier: "regular", regularityTier: "weekly", avgMessageWords: 7.2,
+  supportTier: "Blessing", regularityTier: "weekly", avgMessageWords: 7.2,
   botImpression: "likes trains; mentioned their hometown",
 };
 
@@ -32,7 +32,7 @@ test("exactly the fields the card renders go out — no scoring read on the pers
   // The AI scoring fields (camp, temperament, label rank, intelligence / word
   // count / regularity tiers, average words) stay off the public card, like the bot's impression.
   assert.deepEqual(Object.keys(publicProfileFields(lookup)).sort(), [
-    "activity", "isMember", "karma", "name", "streams", "subTier", "supportTier",
+    "activity", "isMember", "karma", "name", "streams", "subTier",
   ]);
   for (const k of ["camp", "temperamentLabel", "labelRank", "labelCount", "intelligenceTier", "wordCountTier", "regularityTier", "avgMessageWords"]) {
     assert.equal(k in publicProfileFields(lookup), false, `${k} must stay private`);
@@ -52,14 +52,15 @@ test("no plugin (the public product): exactly the product's fields go out", () =
 
 test("a plugin declaring one field: that field is forwarded, nothing else", () => {
   const out = publicProfileFields(lookup, ["temperamentLabel"]);
-  assert.deepEqual(Object.keys(out).sort(), ["activity", "isMember", "karma", "name", "streams", "subTier", "supportTier", "temperamentLabel"]);
+  assert.deepEqual(Object.keys(out).sort(), ["activity", "isMember", "karma", "name", "streams", "subTier", "temperamentLabel"]);
   assert.equal(out.temperamentLabel, "Gadget");
   assert.equal("camp" in out, false);
 });
 
-test("the exact support total and the canonical id are never forwarded, whatever a plugin declares", () => {
-  const out = publicProfileFields(lookup, ["support", "canonicalId", "botImpression"]);
+test("the lifetime support total, its tier and the canonical id are never forwarded, whatever a plugin declares", () => {
+  const out = publicProfileFields(lookup, ["support", "supportTier", "canonicalId", "botImpression"]);
   assert.equal("support" in out, false);
+  assert.equal("supportTier" in out, false, "a plugin forwarded the support tier ranked from the lifetime total");
   assert.equal("canonicalId" in out, false);
   assert.equal(out.botImpression, "likes trains; mentioned their hometown", "a declared plugin field is the plugin's to forward");
 });

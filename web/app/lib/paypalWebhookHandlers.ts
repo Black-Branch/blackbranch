@@ -21,7 +21,7 @@
 // chatIdentity.ts at all.
 import type { Pool } from "pg";
 import { extractPaypalCapture } from "./paypalCapture.ts";
-import { broadcastChatEvent } from "./chatEventDelivery.ts";
+import { createLedgerCredits, type LedgerCredits } from "./ledgerCredits.ts";
 import { tipCardIdentity } from "./tipCardIdentity.ts";
 import { createPaymentEventsServer } from "./paymentEventsServer.ts";
 import { moneyCredits, type MoneyCredits } from "./coinsServer.ts";
@@ -86,9 +86,11 @@ function lowerCurrency(v: unknown): string | null {
  *  is REQUIRED, same as paymentEventHandlers.ts's `MoneyCredits` dep — every
  *  test construction must pass a fake, never the production `moneyCredits`
  *  singleton, which opens a real pool. */
-export function createPaypalWebhookHandlers(deps: { pool: Pool; getChatIdentity?: GetChatIdentity; credits: MoneyCredits }) {
+export function createPaypalWebhookHandlers(deps: { pool: Pool; getChatIdentity?: GetChatIdentity; credits: MoneyCredits; ledger?: LedgerCredits }) {
   const { recordPaymentEvent } = createPaymentEventsServer(deps);
   const getChatIdentity = deps.getChatIdentity ?? realGetChatIdentity;
+  // The tip's support-ledger credit, owed until stream-api takes it (ledgerCredits.ts, task 96).
+  const ledger = deps.ledger ?? createLedgerCredits({ pool: deps.pool });
 
   /** Who paid for a capture, and what it bought — for the payment_events row
    *  of a later refund/dispute/reversal (which carry NO custom_id). A tip is
@@ -180,11 +182,18 @@ export function createPaypalWebhookHandlers(deps: { pool: Pool; getChatIdentity?
     // so a retry re-running it (a successful credit, redelivered anyway) is
     // harmless. Signed-in only — anonymous still pays; `anonymous` only hides
     // the name on stream, it does not change who gets paid.
-    const { rows: donationRows } = await deps.pool.query<{ matrix_id: string | null }>(
-      `SELECT matrix_id FROM site.donations WHERE external_id = $1 AND provider = 'paypal'`,
+    const { rows: donationRows } = await deps.pool.query<{ matrix_id: string | null; anonymous: boolean | null }>(
+      `SELECT matrix_id, anonymous FROM site.donations WHERE external_id = $1 AND provider = 'paypal'`,
       [cap.customId],
     );
     const donorMatrixId = donationRows[0]?.matrix_id ?? null;
+    // The donor's look, read HERE, before anything is written and before the transaction below: a
+    // lookup made while that transaction holds its pooled client needs a second connection from the
+    // same pool, and enough captures at once would each hold one and wait for another for ever (the
+    // site's pool has no wait timeout). The card wears the account only under the account's own name
+    // — a typed name is a plain card (tipCardIdentity.ts, ADR 0145); an anonymous donor is never
+    // looked up. A lookup that throws writes nothing: the webhook 500s and PayPal sends it again.
+    const preIdentity = donorMatrixId && donationRows[0]?.anonymous !== true ? await getChatIdentity(donorMatrixId) : null;
     if (donorMatrixId) {
       // Unreachable — extractPaypalCapture above already refuses a capture
       // whose currency isn't exactly USD, so `cap.currency` is always "USD"
@@ -201,61 +210,87 @@ export function createPaypalWebhookHandlers(deps: { pool: Pool; getChatIdentity?
       }
     }
 
-    const { rows } = await deps.pool.query(
-      `WITH old AS (
-         SELECT amount_cents FROM site.donations
+    const spendId = `donation:paypal:${cap.captureId}`;
+    // The completing UPDATE and the credit it owes commit together (task 96): the UPDATE is this
+    // path's replay guard, so a credit written after it in a separate step could be lost to a
+    // process that died between the two, and every redelivery would then return early below.
+    const completed = await ledger.inTransaction(async (db) => {
+      // FIRST the donor's deletion lock (ledgerCredits.ts lockAccounts), before the UPDATE's row lock:
+      // "Delete my account" takes it before it touches this row, and owe() below takes it again, so
+      // one order holds for both and they can never deadlock (task 108).
+      await ledger.lockAccounts(db, [donorMatrixId]);
+      const { rows } = await db.query(
+        `WITH old AS (
+           SELECT amount_cents FROM site.donations
+            WHERE external_id = $1 AND provider = 'paypal' AND status = 'pending'
+         )
+         UPDATE site.donations
+            SET status = 'completed', provider_ref = $2, amount_cents = $3
           WHERE external_id = $1 AND provider = 'paypal' AND status = 'pending'
-       )
-       UPDATE site.donations
-          SET status = 'completed', provider_ref = $2, amount_cents = $3
-        WHERE external_id = $1 AND provider = 'paypal' AND status = 'pending'
-       RETURNING id, matrix_id, display_name, message, anonymous,
-                 (SELECT amount_cents FROM old) AS ordered_cents`,
-      [cap.customId, cap.captureId, cents],
-    );
-    if (rows.length === 0) {
+         RETURNING id, matrix_id, display_name, message, anonymous, hide_styling,
+                   (SELECT amount_cents FROM old) AS ordered_cents`,
+        [cap.customId, cap.captureId, cents],
+      );
+      if (rows.length === 0) return null;
+
+      const row = rows[0] as {
+        id: number;
+        matrix_id: string | null;
+        display_name: string | null;
+        message: string | null;
+        anonymous: boolean;
+        /** "Hide my username styling" (ADR 0150), stored by the order route: presentation only. */
+        hide_styling: boolean;
+        ordered_cents: number | null;
+      };
+
+      // Diagnostic only — never blocks or adjusts the recorded amount.
+      // amount_cents above is already what PayPal actually captured (Ruling 5:
+      // "the ledger records money that moved, not money that was asked for").
+      if (row.ordered_cents != null && row.ordered_cents !== cents) {
+        console.warn(
+          "[paypal] captured amount differs from the ordered amount — capture=%s ordered_cents=%d captured_cents=%d",
+          cap.captureId, row.ordered_cents, cents,
+        );
+      }
+
+      // The UPDATE's own RETURNING is the truth for name, message and anonymous. The look read above
+      // is used only for the account it was read for, and never for a row that is anonymous NOW (an
+      // erase between the two reads made it so: the card is then "Anonymous"). The label is never
+      // from the PayPal payload. Nothing in this transaction touches the shared pool.
+      const identity = !row.anonymous && row.matrix_id && row.matrix_id === donorMatrixId ? preIdentity : null;
+      const credit = {
+        spendId, kind: "donation" as const, amountCents: cents, currency: cap.currency.toLowerCase(),
+        paidAt: Number.isNaN(Date.parse(event.create_time)) ? new Date() : new Date(event.create_time),
+        payload: {
+          kind: "donation",
+          // /chat/event and stream-api's ledger dedup on this: a redelivered capture, and every
+          // re-send of an owed credit, credits it once.
+          spendId,
+          ...tipCardIdentity({ anonymous: row.anonymous, matrixId: row.matrix_id, shownName: row.display_name, identity, hideStyling: row.hide_styling === true }),
+          amount: cents,
+          currency: cap.currency.toLowerCase(),
+          message: row.message,
+          netUsd: cap.netUsd, // already net of paypal_fee AND platform_fees[] — never capped, never recomputed
+        },
+      };
+      // What is stored is what is sent (owe() keeps the first payload, and an erase edits it).
+      return ledger.owe(db, credit);
+    });
+
+    if (!completed) {
       // No order of ours carries this custom_id (e.g. one opened under a retired prefix): the money
       // arrived and nothing will credit it. A retry cannot help, so log loudly for a by-hand payout.
       if (donationRows.length === 0) {
         console.error(`[paypal] capture ${cap.captureId} matched no order (custom_id ${cap.customId}) — pay by hand`);
       }
-      return; // otherwise a retry, a duplicate, or a row already completed — never celebrate twice
+      // Otherwise a retry, a duplicate, or a row already completed: never celebrate twice — but a
+      // credit the completing delivery could not hand to stream-api (it died, or stream-api was
+      // away) is still owed, and is sent now (deduped by its spendId).
+      await ledger.settle(spendId);
+      return;
     }
-
-    const row = rows[0] as {
-      id: number;
-      matrix_id: string | null;
-      display_name: string | null;
-      message: string | null;
-      anonymous: boolean;
-      ordered_cents: number | null;
-    };
-
-    // Diagnostic only — never blocks or adjusts the recorded amount.
-    // amount_cents above is already what PayPal actually captured (Ruling 5:
-    // "the ledger records money that moved, not money that was asked for").
-    if (row.ordered_cents != null && row.ordered_cents !== cents) {
-      console.warn(
-        "[paypal] captured amount differs from the ordered amount — capture=%s ordered_cents=%d captured_cents=%d",
-        cap.captureId, row.ordered_cents, cents,
-      );
-    }
-
-    // The card wears the donor's account only under the account's own name — a typed name is a
-    // plain card (tipCardIdentity.ts, ADR 0145). The label is never from the PayPal payload.
-    const identity = !row.anonymous && row.matrix_id ? await getChatIdentity(row.matrix_id) : null;
-
-    await broadcastChatEvent({
-      kind: "donation",
-      // /chat/event dedups on this — a redelivered PAYMENT.CAPTURE.COMPLETED
-      // never re-celebrates (the UPDATE above already returned 0 rows for it).
-      spendId: `donation:paypal:${cap.captureId}`,
-      ...tipCardIdentity({ anonymous: row.anonymous, matrixId: row.matrix_id, shownName: row.display_name, identity }),
-      amount: cents,
-      currency: cap.currency.toLowerCase(),
-      message: row.message,
-      netUsd: cap.netUsd, // already net of paypal_fee AND platform_fees[] — never capped, never recomputed
-    });
+    if (completed.owed) await ledger.deliver(completed);
   }
 
   /** The Qorm this capture's tip credited is taken back (clawback) — badges

@@ -1,6 +1,7 @@
 "use client";
 
-import { useModIds } from "@/app/lib/modIdentity";
+import { useModLookup, askAgain } from "@/app/lib/modIdentity";
+import { barHangsBelow } from "@/app/lib/chatBarPlace";
 import { CHAT_FONT, chatFontVar } from "@/app/lib/chatFont";
 import { avatarSize } from "@/app/lib/avatarSize";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
@@ -26,7 +27,8 @@ import { formatChatTime, type TsFormat } from "@/app/lib/chatTime";
 import { useBadges, badgesForMsg } from "@/app/lib/BadgesContext";
 import { PronounMark } from "@/app/components/PronounMark";
 import PollCard from "@/app/components/PollCard";
-import { STICKER_BASE_EM } from "@/app/lib/coins";
+import { STICKER_BASE_COINS } from "@/app/lib/coins";
+import { stickerImgSize } from "@/app/lib/stickerFit";
 import { usernameStyleCSS, usernameStyleAnimClass } from "@/app/lib/usernameStyles";
 import { useNameInk } from "@/app/lib/nameInk";
 import { useAnimFence } from "@/app/lib/animFence";
@@ -41,6 +43,7 @@ import { openReportDialog } from "@/app/components/ReportDialog";
 import { emitChatNotice } from "@/app/lib/chatNotice";
 import { SponsorClockBadge } from "@/app/components/SponsorClockBadge";
 import { MarkedBadge } from "@/app/components/MarkedBadge";
+import { useAdminNicknamesOn, useAdminNickname, nicknameTitle, NickNameIn } from "@/app/lib/adminNicknames";
 import { StickerBoostPopover } from "./StickerBoostPopover";
 import { eventBody } from "@/app/components/chatEventBody";
 import { NATIVE_PLATFORM, isNativePlatform } from "@/app/lib/nativePlatform";
@@ -147,7 +150,7 @@ export default memo(function ChatMessage({
 
   // Sticker-boost FLIP slide + delayed grow (three interdependent layout effects) —
   // lives in useStickerGrow so it isn't inlined into this already-large component.
-  const { rowRef, stickerImgRef, stickerScale } = useStickerGrow(msg);
+  const { rowRef, stickerImgRef, stickerScale, stickerRatio, onStickerLoad } = useStickerGrow(msg);
 
   // One menu, reached by holding. A long press opens the toolbar — the one the
   // desktop shows on hover — never `ctxMenu` directly, which would stack a
@@ -155,6 +158,16 @@ export default memo(function ChatMessage({
   // only way to the fuller menu on either pointer. The CSS half (the
   // `(hover: hover)` gate on the reveal) stops a plain tap opening anything.
   const [barOpen, setBarOpen] = useState(false);
+  // The bar overhangs the row ABOVE it. On a line at the top of the chat there is nothing above:
+  // the bar was cut off by the scroller's edge (and under its top fade), so its ⋯ — the moderator's
+  // way to Ban — could not be pressed (task 111). There, it hangs below the line instead.
+  const [barBelow, setBarBelow] = useState(false);
+  const placeBar = useCallback(() => {
+    const row = rowRef.current;
+    const scroller = row?.closest(".chat-scroll-layer");
+    if (!row || !scroller) return;
+    setBarBelow(barHangsBelow(row.getBoundingClientRect().top, scroller.getBoundingClientRect().top, parseFloat(getComputedStyle(row).fontSize) || 16));
+  }, [rowRef]);
   const barRef = useRef<HTMLDivElement>(null);
   // The ⋯ that opened the mod menu — its Details item opens the user card anchored there.
   const menuAnchorRef = useRef<HTMLElement | null>(null);
@@ -225,7 +238,9 @@ export default memo(function ChatMessage({
   // DEFAULT_NAME_COLOR, so an untouched account sees the default.
   // A moderator's controls act by canonical id; the line carries only its public id, resolved for
   // mods as the row renders (modIdentity.ts) so a control already holds its target when clicked.
-  const modIds = useModIds(msg, !!onModDelete);
+  // An admin's nicknames (ADR 0148) key on the same ids; for anyone else this asks nothing more.
+  const nicknamesOn = useAdminNicknamesOn();
+  const { ids: modIds, state: modLookup, key: modKey } = useModLookup(msg, !!onModDelete || nicknamesOn);
   // Site lines only: a platform line's id comes from another sequence.
   const undelivered = useUndelivered(isNativePlatform(msg.platform) && !msg.system ? msg.id : null);
   const ownOrMember = chatNameColor(msg);
@@ -237,8 +252,11 @@ export default memo(function ChatMessage({
   const username = showMatrixName && msg.matrixId && msg.system !== "donation"
     ? normalizeUsername(msg.matrixId)
     : normalizeUsername(msg.username);
+  // An admin's nickname for them stands in place of the name (ADR 0148); null for anyone else.
+  const nick = useAdminNickname(modIds);
+  const shownName = nick ?? username;
   // The side room this name's own glyphs need (see nameInk.ts).
-  const nameInkRef = useNameInk(msg.usernameStyle?.font, username);
+  const nameInkRef = useNameInk(msg.usernameStyle?.font, shownName);
 
   // Avatar source: platforms send avatarUrl on the message; native site users
   // don't, but carry a matrixId, so derive their pfp from the Matrix avatar route
@@ -290,26 +308,14 @@ export default memo(function ChatMessage({
             const lower = stepDownEmoteUrl(e.currentTarget.src);
             if (lower) e.currentTarget.src = lower;
           }}
+          onLoad={onStickerLoad}
           style={{
             display: "inline-block",
-            // EXPLICIT height (not max-height) — deterministic size that scales
-            // with the boost, instead of collapsing to the emote's intrinsic 4x
-            // pixels (which vary per emote and make max-height inert: it is
-            // always larger than natural, so boost growth would do nothing and
-            // sizes would be inconsistent). width:auto keeps the aspect ratio
-            // from the intrinsic dimensions.
-            height: `${STICKER_BASE_EM * stickerScale}em`,
-            width: "auto",
-            // No width cap (mirrors renderText's oversized-emote override,
-            // which also sets maxWidth:none against Tailwind preflight's
-            // default img max-width:100%): a heavily-
-            // boosted sticker should be allowed to grow past the row's own
-            // width rather than being squeezed narrower by an artificial cap.
-            maxWidth: "none",
-            // Graceful absolute ceiling so a max-boost sticker on a large chat
-            // font can't swallow the viewport; width:auto follows it down,
-            // preserving aspect ratio (better than the column's overflow clip).
-            maxHeight: "min(70vh, 600px)",
+            // An EXPLICIT size (never the emote's intrinsic 4x pixels, which vary per
+            // emote and would cap boost growth by accident), bounded so a boosted
+            // sticker never outgrows the chat: the boost's size, half the chat's
+            // visible height, the row's width — proportions kept (stickerFit.ts).
+            ...stickerImgSize(stickerScale, stickerRatio),
             verticalAlign: "middle",
           }}
         />
@@ -338,7 +344,7 @@ export default memo(function ChatMessage({
       ) : (
         renderText(msg.message, emotes, msg.emotes, directory, { still: stillEmotes, mask: maskSwears })
       ),
-    [msg, emotes, indicatorColor, stickerScale, stickerImgRef, directory, stillEmotes, maskSwears]
+    [msg, emotes, indicatorColor, stickerScale, stickerRatio, onStickerLoad, stickerImgRef, directory, stillEmotes, maskSwears]
   );
 
 
@@ -448,7 +454,9 @@ export default memo(function ChatMessage({
         // composer and drops the keyboard. ContextMenu has no such hole
         // because its MenuItems are full-width and each carries keepFocus.
         onMouseDown={keepFocus}
-        className="row-actions absolute right-1 top-0 -translate-y-[75%] z-10 gap-0.5 rounded-md px-1.5 py-0.5">
+        className="row-actions absolute right-1 top-0 -translate-y-[75%] z-10 gap-0.5 rounded-md px-1.5 py-0.5"
+        // On the top line, below it instead (chatBarPlace.ts): the inline style outranks the utilities.
+        style={barBelow ? { top: "auto", bottom: 0, translate: "0 75%" } : undefined}>
         {/* A vote refused by the per-target clamp (429) reverts optimistically,
             so without this the arrow just bounces back and reads as a broken
             button. `_voteCooling` is set for a few seconds by useChatMessages
@@ -556,9 +564,12 @@ export default memo(function ChatMessage({
         y={ctxMenu.y}
         onPin={onPin && msg.id != null ? () => onPin(msg) : undefined}
         onDelete={onModDelete && msg.id != null ? () => onModDelete(msg) : undefined}
-        // The sender actions ride with the mod handler (mods only at the call site), and only
-        // where there is a sender to act on (hasSender).
-        msg={onModDelete && msg.id != null && hasSender ? { id: msg.id, platform: msg.platform, matrixId: msg.matrixId ?? modIds.matrixId, canonicalId: modIds.canonicalId } : undefined}
+        // The sender actions ride with the mod handler (mods only at the call site) on every line
+        // but a poll card: waiting while the sender is looked up, off with the reason when the line
+        // names nobody (MessageContextMenu, task 111).
+        msg={onModDelete && msg.id != null && !isPoll ? { id: msg.id, platform: msg.platform, matrixId: msg.matrixId ?? modIds.matrixId, canonicalId: modIds.canonicalId } : undefined}
+        lookup={modLookup}
+        onAskAgain={() => askAgain(modKey)}
         onDetails={onModDelete && openCard && hasSender ? () => { if (menuAnchorRef.current) openCard(msg, menuAnchorRef.current); } : undefined}
         onResult={emitChatNotice}
         onReport={canReport ? () => openReportDialog({ platform: msg.platform, messageId: msg.id!, name: msg.username }) : undefined}
@@ -610,7 +621,7 @@ export default memo(function ChatMessage({
       // Only the streamer's spotlight can be hidden by a viewer (Chat rows →
       // Streamer spotlight); a paid /highlight has no such mark.
       data-spot={spotlight && msg.system !== "highlight" ? "" : undefined}
-      onMouseEnter={onReplyHover && msg.reply_to_id != null ? () => onReplyHover(msg.reply_to_id!) : undefined}
+      onMouseEnter={() => { placeBar(); if (onReplyHover && msg.reply_to_id != null) onReplyHover(msg.reply_to_id); }}
       onMouseLeave={onReplyHover && msg.reply_to_id != null ? () => onReplyHover(null) : undefined}
       // The row is a plain div, so a tap on the message TEXT blurs the composer
       // and drops the keyboard just like a button press does — the commonest
@@ -620,6 +631,8 @@ export default memo(function ChatMessage({
       // redundant with this — they must hold on their own, and the bubbling
       // order is not a thing to depend on.
       onMouseDown={keepFocusCoarse}
+      // A press (the start of a long press too) places the bar before it opens.
+      onPointerDown={placeBar}
       {...longPress}
     >
       {highlightCard && <div aria-hidden className="chat-hl-card" />}
@@ -641,7 +654,7 @@ export default memo(function ChatMessage({
             <span
               className={`font-medium shrink-0 text-muted ${highlight ? "chat-reply-me" : ""}`}
             >
-              {normalizeUsername(msg.reply_to_username)}
+              <NickNameIn name={normalizeUsername(msg.reply_to_username)} directory={directory} />
             </span>
             {msg.reply_to_text && !quoteHidden && (
               <span className="truncate">
@@ -714,7 +727,7 @@ export default memo(function ChatMessage({
             </span>
           )}
         </span>
-        {/* The ring is drawn inside the picture's own box (globals.css
+        {/* The ring is an outline on the picture's own box (globals.css
             .chat-pfp-ring-el), so it takes no room: both sides of the slot are
             the row's own gaps whether the ring is on or off. */}
         <span className="chat-pfp items-center" style={{ display: "none", verticalAlign: "middle", marginLeft: "3px", marginRight: "var(--chat-pi-gap, 11px)" }}>
@@ -790,9 +803,11 @@ export default memo(function ChatMessage({
             <span
               ref={nameInkRef}
               className={`chat-un-style ${unAnimClass}`}
-              style={usernameStyleCSS(msg.usernameStyle, msg.usernameColor, username)}
+              style={usernameStyleCSS(msg.usernameStyle, msg.usernameColor, shownName)}
+              title={nick ? nicknameTitle(nick, username) : undefined}
+              data-admin-nick={nick ? "" : undefined}
             >
-              {username}
+              {shownName}
             </span>
             {/* Pronouns: a small raised ♂ ♀ ⚲ in the name's upper-right corner,
                 sized and lifted like the Fund-the-Night clock beside it.
@@ -802,7 +817,7 @@ export default memo(function ChatMessage({
                 colon (a leaf component — see SponsorClockBadge.tsx for why it
                 doesn't re-render this row). */}
             <SponsorClockBadge username={msg.username} />
-            {onModDelete && <MarkedBadge matrixId={msg.matrixId} canonicalId={modIds.canonicalId} />}
+            {onModDelete &&<MarkedBadge matrixId={msg.matrixId} canonicalId={modIds.canonicalId} />}
           </span>
           {/* The colon lives inside the username button so it can never wrap to
               the next line on its own — it reads as part of the name. */}
@@ -884,6 +899,7 @@ export default memo(function ChatMessage({
         <StickerBoostPopover
           x={boostPop.x}
           y={boostPop.y}
+          cumulative={msg.boostCoins ?? STICKER_BASE_COINS}
           onClose={() => setBoostPop(null)}
           onConfirm={(amount) => onBoost(boostTargetId, amount)}
         />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { setChatBoxHeight } from "./stickerFit.ts";
 
 // Shared scroll engine for the live chat and the Matrix timeline.
 //
@@ -234,6 +235,7 @@ export function useAnchoredChat<T>({
     const el = scrollRef.current;
     if (!el) return;
     const assertBottom = () => {
+      setChatBoxHeight(el);
       if (anchoredRef.current) el.scrollTop = el.scrollHeight;
       else restoreReading();
     };

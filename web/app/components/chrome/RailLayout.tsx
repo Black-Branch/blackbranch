@@ -19,7 +19,8 @@ import { useState, type ReactNode } from "react";
 // folds into a drop-down at the top instead of icons — a button naming the open place
 // (`pickerLabel`) opens the full labelled list, and the content gets the whole width. It closes
 // when `current` (the open place's key) changes. The picker button is the one heading there, so
-// the compact heading is not drawn and a card title marked `data-repeats-place` hides.
+// the compact heading is not drawn and a section title marked `data-repeats-place` hides (the Mod
+// Panel's sections; the mark goes on an element with no display utility, which would beat the rule).
 export function RailLayout({ rail, compactHeading, fill, compact = "icons", pickerLabel, current, children }: {
   rail: ReactNode;
   compactHeading?: ReactNode;

@@ -173,6 +173,9 @@ export function useSendDestination(canEncrypt: boolean | null = null) {
   // YouTube while its cross-post is unavailable). Drives the destination toggle
   // so it only ever offers verified destinations.
   const [linkedDests, setLinkedDests] = useState<string[]>([]);
+  // Platforms linked by signing in only (no posting token yet): not destinations; the menu offers
+  // their posting step instead ("Allow sending to …", the connect flow).
+  const [postingStepDests, setPostingStepDests] = useState<string[]>([]);
   // Linked-accounts fetch state. "pending" gates the prune/default below so a
   // persisted destination isn't touched before the list is known; only "ok"
   // (the fetch actually SUCCEEDED) may prune or default — a failed fetch
@@ -224,12 +227,14 @@ export function useSendDestination(canEncrypt: boolean | null = null) {
     // would double-schedule it — React may invoke an updater more than once.
     let succeeded = false;
     const load = (isRetry = false) => {
-      getJson<{ accounts?: { platform: string }[] }>("/api/account-links")
+      getJson<{ accounts?: { platform: string; identityOnly?: boolean }[] }>("/api/account-links")
         .then(d => {
           if (cancelled || !d.accounts) return;
           succeeded = true;
-          const linked = new Set<string>(d.accounts.map(a => a.platform).filter(canCrossPost));
+          const linked = new Set<string>(d.accounts.filter(a => a.identityOnly !== true).map(a => a.platform).filter(canCrossPost));
+          const identity = new Set<string>(d.accounts.filter(a => a.identityOnly === true).map(a => a.platform).filter(canCrossPost));
           setLinkedDests(DEST_ORDER.filter(p => linked.has(p)));
+          setPostingStepDests(DEST_ORDER.filter(p => identity.has(p) && !linked.has(p)));
           setFetchStatus("ok");
         })
         .catch(() => {})
@@ -510,7 +515,7 @@ export function useSendDestination(canEncrypt: boolean | null = null) {
   // "platforms this person can actually post to" — which is what gates the
   // `/twitch`-family slash commands.
   return {
-    forcedDest, destCycle, linkedDests, setDest, resetDest,
+    forcedDest, destCycle, linkedDests, postingStepDests, setDest, resetDest,
     supportArmed, armSupport, leaveSupport,
   };
 }

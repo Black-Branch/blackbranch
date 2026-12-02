@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { messageVisibleSql } from "@/app/lib/instanceSchema.generated.mjs";
 import pool from "@/lib/db";
+import { isModerator } from "@/app/lib/admin";
 import { NextRequest } from "next/server";
 import { canonicalFromMatrixSql } from "@/app/lib/canonicalFromMatrix";
 import type { ChatMsg } from "@/app/lib/chatMsg";
@@ -64,14 +65,8 @@ export type HistoryViewer = { me: string | null; isMod: boolean };
 export async function historyViewer(): Promise<HistoryViewer> {
   const session = await auth().catch(() => null);
   const me = session?.user?.id ?? null;
-  let isMod = false;
-  if (me) {
-    const { rows: modRows } = await pool.query(
-      `SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`,
-      [me]
-    ).catch(() => ({ rows: [] as { is_mod: boolean; is_admin: boolean }[] }));
-    isMod = !!(modRows[0]?.is_mod || modRows[0]?.is_admin);
-  }
+  // The mod gate: a timed-out mod reads the public history.
+  const isMod = me ? await isModerator(me) : false;
   return { me, isMod };
 }
 

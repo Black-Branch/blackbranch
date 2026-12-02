@@ -197,6 +197,7 @@ const CREDIT_BUCKET: Record<LedgerKind, ProvenanceBucket | null> = {
   tip: "purchased",               // money-backed, exactly like a purchase (D1)
   clawback_reversed: "purchased", // the money came back to us — so did the backing
   clawback: null,                 // debit — remembered NOWHERE (see attribute)
+  forfeit: null,                  // debit — a deleted account's balance, remembered nowhere
 };
 
 /** One ledger row, in the only shape this needs. Deliberately not the DB row

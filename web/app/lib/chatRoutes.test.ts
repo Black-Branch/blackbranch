@@ -30,7 +30,7 @@ test("/chat renders the window", () => {
 });
 
 test("/overlay/chat renders the OBS source, with the same ?scale= contract", () => {
-  const src = read("overlay/chat/page.tsx", /\/>;\s*}\s*$/);
+  const src = read("overlay/chat/page.tsx", /<\/AdminNicknamesOff>;\s*}\s*$/);
   assert.match(src, /import \{ ChatOverlay \} from "@\/app\/features\/chat"/);
   assert.match(src, /<ChatOverlay scaleFactor=\{scaleFactor\} initialMessages=\{messages\} initialEmotes=\{initialEmotes\} \/>/,
     "the OBS source opens with its rows and emotes in the HTML too");

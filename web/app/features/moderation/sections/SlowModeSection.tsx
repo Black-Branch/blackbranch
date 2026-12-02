@@ -4,9 +4,9 @@
 // Internal to the `moderation` feature — nothing outside can import it.
 
 import { useEffect, useState } from "react";
-import { siteName } from "@/app/lib/siteName";
 import { getJson, postJson } from "@/app/lib/http";
-import { slowModeHint, slowModeNote } from "@/app/lib/slowModeCopy";
+import { slowModeNote } from "@/app/lib/slowModeCopy";
+import { StateLabel } from "@/app/components/SettingRows";
 import { card, h2, btn } from "../shared";
 
 // ─── Slow mode ────────────────────────────────────────────────────────────────
@@ -55,9 +55,8 @@ export default function SlowModeSection({ note }: { note: (m: string) => void })
             {s === 0 ? "Off" : `${s}s`}
           </button>
         ))}
-        <span className="text-xs text-muted ml-1">
-          {slowModeHint(siteName(), mirrors)}
-        </span>
+        {/* Where it is copied, as a label (task 104): Twitch takes 3–120 s (the wiki says so). */}
+        {mirrors.map((m) => <StateLabel key={m}>{`Also on ${m}`}</StateLabel>)}
       </div>
     </section>
   );

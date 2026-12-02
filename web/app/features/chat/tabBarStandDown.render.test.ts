@@ -26,8 +26,9 @@ const { createRoot } = await import("react-dom/client");
 type Props = Parameters<typeof ChatTabBar>[0];
 const BASE: Props = {
   compactOverlay: true, compact: true, split: false, setSplitPref: () => {}, tab: "live", setTab: () => {},
-  liveUnseen: false, matrixUnseen: false, setMatrixOpened: () => {}, narrow: false,
-  contentTabs: [], contentTab: null, setContentTab: () => {}, unarmedTabs: [], onArmTab: () => {},
+  liveUnseen: false, matrixUnseen: false, setMatrixOpened: () => {},
+  rowKeys: ["live", "matrix"], arrange: { zone: "side", accepts: () => false, onDrop: () => {}, menu: () => [] },
+  contentTab: null, setContentTab: () => {}, unarmedTabs: [], onArmTab: () => {},
   onCloseContentTab: () => {}, splitAvailable: false, selectPane: () => {}, mobileHidden: false,
 };
 

@@ -27,7 +27,7 @@ export async function communityModsResponse(deps: Deps): Promise<Response> {
 
   let ladder: CommunityLadder | null = null;
   try {
-    ladder = await readCommunityLadder(deps.db, deps.env());
+    ladder = await readCommunityLadder(deps.db, deps.env(), { admin: viewer.admin });
   } catch (e) {
     (deps.log ?? console).error("[community] ladder read failed:", e instanceof Error ? e.message : e);
   }

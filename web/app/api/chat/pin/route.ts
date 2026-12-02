@@ -10,6 +10,7 @@ import { isNativePlatform, normalizePlatform } from "@/app/lib/nativePlatform";
 import { pinSnapshotFrom } from "@/app/lib/pinSnapshot";
 import { autoPinWaitMs } from "@/app/lib/votePolicy";
 import { autoPinRules } from "@/app/lib/autoPinServer";
+import { dropHomeHighlights } from "@/app/lib/homeHighlightsServer";
 
 // Pinned chat message (one active at a time — Twitch-style banner).
 //   GET    — current active pin (public; clients fetch on load, WS keeps live)
@@ -53,6 +54,9 @@ function toClient(r: PinRow): PinnedMessage {
 }
 
 async function broadcastPin(pin: ReturnType<typeof toClient> | null) {
+  // Every pin change passes here (a new pin, an expiry, Unpin, a source gone): Home's Highlights
+  // read again, so a line taken down is off Home with the banner.
+  dropHomeHighlights();
   // Best-effort — the DB row is authoritative either way
   try {
     await streamApiFetch("/chat/pin", {
@@ -74,7 +78,7 @@ async function broadcastPin(pin: ReturnType<typeof toClient> | null) {
 export async function expireAutoPinIfDue(id: number, createdAtMs: number): Promise<boolean> {
   if (autoPinWaitMs(createdAtMs, Date.now(), autoPinRules()) > 0) return false;
   const { rows } = await pool.query(
-    `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now()
+    `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now(), ended_by = 'expired'
      WHERE id = $1 AND active AND auto RETURNING id`,
     [id]
   );
@@ -94,7 +98,7 @@ export async function GET() {
   // A pin is a snapshot: a message deleted since (by a mod, or with its account) is unpinned here
   // and never served again.
   if (row && !(await sourceVisible(row.platform, Number(row.message_id), authorQuery))) {
-    await pool.query(`UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now() WHERE id = $1 AND active`, [row.id]);
+    await pool.query(`UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now(), ended_by = 'takedown' WHERE id = $1 AND active`, [row.id]);
     await broadcastPin(null);
     return Response.json({ pin: null });
   }
@@ -137,7 +141,7 @@ export async function POST(req: NextRequest) {
   try {
     await client.query("BEGIN");
     await client.query(
-      `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now() WHERE active`
+      `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now(), ended_by = 'replaced' WHERE active`
     );
     const { rows } = await client.query(
       `INSERT INTO site.pinned_messages
@@ -170,7 +174,7 @@ export async function DELETE() {
   if (me instanceof Response) return me;
 
   await pool.query(
-    `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now() WHERE active`
+    `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now(), ended_by = 'takedown' WHERE active`
   );
   await broadcastPin(null);
   return Response.json({ pin: null });

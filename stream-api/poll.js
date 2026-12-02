@@ -266,7 +266,7 @@ function createPoll({ broadcast, bufferPush, pool, persistCard }) {
 // ── Poll HTTP surface ────────────────────────────────────────────────────────
 // The engine above is created by index.js (it owns broadcast/bufferPush/
 // persistCard); these are the routes over it.
-// Same convention as radio.js's registerRadio / webhooks.js.
+// Same convention as webhooks.js.
 function registerPollRoutes(app, { pollEngine, pool, resolveCanonical, requireInternal, wrap }) {
   // Public read: current poll state (or {poll:null}). Late-joining web clients
   // and the OBS overlay fetch this on load, then apply WS pollUpdate deltas.

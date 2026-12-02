@@ -46,7 +46,7 @@ function harness({ ledgerDuplicate = false } = {}) {
   const persisted = [];
   const effects = [];
   const money = createMoney({
-    pool: { query: async () => ({ rows: [{}], rowCount: 1 }) },
+    pool: { query: async () => ({ rows: [{}], rowCount: 1 }), connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release() {}, on() {}, off() {} }) /* the account lock's own connection (task 108): nobody is being deleted */ },
     economics: { stripeNet: (usd) => usd * 0.83, formatUSD: (u) => `$${u.toFixed(2)}` },
     alert: {
       buildEventCard,

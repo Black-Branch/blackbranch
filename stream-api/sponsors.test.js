@@ -1,7 +1,7 @@
 // Tests for sponsors.js — the Fund-the-Night sponsor credit pool + clock
 // badges. No network/DB: `pool` is a
 // tiny fixture-driven fake that inspects the SQL text, same spirit as the
-// fakes in meter.test.js and timer.test.js.
+// fakes in timer.test.js.
 //
 // Run: node --test sponsors.test.js
 

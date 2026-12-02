@@ -83,6 +83,8 @@ test("layout.tsx runs the carry-forward FIRST in its first-paint script", () => 
   const layout = readFileSync(join(here, "..", "layout.tsx"), "utf8");
   const at = layout.indexOf("__html: `");
   assert.ok(at > 0, "the first-paint script is gone");
-  assert.match(layout.slice(at, at + 80), /__html: `\s*\$\{carryLegacyStorageScript\(\)\}\s*\(function\(\)\{/);
+  // Only a definition sits between the carry and the script proper: the readable-text function
+  // (textInk.ts inkScript), which reads no storage of its own.
+  assert.match(layout.slice(at, at + 120), /__html: `\s*\$\{carryLegacyStorageScript\(\)\}\s*\$\{inkScript\(\)\}\s*\(function\(\)\{/);
   assert.match(layout, /\n\}\s*$/, "vacuity: layout.tsx read to its end");
 });

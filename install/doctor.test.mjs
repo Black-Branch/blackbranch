@@ -19,11 +19,12 @@ const root = path.join(here, "..");
 // All green: a bundle in tunnel mode that is healthy in every way the doctor can see.
 const greenHost = () => ({
   v: 1, at: "2026-10-10T00:00:00Z", release: "r1", mode: "tunnel", memTotalMiB: 3922,
-  disk: [{ what: "install", freePct: 60 }, { what: "docker", freePct: 60 }], clockSynced: true, upgrades: true,
+  disk: [{ what: "install", freePct: 60 }, { what: "docker", freePct: 60 }], clockSynced: true, upgrades: true, dockerMode: "root",
   names: [{ name: "site", resolves: true }, { name: "api", resolves: true }, { name: "matrix", resolves: true }],
   tunnel: true, certs: [], answers: [{ name: "site", status: 200 }, { name: "api", status: 200 }, { name: "matrix", status: 200 }], answersVia: "public", outside: [],
   rendered: [{ file: "Caddyfile", match: true }, { file: "synapse/homeserver.yaml", match: true }], renderError: false,
   secrets: { count: 17, missing: [], masKeys: true, signingKey: true },
+  serviceAccount: { uid: 60790, own: 60790, running: { "stream-api": "60790:60790", "stream-ingest": "60790:60790", web: "60790:60790" }, stamp: "60790", hostAccount: null, hostChecked: true },
   // The community service account: its registration as rendered, its token answering as it.
   community: { registration: "match", whoami: "ok" },
   // The rendered homeserver's retention block, as days: the schema's default cap.
@@ -40,7 +41,8 @@ const greenHost = () => ({
   // A mail server set, and the last `blackbranch mail test` sent (A2-05).
   mail: { set: true, test: { v: 1, at: "2026-10-09T18:00:00Z", ok: true, code: "sent" } },
   // Every sign-in provider slot on, offered by the sign-in service, its provider answering (ADR 0154).
-  signin: { read: true, slots: Object.fromEntries(["google", "discord", "twitch", "oidc"].map((p) => [p, { on: true, complete: true, listed: true, discovery: { status: 200, issuer: true } }])) },
+  // Twitch also carries its relay's answer (stream-api's, asked from MAS's network): a wrong pair refused.
+  signin: { read: true, slots: Object.fromEntries(["google", "discord", "twitch", "oidc"].map((p) => [p, { on: true, complete: true, listed: true, discovery: { status: 200, issuer: true }, ...(p === "twitch" ? { relay: "refuses" } : {}) }])) },
   // A backup 5 hours before these facts, checked two days before them; the target answers.
   backups: { last: { at: "2026-10-09T19:00:00Z", ok: true, lastOkAt: "2026-10-09T19:00:00Z" },
     verify: { at: "2026-10-08T00:00:00Z", ok: true, failed: [] }, target: { kind: "local", repo: "ok" } },
@@ -67,8 +69,14 @@ const greenSite = () => ({
   services: { api: { reachable: true, loaded: true }, ingest: { reportedMinutesAgo: 2, loaded: true },
     platforms: [{ id: "twitch", label: "Twitch", set: true, connected: null, lastMessageMinutes: 30 }, { id: "kick", label: "Kick", set: false, connected: null, lastMessageMinutes: null }] },
   alerts: { topics: 2 },
+  webhooks: { on: true, endpoints: [{ name: "Lights", enabled: true, failingMinutes: null }, { name: "Spare", enabled: false, failingMinutes: 30 }] },
+  announce: { on: true, roomSet: true, roomName: "Alerts", account: "@announce:site.test", tokenSet: true, tokenError: null, userId: "@announce:site.test", joined: true, power: 50, postLevel: 50, notifyLevel: 50, encrypted: false, roomError: null, ping: true, onGoLive: true, last: { status: "sent", error: null } },
+  push: { on: true, keySet: true, keyError: null, keyId: "abcd1234", devices: 3, last: { status: "sent", error: null, at: "2026-11-09T12:00:00Z" } },
   // Deleted accounts whose Matrix erase has not landed yet (counts and fixed codes only).
   deletions: { matrixPending: 0, codes: [] },
+  // The Discord bridge's names are reserved for it (its door or the bundle's record says so).
+  bridgeNames: "reserved",
+  forumJanitor: { enabled: true, janitor: { state: "ok", cap: 30, dayDeleted: 2, dayRefused: 0 } },
   // The community's run log: the newest run finished 9 minutes before these facts, with nothing changed.
   community: { reconciler: true, retentionCapDays: 365,
     latest: { mode: "apply", startedAt: "2026-10-09T23:50:00Z", finishedAt: "2026-10-09T23:51:00Z", ok: true, putBack: 0, left: 0, clock: "23:51" },
@@ -79,6 +87,15 @@ const run = (mutate = () => {}, input = {}) => {
   mutate(host, site);
   return Object.fromEntries(DOCTOR.evaluate({ host, hostState: "ok", site, siteError: null, ...input }).map((r) => [r.id, r]));
 };
+
+// Task 107 item 7: a userns-remap or rootless Docker is said plainly, instead of an install that fails late.
+test("box.docker: the root daemon is ok; userns-remap and rootless are red with the fix; unreadable is grey", () => {
+  assert.equal(run()["box.docker"].status, "ok");
+  const rootless = run((h) => { h.dockerMode = "rootless"; })["box.docker"];
+  assert.equal(rootless.status, "fail"); assert.match(rootless.detail, /Docker runs rootless/);
+  assert.match(DOCTOR.CHECKS.find((c) => c.id === "box.docker").fix, /Remove userns-remap from \/etc\/docker\/daemon\.json and restart Docker/);
+  for (const v of [null, undefined, "other"]) assert.equal(run((h) => { h.dockerMode = v; })["box.docker"].status, "grey", String(v));
+});
 
 test("the installer and the doctor have one memory floor: a box install.sh accepts is never one the doctor fails", () => {
   const inInstaller = readFileSync(path.join(here, "install.sh"), "utf8").match(/^MIN_MEMORY_MIB=(\d+)$/m);
@@ -103,15 +120,16 @@ test("all green facts: every check this release makes is ok, and the later areas
     else if (id === "site.legacyId") { assert.equal(r.status, "grey"); assert.match(r.detail, /^not needed: a fresh install/); }
     else assert.equal(r.status, "ok", `${id}: ${r.detail}`);
   }
-  assert.equal(Object.keys(rows).length, 57, "vacuity: the list was read whole");
+  assert.equal(Object.keys(rows).length, 64, "vacuity: the list was read whole");
 });
 
 // One red fixture per check: [id, mutate(host, site), detail it must say].
 const RED = [
   ["box.memory", (h) => { h.memTotalMiB = 1990; }, /1990 MiB/],
   ["box.disk", (h) => { h.disk[1].freePct = 9; }, /9 % free where Docker/],
-  ["box.clock", (h) => { h.clockSynced = false; }, /not synchronised/],
+  ["box.clock", (h) => { h.clockSynced = false; }, /not synchronized/],
   ["box.upgrades", (h) => { h.upgrades = false; }, /off/],
+  ["box.docker", (h) => { h.dockerMode = "userns"; }, /user namespaces are remapped \(userns-remap\): the homeserver cannot read its own settings/],
   ["door.names", (h) => { h.names[2].resolves = false; }, /matrix\. does not resolve/],
   ["door.tls", (h) => { h.tunnel = false; }, /not connected/],
   ["door.answers", (h) => { h.answers[2].status = 502; }, /matrix\. answered 502/],
@@ -139,12 +157,16 @@ const RED = [
   ["community.retention", (h) => { h.retention = { rendered: true, defaultDays: 180, maxDays: null }; }, /^the server's retention settings do not match the cap$/],
   ["site.legacyId", (h, s) => { s.platform.legacyId = "ignored"; }, /the site ignores it/],
   ["secrets.bootstrap", (h) => { h.secrets.missing = ["TOKEN_ENC_KEY"]; }, /missing: TOKEN_ENC_KEY/],
+  ["secrets.serviceAccount", (h) => { h.serviceAccount.running.web = "1000:1000"; }, /the site runs as 1000:1000/],
   ["secrets.site", (h, s) => { s.secrets.missing = ["AUTH_SECRET"]; }, /AUTH_SECRET/],
   ["secrets.token", (h, s) => { s.secrets.token = "fail"; }, /does not decrypt/],
   ["secrets.stored", (h, s) => { s.secrets.stored.unreadable = 1; }, /1 of 2/],
   ["modules.tests", (h, s) => { s.modules[0].tests[0] = { step: "websocket", ok: false, detail: "refused" }; }, /obs: refused/],
   ["media.tunnel", (h, s) => { s.modules.push({ id: "radio", on: true, servesMedia: true, tests: [] }); }, /radio serves a media library through the tunnel/],
   ["payments.stripe", (h, s) => { s.payments.stripe.test = { ok: false, code: "not_found", detail: "not found at the provider — check the name, id or address" }; }, /not found at the provider/],
+  ["alerts.webhooks", (h, s) => { s.webhooks.endpoints[0].failingMinutes = 12; }, /^Lights: failing since 12 min ago · Spare: off$/],
+  ["alerts.announce", (h, s) => { s.announce.power = 20; }, /^@announce:site\.test has power 20 in Alerts; posting there needs 50$/],
+  ["alerts.push", (h, s) => { s.push.keySet = false; }, /^there is no push key yet/],
   ["payments.paypal", (h, s) => { s.payments.paypal.test = { ok: false, code: "wrong_target", detail: "the webhook points at another address, not this site" }; }, /another address/],
   ["services.api", (h, s) => { s.services.api.reachable = false; }, /does not answer the site/],
   ["services.ingest", (h, s) => { s.services.ingest.reportedMinutesAgo = 40; s.services.platforms[0].set = false; }, /last reported 40 min ago/],
@@ -153,6 +175,7 @@ const RED = [
   ["tts.ready", (h) => { h.tts.voiceSet = false; }, /switched on, but a voice id is not set — nothing is read aloud/],
   ["discord.bridge", (h) => { h.discord.state = "unhealthy"; }, /^on, but it does not answer: Discord or the homeserver has not let it in yet \(it keeps trying\)$/],
   ["discord.bot", (h) => { h.discordBot.guild = "absent"; }, /^the bot is not in the Discord server the community was imported from$/],
+  ["discord.names", (h, s) => { s.bridgeNames = "open"; }, /^the bridge's registration does not reserve its account names/],
   ["platforms.credentials", (h, s) => { s.platforms[0] = { id: "twitch", label: "Twitch", set: true, ok: false, detail: "rejected (HTTP 403)" }; }, /Twitch: rejected \(HTTP 403\)/],
   ["backups.age", (h) => { h.backups.last = { at: "2026-10-08T11:00:00Z", ok: true, lastOkAt: "2026-10-08T11:00:00Z" }; }, /the last good backup is 37 hours old/],
   ["backups.verify", (h) => { h.backups.verify = { at: "2026-10-09T00:00:00Z", ok: false, failed: ["tables", "signingKey"] }; }, /the last check failed \(tables and signingKey\)/],
@@ -163,8 +186,8 @@ const RED = [
 
 test("each check goes red on its own fact, says what is wrong, and carries a fix line", () => {
   const ids = DOCTOR.CHECKS.filter((c) => c.side !== "later").map((c) => c.id);
-  // modules.skipped, modules.failsafe, alerts.channel, door.outside, community.lastRun and payments.giftRefunds are amber at worst; payments.cloudflare is grey at worst.
-  assert.deepEqual([...RED.map((x) => x[0]), "modules.skipped", "modules.failsafe", "payments.cloudflare", "alerts.channel", "door.outside", "community.lastRun", "payments.giftRefunds", "ingest.liveness"].sort(), [...ids].sort(), "a red fixture for every check");
+  // modules.skipped, modules.failsafe, alerts.channel, door.outside, community.lastRun, payments.giftRefunds and discord.janitor are amber at worst; payments.cloudflare is grey at worst.
+  assert.deepEqual([...RED.map((x) => x[0]), "modules.skipped", "modules.failsafe", "payments.cloudflare", "alerts.channel", "door.outside", "community.lastRun", "payments.giftRefunds", "ingest.liveness", "discord.janitor"].sort(), [...ids].sort(), "a red fixture for every check");
   for (const [id, mutate, says] of RED) {
     const rows = run(mutate);
     assert.equal(rows[id].status, "fail", `${id} did not go red`);
@@ -175,6 +198,86 @@ test("each check goes red on its own fact, says what is wrong, and carries a fix
   }
   const skipped = run((h, s) => { s.skipped = ["obs:websocket"]; })["modules.skipped"];
   assert.equal(skipped.status, "warn"); assert.match(skipped.detail, /obs:websocket/);
+});
+
+test("alerts.webhooks: one state per endpoint by its name — ok, failing since, off; grey while the module is off or unreported", () => {
+  const row = (w) => run((h, s) => { s.webhooks = w; })["alerts.webhooks"];
+  assert.deepEqual([row(undefined).status, row(null).status], ["grey", "grey"]);
+  assert.equal(row(undefined).detail, "the chat service did not report");
+  assert.deepEqual([row({ on: false, endpoints: [] }).status, row({ on: false, endpoints: [] }).detail], ["grey", "the Webhooks module is off"]);
+  assert.deepEqual([row({ on: true, endpoints: [] }).status, row({ on: true, endpoints: [] }).detail], ["ok", "switched on, no endpoint added yet"]);
+  const good = row({ on: true, endpoints: [{ name: "Lights", enabled: true, failingMinutes: null }, { name: "Box", enabled: false, failingMinutes: 5 }] });
+  assert.deepEqual([good.status, good.detail], ["ok", "Lights: ok · Box: off"], "a switched-off endpoint's old failure is not a failure");
+  const bad = row({ on: true, endpoints: [{ name: "Lights", enabled: true, failingMinutes: 180 }] });
+  assert.deepEqual([bad.status, bad.detail], ["fail", "Lights: failing since 3 h ago"]);
+  assert.match(bad.fix, /Utility → Webhooks/);
+  assert.ok(!DOCTOR.UPDATE_CHECKS.includes("alerts.webhooks"), "an outside receiver never fails an update");
+});
+
+test("alerts.push: the key, then the last notification; grey while off or unreported", () => {
+  const row = (patch) => run((h, s) => { s.push = patch === undefined ? undefined : { ...s.push, ...patch }; })["alerts.push"];
+  const said = (r) => [r.status, r.detail];
+  assert.deepEqual(said(row(undefined)), ["grey", "the site did not report"]);
+  assert.deepEqual(said(row({ on: false })), ["grey", "the Notifications module is off"]);
+  assert.deepEqual(said(row({})), ["ok", "3 devices turned on; the last notification reached the push service"]);
+  assert.deepEqual(said(row({ devices: 1, last: null })), ["ok", "1 device turned on; none sent yet"]);
+  assert.deepEqual(said(row({ keyError: "stored credential cannot be read: authentication failed (wrong key or altered value)" })),
+    ["fail", "the push key cannot be read: stored credential cannot be read: authentication failed (wrong key or altered value)"]);
+  assert.deepEqual(said(row({ keySet: false })), ["fail", "there is no push key yet (stream-api makes one on its next start)"]);
+  assert.deepEqual(said(row({ last: { status: "failed", error: "the push service answered 403" } })), ["warn", "3 devices turned on; the last notification did not arrive: the push service answered 403"]);
+  assert.deepEqual(said(row({ last: { status: "expired", error: "the stream ended before it could be sent" } })), ["warn", "3 devices turned on; the last notification could not be sent in time: the stream ended before it could be sent"]);
+});
+
+test("alerts.announce: what is missing, in order; the ping's power is its own failure; grey while off", () => {
+  const row = (patch) => run((h, s) => { s.announce = patch === undefined ? undefined : { ...s.announce, ...patch }; })["alerts.announce"];
+  const said = (r) => [r.status, r.detail];
+  assert.deepEqual(said(row(undefined)), ["grey", "the site did not report"]);
+  assert.deepEqual(said(row({ on: false })), ["grey", "the Go-live announcements module is off"]);
+  assert.deepEqual(said(row({})), ["ok", "posts in Alerts as @announce:site.test (power 50); the go-live post is on, the ping on"]);
+  // A seat that also moderates the room is said, never hidden; one below it is not.
+  assert.deepEqual(said(row({ modLevel: 50 })), ["ok", "posts in Alerts as @announce:site.test (power 50, which also lets it moderate Alerts); the go-live post is on, the ping on"]);
+  assert.deepEqual(said(row({ power: 40, postLevel: 40, notifyLevel: 40, modLevel: 50 })), ["ok", "posts in Alerts as @announce:site.test (power 40); the go-live post is on, the ping on"]);
+  assert.deepEqual(said(row({ roomSet: false })), ["fail", "no room is chosen"]);
+  assert.deepEqual(said(row({ tokenSet: false })), ["fail", "no token is set for the announcements account"]);
+  assert.deepEqual(said(row({ tokenError: "the homeserver answered 401 M_UNKNOWN_TOKEN", userId: null })), ["fail", "the token does not work: the homeserver answered 401 M_UNKNOWN_TOKEN"]);
+  assert.deepEqual(said(row({ userId: "@someone:site.test" })), ["fail", "the token belongs to @someone:site.test, not @announce:site.test"]);
+  assert.match(row({ joined: false }).detail, /^@announce:site\.test is not in Alerts yet: invite it there/);
+  assert.equal(row({ joined: false }).status, "fail");
+  assert.deepEqual(said(row({ encrypted: true })), ["fail", "Alerts is encrypted: the announcements account cannot post into an encrypted room"]);
+  // Power to post but not to notify: the ping would reach nobody — red while the ping is on, fine while off.
+  const short = row({ power: 50, notifyLevel: 75 });
+  assert.equal(short.status, "fail");
+  assert.match(short.detail, /notifying everyone needs 75, so the go-live ping would reach nobody \(and no @everyone on Discord\)$/);
+  assert.equal(row({ power: 50, notifyLevel: 75, ping: false }).status, "ok");
+  assert.match(row({ power: 1e9 }).detail, /\(the room's creator\)/);
+  assert.equal(row({ account: null }).status, "warn");
+  assert.deepEqual(said(row({ templateError: "unknown placeholder {mood}" })), ["warn", "the go-live message cannot be used as written (unknown placeholder {mood}): the default message is posted instead"]);
+  assert.deepEqual(said(row({ last: { status: "failed", error: "the homeserver did not answer" } })), ["warn", "the last go-live post was not sent: the homeserver did not answer"]);
+  assert.match(row({ roomSet: false }).fix, /Utility → Announcements/);
+  assert.ok(!DOCTOR.UPDATE_CHECKS.includes("alerts.announce"), "a room setting never fails an update");
+});
+
+test("alerts.announce posting as the owner's own account: whose, a token that died, an admin no more — each its own red, never another account", () => {
+  const ME = { as: "me", meUser: "@casey:site.test", meName: "Casey", meAdmin: true, account: "@casey:site.test", userId: "@casey:site.test", tokenSet: true, power: 100, modLevel: 50 };
+  const row = (patch) => run((h, s) => { s.announce = { ...s.announce, ...ME, ...patch }; })["alerts.announce"];
+  const said = (r) => [r.status, r.detail];
+  // Their own power: no "also moderates" note (it is their account), no typed-id warning.
+  assert.deepEqual(said(row({})), ["ok", "posts in Alerts as Casey (@casey:site.test, power 100); the go-live post is on, the ping on"]);
+  assert.deepEqual(said(row({ meUser: null, meName: null, tokenSet: false, account: null, userId: null })), ["fail", "no account is chosen to post as: press Use my account on the Announcements page, or choose A separate account"]);
+  assert.deepEqual(said(row({ meAdmin: false })), ["fail", "Casey (@casey:site.test) is no longer an admin here, so the site does not post as them: an admin presses Use my account, or chooses A separate account"]);
+  assert.deepEqual(said(row({ tokenError: "the homeserver answered 401 M_UNKNOWN_TOKEN", userId: null })), ["fail", "the announcements token for Casey no longer works (the homeserver answered 401 M_UNKNOWN_TOKEN): press Use my account again"]);
+  assert.deepEqual(said(row({ userId: "@other:site.test" })), ["fail", "the token belongs to @other:site.test, not @casey:site.test"]);
+  assert.match(row({ power: 0 }).detail, /^Casey \(@casey:site\.test\) has power 0 in Alerts; posting there needs 50$/);
+  assert.match(row({}).fix, /Use my account/);
+  // Settings another admin (or any other path) last set: the go-live post is not sent as them.
+  assert.deepEqual(said(row({ meForeign: "the go-live message was last set by someone other than Casey, so the site does not post it as them: Casey saves it again, or choose A separate account" })),
+    ["fail", "the go-live message was last set by someone other than Casey, so the site does not post it as them: Casey saves it again, or choose A separate account (the go-live post is not sent until then)"]);
+  assert.equal(row({ meForeign: null }).status, "ok");
+  // A site that predates the choice and posts through a typed account: the site reports `as` as
+  // resolved — "account" (announceMode.ts; web's test builds it from the real unset state). It
+  // reads as a separate account always did, never as "no account is chosen".
+  const predates = { ...ME, as: "account", meUser: undefined, meName: undefined, meAdmin: undefined, account: "@announce:site.test", userId: "@announce:site.test", power: 50 };
+  assert.deepEqual(said(row(predates)), ["ok", "posts in Alerts as @announce:site.test (power 50, which also lets it moderate Alerts); the go-live post is on, the ping on"]);
 });
 
 test("mail.sends: grey when no mail server is set or not tested yet, ok when the last test was sent, red when it was not", () => {
@@ -402,10 +505,10 @@ test("updates: the feed quiet for 3 days is red, a failed read amber, a rollback
   assert.doesNotMatch(rb.detail, /chat reader|parked/, "any other failure: as before");
   assert.equal(last({ result: "not-applied", message: "a key no migration explains: X" }).status, "warn");
   assert.equal(last({ result: "interrupted", message: "stopped at step 7" }).status, "fail");
-  assert.match(last({ result: "interrupted", message: "stopped at step 7" }).fix, /blackbranch restore <snapshot> --yes/);
+  assert.match(last({ result: "interrupted", message: "stopped at step 7" }).fix, /^Run sudo blackbranch update --reconcile: it starts the site again, or goes back to the release before and its data, and lets visitors back in/);
   assert.equal(run((h) => { h.updates.last = null; })["updates.last"].detail, "no update has run on this box yet");
-  const running = run((h) => { h.updates.state = { ...h.updates.state, state: "running", to: "1.0.2", step: 4, words: "building" }; })["updates.last"];
-  assert.equal(running.status, "grey"); assert.match(running.detail, /an update to 1\.0\.2 is running — step 4 of 8: building/);
+  const running = run((h) => { h.updates.state = { ...h.updates.state, state: "running", to: "1.0.2", step: 4, words: "fetching 1.0.2's images by digest" }; })["updates.last"];
+  assert.equal(running.status, "grey"); assert.match(running.detail, /an update to 1\.0\.2 is running — step 4 of 8: fetching 1\.0\.2's images by digest/);
   assert.equal(run(() => {}, { host: null, hostState: "none" })["updates.feed"].detail, "not a bundle install");
 });
 
@@ -907,6 +1010,26 @@ const doctor = (h, args = [], extra = {}) => spawnSync("bash", [path.join(here, 
 const siteEnv = (h) => ({ BB_DOCTOR_SITE_FACTS: path.join(h, "site.json") });
 const listing = (dir) => readdirSync(dir, { recursive: true }).map(String).sort();
 
+// The front door's key (task 72) passes a closed door for the host's own checks. It reaches curl on
+// stdin (-H @-), never as an argument: an argument is in the process list for every local user.
+test("the doctor's front-door checks send the door's key on curl's stdin, never in its arguments", () => {
+  const h = home(greenSite());
+  try {
+    // An update has closed the door with its own key.
+    const key = "c0".repeat(32);
+    mkdirSync(path.join(h, "door"), { recursive: true });
+    writeFileSync(path.join(h, "door/key"), key, { mode: 0o600 }); writeFileSync(path.join(h, "door/closed"), "since=x\n");
+    const bin = path.join(h, "shim"); mkdirSync(bin);
+    writeFileSync(path.join(bin, "curl"), `#!/usr/bin/env bash\nprintf 'ARGV %s\\n' "$*" >> "${path.join(h, "curl.log")}"\nprintf 'STDIN %s\\n' "$(cat)" >> "${path.join(h, "curl.log")}"\nprintf 000\n`, { mode: 0o755 });
+    doctor(h, [], { ...siteEnv(h), PATH: `${bin}:/usr/bin:/bin` });
+    const log = readFileSync(path.join(h, "curl.log"), "utf8");
+    const argv = log.split("\n").filter((l) => l.startsWith("ARGV "));
+    assert.equal(argv.filter((l) => / -H @- https:\/\/(api\.|matrix\.)?example\.test\//.test(l)).length, 3, `vacuity: the three names were asked through the door:\n${log}`);
+    for (const l of argv) assert.ok(!l.includes(key), `the key is in curl's arguments: ${l}`);
+    assert.equal(log.split("\n").filter((l) => l === `STDIN X-Blackbranch-Door: ${key}`).length, 3, "the header arrived on stdin, once per name");
+  } finally { rmSync(h, { recursive: true, force: true }); }
+});
+
 test("blackbranch doctor prints the list, exits 1 on a red, and writes nothing but its host facts", () => {
   const h = home(greenSite());
   try {
@@ -1035,4 +1158,75 @@ test("payments.giftRefunds: a partial gift refund that covered part of a slot is
   assert.equal(run((h, s) => { delete s.payments.giftRefunds; })["payments.giftRefunds"].status, "grey", "an older site that does not report");
   const check = DOCTOR.CHECKS.find((c) => c.id === "payments.giftRefunds");
   assert.match(check.fix, /no gift was ended for that part/);
+});
+
+// discord.janitor (task 78): the forum mirror's media janitor, amber at worst — a cap hit, a refused or
+// out-of-date accounts file, or the mirror on with no janitor; grey without a door or with the mirror off.
+test("discord.janitor: ok while it works; amber on a cap hit, a refused or mismatched accounts file, or the mirror on without it; grey with no door or the mirror off; never an update check", () => {
+  const judge = (forumJanitor) => DOCTOR.evaluate({ host: greenHost(), hostState: "ok", site: { ...greenSite(), forumJanitor }, siteError: null }).find((r) => r.id === "discord.janitor");
+  assert.equal(judge({ enabled: true, janitor: { state: "ok", cap: 30, dayDeleted: 2, dayRefused: 1 } }).status, "ok");
+  for (const [j, says] of [
+    [{ state: "capHit", capHitAt: 1, cap: 30, hourLimited: 4 }, /^the media janitor's cap \(30 removals an hour\) was hit in the last day/],
+    [{ state: "refused", problem: "the accounts file may be written by others (group or world)" }, /^the media janitor deletes nothing until its accounts file is fixed: the accounts file may be written by others \(group or world\)$/],
+    [{ state: "mismatch" }, /does not name the bridge's accounts as the bridge's own registration does/],
+  ]) {
+    const r = judge({ enabled: true, janitor: j });
+    assert.equal(r.status, "warn", j.state);
+    assert.match(r.detail, says);
+    assert.equal(r.open, "discord");
+  }
+  assert.equal(judge({ enabled: true, janitor: { state: "off" } }).status, "warn", "the mirror on, files wait");
+  assert.equal(judge({ enabled: false, janitor: { state: "off" } }).status, "grey");
+  assert.equal(judge({ enabled: false, janitor: { state: "none" } }).status, "grey");
+  assert.equal(judge(undefined).status, "grey");
+  assert.ok(!DOCTOR.UPDATE_CHECKS.includes("discord.janitor"));
+});
+
+// discord.names: the forum's signed-out Discord pictures rest on the bridge's names being reserved.
+test("discord.names: reserved ok; open fails with the fix; a bridge that does not say warns; no bridge is grey", () => {
+  const judge = (bridgeNames) => DOCTOR.evaluate({ host: greenHost(), hostState: "ok", site: { ...greenSite(), bridgeNames }, siteError: null }).find((r) => r.id === "discord.names");
+  assert.equal(judge("reserved").status, "ok");
+  const open = judge("open");
+  assert.equal(open.status, "fail");
+  assert.match(open.fix, /exclusive: true/);
+  assert.equal(judge("unknown").status, "warn");
+  assert.match(judge("unknown").detail, /did not say/);
+  assert.equal(judge("none").status, "grey");
+  assert.ok(!DOCTOR.UPDATE_CHECKS.includes("discord.names"), "never an update check: the bridge answers in its own time");
+});
+
+test("the two bridge rows' Fix (task 85) says who does it and where: on the machine that runs the bridge, not in the Admin Panel; the names row clears by updating the bridge to this release's image", () => {
+  const row = (id) => DOCTOR.CHECKS.find((c) => c.id === id);
+  const janitor = row("discord.janitor"), names = row("discord.names");
+  assert.ok(janitor && names, "vacuity: both rows");
+  for (const r of [janitor, names]) {
+    assert.match(r.fix, /on the machine that runs the bridge/, r.id);
+    assert.match(r.fix, /not in the Admin Panel/, r.id);
+  }
+  assert.match(names.fix, /update the bridge to this release's image/);
+  assert.match(janitor.fix, /JANITOR\.md/, "the janitor's setup is the file that says how");
+});
+
+test("community.drift (task 85): counts only what still waits for a decision on the Community page — accounts banned outside the site and rooms not in the panel; quiet once each is decided", () => {
+  const row = (mut) => run((h, s) => mut(s.community))["community.drift"];
+  // The prod shape: 2 accounts banned by hand in 13 rooms, 2 rooms not in the panel, nothing decided.
+  const open = row((c) => { c.lastFinished = finished({ mode: "report", left: 0 }); c.outside = { banAccounts: 2, banRooms: 13, rooms: 2 }; });
+  assert.equal(open.status, "warn");
+  assert.equal(open.detail, "2 accounts banned outside the site (in 13 rooms) and 2 rooms not in the panel wait for a decision (last run at 23:51)");
+  assert.equal(open.fix, "Admin Panel → Site → Community, Made outside the site: Keep or Unban each ban, Adopt or Leave out each room.");
+  assert.equal(open.open, "community", "the fix opens the Community page");
+  assert.equal(row((c) => { c.outside = { banAccounts: 1, banRooms: 1, rooms: 0 }; }).detail, "1 account banned outside the site (in 1 room) waits for a decision (last run at 23:51)");
+  assert.equal(row((c) => { c.outside = { banAccounts: 0, banRooms: 0, rooms: 1 }; }).detail, "1 room not in the panel waits for a decision (last run at 23:51)");
+  // Every one decided (kept, unbanned, adopted, left out): quiet.
+  const quiet = row((c) => { c.outside = { banAccounts: 0, banRooms: 0, rooms: 0 }; });
+  assert.equal(quiet.status, "ok");
+  assert.equal(quiet.detail, "nothing to put back (last run at 23:51)");
+  // Something else left as it is (put-back off) is still said, apart; an older site without the facts reads as before.
+  assert.equal(row((c) => { c.lastFinished = finished({ left: 2 }); c.outside = { banAccounts: 0, banRooms: 0, rooms: 0 }; }).detail,
+    "2 things differ from the Community page and were left as they are (last run at 23:51)");
+  assert.equal(row((c) => { c.lastFinished = finished({ left: 13 }); delete c.outside; }).status, "warn");
+  // A failed run and a run that could not look after rooms still come first; junk counts are none.
+  assert.equal(row((c) => { c.lastFinished = finished({ ok: false }); c.outside = { banAccounts: 2, banRooms: 13, rooms: 2 }; }).status, "fail");
+  assert.equal(row((c) => { c.outside = { banAccounts: "2", banRooms: -1, rooms: 1.5 }; }).status, "ok");
+  assert.doesNotMatch(`${open.detail} ${open.fix}`, /power level|join rule|state event|appservice|reconciler|drift/i);
 });

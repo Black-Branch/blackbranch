@@ -12,10 +12,11 @@ import { stripComments, stripCssComments } from "./testSource.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(path.join(here, "..", rel), "utf8");
-const NUDGES = ["components/SecureAccountPromptInner.tsx", "components/PwaInstallNudge.tsx"];
+// (The encryption ask was the other nudge; since task 62 it sits in the conversation, not over it.)
+const NUDGES = ["components/PwaInstallNudge.tsx"];
 const GONE = /--bg-surface\b|--bg-surface-2\b|bgSurface2?\b|theme_surface2?\b/;
 
-test("the two nudges are glass, with no inline fill or shadow of their own", () => {
+test("the nudge is glass, with no inline fill or shadow of their own", () => {
   for (const f of NUDGES) {
     const src = stripComments(read(f));
     assert.match(src, /className="pointer-events-auto[^"]*\bglass\b/, `${f}: .glass`);

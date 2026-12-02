@@ -13,7 +13,11 @@ import { platformLabel, isRoutablePlatform } from "./platforms.ts";
 
 /** One platform the line did not reach, and why. `reason` is a short phrase for
  *  the parenthesis ("followers-only"); absent when the platform gave none. */
-export type DeliveryFailure = { platform: string; error: string; reason?: string };
+export type DeliveryFailure = { platform: string; error: string; reason?: string; follow?: FollowTarget };
+
+/** Where a followers-only refusal's Follow button goes: the channel's page on that platform, and
+ *  the streamer's name for the sentence. Written by the server from the install's settings. */
+export type FollowTarget = { url: string; name?: string };
 
 /** What the send route answers about a line that went to the site and/or platforms. */
 export type DeliveryReport = {
@@ -34,6 +38,23 @@ const TIMED_OUT_THERE = "you're timed out there";
 const CHANNEL_SUSPENDED = "channel suspended";
 const NEEDS_VERIFIED_EMAIL = "needs a verified email";
 const NEEDS_VERIFIED_PHONE = "needs a verified phone";
+/** YouTube's `youtube.liveChat` / `forbidden`: this account may not post in this chat (for example
+ *  hidden or banned there, or a members-only chat). The scope is granted, so relinking does not fix it. */
+export const NO_CHAT_PERMISSION = "no permission to post in this chat";
+
+/**
+ * A link the platform stopped honouring: its refresh was refused (site.accounts
+ * refresh_failed_at, platformTokens.ts) and only linking again fixes it. NOT `not_linked`, which
+ * said "your Kick account isn't linked" to people whose account is linked (task 83: two links
+ * aimed at on every line for days). Persistent: one note with a Reconnect button, then skipped.
+ */
+export const NEEDS_RECONNECT = "needs_reconnect";
+
+/** Why a sender found no token for the link it chose: the platform refused that link (it is
+ *  refused first in linkOrder, so the first row refused means every row is), or there is none. */
+export function noTokenFailure(link: { refreshFailed: boolean } | undefined): { error: typeof NEEDS_RECONNECT | "not_linked" } {
+  return link?.refreshFailed ? { error: NEEDS_RECONNECT } : { error: "not_linked" };
+}
 
 /**
  * Refusals that will refuse the NEXT message too: the channel's mode, or the
@@ -43,6 +64,7 @@ const NEEDS_VERIFIED_PHONE = "needs a verified phone";
  */
 const PERSISTENT_REFUSALS: ReadonlySet<string> = new Set([
   FOLLOWERS_ONLY, SUBSCRIBERS_ONLY, BANNED_THERE, CHANNEL_SUSPENDED, NEEDS_VERIFIED_EMAIL, NEEDS_VERIFIED_PHONE,
+  NO_CHAT_PERMISSION,
 ]);
 
 // Twitch's documented drop codes (Helix "Send Chat Message" → drop_reason.code),
@@ -163,9 +185,15 @@ function refusalReason(sentence: string): string {
  * 4xx with no words falls back to the sender's generic line.
  */
 export function refusalByClass(status: number, body: unknown): { refused: true; reason: string } | null {
-  if (status < 400 || status >= 500 || status === 401 || status === 404) return null;
-  const sentence = platformSentence(body);
+  const sentence = refusalWords(status, body);
   return sentence ? { refused: true, reason: refusalReason(sentence) } : null;
+}
+
+/** The same class rule's words, without the chat's standing phrases: for a refusal that is not
+ *  about a chat line (the Stream info card's writes), where "banned" names a title, not a person. */
+export function refusalWords(status: number, body: unknown): string | null {
+  if (status < 400 || status >= 500 || status === 401 || status === 404) return null;
+  return platformSentence(body);
 }
 
 /** Kick's 2xx answer: `{ data: { is_sent, message_id } }`; `is_sent: false` is a refusal. */
@@ -179,17 +207,63 @@ export function kickSendOutcome(body: unknown): SendOutcome {
   return { sent: true, ...(id != null && id !== "" ? { id: String(id) } : {}) };
 }
 
+/** A Kick chat's modes, from `/api/v2/channels/<slug>/chatroom` (`followers_mode: {enabled,
+ *  min_duration}` in minutes, `subscribers_mode: {enabled}`). NOT the channel page's
+ *  `chatroom.followers_mode` boolean: on 11-06 and 11-08 that said false while the chat was
+ *  followers-only. Null when the answer is not that shape (bot protection, an error page). */
+export type KickChatModes = { followers: boolean; followMinutes: number; subscribers: boolean };
+export function kickChatModes(body: unknown): KickChatModes | null {
+  const b = body as { followers_mode?: { enabled?: unknown; min_duration?: unknown }; subscribers_mode?: { enabled?: unknown } } | null;
+  const on = b && typeof b === "object" ? b.followers_mode?.enabled : undefined;
+  if (typeof on !== "boolean") return null;
+  const min = Number(b!.followers_mode?.min_duration);
+  return { followers: on, followMinutes: Number.isFinite(min) && min > 0 ? min : 0, subscribers: b!.subscribers_mode?.enabled === true };
+}
+
+/** One sender's standing in a Kick channel, from `/api/v2/channels/<slug>/users/<name>`:
+ *  when they followed (ms, null = not following), whether a ban or a running timeout holds them,
+ *  whether they subscribe, and whether the chat's modes pass them by (the channel's owner or a
+ *  moderator: on 11-08 the owner's copies landed without following). Null when not that shape. */
+export type KickStanding = { followingSince: number | null; banned: "permanent" | "timeout" | null; subscribed: boolean; exempt: boolean };
+export function kickStanding(body: unknown, now: number = Date.now()): KickStanding | null {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !("following_since" in body)) return null;
+  const b = body as { following_since?: unknown; banned?: unknown; subscribed_for?: unknown; is_channel_owner?: unknown; is_moderator?: unknown };
+  const since = typeof b.following_since === "string" ? Date.parse(b.following_since) : NaN;
+  let banned: KickStanding["banned"] = null;
+  if (b.banned && typeof b.banned === "object") {
+    const ban = b.banned as { permanent?: unknown; expires_at?: unknown };
+    const ends = typeof ban.expires_at === "string" ? Date.parse(ban.expires_at) : NaN;
+    if (ban.permanent === true || (ban.permanent !== false && Number.isNaN(ends))) banned = "permanent";
+    else if (Number.isNaN(ends) || ends > now) banned = "timeout";
+  }
+  return {
+    followingSince: Number.isNaN(since) ? null : since, banned, subscribed: Number(b.subscribed_for) > 0,
+    exempt: b.is_channel_owner === true || b.is_moderator === true,
+  };
+}
+
 /**
- * Kick's bare 403 ("Forbidden", no sentence to read) on a chat send, classified per CHANNEL
- * (contract 10): Kick says the same word for a followers-only chat, a ban and a missing grant. A
- * channel whose chat Kick reports as followers-only (`followersOnly` true) → a followers-only
- * refusal: viewer-actionable, one note per session. Anything else — not followers-only, or the
- * mode could not be read — is not assumed: silent like infrastructure, and the
- * route logs its shape.
+ * Kick's bare 403 ("Forbidden", no sentence to read) on a chat send. Kick says the same word for
+ * a followers-only chat, a ban, a timeout and a subscribers-only chat, so it is decided from the
+ * two things Kick does publish (ADR 0151): the chat's modes and the sender's standing.
+ *   banned / timed out (standing)                      → banned there / timed out there
+ *   subscribers-only chat, sender not subscribed       → subscribers-only
+ *   followers-only chat, sender not following (or for
+ *   less than the chat's minimum follow time)          → followers-only: one note with Follow
+ *   either signal unreadable                           → `kick.http_403`, silent infrastructure
+ *   both read, nothing explains it                     → `kick.http_403_unexplained`, silent
+ * Never assumed: a cause the signals do not show is logged, not told to the sender.
  */
-export function kickForbiddenOutcome(followersOnly: boolean | null): { refused: true; reason: string } | Unavailable {
-  if (followersOnly === true) return { refused: true, reason: FOLLOWERS_ONLY };
-  return { error: UNAVAILABLE, reason: "upstream", code: "kick.http_403" };
+export function kickForbiddenOutcome(modes: KickChatModes | null, standing: KickStanding | null, now: number = Date.now()): { refused: true; reason: string } | Unavailable {
+  if (standing?.banned === "permanent") return { refused: true, reason: BANNED_THERE };
+  if (standing?.banned === "timeout") return { refused: true, reason: TIMED_OUT_THERE };
+  if (!modes || !standing) return { error: UNAVAILABLE, reason: "upstream", code: "kick.http_403" };
+  if (standing.exempt) return { error: UNAVAILABLE, reason: "upstream", code: "kick.http_403_unexplained" };
+  if (modes.subscribers && !standing.subscribed) return { refused: true, reason: SUBSCRIBERS_ONLY };
+  if (modes.followers && (standing.followingSince === null || now - standing.followingSince < modes.followMinutes * 60_000)) {
+    return { refused: true, reason: FOLLOWERS_ONLY };
+  }
+  return { error: UNAVAILABLE, reason: "upstream", code: "kick.http_403_unexplained" };
 }
 
 /** A JSON body's SHAPE for a log line — keys and value types, two levels deep, never a value:
@@ -239,6 +313,11 @@ export function youtubeErrorOutcome(status: number, body: string): Unavailable |
   if (rate) return { error: UNAVAILABLE, reason: "rate_limited", code: `youtube.${String(rate.reason)}` };
   // The viewer unchecked "Manage your YouTube account" on Google's consent screen: re-linking fixes it.
   if (status === 403 && /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT/.test(body)) return { error: "missing_scope" };
+  // The chat refusing this account ("…because of insufficient permissions." — Google's words, but not
+  // about the OAuth scope: prod's 25 answers came on links holding it). Standing, so persistent.
+  if (status === 403 && errs.some((e) => e.domain === "youtube.liveChat" && e.reason === "forbidden")) {
+    return { error: "refused", reason: NO_CHAT_PERMISSION };
+  }
   // Google's 429 is always its own rate limit, whatever its words say.
   const refusal = status === 429 ? null : refusalByClass(status, parsed);
   if (refusal) return { error: "refused", reason: refusal.reason };
@@ -273,8 +352,17 @@ export function thrownFailure(err: unknown, now: number = Date.now(), log: Pick<
 }
 
 /** A platform sender's failure as the route reports it — never its provider `code`. */
-export function failureOf(platform: string, r: { error: string; reason?: string }): DeliveryFailure {
-  return { platform, error: r.error, ...(r.reason ? { reason: r.reason } : {}) };
+export function failureOf(platform: string, r: { error: string; reason?: string; follow?: FollowTarget }): DeliveryFailure {
+  const follow = followTargetOf(r.follow);
+  return { platform, error: r.error, ...(r.reason ? { reason: r.reason } : {}), ...(follow ? { follow } : {}) };
+}
+
+/** A follow target the client may render as a link: an https URL and a short plain name, else none. */
+function followTargetOf(raw: unknown): FollowTarget | undefined {
+  const f = raw as { url?: unknown; name?: unknown } | null | undefined;
+  if (!f || typeof f.url !== "string" || f.url.length > 200 || !/^https:\/\/[^\s"'<>]+$/.test(f.url)) return undefined;
+  const name = tidy(f.name);
+  return { url: f.url, ...(name && name.length <= 40 ? { name } : {}) };
 }
 
 /**
@@ -284,7 +372,9 @@ export function failureOf(platform: string, r: { error: string; reason?: string 
  *   class          | what                                                     | the viewer sees
  *   ---------------|----------------------------------------------------------|-------------------------------
  *   persistent     | refused: followers-only, subscribers-only, banned there, | one note per session; the
- *                  | channel suspended, needs a verified email / phone        | platform skipped until re-picked
+ *                  | channel suspended, needs a verified email / phone, no    | platform skipped until re-picked
+ *                  | permission in that chat (YouTube); needs_reconnect (the  | (a dead link's note carries
+ *                  | platform refused the link's refresh)                     | Reconnect → Linked accounts)
  *   transient      | refused: duplicate, unique-chat, emote-only, slow mode,  | a note at most once per platform
  *                  | timed out there (a moderator's timeout), AutoMod,        | per window; the ⊘ on the line
  *                  | blocked term, any other 4xx in the platform's words;     |
@@ -301,6 +391,7 @@ export function failureOf(platform: string, r: { error: string; reason?: string 
  */
 export function deliveryFailureKind(f: DeliveryFailure): "persistent" | "transient" | "infrastructure" {
   if (f.error === UNAVAILABLE) return "infrastructure";
+  if (f.error === NEEDS_RECONNECT) return "persistent";
   return f.error === "refused" && f.reason != null && PERSISTENT_REFUSALS.has(f.reason) ? "persistent" : "transient";
 }
 
@@ -319,6 +410,13 @@ export function skipPlatformsFrom(body: unknown): Set<string> {
   const out = new Set<string>();
   for (const p of raw.slice(0, MAX_SKIP)) if (typeof p === "string" && isRoutablePlatform(p)) out.add(p);
   return out;
+}
+
+/** Where the route says a line's copy landed: `platforms` for a fan-out, `sentTo` for one platform. */
+export function deliveredPlatforms(d: unknown): string[] {
+  const r = d as { platforms?: unknown; sentTo?: unknown } | null;
+  if (Array.isArray(r?.platforms)) return r.platforms.filter((p): p is string => typeof p === "string" && isRoutablePlatform(p));
+  return typeof r?.sentTo === "string" && isRoutablePlatform(r.sentTo) ? [r.sentTo] : [];
 }
 
 /** What stream-api's /chat/native answered, as far as the sender is concerned:
@@ -341,6 +439,7 @@ function failureClause(f: DeliveryFailure): string {
     case "refused": return `${label} refused it${f.reason ? ` (${f.reason})` : ""}`;
     case "not_live": return `${label} isn't live`;
     case "not_linked": return `your ${label} account isn't linked`;
+    case NEEDS_RECONNECT: return `your ${label} link stopped working (reconnect it in Settings → Linked accounts)`;
     case "missing_scope": return `your ${label} link needs re-linking (Settings → Linked accounts)`;
     case "crosspost_locked": return `posting to ${label} is paused right now`;
     case "command_native_only": return `commands aren't sent to ${label}`;

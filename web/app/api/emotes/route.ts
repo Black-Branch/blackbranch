@@ -4,6 +4,7 @@ import { sliceDecision } from "@/app/lib/emoteManifestGuard";
 import { twitchAppToken, twitchClientId } from "@/app/lib/twitch";
 import { usageTokensWithin, stickerTokensWithin, mergeRanks } from "@/app/lib/emoteUsageServer";
 import { instanceString } from "@/app/lib/instanceConfigServer";
+import { emoteProviderFetch } from "@/app/lib/emoteProviderFetch";
 
 export const dynamic = "force-dynamic";
 
@@ -51,8 +52,8 @@ export async function getManifest(): Promise<EmoteMap> {
 
 /** The manifest if it is ready within `ms`, else `{}`. For the pages that
  *  inline an emote slice into their HTML (emoteSubset.ts): a COLD manifest —
- *  the first request after every deploy — rebuilds from four providers with
- *  no fetch timeout of its own, and that must never hold the page's HTML. The
+ *  the first request after every deploy — rebuilds from four providers, each
+ *  given seconds to answer (emoteProviderFetch.ts), and that must never hold the page's HTML. The
  *  rebuild keeps running and is warm for the next request; the page just
  *  renders its emotes as text this once, and the client fills them in. */
 export function manifestWithin(ms = 1500): Promise<EmoteMap> {
@@ -90,7 +91,7 @@ async function fetchTwitchEmotes(broadcasterId: string): Promise<EmoteMap> {
   const token = await twitchAppToken();
   if (!token) return {};
   try {
-    const res = await fetch(`https://api.twitch.tv/helix/chat/emotes?broadcaster_id=${broadcasterId}`, {
+    const res = await emoteProviderFetch(`https://api.twitch.tv/helix/chat/emotes?broadcaster_id=${broadcasterId}`, {
       headers: { Authorization: `Bearer ${token}`, "Client-Id": twitchClientId() },
       ...FETCH_OPTS,
     });
@@ -127,7 +128,7 @@ const bttvEntry = (e: BttvEmote): [string, EmoteInfo] => [
 
 async function fetchBTTVChannel(userId: string): Promise<EmoteMap> {
   try {
-    const res = await fetch(`https://api.betterttv.net/3/cached/users/twitch/${userId}`, FETCH_OPTS);
+    const res = await emoteProviderFetch(`https://api.betterttv.net/3/cached/users/twitch/${userId}`, FETCH_OPTS);
     if (!res.ok) return {};
     const data: { channelEmotes: BttvEmote[]; sharedEmotes: BttvEmote[] } = await res.json();
     return Object.fromEntries([...(data.channelEmotes ?? []), ...(data.sharedEmotes ?? [])].map(bttvEntry));
@@ -140,7 +141,7 @@ async function fetchBTTVChannel(userId: string): Promise<EmoteMap> {
 // first in the merge, so a channel emote of the same name wins).
 async function fetchBTTVGlobal(): Promise<EmoteMap> {
   try {
-    const res = await fetch("https://api.betterttv.net/3/cached/emotes/global", FETCH_OPTS);
+    const res = await emoteProviderFetch("https://api.betterttv.net/3/cached/emotes/global", FETCH_OPTS);
     if (!res.ok) return {};
     const data: BttvEmote[] = await res.json();
     return Object.fromEntries((data ?? []).map(bttvEntry));
@@ -168,7 +169,7 @@ function ffzSetsToMap(data: FfzSets): EmoteMap {
 
 async function fetchFFZ(channel: string): Promise<EmoteMap> {
   try {
-    const res = await fetch(`https://api.frankerfacez.com/v1/room/${channel}`, FETCH_OPTS);
+    const res = await emoteProviderFetch(`https://api.frankerfacez.com/v1/room/${channel}`, FETCH_OPTS);
     if (!res.ok) return {};
     return ffzSetsToMap(await res.json());
   } catch { return {}; }
@@ -176,7 +177,7 @@ async function fetchFFZ(channel: string): Promise<EmoteMap> {
 
 async function fetchFFZGlobal(): Promise<EmoteMap> {
   try {
-    const res = await fetch("https://api.frankerfacez.com/v1/set/global", FETCH_OPTS);
+    const res = await emoteProviderFetch("https://api.frankerfacez.com/v1/set/global", FETCH_OPTS);
     if (!res.ok) return {};
     // Only the default sets are meant for everyone (the payload can carry more).
     const data: FfzSets & { default_sets?: number[] } = await res.json();
@@ -251,7 +252,7 @@ function stvBestUrl(e: StvEmote): string {
 // byte-identical apart from the URL segment (7TV keys users by platform link).
 async function fetch7TVUser(connection: "twitch" | "kick", userId: string): Promise<EmoteMap> {
   try {
-    const res = await fetch(`https://7tv.io/v3/users/${connection}/${userId}`, FETCH_OPTS);
+    const res = await emoteProviderFetch(`https://7tv.io/v3/users/${connection}/${userId}`, FETCH_OPTS);
     if (!res.ok) return {};
     const data: { emote_set?: { emotes: StvEmote[] } } = await res.json();
     const emotes = data.emote_set?.emotes ?? [];
@@ -263,7 +264,7 @@ async function fetch7TVUser(connection: "twitch" | "kick", userId: string): Prom
 
 async function fetch7TVGlobal(): Promise<EmoteMap> {
   try {
-    const res = await fetch("https://7tv.io/v3/emote-sets/global", FETCH_OPTS);
+    const res = await emoteProviderFetch("https://7tv.io/v3/emote-sets/global", FETCH_OPTS);
     if (!res.ok) return {};
     const data: { emotes?: StvEmote[] } = await res.json();
     return Object.fromEntries(

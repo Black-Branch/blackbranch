@@ -158,5 +158,5 @@ test("the ban route: POST asks before a ban is written over a permanent one", ()
 });
 
 test("vacuity anchor: the route scan read to the end of the file", () => {
-  assert.match(ROUTE, /return Response\.json\(\{ ok: true, batchId, platforms: \[\.\.\.platforms\] \}\);\s*\}\s*$/);
+  assert.match(ROUTE, /return Response\.json\(\{ ok: true, target: targetId \?\? canonicalId, who: \(await reachedText\(targets, named\)\) \?\? named\.who, batchId, platforms: \[\.\.\.platforms\], accounts: targets\.length \}\);\s*\}\s*$/);
 });

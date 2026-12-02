@@ -68,7 +68,7 @@ test("2: the webhook's subscription writer stores Stripe's cancel_at_period_end 
   }
 });
 
-test("2b: the subscription writer has ONE importer, the billing webhook route", () => {
+test("2b: the subscription writer has ONE importer, the billing webhook's post-verification path — reached only from the route after constructEvent and from the money hold's replay of what the route kept", () => {
   const importers: string[] = [];
   const walk = (dir: string) => {
     for (const e of readdirSync(join(web, dir), { withFileTypes: true })) {
@@ -82,8 +82,29 @@ test("2b: the subscription writer has ONE importer, the billing webhook route", 
   walk("app");
   walk("lib");
   assert.ok(importers.length > 0, "found no importer at all — this scan is measuring nothing");
-  assert.deepEqual(importers, ["app/api/billing/webhook/route.ts"],
+  assert.deepEqual(importers, ["app/lib/stripeWebhookApply.ts"],
     "only the billing webhook may write subscription tier/status");
+  // …and that module's importers (task 79): the route, which verifies before it calls it, and the
+  // replay in instrumentation.ts (outside app/ and lib/), which applies only lines the route kept
+  // after verifying them.
+  const applyImporters: string[] = [];
+  const walk2 = (dir: string) => {
+    for (const e of readdirSync(join(web, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) { if (e.name !== "node_modules") walk2(rel); continue; }
+      if (!/\.(ts|tsx|mjs|js)$/.test(e.name) || /\.test\.(ts|tsx|mjs)$/.test(e.name)) continue;
+      if (/["'][^"']*\/stripeWebhookApply(\.ts)?["']/.test(stripComments(read(rel)))) applyImporters.push(rel);
+    }
+  };
+  walk2("app");
+  walk2("lib");
+  assert.deepEqual(applyImporters, ["app/api/billing/webhook/route.ts"]);
+  const route = stripComments(read("app/api/billing/webhook/route.ts"));
+  assert.ok(route.indexOf("stripe.webhooks.constructEvent(raw, sig, secret)") > 0
+    && route.indexOf("stripe.webhooks.constructEvent(raw, sig, secret)") < route.indexOf("keepMoneyEvent(")
+    && route.indexOf("keepMoneyEvent(") < route.indexOf("await applyStripeEvent(event)"), "verify, then keep or apply");
+  const boot = stripComments(read("instrumentation.ts"));
+  assert.match(boot, /stripe: \(\{ raw \}\) => applyStripeEvent\(JSON\.parse\(String\(raw\)\)\),/, "the replay applies the kept bytes and nothing else");
 });
 
 test("3: /api/me returns the flag and who the current gift came from", () => {
@@ -115,8 +136,10 @@ test("5: SupportContent shows the status line, the ledger, and refreshes the led
   const src = read("app/components/SupportContent.tsx");
   assert.match(src, /<\/div>\s*\);\s*\}\s*$/, "END of SupportContent.tsx not read");
   const s = stripComments(src);
-  assert.match(s, /import \{ subscriptionStatusLine, queuedGiftLine, giftSubscribeNotes, giftPurchaseLine, giftReceivedLine, type GiftPurchaseView, type GiftReceivedView \} from "@\/app\/lib\/supportStatus";/);
+  assert.match(s, /import \{ subscriptionStatusLine, supporterPill, queuedGiftLine, giftSubscribeNotes, giftPurchaseLine, giftReceivedLine, type GiftPurchaseView, type GiftReceivedView \} from "@\/app\/lib\/supportStatus";/);
   assert.doesNotMatch(s, /giftLedgerServer/, "the client must never import the pool-backed module, not even for a type");
+  // The pill beside the status line comes from the same file's one rule (a card trial is not "Active").
+  assert.match(s, /\{supporterPill\(\{ subStatus: me\?\.subStatus, paypalPastDue: paypalRecords\.some\(\(r\) => r\.status === "past_due"\) \}\)\}/);
   // The old two lines are gone — one status line replaces both.
   assert.doesNotMatch(s, /"Access ends" : "Renews"/, "the unreachable 'Access ends' branch is replaced");
   assert.doesNotMatch(s, /Supporter via gift\s*\{/, "the old gift line is replaced by the status line");

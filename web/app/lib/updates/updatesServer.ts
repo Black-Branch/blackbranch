@@ -10,6 +10,7 @@
 import { DOCTOR } from "../doctor.generated.mjs";
 import type { DoctorRow } from "../doctor.generated.mjs";
 import { answers, hostFile, hostRequestsAvailable, hostResult, requestHost, RELEASE_VERSION } from "../hostRequests.ts";
+import { moneyKeptNow, moneyKeptWords } from "./moneyKept.ts";
 
 type UpdateCheck = {
   at: string; ok: boolean; readAt: string | null; channel: string; current: string;
@@ -33,6 +34,8 @@ export type UpdatesView = {
   live: boolean | null;
   /** Set when a button's request could not be made or answered. */
   note?: string;
+  /** The money kept during the last update (task 79): the sentence and how it is shown, or null. */
+  money: { text: string; tone: "ok" | "warn" | "muted" } | null;
 };
 
 const v1 = <T>(x: unknown): T | null => (x && typeof x === "object" && (x as { v?: unknown }).v === 1 ? (x as T) : null);
@@ -60,7 +63,8 @@ export async function updatesView(note?: string, live: boolean | null = null): P
   // The doctor's rows, on the same facts the box's own doctor reads (host.updates).
   const rows = DOCTOR.evaluate({ host: bundle ? { at, updates } : null, hostState: bundle ? "ok" : "none", site: {}, siteError: null })
     .filter((r) => r.area === "Updates");
-  return { bundle, rows, ...updates, at, live, ...(note ? { note } : {}) };
+  const money = bundle ? moneyKeptWords(moneyKeptNow()) : null;
+  return { bundle, rows, ...updates, at, live, money, ...(note ? { note } : {}) };
 }
 
 async function waitFor(verb: "update-check" | "update", requestedAt: string, waitMs: number) {

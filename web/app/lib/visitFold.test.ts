@@ -73,3 +73,34 @@ test("the event names are the ones the hosts listen for", () => {
   assert.equal(OPEN_HOME_EVENT, "bb:open-home");
   assert.equal(OPEN_LIVE_EVENT, "bb:open-live");
 });
+
+// Task 65: the server paints the visit's shape for a device with nothing stored, so nothing moves
+// after the first paint. Its fold must be exactly what foldForVisit would leave on that device.
+test("the first paint is the visit's own shape in every stream state — the visit rule has nothing left to change", async () => {
+  const { firstPaintFor } = await import("./visitFold.ts");
+  for (const live of [false, true]) for (const community of [false, true]) for (const playlist of [false, true]) for (const narrow of [false, true]) {
+    const paint = firstPaintFor({ live, community: !live && community, playlist, offlineTab: "live" });
+    const v = foldForVisit({ live, community: !live && community, narrow, storedPlayerMode: paint.playerMode, storedPanelMode: null });
+    assert.equal(v.player, null, `live=${live} community=${community} playlist=${playlist} narrow=${narrow}: the visit rule refolds the painted player (${v.player})`);
+  }
+});
+
+test("the first paint's tab is where the status poll's first answer goes: live → Live, anything featured → Featured, else the offline tab", async () => {
+  const { firstPaintFor } = await import("./visitFold.ts");
+  const { edgeTab } = await import("./playerSource.ts");
+  const cases = [
+    { live: true, community: false, playlist: false, want: { tab: "live", playerMode: null } },
+    { live: false, community: true, playlist: false, want: { tab: "community", playerMode: null } },
+    { live: false, community: true, playlist: true, want: { tab: "community", playerMode: null } },
+    // A playlist alone: the Featured tab plays it, the player stays folded (the default k keeps).
+    { live: false, community: false, playlist: true, want: { tab: "community", playerMode: "none" } },
+    { live: false, community: false, playlist: false, want: { tab: "radio", playerMode: "none" } },
+  ] as const;
+  for (const c of cases) {
+    const paint = firstPaintFor({ live: c.live, community: c.community, playlist: c.playlist, offlineTab: "radio" });
+    assert.deepEqual(paint, c.want);
+    // The poll's edge from "nothing on" lands on the same tab (or stays, when nothing is on).
+    const edge = edgeTab({ live: false, primaryOn: false }, { live: c.live, primaryOn: c.live || c.community || c.playlist }, "radio");
+    assert.equal(edge ?? "radio", paint.tab);
+  }
+});

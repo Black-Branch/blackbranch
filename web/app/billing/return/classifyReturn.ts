@@ -18,7 +18,7 @@ export function classifyReturn(
   if (status === "open") {
     return {
       heading: "Payment not completed",
-      body: "The payment was cancelled or didn't go through. You can head back and try again — nothing was charged.",
+      body: "The payment was canceled or didn't go through. You can head back and try again — nothing was charged.",
     };
   }
   if (status === "expired") {

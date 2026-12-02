@@ -31,6 +31,16 @@ curl -fsSL https://blackbranch.app/install.sh | sudo bash -s -- --domain example
 Until the first stable release, blackbranch.app serves the beta installer at that address, so a box
 installed this way follows the beta channel.
 
+`cut` also writes `<installer>.sha256` (its `sha256sum -c` line) and `<installer>.sig` (an OpenSSH
+signature, namespace `blackbranch-installer`, by the same release key — `install/update/sshsig.mjs`).
+They are published beside the installer on the site and, by a person, on the public repository's
+GitHub release (`cut` prints the `gh release create` line), so the installer can be checked against a
+second account before it runs (the public README's "Checked against a second place first").
+`tools/release.mjs verify --installer <file> --key install/release-key.pub` checks the three files;
+`tools/release.mjs ssh-key --key install/release-key.pub` prints the key as an allowed-signers line.
+Updates need none of this: a box checks every feed against `.env`'s `BB_RELEASE_KEY`, the key it was
+installed with, using its installed release's verifier — a new release cannot bring a new key.
+
 A checkout follows the stable channel, which has no release yet; `blackbranch update --channel beta`
 moves it to the previews.
 
@@ -68,8 +78,8 @@ In `direct` and `internal` mode every container resolves the three names to cadd
 publicly and go through the tunnel. There are no certificates inside the box to answer with.
 
 The installer installs Docker Engine if it is missing, writes `/opt/blackbranch/.env` with a random
-value for every secret (mode 600, never printed), pulls the site's image and builds the other apps'
-images on the box, starts everything and waits until every service is healthy. **Running it again changes nothing.**
+value for every secret (mode 600, never printed), pulls a release's images by digest (installed from a checkout,
+it builds the project's own images on the box instead), starts everything and waits until every service is healthy. **Running it again changes nothing.**
 
 ## First boot: the setup link
 
@@ -110,7 +120,7 @@ the baseline shows the setup pages.
 |---|---|
 | `/opt/blackbranch/.env` | The one place for this install's values and secrets. **Back it up**: its secrets exist nowhere else |
 | `/opt/blackbranch/compose.yaml` | The bundle (`compose.public.yaml` adds ports 80/443 in direct/internal mode) |
-| `/opt/blackbranch/releases/<version>/` | Each release's source; the images and the site are built from it. `release/` points at the one in use; an update keeps the one before it to go back to |
+| `/opt/blackbranch/releases/<version>/` | Each release's source. `release/` points at the one in use; an update keeps the one before it to go back to |
 | `/opt/blackbranch/rendered/` | Generated from `.env` (and the federation switch). Never edit by hand: the next render overwrites it. It holds `Caddyfile` (the router), `synapse/homeserver.yaml` + `log.config`, `mas/config.yaml` |
 | `/opt/blackbranch/matrix/mas-keys.yaml` | The sign-in service's signing keys, generated once. **Back it up** with `.env` |
 | `/opt/blackbranch/requests/`, `results/` | Where the site asks the host for a fixed action, and reads the answer (below) |
@@ -120,8 +130,8 @@ Services: `postgres` (one server; databases `stream`, `synapse`, `mas`, each wit
 `migrate` (one-shot: the baseline on an empty database, then newer migrations), `stream-api`,
 `stream-ingest`, `web` (the site), `caddy` (the router), `cloudflared`
 (tunnel mode), and the community's chat server: `synapse` (the homeserver) and `mas` (its sign-in
-service). The Discord bridge, `ooye` (Out Of Your Element, built here from its pinned upstream source:
-`install/ooye/`; its licence and source: `docs/public/licences.md`), runs only with `discord` in
+service). The Discord bridge, `ooye` (Out Of Your Element, from its pinned upstream source:
+`install/ooye/`; its license and source: `docs/public/licences.md`), runs only with `discord` in
 `COMPOSE_PROFILES`; it is off on a new install, and the doctor's "Discord bridge" row reads "off" until
 `DISCORD_BOT_TOKEN` is set. Its connection and the Admin Panel's Discord page arrive in a later release.
 
@@ -253,9 +263,9 @@ blackbranch alerts check|test      the daily check that alerts on low disk, cert
 ## Updates
 
 A **release** is one version that pins everything on the box: the source of the apps (a tarball the
-box checks by its sha256; stream-api, stream-ingest and the backup tool are built from it as at
-install) and every image (**the site's own, prebuilt**, the database, the chat server and its sign-in
-service, the router, the tunnel, the backup tool's and the build's base) by digest, so a re-published
+box checks by its sha256) and every image, **ready-made** (the site, stream-api, stream-ingest, the
+backup tool and the Discord bridge, the database, the chat server and its sign-in service, the router,
+the tunnel) by digest, so a re-published
 tag can never change what a release is. The project announces the newest
 release on each channel in a **signed feed** (`<BB_UPDATE_FEED>/<channel>.json`, by default
 `https://blackbranch.app/releases/stable.json`). The box checks the signature with the key it was
@@ -278,8 +288,7 @@ for three days says so on the doctor page and in `blackbranch doctor`.
    one folder), and unpack it as `releases/<version>/`;
 3. run the release's `.env` migrations on a **copy** of `.env` (`install/migrations/`). It stops here,
    naming the key, if `.env` would hold a key the release does not know or lack one it needs;
-4. fetch every image by digest (the site's among them), build the release's own images (tagged with
-   its version), and check that its router, Synapse and sign-in templates render with the migrated
+4. fetch every image by digest, and check that its router, Synapse and sign-in templates render with the migrated
    `.env`;
 5. start the release's site beside the running one, with the migrated `.env`, and check it answers
    (then remove it; the running site keeps serving);

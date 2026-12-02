@@ -12,6 +12,7 @@ The repository's own checks, generators and release tool. Run each from the repo
 | `gen-instance-schema.mjs` | Writes each package's generated copies of the shared lists in `config/` (the settings schema, the doctor's checks, the AI adapter); `--check` fails when a copy differs. |
 | `gen-platform-docs.mjs` | Writes `docs/public/platforms/*.md` from the setup lists in `config/`; `--check` fails when a page differs. |
 | `check-migration-commit.mjs` | Fails when anything follows a migration's own `COMMIT`. |
-| `release.mjs` | Cuts a signed release: the source tarball, the signed feed and the one-line installer. |
+| `check-migration-numbers.mjs` | Fails on two migrations with one number, a missing number, a name the runner would skip, or a Doctor `SCHEMA_VERSION` that is not the highest. |
+| `release.mjs` | Cuts a signed release: the source tarball, the signed feed and the one-line installer; signs the same release again (`resign`) before its feed expires. |
 | `secrets-scan.sh` | Scans a directory for secrets with gitleaks, pinned by version and checksum. |
 | `public-suites.sh` | Runs every package's test suite the way CI does, with no production database in reach. |

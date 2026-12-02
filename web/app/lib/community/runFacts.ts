@@ -3,6 +3,8 @@
 // config/doctor.mjs's (community.drift, community.lastRun). Never a run's error text or its
 // entries: those can name rooms and the server, and the doctor's facts hold fixed words only.
 
+import { outsideNow } from "./outsideChangesServer.ts";
+
 type Queryable = { query: <R extends object>(sql: string, params?: unknown[]) => Promise<{ rows: R[] }> };
 
 /** One run as the doctor reads it. `putBack`: what the run put back the way the Community page has
@@ -12,9 +14,13 @@ export type RunFact = {
   mode: string; startedAt: string; finishedAt: string | null; ok: boolean | null; putBack: number; left: number;
   warns: Record<string, number>; clock: string;
 };
-export type RunFacts = { latest: RunFact | null; lastFinished: RunFact | null };
+/** Made outside the site (task 85): what still waits for the owner's decision on the Community page —
+ *  accounts banned by hand (and the rooms they are banned in), rooms not in the panel. null when the
+ *  decisions could not be read: the bans are then counted in `left`, as before. */
+export type OutsideFacts = { banAccounts: number; banRooms: number; rooms: number };
+export type RunFacts = { latest: RunFact | null; lastFinished: RunFact | null; outside: OutsideFacts | null };
 
-type RunRow = { mode: string; started_at: Date | string; finished_at: Date | string | null; ok: boolean | null; put_back: number; left_as_is: number; warns: unknown };
+type RunRow = { mode: string; started_at: Date | string; finished_at: Date | string | null; ok: boolean | null; put_back: number; left_as_is: number; left_bans: number; warns: unknown };
 
 // Counted in the database, so a run that touched a whole community is two numbers here. An entry
 // put back carries `putBack: true` (install/matrix/reconcile-core.mjs); a note is op "warn".
@@ -23,7 +29,9 @@ const RUN_COLUMNS = `
          (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(applied) = 'array' THEN applied ELSE '[]'::jsonb END) e
            WHERE e->>'putBack' = 'true')::int AS put_back,
          (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(drift) = 'array' THEN drift ELSE '[]'::jsonb END) e
-           WHERE COALESCE(e->>'op', '') <> 'warn')::int AS left_as_is,
+           WHERE COALESCE(e->>'op', '') <> 'warn' AND COALESCE(e->>'kind', '') <> 'ban')::int AS left_as_is,
+         (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(drift) = 'array' THEN drift ELSE '[]'::jsonb END) e
+           WHERE e->>'op' IS NULL AND e->>'kind' = 'ban')::int AS left_bans,
          (SELECT COALESCE(jsonb_object_agg(code, n), '{}'::jsonb) FROM (
             SELECT e->>'code' AS code, count(*)::int AS n
               FROM jsonb_array_elements(CASE WHEN jsonb_typeof(drift) = 'array' THEN drift ELSE '[]'::jsonb END) e
@@ -54,11 +62,12 @@ export function clockOf(at: string, timeZone: string | null): string {
   return `${fmt("UTC")} UTC`;
 }
 
-function fact(r: RunRow | undefined, timeZone: string | null): RunFact | null {
+/** `bansApart`: the room bans made outside the site are counted in `outside`, not in `left`. */
+function fact(r: RunRow | undefined, timeZone: string | null, bansApart: boolean): RunFact | null {
   if (!r) return null;
   const startedAt = iso(r.started_at);
   const finishedAt = r.finished_at === null ? null : iso(r.finished_at);
-  return { mode: r.mode, startedAt, finishedAt, ok: r.ok, putBack: Number(r.put_back) || 0, left: Number(r.left_as_is) || 0,
+  return { mode: r.mode, startedAt, finishedAt, ok: r.ok, putBack: Number(r.put_back) || 0, left: (Number(r.left_as_is) || 0) + (bansApart ? 0 : Number(r.left_bans) || 0),
     warns: warnCounts(r.warns), clock: clockOf(finishedAt ?? startedAt, timeZone) };
 }
 
@@ -67,7 +76,8 @@ export async function communityRunFacts(db: Queryable, o: { timeZone: string | n
   try {
     const latest = (await db.query<RunRow>(LATEST_SQL)).rows[0];
     const finished = (await db.query<RunRow>(LAST_FINISHED_SQL)).rows[0];
-    return { latest: fact(latest, o.timeZone), lastFinished: fact(finished, o.timeZone) };
+    const outside = await outsideNow(db).then((x) => x.view.counts, () => null);
+    return { latest: fact(latest, o.timeZone, !!outside), lastFinished: fact(finished, o.timeZone, !!outside), outside };
   } catch {
     return null;
   }

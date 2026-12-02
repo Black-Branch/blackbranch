@@ -4,7 +4,7 @@
 // Run: node --test app/features/stream/ingestReaders.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readersView, livenessChip, YOUTUBE_LIVE_NOTE } from "./ingestReaders.ts";
+import { readersView, livenessChip } from "./ingestReaders.ts";
 import { PLATFORM_LIVENESS } from "../../lib/platformLiveness.generated.mjs";
 import { mergePlatformRows } from "./platformsView.ts";
 import type { PlatformRow } from "../../lib/streamStats.ts";
@@ -107,8 +107,12 @@ test("readersView carries each configured platform's chip on its row; not config
   assert.deepEqual(only.rows.map((r) => [r.platform, r.state, r.live?.words]), [["kick", null, "Offline"]]);
 });
 
-test("the YouTube row note says when YouTube ends a broadcast by itself", () => {
-  assert.equal(YOUTUBE_LIVE_NOTE, "YouTube ends the broadcast about a minute after you stop only when auto-stop is on in YouTube Studio; otherwise it stays live until you end it there.");
+// Task 101: the YouTube row's auto-stop note was explainer text (YouTube Studio's own setting): the
+// wiki's now, never on the row.
+test("the YouTube row carries no note about YouTube Studio", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./StreamPlatforms.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /auto-stop|YouTube Studio|data-youtube-note/);
 });
 
 // ── #247: the one Platforms card joins the site's rows and the readers' rows ───────────────────────

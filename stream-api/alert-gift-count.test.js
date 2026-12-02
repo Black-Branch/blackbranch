@@ -42,7 +42,7 @@ function rig(ledger) {
     broadcast: (f) => { if (f.type === 'message') cards.push(f); },
     bufferPush: () => {},
     supportBar: { add: (usd) => { bar.push(usd); return { deltaSeconds: 0 }; } },
-    obs: null, tts: null, lights: null,
+    obs: null, tts: null, outputs: null,
     logSupport: ledger.logSupport,
     logUnpriced: async () => ({ duplicate: false }),
     persistCard: async () => null,

@@ -16,26 +16,27 @@ test("the sides that hold more tabs are the sides that say so", () => {
   assert.equal(overflowEdges(166.5, 358, 525), "start", "a fractional scrollLeft at the end still counts as the end");
 });
 
-// The phone chat strip at 390 px, DERIVED from its terms (measured on the throwaway pair, Task 5b round 1):
+// The phone chat strip at 390 px, DERIVED from its terms (measured on the throwaway pair, Task 5b round 1;
+// tabs re-measured for task 61, when the community tab became "Community" and the chat bar's tabs 10 px a side):
 //   bar        362 = 390 − 2 × 14 (the chat panel's inset)
 //   lead        44 = 4 (band bar inset) + 40 (compact toggle, touch box)
 //   trail       44 = 40 (Unfold player, touch box) + 4 (band bar inset)
 //   strip      274 = 362 − 44 − 44   (the "+" is no longer a fixed button: it scrolls as the list's last item)
-//   tabs            Home 69 · Live 57 · Matrix 72 · Stream 79 (14 px padding each side + a 1 px divider)
+//   tabs            Home 61 · Live 49 · Community 100 · Stream 71 (10 px padding each side + a 1 px divider)
 //   "+"         40 (touch box) after the last tab
 //   the "›" box overlays the strip's last 40 px (= STRIP_EDGE_PX), so a tab is clear at rest when it ends ≤ 274 − 40 = 234.
-//   Home + Live + Matrix = 198 ≤ 234: all three whole, 36 px to spare. Stream PEEKS (198…277) under the fade.
+//   Home + Live + Community = 210 ≤ 234: all three whole, 24 px to spare. Stream PEEKS (210…281) under the fade.
 const STRIP = 362 - 44 - 44;
-const FOUR = [{ x: 0, w: 69 }, { x: 69, w: 57 }, { x: 126, w: 72 }, { x: 198, w: 79 }, { x: 277, w: 40 }]; // …and the "+"
+const FOUR = [{ x: 0, w: 61 }, { x: 61, w: 49 }, { x: 110, w: 100 }, { x: 210, w: 71 }, { x: 281, w: 40 }]; // …and the "+"
 // Forums armed (it sits before Stream); the pair then has nothing left to arm, so no "+".
-const FIVE = [{ x: 0, w: 69 }, { x: 69, w: 57 }, { x: 126, w: 72 }, { x: 198, w: 81 }, { x: 279, w: 79 }];
+const FIVE = [{ x: 0, w: 61 }, { x: 61, w: 49 }, { x: 110, w: 100 }, { x: 210, w: 93 }, { x: 303, w: 71 }];
 const CW = STRIP;
 const sw = (tabs: typeof FOUR) => tabs[tabs.length - 1]!.x + tabs[tabs.length - 1]!.w;
 
-test("the default four tabs at 390 px: Home, Live and Matrix are whole at rest, clear of the › box", () => {
+test("the default four tabs at 390 px: Home, Live and Community are whole at rest, clear of the › box", () => {
   assert.equal(CW, 274, "the strip width, from the bar and its fixed boxes");
   assert.deepEqual(wholeTabs(FOUR, 0, CW, sw(FOUR)).slice(0, 3), [true, true, true]);
-  assert.ok(FOUR[2]!.x + FOUR[2]!.w <= CW - STRIP_EDGE_PX, "Matrix ends at 198, before the › box at 234");
+  assert.ok(FOUR[2]!.x + FOUR[2]!.w <= CW - STRIP_EDGE_PX, "Community ends at 210, 24 px before the › box at 234");
   assert.equal(wholeTabs(FOUR, 0, CW, sw(FOUR))[3], false, "Stream peeks under the fade (it is not hidden: nothing is)");
   // A strip that fits says every tab is whole: no band (the desktop strip).
   assert.deepEqual(wholeTabs(FOUR, 0, 400, sw(FOUR)), [true, true, true, true, true]);
@@ -47,18 +48,19 @@ test("the default four tabs at 390 px: Home, Live and Matrix are whole at rest, 
 
 test("the strip's rest positions: an item's start just clear of the start band, clamped to the scroll range", () => {
   assert.equal(restFor(0, CW, sw(FIVE)), 0, "the first tab rests flush at 0 — there is no band before it");
-  assert.equal(restFor(69, CW, sw(FIVE)), 29, "Live rests 40 px in, clear of the ‹ box");
-  assert.equal(restFor(198, CW, sw(FIVE)), sw(FIVE) - CW, "a tab near the end clamps to the end");
+  assert.equal(restFor(61, CW, sw(FIVE)), 21, "Live rests 40 px in, clear of the ‹ box");
+  assert.equal(restFor(210, CW, sw(FIVE)), sw(FIVE) - CW, "a tab near the end clamps to the end");
 });
 
 test("› lands the first item that was not clear at the start (or at the end), never inside a tab", () => {
   const a = pageTarget(FOUR, 0, CW, sw(FOUR), 1);
-  assert.equal(a, sw(FOUR) - CW, "Stream's rest (158) is past the end (43): the strip goes to its end");
-  assert.deepEqual(wholeTabs(FOUR, a, CW, sw(FOUR)).slice(2), [true, true, true], "Matrix, Stream and the + are clear there");
+  assert.equal(a, sw(FOUR) - CW, "Stream's rest (170) is past the end (47): the strip goes to its end");
+  assert.deepEqual(wholeTabs(FOUR, a, CW, sw(FOUR)).slice(2), [true, true, true], "Community, Stream and the + are clear there");
   assert.equal(pageTarget(FOUR, a, CW, sw(FOUR), 1), a, "at the end › has nowhere to go");
   const b = pageTarget(FIVE, 0, CW, sw(FIVE), 1);
   assert.equal(b, sw(FIVE) - CW);
-  assert.deepEqual(wholeTabs(FIVE, b, CW, sw(FIVE)).slice(2), [true, true, true], "five tabs: Matrix, Forums and Stream clear");
+  // Five tabs end at 374, so the end is 100: Forums and Stream are clear, Community (110…210) starts under the ‹ box (100…140).
+  assert.deepEqual(wholeTabs(FIVE, b, CW, sw(FIVE)).slice(2), [false, true, true], "five tabs: Forums and Stream clear at the end");
 });
 
 test("‹ brings back the item just before the view, clear at the end, with as many before it as fit", () => {
@@ -90,7 +92,7 @@ test("retry: pressing › again and again from the start walks rest positions to
 
 test("the selected tab is brought into full view; a tab already clear is left alone", () => {
   assert.equal(revealTarget(FIVE, 0, 0, CW, sw(FIVE)), null, "Home is clear at rest");
-  assert.equal(revealTarget(FIVE, 2, 0, CW, sw(FIVE)), null, "so is Matrix");
+  assert.equal(revealTarget(FIVE, 2, 0, CW, sw(FIVE)), null, "so is Community");
   assert.equal(revealTarget(FIVE, 4, 0, CW, sw(FIVE)), sw(FIVE) - CW, "Stream selected from the start: the strip goes to the end");
   assert.equal(revealTarget(FIVE, 0, sw(FIVE) - CW, CW, sw(FIVE)), 0, "Home, under the ‹ at the end: back to the start");
 });
@@ -107,11 +109,11 @@ test("restart: a fresh strip with the last tab selected opens on a position that
 // Glyph edges measured on the pair at 390 px (look/05b-glyphs.mjs: a Range per character, 14 px Geist),
 // relative to each tab's left edge. NOT the label box: the label's grid cell is as wide as its bold reserve.
 const GLYPHS: Record<string, number[]> = {
-  Home: [14, 24, 33, 45, 54], // selected (600)
-  Live: [14, 21, 25, 33, 42],
-  Matrix: [14, 26, 33, 39, 45, 48, 57],
-  Stream: [14, 23, 29, 34, 43, 51, 64],
-  Forums: [14, 22, 31, 37, 45, 57, 65], // measured selected (600); the five-tab cases only read Live's
+  Home: [10, 20, 29, 41, 50], // selected (600)
+  Live: [10, 17, 21, 29, 38],
+  Community: [10, 20, 30, 42, 56, 64, 72, 74, 80, 88],
+  Stream: [10, 19, 25, 30, 39, 47, 60],
+  Forums: [10, 18, 27, 33, 41, 53, 61], // measured selected (600)
 };
 /** An unread dot adds .5rem + the .375rem gap after the label (measured: 14 px). */
 const DOT = 14;
@@ -121,24 +123,24 @@ function labels(tabs: [string, boolean?][]): LabelSpan[] {
   return tabs.map(([name, dot]) => {
     const g = GLYPHS[name]!.map((e) => at + e);
     const n = g.length - 1;
-    const tabW = { Home: 69, Live: 57, Matrix: 72, Stream: 79, Forums: 81 }[name]! + (dot ? DOT : 0);
+    const tabW = { Home: 61, Live: 49, Community: 100, Stream: 71, Forums: 93 }[name]! + (dot ? DOT : 0);
     at += tabW;
     return { x: g[0]!, w: g[n]! - g[0]!, head: g[Math.min(PEEK_MIN_CHARS, n)]!, tail: g[Math.max(n - PEEK_MIN_CHARS, 0)]! };
   });
 }
-const sumW = (tabs: [string, boolean?][]) => tabs.reduce((a, [n, d]) => a + { Home: 69, Live: 57, Matrix: 72, Stream: 79, Forums: 81 }[n]! + (d ? DOT : 0), 0) + 40; // + the "+"
+const sumW = (tabs: [string, boolean?][]) => tabs.reduce((a, [n, d]) => a + { Home: 61, Live: 49, Community: 100, Stream: 71, Forums: 93 }[n]! + (d ? DOT : 0), 0) + 40; // + the "+"
 
 test("end side: a label that cannot show three characters clear of the fade band is covered from its first letter", () => {
-  // No dots: "Str" ends at 232, before the band at 234 — three clear characters, the standard fade ("Strea›").
-  const none: [string, boolean?][] = [["Home"], ["Live"], ["Matrix"], ["Stream"]];
-  assert.deepEqual(fadeCovers(labels(none), 0, CW, sumW(none)), { start: null, end: null });
-  // One dot (Live): Stream's label starts at 226 and "Str" would end at 246, past 234 — covered from 226.
-  const one: [string, boolean?][] = [["Home"], ["Live", true], ["Matrix"], ["Stream"]];
-  assert.deepEqual(fadeCovers(labels(one), 0, CW, sumW(one)), { start: null, end: CW - 226 });
-  // Two dots (Live and Matrix — both light during a stream): the label STARTS inside the band, at 240,
-  // where the old rule called it "wholly inside the fade" and left "S›" at 70→30 %. Covered from 240.
-  const two: [string, boolean?][] = [["Home"], ["Live", true], ["Matrix", true], ["Stream"]];
-  assert.deepEqual(fadeCovers(labels(two), 0, CW, sumW(two)), { start: null, end: CW - 240 });
+  // No dots: Stream's label starts at 220 and "Str" would end at 240, past the band at 234 — covered from 220.
+  const none: [string, boolean?][] = [["Home"], ["Live"], ["Community"], ["Stream"]];
+  assert.deepEqual(fadeCovers(labels(none), 0, CW, sumW(none)), { start: null, end: CW - 220 });
+  // One dot (Live): Stream's label starts at 234, on the band — covered from 234.
+  const one: [string, boolean?][] = [["Home"], ["Live", true], ["Community"], ["Stream"]];
+  assert.deepEqual(fadeCovers(labels(one), 0, CW, sumW(one)), { start: null, end: CW - 234 });
+  // Two dots (Live and Community — both light during a stream): the label STARTS inside the band, at 248,
+  // where the old rule called it "wholly inside the fade" and left "S›" at 70→30 %. Covered from 248.
+  const two: [string, boolean?][] = [["Home"], ["Live", true], ["Community", true], ["Stream"]];
+  assert.deepEqual(fadeCovers(labels(two), 0, CW, sumW(two)), { start: null, end: CW - 248 });
   // The review's failing input, by itself: a label at x = 240 with its first three glyphs to 260.
   assert.equal(fadeCovers([{ x: 240, w: 50, head: 260, tail: 269 }], 0, CW, 400).end, 34, "covered, not 'needs nothing'");
   // "Clear" carries the strip's 1 px tolerance (SLACK): Forums at rest with five tabs ends "For" 0.4 px into
@@ -154,13 +156,15 @@ test("end side: a label that cannot show three characters clear of the fade band
 });
 
 test("start side, the same rule mirrored: a tail under three characters beside the ‹ is covered through its last letter", () => {
-  // Live's rest (29): Home's label ends at 54, 25 px in — its last glyphs would show faintly beside the ‹ ("‹e").
-  const four: [string, boolean?][] = [["Home"], ["Live"], ["Matrix"], ["Stream"]];
-  assert.deepEqual(fadeCovers(labels(four), 29, CW, sumW(four)), { start: 54 - 29, end: null }, "Home covered through its last letter");
-  // Five tabs at the end (84): Live's label ends 111 − 84 = 27 px in ("‹e" in the round-1 shot).
-  const five: [string, boolean?][] = [["Home"], ["Live"], ["Matrix"], ["Forums"], ["Stream"]];
+  // Live's rest (21): Home's label ends at 50, 29 px in — its last glyphs would show faintly beside the ‹ ("‹e").
+  const four: [string, boolean?][] = [["Home"], ["Live"], ["Community"], ["Stream"]];
+  assert.deepEqual(fadeCovers(labels(four), 21, CW, sumW(four)), { start: 50 - 21, end: null }, "Home covered through its last letter");
+  // Five tabs at the end (100): Live's label ends at 61 + 38 = 99, already past the edge; Community's label
+  // starts 20 px in but its last three letters (from 182) are clear of the band — the standard fade, no cover.
+  const five: [string, boolean?][] = [["Home"], ["Live"], ["Community"], ["Forums"], ["Stream"]];
   const end5 = sumW(five) - 40 - CW; // no "+" with five tabs on the pair
-  assert.equal(fadeCovers(labels(five), end5, CW, sumW(five) - 40).start, 69 + 42 - end5);
+  assert.equal(end5, 100);
+  assert.equal(fadeCovers(labels(five), end5, CW, sumW(five) - 40).start, null);
   // A long label with three or more glyphs clear of the band keeps the standard fade.
   assert.equal(fadeCovers([{ x: 10, w: 70, head: 35, tail: 55 }], 10, CW, 400).start, null);
   // At the start there is nothing before: no start fade.
@@ -169,9 +173,9 @@ test("start side, the same rule mirrored: a tail under three characters beside t
 
 test("every rest position on the default four tabs, with 0, 1 or 2 dots, leaves no sliver on either side", () => {
   for (const dots of [[false, false], [true, false], [true, true]]) {
-    const tabs: [string, boolean?][] = [["Home"], ["Live", dots[0]], ["Matrix", dots[1]], ["Stream"]];
+    const tabs: [string, boolean?][] = [["Home"], ["Live", dots[0]], ["Community", dots[1]], ["Stream"]];
     const L = labels(tabs), W = sumW(tabs);
-    const xs = [0, 69, 69 + 57 + (dots[0] ? DOT : 0)];
+    const xs = [0, 61, 61 + 49 + (dots[0] ? DOT : 0)];
     for (const s of [0, W - CW, ...xs.map((x) => restFor(x, CW, W))]) {
       const c = fadeCovers(L, s, CW, W);
       for (const l of L) {
@@ -205,4 +209,11 @@ test("the CSS edge band and STRIP_EDGE_PX are the same number", async () => {
   const more = css.match(/\n {2}\.chrome-more \{[^}]*\}/)?.[0] ?? "";
   assert.match(more, new RegExp(`width: ${STRIP_EDGE_PX}px;`), "the chevron box is the edge band wide");
   assert.doesNotMatch(base, /mask-image/, "an always-on fade faded the last label of a strip that fits");
+});
+
+test("the chat bar's tabs are 10 px a side, the padding the widths above were measured with", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../components/chrome/chrome.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-bar="chat-top"\] \.chrome-sections:not\(\.chrome-sections-floating\) \.chrome-tab \{ padding: 0 \.625rem; \}/,
+    "Home · Live · Community fit the 390 px strip with 24 px to spare at this padding (at 14 px, 0)");
 });

@@ -62,7 +62,7 @@ test("a platform configured: the walk keeps 'Link your platforms' first, 1 of 3"
   // The column asks the account panel's own route, and step 2 never flashes before the answer.
   const src = stripComments(fs.readFileSync(path.join(process.cwd(), "app/features/home/SignUpSteps.tsx"), "utf8"));
   assert.match(src, /getJson<[^>]*>\("\/api\/account-links"/);
-  assert.match(src, /if \(platforms === undefined && shownStep\(step \?\? 2, SHIPPED_STEPS\) === 2\) return null;/);
+  assert.match(src, /if \(platforms === undefined && shownStep\(step \?\? 2, SHIPPED_STEPS\) === 2\) return \{ view: null, node: null \};/);
   assert.match(src, /const steps = stepsFor\(platforms !== false\);/);
   assert.ok(src.trimEnd().endsWith("}"), "END anchor");
 });
@@ -105,8 +105,10 @@ test("step 5 boots the client only on demand, inside a dialog Window, and never 
   assert.ok(src.trimEnd().endsWith("}"), "END anchor");
 });
 
-test("HomeView's signed-in slot is the SignedInColumn", () => {
+test("HomeView's signed-in own card is the signed-in column's (useOwnColumn): the card in its cell, the editor and the steps above the grid (task 102)", () => {
   const src = stripComments(fs.readFileSync(path.join(process.cwd(), "app/features/home/HomeView.tsx"), "utf8"));
-  assert.match(src, /<div data-home-left="card" className="min-w-0"><SignedInColumn active=\{active\} \/><\/div>/);
+  assert.match(src, /const own = useOwnColumn\(active && signedIn, signedIn \? signedInAs : null, ownShape\);/);
+  assert.match(src, /<div data-home-left="card" className="min-w-0 flex-1 flex flex-col">\{own\.view === "card" \? own\.node : null\}<\/div>/);
+  assert.match(src, /\{above && <div data-home-above className="min-w-0">\{own\.node\}<\/div>\}/);
   assert.ok(!src.includes("<OwnCard"), "HomeView no longer mounts OwnCard directly — the column decides");
 });

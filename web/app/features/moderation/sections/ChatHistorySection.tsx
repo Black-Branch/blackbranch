@@ -20,6 +20,7 @@ import { LoadingState } from "@/app/components/Spinner";
 import { card, h2, btn, timeAgo } from "../shared";
 import EmptyState from "@/app/components/EmptyState";
 import PlatformIcon from "@/app/components/PlatformIcon";
+import { NickName } from "@/app/lib/adminNicknames";
 import UserCard from "@/app/components/UserCard";
 import ModUndoToast from "@/app/components/ModUndoToast";
 import { MessageContextMenu } from "@/app/components/MessageContextMenu";
@@ -197,14 +198,14 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
         {/* The pop-out's window band already says "Chat history". */}
         {!popout && <h2 className={h2} data-repeats-place="">Chat history</h2>}
         {onPopout && !popout && (
-          <button type="button" className={`${btn} ml-auto`} onClick={onPopout} title="Open Chat history in its own window">Pop out ↗</button>
+          <button type="button" className={`${btn} ml-auto`} onClick={onPopout} title="Pop out">Pop out ↗</button>
         )}
       </div>
       <form className="flex flex-wrap items-center gap-2 mb-2" onSubmit={(e) => { e.preventDefault(); void snapshot(draft, null); }}>
         <input value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })}
           placeholder="message contains…" aria-label="Message contains" className={`${input} flex-1 min-w-40`} />
         <input value={draft.user} onChange={(e) => setDraft({ ...draft, user: e.target.value })}
-          placeholder="user, user id or Matrix id" aria-label="User" className={`${input} w-44`} />
+          placeholder="user" aria-label="User" className={`${input} w-44`} />
         <select value={draft.platform} onChange={(e) => setDraft({ ...draft, platform: e.target.value })} aria-label="Platform"
           className="rounded-lg bg-surface-1 border border-edge px-2 py-1.5 text-xs text-body outline-none focus:border-edge-strong">
           {HIST_PLATFORMS.map((p) => <option key={p} value={p}>{platformWord(p)}</option>)}
@@ -253,7 +254,7 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
         <LoadingState />
       ) : rows.length === 0 ? (
         <EmptyState>
-          {chips.length ? "No messages match these filters." : "Every message from every platform shows here once someone chats — newest at the bottom."}
+          {chips.length ? "No messages match these filters." : "No messages yet."}
         </EmptyState>
       ) : (
         <div ref={listRef} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}
@@ -280,7 +281,7 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
                     <div className="min-w-0 flex-1 px-2 py-1 text-sm leading-snug break-words">
                       {icons && <span className="mr-1 inline-block align-[-0.1em]"><PlatformIcon platform={m.platform} size="0.9em" /></span>}
                       <button type="button" className="font-medium text-body hover:underline" title={`Show only ${m.username}`}
-                        onClick={() => filterOn({ ...applied, user: personFilter(m) })}>{m.username}</button>
+                        onClick={() => filterOn({ ...applied, user: personFilter(m) })}><NickName name={m.username} matrixId={m.matrixId} canonicalId={m.canonicalId} /></button>
                       <span className="text-muted">: </span>
                       <span role="button" tabIndex={0} aria-expanded={openRow === key} aria-label={`Details of ${m.username}'s message`}
                         onClick={() => setOpenRow(openRow === key ? null : key)}
@@ -320,6 +321,7 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
           x={menu.x}
           y={menu.y}
           msg={{ id: menu.m.id, platform: menu.m.platform, matrixId: menu.m.matrixId, canonicalId: menu.m.canonicalId }}
+          lookup={menu.m.matrixId || menu.m.canonicalId ? "known" : "none"}
           onDetails={() => setOpenRow(rowKey(menu.m))}
           onDelete={menu.m.deleted ? undefined : () => { void modDelete(menu.m).then((r) => setFlash(r.ok ? "Deleted." : r.error)); }}
           onResult={setFlash}

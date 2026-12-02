@@ -1,5 +1,5 @@
 // A poll started in another Matrix app (Element, FluffyChat — MSC3381) shows as a read-only
-// card: the question, the answers, and "Vote in a Matrix app for now". Content that carries no
+// card: the question, the answers, and "You can't vote here yet". Content that carries no
 // readable poll shows its text fallback instead. Before this, the event was not a row at all,
 // so a poll from Element simply did not exist on the site.
 // Run: env -u DATABASE_URL systemd-run --user --scope -p MemoryMax=8G node --test app/components/pollStartCard.render.test.ts
@@ -46,7 +46,7 @@ test("card renders the content from matrix-js-sdk's PollStartEvent.from(question
   assert.ok(card, "the card renders");
   assert.equal(card!.querySelector("[data-poll-question]")?.textContent, "Best snack?");
   assert.deepEqual(answersOf(card!), ["Chips", "Fruit", "Popcorn"]);
-  assert.match(card!.textContent ?? "", /Vote in a Matrix app for now/);
+  assert.match(card!.textContent ?? "", /You can't vote here yet/);
   assert.equal(card!.querySelector("button, input"), null, "read-only: nothing to press");
   assert.equal(card!.querySelector("[data-poll-fallback]"), null, "a readable poll shows no fallback text");
   await m.unmount();
@@ -79,7 +79,7 @@ test("text-only content renders the text", async () => {
     assert.ok(fb, `fallback for ${Object.keys(content)[0]}`);
     assert.equal(fb!.textContent, "Best snack?\n1. Chips\n2. Fruit");
     assert.equal(m.el.querySelectorAll("[data-poll-answer]").length, 0);
-    assert.match(m.el.textContent ?? "", /Vote in a Matrix app for now/);
+    assert.match(m.el.textContent ?? "", /You can't vote here yet/);
     await m.unmount();
   }
 });

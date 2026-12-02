@@ -108,7 +108,7 @@ export async function getPaypalSubscription(id: string, f: typeof fetch = fetch)
  *  merchant cancel. Writes nothing here: the CANCELLED webhook does (D9). A subscription PayPal
  *  already ended answers 422; that is "already cancelled", not a failure. */
 export async function cancelPaypalSubscription(id: string, f: typeof fetch = fetch): Promise<{ alreadyEnded: boolean }> {
-  const res = await call(`/v1/billing/subscriptions/${encodeURIComponent(id)}/cancel`, { method: "POST", body: { reason: "Cancelled by the subscriber on the site" } }, f);
+  const res = await call(`/v1/billing/subscriptions/${encodeURIComponent(id)}/cancel`, { method: "POST", body: { reason: "Canceled by the subscriber on the site" } }, f);
   if (res.status === 204 || res.ok) return { alreadyEnded: false };
   if (res.status === 422) return { alreadyEnded: true };
   throw new Error(`paypal cancel subscription: ${res.status}`);

@@ -52,6 +52,11 @@ export type ComposerBinding =
       /** The box's text while it holds this window, on every change (and once as it binds): the
        *  DM window announces typing from it. Never a send. */
       onText?: (text: string) => void;
+      /** The conversation's room, once it has one: the box offers the Community's attach flow into
+       *  it (composerAttachments.tsx — the same upload, encryption included), and `onSent` runs once
+       *  the staged files went (the DM window nudges the other person, as after a typed line).
+       *  Absent (a draft with no room yet): no attaching — its first typed line makes the room. */
+      attach?: { roomId: string; onSent?: () => void };
     };
 
 let current: ComposerBinding | null = null;

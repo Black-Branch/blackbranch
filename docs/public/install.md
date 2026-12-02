@@ -7,10 +7,10 @@ it on the setup pages registering your apps at Twitch, Stripe and the rest.
 
 **The server.** Debian stable or Ubuntu LTS, x86-64, at least 4 GB of memory, 2 cores and 40 GB of
 disk. A rented VPS is the usual choice; a Linux machine at home works the same way. A published
-release brings the site as one prebuilt image, the same for every install, so the server never
-builds it: a 4 GB server installs with most of its memory to spare (measured: about
+release brings every image ready-made by digest (the site's is the same for every install), so the
+server builds none: a 4 GB server installs with most of its memory to spare (measured: about
 1.3 GB in use at the busiest moment of a fresh install, no swap). Installed from a clone of the
-repository instead (section 2), the server builds that image itself once,
+repository instead (section 2), the server builds the project's own images itself once,
 which takes most of a 4 GB server's memory: a server under about 7.5 GB with no swap then gets a 2 GB
 swap file during the install.
 
@@ -60,7 +60,19 @@ installs the beta: every release so far is a preview on the **beta** release cha
 installed this way follows that channel. Every release and its
 signature are listed at <https://blackbranch.app/releases>.
 
-Or from a clone of the repository, which builds the site's image on the server (section 1):
+The pipe trusts blackbranch.app alone. To check the installer against a second place first (the
+repository's GitHub releases, which a different account controls), download it, compare it, then run
+it — take these lines from the repository on GitHub, not from a page on blackbranch.app:
+
+```bash
+curl -fsSLO https://blackbranch.app/install-beta.sh
+curl -fsSL https://github.com/Black-Branch/blackbranch/releases/latest/download/install-beta.sh.sha256 | sha256sum -c && sudo bash install-beta.sh
+```
+
+Each release also carries the installer's signature by the release key (`install-beta.sh.sig`,
+checked with `ssh-keygen -Y verify`); the repository's README has the command and the key.
+
+Or from a clone of the repository, which builds the project's own images on the server (section 1):
 
 ```bash
 git clone https://github.com/Black-Branch/blackbranch.git blackbranch
@@ -101,8 +113,8 @@ You can answer both up front: `sudo ./install/install.sh --domain example.com --
 
 What it does next, without asking: installs Docker Engine if it is missing; copies the release to
 `/opt/blackbranch/`; writes `/opt/blackbranch/.env` with a random value for every secret (mode 600,
-never printed); downloads the site's image (from a clone: builds it) and builds the other apps' images
-on the server; starts the database, the chat server and the site; and waits until every service is
+never printed); downloads every image by digest (from a clone: builds the project's own images on the
+server); starts the database, the chat server and the site; and waits until every service is
 healthy. From a release it took under two minutes on a 2-core, 4 GB test server (most of it downloading
 images); from a clone add a minute or two for building the site; a slow connection takes longer. **Running it again changes nothing**, so it is safe to repeat after a failure.
 

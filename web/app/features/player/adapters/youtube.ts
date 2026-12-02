@@ -42,6 +42,7 @@ type YouTubePlayer = {
   isMuted(): boolean;
   playVideo(): void;
   destroy(): void;
+  getVideoData?(): { video_id?: string } | undefined;
 };
 
 type YouTubeApi = {
@@ -130,6 +131,16 @@ export function createYouTubeAdapter(deps: { YT: YouTubeApi; element: unknown })
     },
 
     play() { safe(() => player.playVideo(), undefined); },
+
+    nowPlaying() {
+      return safe(() => {
+        const videoId = player.getVideoData?.()?.video_id;
+        const time = player.getCurrentTime();
+        if (!videoId || !Number.isFinite(time)) return null;
+        const d = player.getDuration();
+        return { videoId, time, duration: Number.isFinite(d) && d > 0 ? d : null };
+      }, null);
+    },
 
     on(listener) {
       listeners.add(listener);

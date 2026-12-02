@@ -142,13 +142,14 @@ function headerOf(src: string): string {
 
 const timeline = stripComments(read("../../features/community/Timeline.tsx"));
 
-test("the Timeline header's six buttons are touch BarButtons, in order: Back, channels, bell, pins, threads, members", () => {
+test("the Timeline header's seven buttons are touch BarButtons, in order: Back, channels, bell, pins, threads, members, search", () => {
   const head = headerOf(timeline);
   const tags = barButtons(head);
   const order = [/label="Back"/, /label=\{directoryOpen \? "Hide channels" : "Show channels"\}/,
     /label="Notification settings"/, /label=\{`\$\{pinnedIds\.length\} pinned messages`\}/,
-    /label=\{threadsOpen \? "Hide threads" : "Threads"\}/, /label=\{membersOpen \? "Hide members" : "Show members"\}/];
-  assert.equal(tags.length, order.length, "six BarButtons in the header, no more");
+    /label=\{threadsOpen \? "Hide threads" : "Threads"\}/, /label=\{membersOpen \? "Hide members" : "Show members"\}/,
+    /label="Search this room"/];
+  assert.equal(tags.length, order.length, "seven BarButtons in the header, no more");
   order.forEach((re, i) => {
     assert.match(tags[i]!.tag, re, `button ${i + 1} is the expected one`);
     assert.match(tags[i]!.tag, /\bsize="touch"/, `button ${i + 1} wears the touch size`);
@@ -159,6 +160,7 @@ test("the Timeline header's six buttons are touch BarButtons, in order: Back, ch
   assert.match(tags[2]!.tag, /ref=\{bellRef\}/);
   assert.match(tags[2]!.tag, /expanded=\{!!bellAt\}/);
   assert.match(tags[3]!.tag, /expanded=\{pinsOpen\}/);
+  assert.match(tags[6]!.tag, /expanded=\{searchOpen\}/);
 });
 
 test("the thread, threads-list and pinned-messages heads wear the touch size", () => {
@@ -196,7 +198,7 @@ test("the chat top bar's toggles and its + wear the touch size; the emote button
   // The + is a touch BarButton (Task 5b): its borrowed 44px area reached 8px
   // over the strip's 40px "›" box and took the arrow's taps. Since round 1 it
   // is the strip's last item (Sections `trail`), scrolling with the tabs.
-  assert.match(tabBar, /trail=\{narrow && unarmedTabs\.length > 0 \? \(\s*<>\s*<BarButton size="touch"\s*ref=\{plusRef\}/, "the + rides in the strip's trailing slot");
+  assert.match(tabBar, /trail=\{unarmedTabs\.length > 0 \? \(\s*<>\s*<BarButton size="touch"\s*ref=\{plusRef\}/, "the + rides in the strip's trailing slot");
   const plus = tags.filter((t) => /label="Add a tab"/.test(t.tag));
   assert.equal(plus.length, 1, "the + is a BarButton");
   assert.match(plus[0]!.tag, /\bsize="touch"/);

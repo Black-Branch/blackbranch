@@ -33,7 +33,7 @@ function harness({ poolQuery, ttsEnabled = true, sounds, fireStreamEffects } = {
   const calls = [];
   const log = (fn, x) => { calls.push({ fn, ...x }); };
   const money = createMoney({
-    pool: { query: poolQuery || (async () => ({ rows: [{}], rowCount: 1 })) },
+    pool: { query: poolQuery || (async () => ({ rows: [{}], rowCount: 1 })), connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release() {}, on() {}, off() {} }) /* the account lock's own connection (task 108): nobody is being deleted */ },
     economics: {
       stripeNet: (usd) => { log('stripeNet', { usd }); return usd * 0.83; },
       formatUSD: (u) => `$${u.toFixed(2)}`,

@@ -55,7 +55,7 @@ test("the ceiling is a CALC over chrome tokens — the layer must contain NO mea
   const layerAt = css.indexOf(".chrome-window-layer {");
   assert.notEqual(layerAt, -1, "vacuity anchor: the layer block exists");
   const block = css.slice(layerAt, css.indexOf("}", layerAt));
-  assert.match(block, /--pane-ceiling: max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\);/,
+  assert.match(block, /--pane-ceiling: calc\(max\(0px, calc\(var\(--kb-lift\) - var\(--pane-ceiling-rise\) - var\(--pane-chrome-above\)\)\) \+ var\(--win-slide-pad, 0px\)\);/,
     "the ceiling must be the calc() over all three tokens, floored at 0 — declared on the layer as the token the panel subtracts");
   const src = readFileSync(join(process.cwd(), "app", "components", "chrome", "WindowLayerTarget.tsx"), "utf8");
   for (const banned of ["getBoundingClientRect", "offsetTop", "offsetParent", "getComputedStyle", "style.top"]) {
@@ -142,9 +142,9 @@ test("ChatSidebar mounts the live-pane and content-pane slot targets", () => {
 
 test("ChatSidebar reports the active pane to the window layer, and clears it on unmount", () => {
   const src = read("features", "chat", "ChatSidebar.tsx");
-  assert.match(src, /setWindowLayerPane\(activePane\);/, "the active-pane report is gone");
-  assert.match(src, /return \(\) => setWindowLayerPane\(null\);/,
-    "the unmount cleanup is gone — a stale pane would leave a panel window with nowhere correct to fall back");
+  // Through the one publisher (windowLayer.ts usePublishActivePane: render + layout effect + the
+  // unmount cleanup — its own test, windowPaneReturn.render.test.ts, runs the cleanup).
+  assert.match(src, /usePublishActivePane\(activePane\);/, "the active-pane report is gone");
   // vacuity anchor — the END of the file, so a truncated read cannot pass
   assert.match(src, /<\/Window>\s*\)\}\s*<\/aside>\s*\);\s*\}\s*$/, "vacuity anchor: ChatSidebar's real tail");
 });

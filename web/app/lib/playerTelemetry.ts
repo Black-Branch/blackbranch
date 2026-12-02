@@ -72,9 +72,14 @@ export function buildPlayerEvent(input: {
    *  split one decision's message into a new row per millisecond. */
   elapsedMs: number;
   counters: InboundVideoCounters | null;
+  /** The page was hidden during this attempt — a decision made on a backgrounded phone is its own
+   *  row (" page=hidden"), so the post-stream read never mixes it with a visible viewer's. Absent
+   *  or false leaves the message exactly as before. */
+  hidden?: boolean;
 }): { message: string; stack: string } {
   const message =
     `player ${input.kind}: ${input.reason} — pc=${input.connectionState}/${input.iceConnectionState}` +
-    ` phase=${input.phase} attempt=${input.attempt} node=${input.node ?? "?"}`;
+    ` phase=${input.phase} attempt=${input.attempt} node=${input.node ?? "?"}` +
+    (input.hidden ? " page=hidden" : "");
   return { message, stack: JSON.stringify(input) };
 }

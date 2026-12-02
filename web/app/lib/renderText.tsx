@@ -16,6 +16,7 @@ import { useClientValue } from "./useClientState";
 import { Twemoji } from "./twemoji";
 import { splitEmoji } from "./emojiSplit";
 import { matchMention, type ChatDirectory } from "./chatDirectory";
+import { NickName } from "./adminNicknames";
 import { maskProfanity } from "./profanity";
 
 // ─── segment types ────────────────────────────────────────────────────────────
@@ -37,7 +38,11 @@ type BrSeg = { t: "br" };
 // An @mention resolved against the chat directory. `trail` is the punctuation
 // that followed it — it must render OUTSIDE the coloured span, or "@bob," looks
 // like the comma is part of the name.
-type MentionSeg = { t: "mention"; name: string; trail: string; color: string; leading: boolean };
+type MentionSeg = {
+  t: "mention"; name: string; trail: string; color: string; leading: boolean;
+  /** Who it is — so an admin's page can show its nickname for them (ADR 0148). */
+  matrixId: string | null; publicId: string | null;
+};
 type Seg = EmoteSeg | TextSeg | UrlSeg | LinkSeg | BrSeg | MentionSeg;
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -182,7 +187,7 @@ function buildLineSegs(
       const hit = matchMention(word);
       const person = hit ? directory.byKey.get(hit.name.toLowerCase()) : null;
       if (hit && person) {
-        segs.push({ t: "mention", name: person.name, trail: hit.trail, color: person.color, leading });
+        segs.push({ t: "mention", name: person.name, trail: hit.trail, color: person.color, leading, matrixId: person.matrixId, publicId: person.publicId });
         continue;
       }
     }
@@ -319,8 +324,8 @@ function EmoteImg({
   const [showTint, setShowTint] = React.useState(false);
   // A no-aspect-ratio emote (per-message / BTTV) collapses to zero width until it
   // loads, so an emote-only message would read as EMPTY — reserve a min-width for
-  // those. Catalog emotes already reserve their exact width via `aspect-ratio`.
-  const reserved = style.aspectRatio != null;
+  // those. Catalog emotes already reserve their exact width (an explicit width, or `aspect-ratio`).
+  const reserved = style.aspectRatio != null || (style.width != null && style.width !== "auto");
   const needsReserve = !loaded && !reserved;
   // Only PAINT the loading tint once the image is still unloaded after a beat. A
   // warmed emote is a ~2ms cache hit — its onLoad fires long before this, so it
@@ -416,7 +421,7 @@ export function renderText(
           {/* Their colour, everyone's view. The "you were tagged" signal is the
               ROW highlight, which is derived client-side and therefore only ever
               visible to the person tagged. */}
-          <span className="chat-mention" style={{ color: seg.color }}>@{seg.name}</span>
+          <span className="chat-mention" style={{ color: seg.color }}>@<NickName name={seg.name} matrixId={seg.matrixId} publicId={seg.publicId} /></span>
           {seg.trail}
         </React.Fragment>
       );
@@ -445,11 +450,11 @@ export function renderText(
         display: "block",
         transform: "translateY(calc(-50% - var(--chat-emote-rise, 0.08em)))",
       };
-      // When the emote's intrinsic ratio is known, set `aspect-ratio` so the
-      // browser computes its width (= height × ar) and reserves that space
-      // BEFORE the image loads — the chat row no longer jumps as emotes arrive
-      // (the dominant CLS source). Exact ratio, so no visual change on load.
-      const baseImgStyle: React.CSSProperties = seg.ar ? { ...imgStyle, aspectRatio: String(seg.ar) } : imgStyle;
+      // When the emote's intrinsic ratio is known, its width is EXPLICIT (= height × ar), so the
+      // space is reserved before the image loads and the chat row does not move when it arrives.
+      // Not `aspect-ratio` with `width: auto`: that box keeps an automatic minimum, and a LOADING
+      // image's minimum is its alt text — nyanCat 84 px wide while loading, 77 px loaded.
+      const baseImgStyle: React.CSSProperties = seg.ar ? { ...imgStyle, width: `calc(var(--chat-emote-size, 1.4em) * ${seg.ar})` } : imgStyle;
       return (
         <React.Fragment key={i}>
           {seg.leading && " "}

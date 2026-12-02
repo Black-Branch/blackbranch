@@ -87,9 +87,10 @@ test("keyboard-opened menus keep the toolbar mounted for the focus return", () =
   assert.match(chat, /if \(e\.detail === 0\) setBarOpen\(true\); else closeBar\(\);/,
     "ChatMessage's ⋯ closes the bar on keyboard open — the menu's focus return lands on a display:none button");
 
+  // The Community row's ⋯ is the shared parts' (useRowMenus), which the Forums tab uses too.
   const matrix = readWhole(
-    "app/components/MatrixMessageRow.tsx",
-    /export const MatrixMessageRow = memo\(MatrixMessageRowImpl, rowPropsEqual\);\s*$/);
+    "app/components/messageRowParts.tsx",
+    /toggleReaction,\n {2}\};\n\}\s*$/);
   assert.match(matrix, /if \(e\.detail === 0\) setBarOpen\(true\); else closeBar\(\);/,
     "MatrixMessageRow's ⋯ closes the bar on keyboard open — the menu's focus return lands on a display:none button");
   // And a keyboard click carries clientX/Y = 0,0 — the menu must anchor to the

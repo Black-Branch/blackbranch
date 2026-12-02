@@ -8,7 +8,7 @@
 // Run: node --test app/lib/chrome/windowDock.render.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dom, React, act, resetStorage, mountHook } from "../testDom.ts";
 import { installResizeObserverStub } from "../testTsx.ts";
 import { stripComments } from "../testSource.ts";
@@ -141,8 +141,6 @@ test("every window that floats on a computer takes its shape from useWindowDock"
     "app/features/chat/ChatSidebar.tsx": "usercard",
     "app/features/moderation/ModWindow.tsx": "mod",
     "app/features/instance/AdminWindow.tsx": "admin",
-    // A site plugin's window, in a tree that has the app/(owner) folder.
-    ...(existsSync("app/(owner)") ? { "app/(owner)/_radio/RadioPlayer/LibraryPanel.tsx": "library" } : {}),
   };
   for (const [file, id] of Object.entries(hosts)) {
     const s = stripComments(readFileSync(file, "utf8"));

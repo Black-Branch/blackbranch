@@ -119,7 +119,7 @@ function Shown({ v }: { v: ReturnType<typeof useMatrixVerification> }) {
         )}
 
         {v.verifyPhase === "done" && <p className="text-xs text-green-400">You verified {name}</p>}
-        {v.verifyPhase === "cancelled" && <p className="text-xs text-secondary">Verification cancelled</p>}
+        {v.verifyPhase === "cancelled" && <p className="text-xs text-secondary">Verification canceled</p>}
         {v.verifyPhase === "error" && <p className="text-xs text-red-400">Verification failed. Try again.</p>}
       </div>
     </Window>

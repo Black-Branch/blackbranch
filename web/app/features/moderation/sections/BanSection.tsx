@@ -9,26 +9,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
-import { card, h2, btn, timeAgo, shortName, timeLeft, resolveTarget } from "../shared";
+import { card, h2, btn, timeAgo, shortName, timeLeft } from "../shared";
+import { distinctNames } from "@/app/lib/modWho";
 import { matrixServerName } from "@/app/lib/matrixConfig";
 import { platformLabel } from "@/app/lib/platforms";
 import { trackPropagation, type FanOut } from "@/app/lib/modPropagation";
-import { siteBansChanged } from "@/app/lib/modQuickActions";
+import { siteBansChanged, readRefusal, actionDone, actedOn, chosenTarget, type ModChoice } from "@/app/lib/modQuickActions";
+import { useArm } from "@/app/lib/useArm";
 import { banFormDefaults, banButtonLabel, type BanDuration } from "../banForm";
 import { HISTORY_WINDOWS, type HistoryWindow } from "@/app/lib/banHistory";
 import { useCommunityHistory } from "@/app/lib/useCommunityHistory";
 
+type KeptRoomBan = { userId: string; rooms: { roomId: string; label: string }[] };
 type Ban = {
   matrixId: string; targetName: string | null; bannedBy: string; modName: string | null;
   reason: string | null; expiresAt: string | null; createdAt: string; failedPlatforms?: string[];
 };
 
-/** A refusal's own words (a 403 says who may do it), else the generic failure. */
-async function refusal(res: Response, fallback: string): Promise<string> {
-  if (res.status !== 403) return fallback;
-  const t = (await res.text().catch(() => "")).trim();
-  return t && t.length < 160 ? t : fallback;
-}
+/** What the last press came to, said in the form until the next press or a dismiss. `asked`: the
+ *  length of the request that answered with `choices` (a permanent one was already confirmed). */
+type Result = { text: string; failed: boolean; choices?: ModChoice[]; asked?: BanDuration };
 
 // ─── Active bans + ban form ───────────────────────────────────────────────────
 
@@ -42,44 +42,73 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
   const [alsoRemove, setAlsoRemove] = useState(true);
   // A permanent ban can also delete their community message history (banHistory.ts); default none.
   const [history, setHistory] = useState<HistoryWindow>(banFormDefaults.history);
-  const [armed, setArmed] = useState(false);
+  // A permanent ban asks once; the arm is not lost by moving off the button (useArm).
+  const { armed, arm: armIt, disarm, ref: armRef } = useArm();
+  const setArmed = (on: boolean) => (on ? armIt() : disarm());
   const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
+  // A person picked from the choices while a permanent ban still waits on its confirm: the confirm
+  // sends THIS person. It lives only while the confirm is armed.
+  const [pickedId, setPicked] = useState<ModChoice | null>(null);
+  const picked = armed ? pickedId : null;
   const deleteCommunityHistory = useCommunityHistory();
 
+  // Room bans made in the community by hand and kept on the Community page (task 85).
+  const [roomBans, setRoomBans] = useState<KeptRoomBan[]>([]);
   const load = useCallback(() => {
-    getJson<{ bans: Ban[] }>("/api/mod/bans").then((d) => setBans(d.bans)).catch(() => {});
+    getJson<{ bans: Ban[]; roomBans?: KeptRoomBan[] }>("/api/mod/bans").then((d) => { setBans(d.bans); setRoomBans(d.roomBans ?? []); }).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
   const label = banButtonLabel(duration);
 
-  async function applyBan() {
-    const matrixId = resolveTarget(target);
-    if (!target.trim()) return;
-    // A permanent ban asks once; the button says so.
-    if (duration === "perm" && !armed) { setArmed(true); return; }
+  // What was typed (the server finds the person, modTargetName.ts), or — after several people
+  // matched — the choice pressed, sent back as its id and matched exactly, never searched again.
+  async function applyBan(pressed?: ModChoice) {
+    const choice = pressed ?? picked ?? undefined;
+    const name = choice ? choice.id : target.trim();
+    if (!name || busy) return;
+    // A permanent ban asks once; the button says so. A person picked from the choices of a permanent
+    // ban already confirmed IS the decision; one picked for any other request is held for the
+    // confirm (another pick replaces it), and the confirm sends that person.
+    if (duration === "perm" && (pressed ? result?.asked !== "perm" : !armed)) {
+      setPicked(pressed ?? null);
+      setArmed(true);
+      return;
+    }
     setArmed(false);
+    setPicked(null);
     setBusy(true);
+    setResult(null);
     try {
-      const payload: Record<string, unknown> = { targetId: matrixId, override, purge: alsoRemove };
+      const payload: Record<string, unknown> = { ...chosenTarget(choice, name), override, purge: alsoRemove };
       if (duration !== "perm") payload.durationMinutes = Number(duration);
       if (reason.trim()) payload.reason = reason.trim();
       const res = await postJson("/api/mod/ban", payload);
-      if (!res.ok) { note(await refusal(res, "Ban failed.")); load(); return; }
-      const d = await res.json().catch(() => ({} as { applied?: boolean; kept?: string; identitiesKeepBan?: number } & FanOut));
+      if (!res.ok) {
+        const r = await readRefusal(res, `The ban was refused (${res.status}).`);
+        setResult({ text: r.error, failed: true, choices: r.choices, asked: duration });
+        load();
+        return;
+      }
+      const d = await res.json().catch(() => ({} as { applied?: boolean; kept?: string; identitiesKeepBan?: number; target?: string; who?: string; accountIds?: string[] } & FanOut));
       const purged = typeof d.purged === "number" ? d.purged : null;
+      const matrixId = typeof d.target === "string" ? d.target : name;
       if (d.applied === false) {
-        note(d.kept === "permanent"
+        setResult({ failed: true, text: d.kept === "permanent"
           ? "Kept the existing permanent ban — check Override to downgrade deliberately."
-          : "Kept the existing longer timeout — check Override to shorten deliberately.");
+          : "Kept the existing longer timeout — check Override to shorten deliberately." });
       } else {
         const keep = d.identitiesKeepBan ?? 0;
-        const done = `${duration === "perm" ? "Banned" : `Timed out (${duration}m)`} ${shortName(matrixId)}.` +
+        // Who the server acted on, in words that tell them from a namesake (modWho.ts): the server's
+        // own (the typed name's person; every account when it reached several), else the choice pressed.
+        const who = d.who ?? choice?.label ?? (matrixId.startsWith("@") ? shortName(matrixId) : name);
+        const done = `${actionDone(duration === "perm" ? null : Number(duration))} · ${who}.` +
           (purged ? ` Removed ${purged} recent ${purged === 1 ? "message" : "messages"}.` : "") +
           (d.purgeFailed ? " Their messages couldn't be removed. Purge them by hand." : "") +
           (keep > 0 ? ` ${keep} linked ${keep === 1 ? "identity keeps its" : "identities keep their"} own ban — Unban lifts it.` : "");
-        note(done);
-        trackPropagation(duration === "perm" ? "Ban" : `Timeout ${duration}m`, d);
+        setResult({ text: done, failed: false });
+        trackPropagation(actedOn(actionDone(duration === "perm" ? null : Number(duration)), who, name), d);
         siteBansChanged();
         const window = duration === "perm" ? history : "none";
         setTarget("");
@@ -87,33 +116,39 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
         setOverride(false);
         setAlsoRemove(true);
         setHistory(banFormDefaults.history);
-        // Then their community lines, from this moderator's own client (the ban stands either way).
+        // Then their community lines, from this moderator's own client (the ban stands either way):
+        // every account the ban reached (a person found by a shared identity has several; the
+        // canonical id itself is nobody in the community).
+        const accounts = Array.isArray(d.accountIds) ? d.accountIds.filter((a: unknown): a is string => typeof a === "string") : matrixId.startsWith("@") ? [matrixId] : [];
         if (window !== "none") {
-          const line = await deleteCommunityHistory({
-            targetId: matrixId, window, reason: reason.trim() || undefined,
-            siteRemoved: purged, batchId: typeof d.batchId === "string" ? d.batchId : null,
-            onProgress: (p) => { if (p) note(`${done} ${p}`); },
-          });
-          if (line) note(`${done} ${line}`);
+          for (const account of accounts) {
+            const line = await deleteCommunityHistory({
+              targetId: account, window, reason: reason.trim() || undefined,
+              siteRemoved: purged, batchId: typeof d.batchId === "string" ? d.batchId : null,
+              onProgress: (p) => { if (p) setResult({ text: `${done} ${p}`, failed: false }); },
+            });
+            if (line) setResult({ text: `${done} ${line}`, failed: false });
+          }
         }
       }
       load();
     } catch {
-      note("Ban failed.");
+      setResult({ text: "The site could not be reached. Try again.", failed: true });
     } finally {
       setBusy(false);
     }
   }
 
   async function unban(matrixId: string) {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await postJson("/api/mod/ban", { targetId: matrixId }, "DELETE");
-      note(res.ok ? `Unbanned ${shortName(matrixId)}.` : await refusal(res, "Unban failed."));
+      note(res.ok ? `Unbanned ${shortName(matrixId)}.` : (await readRefusal(res, `The unban was refused (${res.status}).`)).error);
       if (res.ok) { trackPropagation("Unban", (await res.json().catch(() => ({}))) as FanOut); siteBansChanged(); }
       load();
     } catch {
-      note("Unban failed.");
+      note("The site could not be reached. Try again.");
     } finally {
       setBusy(false);
     }
@@ -126,7 +161,11 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <input
           value={target}
-          onChange={(e) => { setTarget(e.target.value); setArmed(false); }}
+          onChange={(e) => {
+            setTarget(e.target.value); setArmed(false);
+            // The choices were for the name that was there: a new name asks again.
+            setResult((r) => (r?.choices ? null : r));
+          }}
           placeholder={`username or @user:${matrixServerName()}`}
           aria-label="Who"
           className="flex-1 min-w-40 rounded-lg bg-surface-1 border border-edge px-3 py-1.5 text-sm text-body placeholder:text-muted outline-none focus:border-edge-strong"
@@ -149,7 +188,7 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           maxLength={500}
-          placeholder="Reason (optional — shown in the mod history)"
+          placeholder="Reason (optional)"
           aria-label="Reason"
           className="flex-1 min-w-40 rounded-lg bg-surface-1 border border-edge px-3 py-1.5 text-sm text-body placeholder:text-muted outline-none focus:border-edge-strong"
         />
@@ -172,31 +211,51 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
           Override
         </label>
         <button
+          ref={armRef}
           className={`${btn} ${armed ? "!bg-red-900/60 !text-red-100 !border-red-500/40" : "hover:!bg-red-900/50"}`}
           disabled={busy || !target.trim()}
-          onClick={applyBan}
-          onBlur={() => setArmed(false)}
+          onClick={() => void applyBan()}
         >
-          {armed ? "Confirm permanent ban?" : label}
+          {busy ? "Working…" : armed ? "Confirm permanent ban?" : label}
         </button>
+        {armed && (
+          <button className={btn} onClick={() => setArmed(false)}>Cancel</button>
+        )}
       </div>
+      {result && (
+        <div data-ban-result="" role={result.failed ? "alert" : "status"}
+          className={`mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${result.failed ? "border-red-500/40 text-red-200" : "border-edge text-body"}`}>
+          <span className="flex-1 min-w-40">{result.text}</span>
+          {result.choices?.map((c) => (
+            <button key={c.id} aria-pressed={picked?.id === c.id}
+              className={`${btn} ${picked?.id === c.id ? "!border-red-500/40 !bg-red-900/60 !text-red-100" : ""}`}
+              disabled={busy} onClick={() => void applyBan(c)}>{c.label}</button>
+          ))}
+          <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong"
+            onClick={() => {
+              setResult(null);
+              // A pick waiting on the confirm goes with its choices: nothing the screen no longer shows is sent.
+              if (pickedId) { setPicked(null); setArmed(false); }
+            }}>✕</button>
+        </div>
+      )}
 
       {bans === null ? (
         <LoadingState />
       ) : bans.length === 0 ? (
-        <p className="text-xs text-muted">No active bans or timeouts. Everyone banned or timed out — here, from a user card or a chat line&apos;s ⋯ menu — is listed here until it ends.</p>
+        <p className="text-xs text-muted">No active bans</p>
       ) : (
         <ul className="space-y-1.5">
-          {bans.map((b) => (
+          {(() => { const names = distinctNames(bans.map((x) => ({ id: x.matrixId, name: shortName(x.matrixId, x.targetName) }))); return bans.map((b) => (
             <li key={b.matrixId} className="flex items-center gap-3 rounded-lg bg-surface-1 px-3 py-2 text-sm">
               <div className="flex-1 min-w-0">
-                <span className="text-body font-medium">{shortName(b.matrixId, b.targetName)}</span>
+                <span className="text-body font-medium">{names.get(b.matrixId)}</span>
                 <span className={`ml-2 text-xs ${b.expiresAt ? "text-yellow-400/90" : "text-red-400/90"}`}>
                   {b.expiresAt ? `timeout · ${timeLeft(b.expiresAt)}` : "permanent"}
                 </span>
                 {!!b.failedPlatforms?.length && (
-                  <span className="ml-2 text-xs text-red-400" title="The ban did not land there — retry it from Mod history">
-                    ✗ {b.failedPlatforms.map(platformLabel).join(", ")}
+                  <span className="ml-2 text-xs text-red-400" title={`Failed on ${b.failedPlatforms.map(platformLabel).join(", ")}`}>
+                    ✗ {b.failedPlatforms.map(platformLabel).join(", ")} · retry in Mod history
                   </span>
                 )}
                 {b.reason && <span className="ml-2 text-xs text-muted truncate">“{b.reason}”</span>}
@@ -206,8 +265,22 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
                 Unban
               </button>
             </li>
-          ))}
+          )); })()}
         </ul>
+      )}
+      {roomBans.length > 0 && (
+        <div className="mt-3" data-kept-room-bans>
+          <h3 className="text-xs font-medium text-secondary">Community bans</h3>
+          <ul className="mt-1.5 space-y-1.5">
+            {roomBans.map((b) => (
+              <li key={b.userId} className="rounded-lg bg-surface-1 px-3 py-2 text-sm">
+                <span className="text-body font-medium break-all">{shortName(b.userId, null)}</span>
+                <span className="ml-2 text-xs text-red-400/90">permanent</span>
+                <span className="ml-2 text-xs text-muted">in {b.rooms.map((r) => r.label).join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

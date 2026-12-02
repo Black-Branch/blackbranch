@@ -270,7 +270,7 @@ test("the redaction gates run before anything is posted", () => {
   assert.match(block, /credit < REDACT_MIN_CREDIT/, "the social-credit gate is gone");
   assert.match(block, /if \(body\.spend\)[\s\S]*redact_no_spend/, "a bought card/read-aloud could publish hidden words");
   // The filter and length limit judge the plaintext.
-  assert.ok(route.indexOf("const message = red.plain;") < route.indexOf("classify(message)"),
+  assert.ok(route.indexOf("const message = red.plain;") < route.indexOf("classify(wordFilterForm(message))"),
     "the word filter must judge the plaintext");
 });
 
@@ -287,9 +287,14 @@ test("personal emotes are never attached to a redacted message", () => {
 });
 
 test("a reply to a site message quotes the stored row, not the client's text", () => {
-  // …and only a VISIBLE stored row (the shared rule — messageVisibility.test.ts pins it).
-  assert.match(route, /SELECT m\.message FROM site\.chat_messages m WHERE m\.id = \$1 AND \$\{messageVisibleSql\("m"\)\}/);
+  // …and only a VISIBLE stored row (the shared rule — messageVisibility.test.ts pins it). The
+  // stored message is the PUBLIC text: replyQuote.ts reads m.message, never encrypted_text.
+  assert.match(route, /const quoteText = quote\.text;/);
   assert.match(route, /reply_to_text: quoteText/);
+  const quote = stripComments(readFileSync(join(appDir, "lib/replyQuote.ts"), "utf8"));
+  assert.match(quote, /m\.message\s+FROM site\.chat_messages m/);
+  assert.doesNotMatch(quote, /encrypted_text/);
+  assert.match(quote, /text: typeof r\.message === "string" \? r\.message\.slice\(0, TEXT_MAX\) : null,\s*\};\s*\}\s*$/, "END of replyQuote.ts not read");
 });
 
 test("the decrypt route requires a signed-in viewer before touching the row", () => {

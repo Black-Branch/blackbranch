@@ -8,7 +8,29 @@
 import { getJson } from "./http.ts";
 import type { EquippedStyle } from "./usernameStyles.ts";
 
-export type UserLook = { s?: EquippedStyle | null; p?: string | null };
+/** `a`/`n`/`v`: on a Discord bridge puppet, the site person it is, their site name and their site
+ *  picture; `d`: on a person, their puppet — all only while the person shows their links
+ *  (/api/users/looks, ADR 0158). */
+export type UserLook = { s?: EquippedStyle | null; p?: string | null; a?: string; n?: string; v?: string; d?: string };
+
+/** The ONE decision for a sender's picture (task 70 round 5): a line that wears a person's name wears
+ *  their picture — the person's own picture in this room if they are in it (the freshest copy, what
+ *  their site lines here show), else their site picture from the looks answer, else none (the row then
+ *  draws their letter, as their site lines do with no picture). A line that does not wear a person
+ *  keeps its own (`own`: the bridged account's Discord picture). */
+export function lookAvatar(looks: UserLooks, senderId: string, own: string | null, personInRoom: (id: string) => string | null): string | null {
+  const look = looks[senderId];
+  const a = look?.a;
+  if (typeof a !== "string" || !a.startsWith("@")) return own;
+  return personInRoom(a) ?? (typeof look?.v === "string" && look.v.startsWith("mxc://") ? look.v : null);
+}
+
+/** The id whose badges, nickname and name a sender's line wears: the person a shown puppet is, else
+ *  the sender. */
+export function personIdOf(looks: UserLooks, senderId: string): string {
+  const a = looks[senderId]?.a;
+  return typeof a === "string" && a.startsWith("@") ? a : senderId;
+}
 export type UserLooks = Record<string, UserLook>;
 export type UserColors = Record<string, string>;
 

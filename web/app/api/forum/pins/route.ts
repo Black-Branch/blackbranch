@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import pool from "@/lib/db";
 import { requireAdmin } from "@/app/lib/admin";
+import { forumChanged } from "@/app/lib/forumLiveServer";
 
 // Forum post pinning (site-only — see migrate-v36).
 //   GET  /api/forum/pins?roomId=!room:example.org
@@ -57,5 +58,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  forumChanged(roomId);
   return Response.json({ pins: await pinsFor(roomId) });
 }

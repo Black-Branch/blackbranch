@@ -27,7 +27,6 @@ export type Lookup = {
   intelligenceTier?: string | null;
   regularityTier?: string | null;
   wordCountTier?: string | null;
-  supportTier?: string | null;
   isMember?: boolean;
   subTier?: string | null;
   // Factual counts rendered as stat pills, mirroring ProfileCard's own-view card.

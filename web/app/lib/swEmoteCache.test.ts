@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const SRC = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
-assert.match(SRC.slice(-400), /\}\s*$/, "vacuity anchor: sw.js read truncated");
+assert.match(SRC.slice(-400), /\}\)?;?\s*$/, "vacuity anchor: sw.js read truncated");
 
 type FetchCall = { url: string; init: RequestInit | undefined; ownRequest: boolean };
 

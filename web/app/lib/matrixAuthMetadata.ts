@@ -29,6 +29,9 @@ export type AuthMetadata = {
   accountManagementUri: string | null;
   /** Dynamic client registration — what outside servers need for the federated flow. */
   registrationEndpoint: string | null;
+  /** Whether the server takes new accounts: MAS lists `create` in `prompt_values_supported` exactly
+   *  when its password sign-up is on (MAS 1.26 discovery). null = the document does not say. */
+  signupAdvertised: boolean | null;
 };
 
 export type MetadataProblem =
@@ -101,6 +104,7 @@ export function parseAuthMetadata(json: unknown, expectedIssuer: string | null):
     revocationEndpoint: optionalEndpoint(j.revocation_endpoint, issuerUrl, true, "revocation_endpoint"),
     accountManagementUri: optionalEndpoint(j.account_management_uri, issuerUrl, true, "account_management_uri"),
     registrationEndpoint: optionalEndpoint(j.registration_endpoint, issuerUrl, true, "registration_endpoint"),
+    signupAdvertised: Array.isArray(j.prompt_values_supported) ? j.prompt_values_supported.includes("create") : null,
   };
 }
 

@@ -176,8 +176,8 @@ test(".chrome-bar-btn is the mode rail's geometry with a hover fill, an on-state
 test("the player top bar's gear and theatre buttons are BarButtons beside the fold arrow — no hand-rolled w-6 h-6 rounded", () => {
   const src = stripComments(readFileSync(embedBarPath, "utf8"));
   const tags = barButtons(src);
-  assert.ok(tags.some((t) => /label="Manage community embeds"/.test(t)), "the gear is a BarButton");
-  const theatre = tags.filter((t) => /Theatre mode \(Alt\+R\)/.test(t));
+  assert.ok(tags.some((t) => /label="Manage Featured"/.test(t)), "the gear is a BarButton");
+  const theatre = tags.filter((t) => /Theater mode \(Alt\+R\)/.test(t));
   assert.equal(theatre.length, 1, "the theatre toggle is a BarButton");
   assert.match(theatre[0]!, /active=\{panelMode === "theatre"\}/, "…and its on-state is the shared one");
   assert.doesNotMatch(src, /w-6 h-6 rounded/, "the hand-rolled square is gone");
@@ -190,7 +190,11 @@ test("the chat tab bar's compact, split and full/fold toggles are BarButtons wit
   const compact = tags.filter((t) => /onClick=\{onToggleCompact\}/.test(t));
   assert.equal(compact.length, 1, "the compact toggle is a BarButton");
   assert.match(compact[0]!, /active=\{compact\}/);
-  assert.ok(tags.some((t) => /label="Split view — live chat \+ Matrix"/.test(t)), "the split button is a BarButton");
+  // The split toggle stays while split is ON and un-joins (task 84), so its name carries the state
+  // and, since task 95, the pair's names.
+  const splitBtn = tags.filter((t) => /label=\{splitToggleLabel\(split, splitNames\)\}/.test(t));
+  assert.equal(splitBtn.length, 1, "the split toggle is a BarButton");
+  assert.match(splitBtn[0]!, /active=\{split\}/);
   const full = tags.filter((t) => /onClick=\{onToggleFull\}/.test(t));
   assert.equal(full.length, 1, "the full/fold toggle is a BarButton");
   assert.match(full[0]!, /active=\{isFull\}/);
@@ -206,10 +210,9 @@ test("the folded pill is the rail's tray — same radius, padding and gap — an
   assert.match(src, /data-folded-ctl className="[^"]*\bgap-\[2px\][^"]*"/, "the pill's gap is the rail tray's");
   assert.doesNotMatch(src, /rounded-full bg-scrim-heavy/, "the round pill skin is gone");
   const tags = barButtons(src);
-  // This split button stays rendered while split is ON, so — unlike the tab
-  // bar's, which only exists while unsplit — its name must say the state that
-  // `active` only paints (BarButton sets no aria-pressed).
-  const split = tags.filter((t) => /label=\{split \? "Split view — on" : "Split view — live chat \+ Matrix"\}/.test(t));
+  // The split toggle stays rendered while split is ON, so its name must say the state that `active`
+  // only paints (BarButton sets no aria-pressed): the same name as the bar's (splitToggleLabel, task 84).
+  const split = tags.filter((t) => /label=\{splitToggleLabel\(split, splitNames\)\}/.test(t));
   assert.equal(split.length, 1); assert.match(split[0]!, /active=\{split\}/);
   const compact = tags.filter((t) => /onClick=\{onToggleCompact\}/.test(t));
   assert.equal(compact.length, 1); assert.match(compact[0]!, /active=\{compact\}/);

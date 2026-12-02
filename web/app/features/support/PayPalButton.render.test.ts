@@ -315,7 +315,7 @@ test("createOrder POSTs the SNAPSHOT taken at click time, never a live re-read o
   assert.equal(calls.length, 1);
   assert.deepEqual(
     calls[0]!.body,
-    { amount: 25, message: "go go go", displayName: "Ada", anonymous: false, fundingSource: "paypal" },
+    { amount: 25, message: "go go go", displayName: "Ada", anonymous: false, hideStyling: false, fundingSource: "paypal" },
     "createOrder must post the value getDraft() returned AT CLICK TIME, not the live value at createOrder time",
   );
   m.unmount();

@@ -23,7 +23,9 @@ export type RailTone = "off" | "available" | "live";
 
 export const PLAYER_MODE_KEY = "player_mode";
 const BUILTIN_RAIL_MODES: readonly BuiltinRailMode[] = ["live", "community"];
-export const MODE_LABEL: Record<BuiltinRailMode, string> = { live: "Live", community: "Community" };
+/** The `community` mode plays a featured streamer, or the playlist while nobody is live: "Featured",
+ *  so it never shares a word with the Community (the channels and DMs). The key stays `community`. */
+export const MODE_LABEL: Record<BuiltinRailMode, string> = { live: "Live", community: "Featured" };
 
 /** The rail, in order: the built-in modes, then each registered fallback's id. */
 export function railModes(fallbacks: readonly FallbackId[]): RailMode[] {

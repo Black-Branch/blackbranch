@@ -14,18 +14,26 @@ type Check = { accountName: string; signedInAt: string | null; fresh: boolean; a
 // retries it every hour and the operator's Doctor shows it until then (matrixEraseRetry.ts).
 const MATRIX_RETRY_LINE = "the site keeps trying every hour until it is, and its operator is shown it until then.";
 
+// What goes and what stays, one short true item each (task 104: the consequence of an irreversible
+// action, said once, without a paragraph per item). Each item is one fact of app/lib/accountDeletion.ts's
+// header (REMOVES / KEEPS), which accountDeletion.test.ts checks item by item; the wiki carries the long
+// form, and the privacy policy says the forum mirror's part where the mirror is on (legalClaims.test.ts).
 const REMOVED = [
-  "your profile: name, picture, banner, bio, colours and settings",
-  "badges and styles shown on your name",
-  "linked platform accounts and the sign-in tokens stored for them",
-  "your messages here, and our copies of what your linked platform accounts said (the lines stay as “deleted” so conversations still read in order)",
-  "what the AI remembers about you",
-  "votes, points balance and support conversations",
+  "Profile, picture, banner and settings",
+  "Badges and name styles",
+  "Linked platform accounts (kept with an active ban)",
+  "Your messages (shown as deleted)",
+  "What the AI remembers",
+  "Votes, points and support conversations",
+  "The forum mirror's copies of your posts on Discord",
 ];
 const KEPT = [
-  "payment records the law requires us to keep — amount, date and the payment processor's reference, with your name and message removed",
-  "moderation records — bans, reports, review notes and the mod log; a ban stays on the account and on its linked platform accounts, so deleting does not lift it",
-  "while moderators have an open case about you (a report, a held message, a mark or a ban): the words of your messages, for moderators only, without your profile",
+  "Payment records the law requires, without your name or message",
+  "Moderation records; an active ban stays, with its linked platform accounts",
+  "Your messages' words, for moderators only, while a case about you is open",
+  "Where the bridge cannot remove whole posts: your post titles and others' replies on Discord",
+  "Your Discord posts mirrored here (they go when you remove them on Discord)",
+  "A Discord copy the site can no longer find, until an admin removes it",
 ];
 
 export default function DeleteAccount() {
@@ -49,9 +57,9 @@ export default function DeleteAccount() {
     const d = (await res?.json().catch(() => null)) as { error?: string; matrix?: string } | null;
     setBusy(false);
     if (!res?.ok) { setError(d?.error ?? "Couldn't delete — try again."); return; }
-    setDone(d?.matrix === "erased" ? "Your account is deleted, and your Matrix chat account with it."
+    setDone(d?.matrix === "erased" ? "Your account is deleted, and your community account with it."
       : d?.matrix === "elsewhere" ? "Your account here is deleted. Your Matrix account belongs to another server — delete it there."
-      : `Your account is deleted. Your Matrix chat account couldn't be removed just now: ${MATRIX_RETRY_LINE}`);
+      : `Your account is deleted. Your community account couldn't be removed just now: ${MATRIX_RETRY_LINE}`);
     setTimeout(() => signOutEverything(), 4000);
   }
 
@@ -67,17 +75,24 @@ export default function DeleteAccount() {
   return (
     <div className="px-1 pt-3 border-t border-edge space-y-2 text-xs" aria-label="Delete my account">
       <p className="text-sm font-semibold text-body">Delete my account</p>
-      <p className="text-secondary">This happens at once and cannot be undone. Deleted:</p>
-      <ul className="list-disc pl-5 space-y-0.5 text-body-dim">{REMOVED.map((r) => <li key={r}>{r}</li>)}</ul>
-      <p className="text-secondary">Kept:</p>
-      <ul className="list-disc pl-5 space-y-0.5 text-body-dim">{KEPT.map((r) => <li key={r}>{r}</li>)}</ul>
-      {check && (
-        <p className="text-muted">
-          {check.matrixErase === "automatic" ? "Your Matrix chat account (DMs, community rooms) is deactivated and erased too."
-            : check.matrixErase === "elsewhere" ? "You signed in with a Matrix account from another server — this site cannot delete it; do that there."
-            : `Your Matrix chat account is removed after this: ${MATRIX_RETRY_LINE}`}
-        </p>
-      )}
+      <p className="text-secondary">This happens at once and cannot be undone.</p>
+      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+        <div>
+          <h3 className="text-secondary">Deleted</h3>
+          <ul className="mt-0.5 list-disc pl-5 space-y-0.5 text-body-dim">
+            {REMOVED.map((r) => <li key={r}>{r}</li>)}
+            {/* The community (Matrix) account: erased here, retried, or another server's. */}
+            {check && check.matrixErase !== "elsewhere" && <li data-matrix-erase={check.matrixErase}>{check.matrixErase === "automatic" ? "Your community account" : "Your community account (retried hourly)"}</li>}
+          </ul>
+        </div>
+        <div>
+          <h3 className="text-secondary">Kept</h3>
+          <ul className="mt-0.5 list-disc pl-5 space-y-0.5 text-body-dim">
+            {KEPT.map((r) => <li key={r}>{r}</li>)}
+            {check?.matrixErase === "elsewhere" && <li data-matrix-erase="elsewhere">Your account on another server</li>}
+          </ul>
+        </div>
+      </div>
       {!check ? (
         <p role="status" className="text-muted">{error ?? "Checking…"}</p>
       ) : check.activeSubscription ? (

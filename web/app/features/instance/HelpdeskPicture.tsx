@@ -9,7 +9,8 @@
 import { useImgFallback } from "@/app/lib/useImgFallback";
 import { siteIcon } from "@/app/lib/siteIcons";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
-import { card, h2 } from "./parts";
+import { SettingRow, StateLabel } from "@/app/components/SettingRows";
+import { card } from "./parts";
 import { currentValue } from "./keyRowText";
 
 const BOT_PICTURE = "/api/avatar/public/bot";
@@ -32,27 +33,19 @@ export default function HelpdeskPicture({ botId }: {
   const src = fallback ? siteIcon("icon-192.png") : BOT_PICTURE;
   return (
     <section className={card} aria-label="Help desk picture" data-helpdesk-picture={fallback ? "site-icon" : "bot"}>
-      <h2 className={h2}>Picture</h2>
-      <div className="mt-2 flex items-start gap-3">
-        <img
-          // keyed: the site icon is a fresh element, never the failed bot picture re-pointed
-          key={fallback ? "site-icon" : "bot"}
-          src={src} alt="" className="size-10 shrink-0 rounded-full object-cover bg-surface-2"
-          ref={fallback ? undefined : botRef} onError={fallback ? undefined : onBotError}
-        />
-        <div className="min-w-0 space-y-1 text-xs text-secondary">
-          <p>
-            {fallback
-              ? "The help desk shows the site icon: the bot account has no picture."
-              : "The help desk shows the bot account's picture."}
-          </p>
-          <p className="text-muted">
-            To change it, give the bot account a picture: sign in to the community as{" "}
-            {botId ? <span className="font-mono text-body-dim break-all">{botId}</span> : "the bot account (AI → Chat Bot)"}{" "}
-            and set its avatar. With none, the site&apos;s own icon shows.
-          </p>
-        </div>
-      </div>
+      {/* The picture and whose it is, as a value (task 103: how to change it is the wiki's). */}
+      <SettingRow layout="line" name="Picture" title control={
+        <>
+          <img
+            // keyed: the site icon is a fresh element, never the failed bot picture re-pointed
+            key={fallback ? "site-icon" : "bot"}
+            src={src} alt="" className="size-10 shrink-0 rounded-full object-cover bg-surface-2"
+            ref={fallback ? undefined : botRef} onError={fallback ? undefined : onBotError}
+          />
+          <StateLabel>{fallback ? "Site icon" : "Bot account's picture"}</StateLabel>
+          {botId && <span className="min-w-0 font-mono text-xs text-body-dim break-all" data-helpdesk-bot>{botId}</span>}
+        </>
+      } />
     </section>
   );
 }

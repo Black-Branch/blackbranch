@@ -6,10 +6,9 @@ import { invalidateTier } from "./entitlements.ts";
 import { grantSubscriberBadge } from "./billingServer.ts";
 import { invalidateBadgeSnapshot } from "./badgeCache.ts";
 import { notifyBadgesChanged } from "./streamApi.ts";
-// The retrying, loud-on-loss celebration delivery — the gift
-// announce credits the bar with real money, so it gets the same durability as
-// the donation/sub cards.
-import { broadcastChatEvent } from "./chatEventDelivery.ts";
+// The gift announce credits the bar with real money: its credit is OWED until stream-api takes it
+// (ledgerCredits.ts, task 96), with the same durability as the donation/sub cards.
+import { ledgerCredits, type LedgerCredits } from "./ledgerCredits.ts";
 import { staffMatrixIds } from "./staff.ts";
 import { isDiscordGhost, discordGhostPattern } from "./discordSender.ts";
 // The localpart fallback rule lives in ONE place (matrixConfig.ts, re-exported by chatIdentity.ts).
@@ -43,6 +42,8 @@ type GiftAnnounce = {
   /** The currency `amountCents` was charged in: the Supporter price's (a gift charges that). */
   currency: string;
   sessionId: string;
+  /** When it was paid (the Stripe Event's time): a credit sent long after is sent quiet. */
+  paidAt: Date;
   /** A direct gift queued behind its recipient's subscription. The card is PUBLIC, so it carries only
    *  this flag — the start date is the recipient's renewal date, shown to them alone (/api/me). */
   queued?: boolean;
@@ -64,11 +65,14 @@ export function giftAnnounced(a: Pick<GiftAnnounce, "giftKind" | "recipients">):
 // stream-api's ledger dedups on the session's spendId, so a redelivery after a
 // restart (or a lost first announce) credits it then, and a redelivery after a
 // good one credits nothing more and posts no second card.
-async function announceGift(a: GiftAnnounce): Promise<void> {
+/** @test-only the production binding (announceGift, below) is its caller; exported so
+ *  ledgerCreditsErase.db.test.ts runs the real announce against a real database. */
+export function createGiftAnnounce(deps: { pool: Pick<Pool, "query">; ledger: LedgerCredits }) {
+ return async function announceGift(a: GiftAnnounce): Promise<void> {
   const { gifter: gifterMatrixId, anonymous, giftKind, months, recipients, slots, amountCents, currency, sessionId } = a;
   if (!giftAnnounced(a)) return;
   const ids = [...recipients, ...(gifterMatrixId ? [gifterMatrixId] : [])];
-  const { rows } = await pool
+  const { rows } = await deps.pool
     .query(`SELECT matrix_id, display_name, username_color, username_style FROM site.users WHERE matrix_id = ANY($1::text[])`, [ids])
     .catch(() => ({ rows: [] as { matrix_id: string; display_name: string | null; username_color: string | null; username_style: object | null }[] }));
   const nameOf = (mid: string) =>
@@ -77,11 +81,13 @@ async function announceGift(a: GiftAnnounce): Promise<void> {
   const styleOf = (mid: string) => rows.find((r) => r.matrix_id === mid)?.username_style ?? null;
   // `amount` (the full Stripe charge for this gift) lets stream-api credit the
   // support bar + support_events — gift subs are income.
-  await broadcastChatEvent({
+  const spendId = `gift:${sessionId}`;
+  // A redelivery sends what is STORED for this spendId (ledgerCredits.ts owe), never this rebuild.
+  await deps.ledger.oweAndDeliver({ spendId, kind: "gift", amountCents, currency, paidAt: a.paidAt, payload: {
     kind: "gift",
     // Session-derived idempotency key: /chat/event and the ledger dedup on it,
     // so the announce sent on every delivery credits the bar ONCE.
-    spendId: `gift:${sessionId}`,
+    spendId,
     gifter: anonymous || !gifterMatrixId ? "Anonymous" : nameOf(gifterMatrixId),
     gifterColor: anonymous || !gifterMatrixId ? null : colorOf(gifterMatrixId),
     gifterMatrixId: anonymous ? null : gifterMatrixId,
@@ -97,8 +103,10 @@ async function announceGift(a: GiftAnnounce): Promise<void> {
     // is in euros or yen was credited as that many dollars. It refuses (and pages) a non-USD credit.
     currency,
     recipients: recipients.map((mid) => ({ name: nameOf(mid), matrixId: mid })),
-  });
+  } });
+ };
 }
+const announceGift = createGiftAnnounce({ pool, ledger: ledgerCredits });
 
 // Server-side gift-subscription logic: recipient resolution, community selection,
 // granting (called by the webhook), and the expiry sweep.
@@ -328,7 +336,7 @@ export function createGiftRecorder(deps: {
   // land or none do, so a failure (a badge write, a DB blip) leaves nothing behind
   // and the redelivery Stripe makes after the 500 grants as if it were the first.
   // The announce runs after the commit, on every delivery (announceGift).
-  async function recordGift(cs: Stripe.Checkout.Session): Promise<void> {
+  async function recordGift(cs: Stripe.Checkout.Session, paidAt: Date = new Date()): Promise<void> {
     if (cs.payment_status !== "paid") return;
     const meta = cs.metadata ?? {};
     const months = parseInt(meta.months ?? "", 10);
@@ -414,7 +422,7 @@ export function createGiftRecorder(deps: {
       recipients: rows.map((r) => r.recipient_matrix_id),
       slots,
       queued: giftType === "direct" && rows.length === 1 && (await queuedGiftStart(deps.pool, rows[0]!.recipient_matrix_id)) !== null,
-      amountCents: cs.amount_total ?? 0, currency: await giftCurrency(cs), sessionId: cs.id,
+      amountCents: cs.amount_total ?? 0, currency: await giftCurrency(cs), sessionId: cs.id, paidAt,
     });
   }
 

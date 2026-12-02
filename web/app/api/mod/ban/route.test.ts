@@ -259,7 +259,7 @@ test("the ban route purges after every ceiling check, in both branches, and the 
   assert.deepEqual(calls.map((m) => `${m[1]}/${m[2]}`), ["canonicalId/noAccounts", "purgeTarget/targets"], "a branch does not purge, or purges someone else");
   // The platform-only branch: after the target's ceiling. The account branch: after every account's.
   const targetGuard = post.indexOf("const denied = await assertCanModerate(mod, guardTarget);");
-  const accountGuard = post.indexOf("for (const account of targets) {\n    const denied = await assertCanModerateAccount(mod, account);\n    if (denied) return denied;\n  }");
+  const accountGuard = post.indexOf("for (const account of targets) {\n    const denied = await assertCanModerateAccount(mod, account);\n    if (denied) return refused(denied, { ...log, target: account, why: whyOf(denied) });\n  }");
   assert.ok(targetGuard > 0 && accountGuard > targetGuard, "the ceiling checks were not found");
   assert.ok(calls[0]!.index! > targetGuard, "the platform-only purge runs before the ceiling");
   assert.ok(calls[1]!.index! > accountGuard, "the account purge runs before every account's ceiling");
@@ -269,6 +269,6 @@ test("the ban route purges after every ceiling check, in both branches, and the 
   assert.doesNotMatch(unban, /runPurge|purgeDeps/, "an unban removed lines");
   const purgeRoute = read("../purge/route.ts");
   assert.match(purgeRoute, /await runPurge\(purgeDeps\(mod, targetId\), \{ targetId, accounts, windowMinutes, batchId \}\);/);
-  assert.match(unban.trimEnd(), /return Response\.json\(\{ ok: true, batchId, platforms: \[\.\.\.platforms\] \}\);\n\}$/, "vacuity: the scan reached the end of the route");
+  assert.match(unban.trimEnd(), /return Response\.json\(\{ ok: true, target: targetId \?\? canonicalId, who: \(await reachedText\(targets, named\)\) \?\? named\.who, batchId, platforms: \[\.\.\.platforms\], accounts: targets\.length \}\);\n\}$/, "vacuity: the scan reached the end of the route");
   assert.equal((post.match(/clickedSkipped: clicked === "invalid" \}\) : NO_PURGE;/g) ?? []).length, 2, "a branch's purge is not told the clicked line was skipped");
 });

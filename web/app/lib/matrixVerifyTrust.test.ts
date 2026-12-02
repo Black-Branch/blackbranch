@@ -21,11 +21,13 @@ import { refreshOwnIdentityFromServer } from "./matrixCrypto.ts";
 //      snapshot. The lever: CryptoApi.userHasCrossSigningKeys(ownUserId) makes
 //      the rust layer re-query our own keys ("make sure we have an up-to-date
 //      idea of the user's cross-signing keys") — pinned against the SDK below.
-//   D. The "Secure your account" nudge runs its own useMatrixSettings, and its
-//      verification effect must not CONSUME the incoming request (and ack the
-//      provider) while rendering no verification UI — a request sent from
-//      another device would vanish. Pinned by useMatrixVerification.render.test.ts
-//      (behaviour) and the nudge scan here (wiring).
+//   D. A mount of useMatrixSettings that renders no verification UI must not
+//      CONSUME the incoming request (and ack the provider) — a request sent from
+//      another device would vanish. The old "Secure your account" card was such a
+//      mount; its successor (task 62, the encryption ask in a conversation) reads
+//      the cross-signing verdict instead and runs no settings hook at all.
+//      Pinned by useMatrixVerification.render.test.ts (behaviour) and the scan
+//      here (wiring).
 //   E. The per-device Verify button is not gated on `crossSigningOk`: an
 //      unverified device must be able to START a verification, as the copy
 //      beside it promises ("or verify from one of your other devices"). No
@@ -80,7 +82,7 @@ const read = (p: string) => stripComments(readFileSync(p, "utf8"));
 const setupSrc = () => read(join(LIB, "useMatrixEncryptionSetup.ts"));
 const settingsSrc = () => read(join(LIB, "useMatrixSettings.ts"));
 const verificationSrc = () => read(join(LIB, "useMatrixVerification.ts"));
-const nudgeSrc = () => read(join(COMPONENTS, "SecureAccountPromptInner.tsx"));
+const askSrc = () => read(join(COMPONENTS, "EncryptionSetupAsk.tsx"));
 const deviceSrc = () => read(join(COMPONENTS, "MatrixSettings/DeviceSection.tsx"));
 const verifySectionSrc = () => read(join(COMPONENTS, "MatrixSettings/VerificationSection.tsx"));
 const encryptionSectionSrc = () => read(join(COMPONENTS, "MatrixSettings/EncryptionSection.tsx"));
@@ -91,7 +93,7 @@ const anchorSetup = (s: string) => assert.match(s, /copyKey,\s*\};\s*\}\s*$/, "E
 const anchorSettings = (s: string) =>
   assert.match(s, /export type MatrixSettingsState = ReturnType<typeof useMatrixSettings>;\s*$/, "END of useMatrixSettings.ts not read");
 const anchorVerification = (s: string) => assert.match(s, /mismatchSas,\s*\};\s*\}\s*$/, "END of useMatrixVerification.ts not read");
-const anchorNudge = (s: string) => assert.match(s, /<\/div>\s*\);\s*\}\s*$/, "END of SecureAccountPromptInner.tsx not read");
+const anchorAsk = (s: string) => assert.match(s, /<\/div>\s*\);\s*\}\s*$/, "END of EncryptionSetupAsk.tsx not read");
 const anchorDevice = (s: string) => assert.match(s, /<\/div>\s*\);\s*\}\s*$/, "END of DeviceSection.tsx not read");
 const anchorVerifySection = (s: string) => assert.match(s, /<\/div>\s*\);\s*\}\s*$/, "END of VerificationSection.tsx not read");
 const anchorEncryptionSection = (s: string) => assert.match(s, /<\/div>\s*\);\s*\}\s*$/, "END of EncryptionSection.tsx not read");
@@ -136,10 +138,10 @@ test("A: the settings status check refreshes ONCE per mount when the server has 
   assert.match(fn.slice(refresh), /trustsOurOwnDevice\(\)/, "trust must be re-read after the refresh");
 });
 
-test("D: the nudge's settings hook does NOT consume the incoming verification request", () => {
-  const nudge = nudgeSrc();
-  anchorNudge(nudge);
-  assert.match(nudge, /useMatrixSettings\(\{ consumeVerification: false \}\)/, "the nudge renders no verification UI, so it must leave the request to Devices & Security");
+test("D: the encryption ask runs no settings hook, so it cannot take the incoming verification request", () => {
+  const ask = askSrc();
+  anchorAsk(ask);
+  assert.doesNotMatch(ask, /useMatrixSettings|useMatrixVerification/, "the ask renders no verification UI: it must leave the request to Devices & Security");
   const settings = settingsSrc();
   anchorSettings(settings);
   assert.match(settings, /consumeVerification = true,/, "the option defaults to consuming (Devices & Security is the one consumer)");
@@ -152,11 +154,14 @@ test("D: the nudge's settings hook does NOT consume the incoming verification re
 test("E: the per-device Verify button no longer waits for this device to be trusted", () => {
   const s = deviceSrc();
   anchorDevice(s);
-  assert.match(s, /d\.verified === false && p\.verifyPhase === "idle" \? \(/, "the button shows for any unverified device while no flow is running");
+  assert.match(s, /d\.verified === false && !d\.siteOwn && p\.verifyPhase === "idle" \? \(/, "the button shows for any unverified device while no flow is running, except the site's own announcements session (deviceTrust.ts)");
   assert.doesNotMatch(s, /crossSigningOk/, "DeviceSection must not read crossSigningOk anywhere — the gate is what made the promised path unreachable");
   const enc = encryptionSectionSrc();
   anchorEncryptionSection(enc);
-  assert.match(enc, /or verify from one of your other devices/, "the copy that promises the path must still be there — the fix makes it TRUE, not gone");
+  // Task 104: the path is the device list's own Verify button (above); the sentence that pointed at
+  // it is the wiki's now. What stays is the restore branch's way in, the key entry.
+  assert.doesNotMatch(enc, /or verify from one of your other devices/, "no sentence under the warning");
+  assert.match(enc, /Enter recovery key/, "the restore branch still offers the key");
 });
 
 test("E: the incoming-request branch no longer claims a recovery key is required first", () => {

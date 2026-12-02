@@ -19,7 +19,7 @@ function reporting(id: string, pkg: string, on: boolean): ServingSnapshot {
   return pkg === "stream-api" ? { self: keys } : { reports: { [pkg]: { keys } } };
 }
 
-assert.ok(MODULES.length >= 7, "the module list did not load");
+assert.ok(MODULES.length >= 5, "the module list did not load");
 
 for (const m of MODULES) {
   test(`module ${m.id}: ${m.packages.some((p) => p !== "web") ? "web follows the process that serves it" : "web's own switch, at once"}`, () => {
@@ -53,7 +53,7 @@ test("the rule is written once, where every package can cite it, and the backend
   assert.match(manifest, /^\];\s*$/m, "END anchor: the manifest list read to its end");
   const backend = readFileSync(join(REPO, "stream-api", "modules.js"), "utf8");
   assert.match(backend, /ONE RULE/);
-  assert.match(backend, /module\.exports = \{ createModules, STREAM_API_MODULES: MODULES \};\s*$/, "END anchor");
+  assert.match(backend, /module\.exports = \{ createModules, STREAM_API_MODULES \};\s*$/, "END anchor");
 });
 
 test("the home page and the About page take module state from the rule, not the saved switch", () => {

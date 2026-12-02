@@ -35,6 +35,24 @@ const loadTmi = async () => {
 // so a skewed key means the emote silently renders as plain text. Splitting to a
 // code-point array first makes the indexing match Twitch's. Done once per
 // message, not per emote, and only when there are emotes to place.
+
+// Pure (exported for tests): one Twitch moderation event (the vendored chat client's MODERATION:
+// CLEARMSG as 'delete', a per-user CLEARCHAT as 'ban' or 'timeout') → the site mirror's payload, or
+// null. What Twitch's IRC tells us (task 112): who was banned or timed out (their user id and login),
+// for how long (ban-duration, seconds), and when (tmi-sent-ts). What it does NOT: which moderator did
+// it, and the reason; an UNBAN sends nothing over IRC at all.
+export function twitchModerationPayload(evt) {
+  if (evt?.kind === 'delete') return evt.targetMsgId ? { platform: 'twitch', platformMsgId: String(evt.targetMsgId) } : null;
+  if (evt?.kind !== 'ban' && evt?.kind !== 'timeout') return null;
+  if (!evt.targetUserId && !evt.username) return null;
+  const out = { platform: 'twitch', platformUserId: evt.targetUserId ? String(evt.targetUserId) : undefined, username: evt.username || undefined, kind: evt.kind };
+  const secs = Number(evt.duration);
+  if (evt.kind === 'timeout' && Number.isFinite(secs) && secs > 0) out.durationSeconds = Math.round(secs);
+  const sent = Number(evt.sentAt);
+  if (Number.isFinite(sent) && sent > 0) out.at = new Date(sent).toISOString();
+  return out;
+}
+
 export function buildEmoteMap(tags, rawMessage) {
   const out = {};
   const emotes = tags?.emotes;
@@ -157,13 +175,9 @@ export async function startTwitch(opts = {}) {
   // Fire-and-forget: a mirror failure never disturbs ingestion.
   if (!onMessage) {
     client.on(client.EVENTS.MODERATION, (evt) => {
-      const fwd = (payload) => postPlatformDelete(payload)
+      const payload = twitchModerationPayload(evt);
+      if (payload) postPlatformDelete(payload)
         .catch((e) => console.warn(`[twitch] moderation mirror (${evt.kind}) failed:`, e.message));
-      if (evt.kind === 'delete' && evt.targetMsgId) {
-        fwd({ platform: 'twitch', platformMsgId: evt.targetMsgId });
-      } else if ((evt.kind === 'timeout' || evt.kind === 'ban') && (evt.targetUserId || evt.username)) {
-        fwd({ platform: 'twitch', platformUserId: evt.targetUserId || undefined, username: evt.username || undefined });
-      }
     });
   }
 

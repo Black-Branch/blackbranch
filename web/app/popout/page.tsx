@@ -9,16 +9,15 @@ import { preferredCanonical } from "@/app/lib/canonicalFromMatrix";
 import { modulesOff } from "@/app/lib/moduleRunningServer";
 import { SupportModulesOff } from "@/app/lib/support/SupportModulesOff";
 import { supportFacts } from "@/app/lib/support/supportFactsServer";
+import { MOD_GATE_SQL, passesModGate, type ModGateRow } from "@/app/lib/modRole";
 
-async function getUserMeta(matrixId: string) {
+// The viewer's role through the mod gate (modRole.ts): a banned or timed-out mod is not one here.
+async function getUserMeta(matrixId: string): Promise<{ isModerator: boolean; is_admin: boolean }> {
   try {
-    const { rows } = await pool.query(
-      `SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`,
-      [matrixId]
-    );
-    return rows[0] ?? { is_mod: false, is_admin: false };
+    const { rows } = await pool.query<ModGateRow>(MOD_GATE_SQL, [matrixId]);
+    return { isModerator: passesModGate(rows[0]), is_admin: !!rows[0]?.is_admin };
   } catch {
-    return { is_mod: false, is_admin: false };
+    return { isModerator: false, is_admin: false };
   }
 }
 
@@ -29,8 +28,8 @@ export default async function PopoutPage() {
   const session = await auth();
   const [userMeta, canonicalId] = session?.user?.id
     ? await Promise.all([getUserMeta(session.user.id), viewerCanonical(session.user.id)])
-    : [{ is_mod: false, is_admin: false }, null];
-  const isMod = userMeta.is_mod || userMeta.is_admin;
+    : [{ isModerator: false, is_admin: false }, null];
+  const isMod = userMeta.isModerator;
   // The newest page of chat history, so the popout opens with its rows in the
   // HTML (chatHistorySeed.test.ts). A failure costs the seed, never the page.
   const messages = await latestChatHistory({ me: session?.user?.id ?? null, isMod }, CHAT_LIVE_CAP)

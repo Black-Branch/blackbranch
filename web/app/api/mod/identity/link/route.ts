@@ -1,5 +1,5 @@
 import pool from "@/lib/db";
-import { requireMod, assertCanModerate } from "@/app/lib/admin";
+import { requireMod, requireAdmin, assertCanModerate } from "@/app/lib/admin";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { NextRequest } from "next/server";
 import { ERASED_CANONICAL } from "@/app/lib/erasedPerson";
@@ -80,6 +80,10 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const mod = await requireMod();
   if (mod instanceof Response) return mod;
+  // A merge is an admin's: it cannot be undone and moves history and money history, and a
+  // moderator could route another person's onto themselves through an identity that is nobody's
+  // yet (an alt they link afterwards). Moderators keep the search and the preview.
+  if (!(await requireAdmin())) return new Response("Forbidden — an admin does merges", { status: 403 });
 
   const body = (await req.json().catch(() => null)) as
     { canonicalIds?: string[]; confirmName?: string } | null;
@@ -96,9 +100,10 @@ export async function POST(req: NextRequest) {
 
   // Same privilege ceiling as ban and purge: a non-admin mod cannot act on the
   // owner, by site account or by a linked platform identity — and a merge,
-  // unlike a ban, cannot be undone. Either side of the merge counts.
+  // unlike a ban, cannot be undone. Either side of the merge counts. Nobody, an admin included,
+  // merges when either side is their OWN identity: it would hand them another person's history.
   for (const id of ids) {
-    const denied = await assertCanModerate(mod, id);
+    const denied = await assertCanModerate(mod, id, { noSelf: true });
     if (denied) return denied;
   }
 

@@ -2,7 +2,7 @@
 // Called from /api/chat/send when the user replies to a platform message.
 
 import pool from "@/lib/db";
-import { getAccessToken } from "@/app/lib/platformTokens";
+import { getAccessToken, linkedAccounts } from "@/app/lib/platformTokens";
 import { getAtprotoClient } from "@/app/lib/atprotoClient";
 import { Agent } from "@atproto/api";
 import { twitchBroadcasterId, twitchClientId } from "@/app/lib/twitch";
@@ -10,10 +10,11 @@ import { escapeLeadingCommand } from "@/app/lib/outgoingText";
 import { getManifest } from "@/app/api/emotes/route";
 import { instanceString } from "@/app/lib/instanceConfigServer";
 import { sendInParts } from "@/app/lib/youtubeParts";
+import { youtubeQuota } from "@/app/lib/youtubeQuota";
 import {
   twitchSendOutcome, twitchDropCode, kickSendOutcome, refusalByClass, httpUnavailable, youtubeErrorOutcome, thrownFailure,
-  kickForbiddenOutcome, bodyShape,
-  type Unavailable,
+  kickForbiddenOutcome, kickChatModes, kickStanding, bodyShape, noTokenFailure, FOLLOWERS_ONLY,
+  type Unavailable, type KickChatModes, type KickStanding, type FollowTarget,
 } from "@/app/lib/sendDelivery";
 
 /** An answer body as JSON, or null when it is not JSON (then it carries no words to show). */
@@ -41,7 +42,9 @@ export type PlatformSendResult =
   // "refused" = the platform answered and declined this message (followers-only,
   // AutoMod, duplicate…); `reason` is a short phrase for the sender (sendDelivery.ts).
   // `dropCode` = Twitch's drop_reason.code on a dropped message, for the operator's log only.
-  | { ok: false; error: "not_linked" | "not_live" | "send_failed" | "missing_scope" | "unsupported_platform" | "refused"; reason?: string; dropCode?: string }
+  // `follow` = where a followers-only refusal's Follow button goes (sendToPlatform adds it).
+  // `httpStatus` = the platform's status on a worded refusal, for the operator's log only.
+  | { ok: false; error: "not_linked" | "needs_reconnect" | "not_live" | "send_failed" | "missing_scope" | "unsupported_platform" | "refused"; reason?: string; dropCode?: string; follow?: FollowTarget; httpStatus?: number }
   // Infrastructure — quota, rate limit, 5xx, timeout, our own config/throw: nothing
   // the viewer can act on (sendDelivery.ts). `code` is for the journal only.
   | ({ ok: false } & Unavailable);
@@ -75,16 +78,12 @@ async function sendTwitch(
   broadcasterLogin?: string,
   replyParentId?: string
 ): Promise<PlatformSendResult> {
-  const token = await getAccessToken(matrixId, "twitch");
-  if (!token) return { ok: false, error: "not_linked" };
-
-  const { rows } = await pool.query<{ provider_account_id: string }>(
-    `SELECT provider_account_id FROM site.accounts
-     WHERE matrix_id = $1 AND provider = 'twitch' AND type = 'oauth' LIMIT 1`,
-    [matrixId]
-  );
-  const senderId = rows[0]?.provider_account_id;
-  if (!senderId) return { ok: false, error: "not_linked" };
+  // With two Twitch links the copy posts as the first in linkOrder (a working one, the newest);
+  // sender_id and the token are that one link's, or Twitch refuses the pair.
+  const [acct] = await linkedAccounts(matrixId, "twitch");
+  if (!acct) return { ok: false, error: "not_linked" };
+  const token = await getAccessToken(matrixId, "twitch", acct.accountId);
+  if (!token) return { ok: false, ...noTokenFailure((await linkedAccounts(matrixId, "twitch"))[0]) };
 
   // Default target is the home channel; a relay supplies the featured streamer's login.
   const broadcasterId = broadcasterLogin
@@ -101,7 +100,7 @@ async function sendTwitch(
     },
     body: JSON.stringify({
       broadcaster_id: broadcasterId,
-      sender_id: senderId,
+      sender_id: acct.accountId,
       // Twitch ALONE reads a leading `.` as a command and posts only the rest
       // — see lib/outgoingText. Applied here rather than in sendToPlatform so
       // Kick/YouTube/Streamplace, which have no such bug, keep the exact text.
@@ -115,7 +114,7 @@ async function sendTwitch(
     const text = await res.text().catch(() => "");
     // A 4xx in Twitch's own words is Twitch declining the message: the sender reads them.
     const refusal = refusalByClass(res.status, parseJson(text));
-    if (refusal) return { ok: false, error: "refused", reason: refusal.reason };
+    if (refusal) return { ok: false, error: "refused", reason: refusal.reason, httpStatus: res.status };
     // 429/5xx without words: Twitch, not the viewer — logged rate-limited by the route.
     const down = httpUnavailable("twitch", res.status);
     if (down) return { ok: false, ...down };
@@ -158,28 +157,47 @@ async function resolveKickBroadcasterId(slug: string): Promise<number | null> {
   return id;
 }
 
-// Whether a Kick channel's chat is followers-only, as Kick's channel page says (chatroom
-// .followers_mode) — the per-channel fact a bare 403 is classified by (contract 10). Cached 10
-// minutes; an unreadable answer (bot protection, a timeout) is null for 2 minutes — never assumed.
-const kickModeCache = new Map<string, { at: number; ttl: number; value: boolean | null }>();
-async function kickFollowersOnly(slug: string | null | undefined): Promise<boolean | null> {
+// The two things a bare Kick 403 is decided by (sendDelivery.ts kickForbiddenOutcome, ADR 0151):
+// the chat's modes and the sender's standing in the channel. Both are kick.com's public JSON,
+// read only after a 403, never per line. An unreadable answer (bot protection, a timeout) is null
+// and never assumed. The chat's modes are cached 2 minutes (the streamer toggles them mid-stream),
+// a standing 1 minute (the Follow button sends the person to change it).
+const KICK_JSON_HEADERS = {
+  Accept: "application/json",
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+  "Accept-Language": "en-US,en;q=0.9",
+};
+const kickJsonCache = new Map<string, { at: number; value: unknown }>();
+async function kickPublicJson(path: string, ttlMs: number): Promise<unknown> {
+  const hit = kickJsonCache.get(path);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const res = await fetch(`https://kick.com${path}`, { headers: KICK_JSON_HEADERS, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  const value: unknown = res?.ok ? await res.json().catch(() => null) : null;
+  // An unreadable answer is asked again after 30 s, not held for the whole window.
+  kickJsonCache.set(path, { at: value === null ? Date.now() - ttlMs + 30_000 : Date.now(), value });
+  if (kickJsonCache.size > 500) { const oldest = kickJsonCache.keys().next().value; if (oldest !== undefined) kickJsonCache.delete(oldest); }
+  return value;
+}
+
+async function kickModesOf(slug: string | null | undefined): Promise<KickChatModes | null> {
   const key = (slug ?? "").trim().toLowerCase();
   if (!key) return null;
-  const hit = kickModeCache.get(key);
-  if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
-  const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(key)}`, {
-    headers: {
-      Accept: "application/json",
-      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
-    signal: AbortSignal.timeout(5_000),
-  }).catch(() => null);
-  const data = res?.ok ? await res.json().catch(() => null) as { chatroom?: { followers_mode?: unknown } } | null : null;
-  const mode = data?.chatroom?.followers_mode;
-  const value = typeof mode === "boolean" ? mode : null;
-  kickModeCache.set(key, { at: Date.now(), ttl: value === null ? 2 * 60_000 : 10 * 60_000, value });
-  return value;
+  return kickChatModes(await kickPublicJson(`/api/v2/channels/${encodeURIComponent(key)}/chatroom`, 2 * 60_000));
+}
+
+/** The standing of the Kick account the copy was sent as (`accountId`), not another link's. */
+async function kickStandingOf(slug: string | null | undefined, matrixId: string, accountId: string): Promise<KickStanding | null> {
+  const key = (slug ?? "").trim().toLowerCase();
+  if (!key) return null;
+  const { rows } = await pool.query<{ account_display_name: string | null }>(
+    `SELECT account_display_name FROM site.accounts
+     WHERE matrix_id = $1 AND provider = 'kick' AND type = 'oauth' AND provider_account_id = $2`,
+    [matrixId, accountId],
+  ).catch(() => ({ rows: [] as { account_display_name: string | null }[] }));
+  // The Kick username the link stored (Kick's own `name`); anything not username-shaped is not asked about.
+  const name = (rows[0]?.account_display_name ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,40}$/.test(name)) return null;
+  return kickStanding(await kickPublicJson(`/api/v2/channels/${encodeURIComponent(key)}/users/${encodeURIComponent(name)}`, 60_000));
 }
 
 // One line per status + body shape per 10 minutes: the SHAPE only, never Kick's text (contract 10,
@@ -200,8 +218,10 @@ async function sendKick(
   slug?: string,
   replyParentId?: string
 ): Promise<PlatformSendResult> {
-  const token = await getAccessToken(matrixId, "kick");
-  if (!token) return { ok: false, error: "not_linked" };
+  const [acct] = await linkedAccounts(matrixId, "kick");
+  if (!acct) return { ok: false, error: "not_linked" };
+  const token = await getAccessToken(matrixId, "kick", acct.accountId);
+  if (!token) return { ok: false, ...noTokenFailure((await linkedAccounts(matrixId, "kick"))[0]) };
 
   // `slug` exists for a relay to target the featured streamer's channel, but no
   // caller supplies one: the community embed has no cross-post path. The only
@@ -235,13 +255,15 @@ async function sendKick(
     logKickShape(res.status, body);
     // Any 4xx in Kick's own words is Kick declining the message — a 429 saying "slow mode" too.
     const refusal = refusalByClass(res.status, body);
-    if (refusal) return { ok: false, error: "refused", reason: refusal.reason };
+    if (refusal) return { ok: false, error: "refused", reason: refusal.reason, httpStatus: res.status };
     // 429/5xx without words: Kick, not the viewer.
     const down = httpUnavailable("kick", res.status);
     if (down) return { ok: false, ...down };
-    // A bare 403 ("Forbidden"): followers-only on THIS channel, or not known (contract 10).
+    // A bare 403 ("Forbidden"): read the chat's modes and the sender's standing (ADR 0151).
     if (res.status === 403) {
-      const out = kickForbiddenOutcome(await kickFollowersOnly(slug ?? instanceString("platform.kick.slug")));
+      const channel = slug ?? instanceString("platform.kick.slug");
+      const [modes, standing] = await Promise.all([kickModesOf(channel), kickStandingOf(channel, matrixId, acct.accountId)]);
+      const out = kickForbiddenOutcome(modes, standing);
       if ("refused" in out) return { ok: false, error: "refused", reason: out.reason };
       return { ok: false, ...out };
     }
@@ -261,11 +283,12 @@ type YtChatCache = { liveChatId: string; videoId: string; ts: number };
 const ytCache = new Map<string, YtChatCache>(); // keyed by channelId
 const YT_CACHE_MS = 5 * 60 * 1000;
 
-// Exported for platformMod/youtube.ts — liveChat moderation needs the same
-// active liveChatId (and the same ownership/started gates) as chat sends.
-export async function getYtLiveChatId(channelId: string): Promise<string | null> {
-  const chat = await resolveYtLiveChat(channelId);
-  return typeof chat === "string" ? chat : null;
+/** For moderation, which must tell the two apart: the live chat id, the channel is not live (a ban
+ *  waits for the next stream), or YouTube could not be asked (that is a failure, with a Retry). */
+export async function ytLiveChatState(channelId: string): Promise<{ liveChatId: string } | { notLive: true } | { unavailable: true }> {
+  const chat = await resolveYtLiveChat(channelId).catch(() => ({ error: "unavailable" }) as const);
+  if (typeof chat === "string") return { liveChatId: chat };
+  return chat === null ? { notLive: true } : { unavailable: true };
 }
 
 // The live chat id; null when the channel is not live; `Unavailable` when YouTube
@@ -376,8 +399,10 @@ async function sendYouTube(
     console.error("[platformChat:youtube] YOUTUBE_CHANNEL_ID not configured");
     return { ok: false, error: "unavailable", reason: "internal", code: "youtube.no_channel" };
   }
-  const token = await getAccessToken(matrixId, "youtube");
-  if (!token) return { ok: false, error: "not_linked" };
+  const [acct] = await linkedAccounts(matrixId, "youtube");
+  if (!acct) return { ok: false, error: "not_linked" };
+  const token = await getAccessToken(matrixId, "youtube", acct.accountId);
+  if (!token) return { ok: false, ...noTokenFailure((await linkedAccounts(matrixId, "youtube"))[0]) };
 
   const liveChatId = await resolveYtLiveChat(target);
   if (liveChatId && typeof liveChatId === "object") return { ok: false, ...liveChatId };
@@ -417,6 +442,8 @@ async function postYouTubeLine(token: string, liveChatId: string, message: strin
     // youtube.quota / rate limit / 5xx → `unavailable` (the route logs it, rate-
     // limited); insufficient scope → re-link; anything else → send_failed.
     const out = youtubeErrorOutcome(res.status, body);
+    // The day's allowance is spent: the Stream info card says so and holds its YouTube send (chat copies are unchanged).
+    if (out.error === "unavailable" && out.reason === "quota") youtubeQuota.note();
     if (out.error !== "unavailable") console.error("[platformChat:youtube]", res.status, body);
     return { ok: false, ...out };
   }
@@ -431,7 +458,8 @@ async function postYouTubeLine(token: string, liveChatId: string, message: strin
 async function sendStreamplace(matrixId: string, message: string): Promise<PlatformSendResult> {
   const { rows } = await pool.query<{ provider_account_id: string }>(
     `SELECT provider_account_id FROM site.accounts
-     WHERE matrix_id = $1 AND provider = 'streamplace' AND type = 'atproto' LIMIT 1`,
+     WHERE matrix_id = $1 AND provider = 'streamplace' AND type = 'atproto'
+     ORDER BY linked_at DESC NULLS LAST, provider_account_id LIMIT 1`,
     [matrixId]
   );
   const did = rows[0]?.provider_account_id;
@@ -503,11 +531,40 @@ export async function sendToPlatform(
   // A native reply thread (Twitch/Kick) carries the plain message — the
   // @-mention prefix is only needed when there's no native field to lean on.
   const msg = replyParentId ? message : platformOutgoingText(message, replyToUsername);
+  const result = await sendBy(platform, matrixId, msg, target, replyParentId);
+  if (!result.ok && result.error === "refused" && result.reason === FOLLOWERS_ONLY) {
+    const follow = followTarget(platform, target);
+    if (follow) return { ...result, follow };
+  }
+  return result;
+}
+
+function sendBy(platform: string, matrixId: string, msg: string, target?: SendTarget, replyParentId?: string): Promise<PlatformSendResult> {
   switch (platform) {
     case "twitch":      return sendTwitch(matrixId, msg, target?.twitchLogin, replyParentId);
     case "kick":        return sendKick(matrixId, msg, target?.kickSlug, replyParentId);
     case "youtube":     return sendYouTube(matrixId, msg, target?.youtubeChannelId);
     case "streamplace": return sendStreamplace(matrixId, msg);
-    default:            return { ok: false, error: "unsupported_platform" };
+    default:            return Promise.resolve({ ok: false, error: "unsupported_platform" });
   }
+}
+
+/**
+ * The channel page a followers-only refusal's Follow button opens, from the install's settings
+ * (a relay's own channel when the line went to one), and the streamer's name for the sentence —
+ * the home channel only. None when the channel is not configured.
+ */
+function followTarget(platform: string, target?: SendTarget): FollowTarget | null {
+  const name = instanceString("streamer.displayName") ?? undefined;
+  if (platform === "kick") {
+    const relay = target?.kickSlug;
+    const slug = relay ?? instanceString("platform.kick.slug");
+    return slug ? { url: `https://kick.com/${encodeURIComponent(slug)}`, ...(name && !relay ? { name } : {}) } : null;
+  }
+  if (platform === "twitch") {
+    const relay = target?.twitchLogin;
+    const login = relay ?? instanceString("platform.twitch.channel");
+    return login ? { url: `https://www.twitch.tv/${encodeURIComponent(login)}`, ...(name && !relay ? { name } : {}) } : null;
+  }
+  return null;
 }

@@ -76,10 +76,59 @@ test("read-back: a card from before the choice was recorded takes the same rule 
   assert.equal(persistedTipWearsAccount({ username: "" }, { matrixId: ME, accountName: "Casey" }), true, "a blank name was the account's");
 });
 
+// ADR 0150: "Hide my username styling" — the plain card under the tipper's OWN name.
+test("hide styling: the account's own name, or a blank box, is a plain card — the name as text, no account, colour or style; the payer rides apart", () => {
+  for (const shownName of ["Casey", "", null]) {
+    const c = tipCardIdentity({ anonymous: false, matrixId: ME, shownName, identity: LOOK, hideStyling: true });
+    assert.deepEqual(c, {
+      donor: "Casey", donorMatrixId: null, payerMatrixId: ME, tipIdentity: "plain",
+      anonymous: false, usernameColor: null, usernameStyle: null,
+    }, `shownName=${JSON.stringify(shownName)}`);
+  }
+});
+
+test("hide styling: a typed name stays plain and typed; anonymous stays Anonymous with no payer; a guest is unchanged", () => {
+  assert.equal(tipCardIdentity({ anonymous: false, matrixId: ME, shownName: "Your Mom", identity: LOOK, hideStyling: true }).donor, "Your Mom");
+  assert.deepEqual(
+    tipCardIdentity({ anonymous: true, matrixId: ME, shownName: "Casey", identity: LOOK, hideStyling: true }),
+    tipCardIdentity({ anonymous: true, matrixId: ME, shownName: "Casey", identity: LOOK }),
+  );
+  assert.deepEqual(
+    tipCardIdentity({ anonymous: false, matrixId: null, shownName: "", identity: null, hideStyling: true }),
+    tipCardIdentity({ anonymous: false, matrixId: null, shownName: "", identity: null }),
+    "a guest's blank box is not given a name by the flag",
+  );
+});
+
+test("hide styling off (or absent) is the ADR 0145 rule exactly", () => {
+  for (const shownName of ["Casey", "", null, "Your Mom"]) {
+    const base = tipCardIdentity({ anonymous: false, matrixId: ME, shownName, identity: LOOK });
+    assert.deepEqual(tipCardIdentity({ anonymous: false, matrixId: ME, shownName, identity: LOOK, hideStyling: false }), base);
+  }
+});
+
+test("hide styling is presentation only: the payer the money record keys on is the same account, on or off", () => {
+  const payer = (c: ReturnType<typeof tipCardIdentity>) => c.donorMatrixId ?? c.payerMatrixId;
+  for (const shownName of ["Casey", "", "Your Mom"]) {
+    const off = tipCardIdentity({ anonymous: false, matrixId: ME, shownName, identity: LOOK });
+    const on = tipCardIdentity({ anonymous: false, matrixId: ME, shownName, identity: LOOK, hideStyling: true });
+    assert.equal(payer(on), ME);
+    assert.equal(payer(on), payer(off));
+    // The helper only returns identity fields — never an amount or anything the ledger reads.
+    assert.deepEqual(Object.keys(on).sort(), ["anonymous", "donor", "donorMatrixId", "payerMatrixId", "tipIdentity", "usernameColor", "usernameStyle"]);
+  }
+});
+
+test("read-back: a hidden-styling card under the account's own name stays plain on reload", () => {
+  assert.equal(persistedTipWearsAccount({ username: "Casey", tipIdentity: "plain" }, { matrixId: ME, accountName: "Casey" }), false,
+    "the recorded plain choice wins over the matching name");
+});
+
 // Both money paths that announce a tip build its identity with the ONE helper — a second copy is
 // how the PayPal path once shipped a round without the name rule (vault billing.md).
 test("wiring: the Stripe webhook and the PayPal handlers both build the tip card with tipCardIdentity", () => {
-  const files = ["../api/billing/webhook/route.ts", "./paypalWebhookHandlers.ts"];
+  // The Stripe webhook's donation recorder lives in donationRecorder.ts (task 96).
+  const files = ["./donationRecorder.ts", "./paypalWebhookHandlers.ts"];
   for (const f of files) {
     const raw = readFileSync(new URL(f, import.meta.url), "utf8");
     const src = stripComments(raw);
@@ -88,5 +137,7 @@ test("wiring: the Stripe webhook and the PayPal handlers both build the tip card
     assert.match(src, /import \{[^}]*\btipCardIdentity\b[^}]*\} from "[^"]*tipCardIdentity(\.ts)?"/, `${f} does not import tipCardIdentity`);
     assert.match(src, /kind: "donation",[\s\S]{0,400}\.\.\.tipCardIdentity\(/, `${f} does not spread tipCardIdentity into the donation card`);
     assert.doesNotMatch(src, /donorMatrixId:/, `${f} sets donorMatrixId by hand`);
+    // ADR 0150: the tipper's "Hide my username styling" choice reaches the one rule on both paths.
+    assert.match(src, /\.\.\.tipCardIdentity\(\{[^}]*\bhideStyling\b/, `${f} does not hand the hide-styling choice to tipCardIdentity`);
   }
 });

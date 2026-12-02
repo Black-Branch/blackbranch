@@ -289,9 +289,7 @@ export default function StoreContent({
           ) : rows === null ? (
             <LoadingState className="p-2" />
           ) : rows.length === 0 ? (
-            <p className="p-2 text-xs text-muted">
-              Nothing yet — {canBuy ? "top up or earn" : "earn"} {currencyName()} by watching and chatting while the stream is live.
-            </p>
+            <p className="p-2 text-xs text-muted">No history yet</p>
           ) : (
             <table className="w-full text-xs">
               <tbody>

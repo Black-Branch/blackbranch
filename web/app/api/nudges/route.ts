@@ -1,6 +1,8 @@
 import pool from "@/lib/db";
 import { requireUser } from "@/app/lib/authGuard";
 import { linkNudgeState } from "@/app/lib/nudges";
+import { linkablePlatforms } from "@/app/lib/viewerLinks";
+import { IDENTITY_PLATFORMS } from "@/app/lib/prelinkCopy";
 
 // Per-user nudge state — currently one nudge, `link_account`.
 //
@@ -11,6 +13,7 @@ import { linkNudgeState } from "@/app/lib/nudges";
 //
 // Timing rules:
 //   • shows while the user has zero cross-postable linked accounts
+//   • only once they have said something in chat, and only with a platform to link (task 62)
 //   • a dismissal hides it for 48 h
 //   • from the second showing on, the client may offer "never again"
 //   • never latches — see the upsert.
@@ -21,7 +24,7 @@ export async function GET() {
   const matrixId = await requireUser();
   if (typeof matrixId !== "string") return matrixId;
 
-  const [{ rows: linkRows }, { rows: nudgeRows }] = await Promise.all([
+  const [{ rows: linkRows }, { rows: nudgeRows }, { rows: spokeRows }] = await Promise.all([
     pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM site.accounts
        WHERE matrix_id = $1 AND type IN ('oauth','atproto')`,
@@ -32,11 +35,23 @@ export async function GET() {
        WHERE matrix_id = $1 AND kind = 'link_account'`,
       [matrixId]
     ),
+    // A native line of theirs: every composer send carries a client_msg_id (v173), so this is
+    // answered by the (matrix_id, client_msg_id) index without reading the chat history.
+    pool.query<{ spoken: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM site.chat_messages WHERE matrix_id = $1 AND client_msg_id IS NOT NULL) AS spoken`,
+      [matrixId]
+    ),
   ]);
 
   const linked = Number(linkRows[0]?.n ?? 0) > 0;
+  // The reminder promises cross-posting and credited support: a Discord link (identity only, ADR
+  // 0158) gives neither, so an install whose only linkable platform is Discord never shows it.
+  const linkable = linkablePlatforms().some((p) => !IDENTITY_PLATFORMS.includes(p));
+  // The help desk's load-time openers (this reminder, and the first-visit hello) wait for it.
+  const spoken = spokeRows[0]?.spoken === true;
   return Response.json({
-    link_account: linkNudgeState(linked, nudgeRows[0], Date.now()),
+    link_account: linkNudgeState({ linked, linkable, spoken }, nudgeRows[0], Date.now()),
+    spoken,
   });
 }
 

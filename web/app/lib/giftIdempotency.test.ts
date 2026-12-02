@@ -67,7 +67,8 @@ test("the tally does not swallow errors into 'nothing processed yet'", () => {
 
 test("the gift announce carries a session-derived spendId for stream-api dedup", () => {
   const src = readWhole(GIFTS, GIFTS_TAIL);
-  assert.match(src, /spendId: `gift:\$\{sessionId\}`/,
+  // Since task 96 the key is named once and rides both the owed credit and the card it sends.
+  assert.match(src, /const spendId = `gift:\$\{sessionId\}`;[\s\S]{0,200}?await deps\.ledger\.oweAndDeliver\(\{ spendId,[\s\S]{0,200}?payload: \{\s*kind: "gift",[\s\S]{0,300}?\bspendId,/,
     "announceGift has no spendId — a double announce credits the support bar twice; " +
     "/chat/event's outcome store can only dedup what carries an id");
   // ONE announce per delivery, direct and community alike, carrying the session id (A1-04: it runs

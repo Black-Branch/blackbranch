@@ -15,6 +15,8 @@ export const SETUP_GUIDES: readonly { section: string; sub: string; list: string
   { section: "platforms", sub: "kick", list: "core:kick", place: "Platforms → Kick" },
   { section: "platforms", sub: "streamplace", list: "core:streamplace", place: "Platforms → Streamplace" },
   { section: "utility", sub: "tts", list: "core:voice", place: "Utility → TTS" },
+  { section: "utility", sub: "webhooks", list: "module:webhooks", place: "Utility → Webhooks" },
+  { section: "utility", sub: "announce", list: "module:announce", place: "Utility → Announcements" },
   // Shown inside the page's own bot step (DiscordBotStep), not above key cards: the page has none.
   { section: "site", sub: "discord", list: "core:discord", place: "Site → Discord" },
 ];

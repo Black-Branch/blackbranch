@@ -229,7 +229,7 @@ export const COMMANDS: CommandNode[] = [
 
   // ─── community rotation ────────────────────────────────────────────────────
   {
-    name: "embed", desc: "Community embed rotation", scope: "mod",
+    name: "embed", desc: "The Featured rotation", scope: "mod",
     sub: [
       {
         name: "add", desc: "Feature a streamer", scope: "mod", run: "embedAdd",

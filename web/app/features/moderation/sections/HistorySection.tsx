@@ -11,6 +11,7 @@ import EmptyState from "@/app/components/EmptyState";
 import PlatformIcon from "@/app/components/PlatformIcon";
 import { platformLabel } from "@/app/lib/platforms";
 import { supersededLabel, type Superseded } from "@/app/lib/platformRetry";
+import { platformEventWords } from "@/app/lib/platformEventWords";
 
 type LogEntry = {
   id: number; action: string; targetId: string; targetName: string | null;
@@ -36,9 +37,24 @@ const ACTION_LABEL: Readonly<Record<string, string>> = {
   report_resolved: "Report resolved",
   held_released: "Held message allowed",
   history_deleted: "History deleted",
+  plugin_switch_set: "Switched",
+  plugin_setting_set: "Setting changed",
+  nickname_set: "Nickname set",
+  nickname_cleared: "Nickname cleared",
+  forum_mirror_paused: "Forum mirror paused",
+  forum_mirror_resumed: "Forum mirror resumed",
+  forum_mirror_removed_by_hand: "Forum copy removed by hand",
+  // Admin Panel › Site › Community, Made outside the site (task 85): one row per room.
+  community_ban_kept: "Room ban kept",
+  community_ban_lifted: "Room ban lifted",
+  community_room_left_out: "Room left out",
+  community_room_adopted: "Room adopted",
+  community_decision_undone: "Decision undone",
 };
-// Closing a case or merging is not a punishment: these read calm, not red.
-const CALM = new Set(["identity_merged", "report_resolved", "held_released"]);
+// Closing a case, merging or a plugin's setting is not a punishment: these read calm, not red.
+const CALM = new Set(["platform_unban", "platform_ban_dismissed", "identity_merged", "report_resolved", "held_released", "plugin_switch_set", "plugin_setting_set", "nickname_set", "nickname_cleared",
+  "forum_mirror_paused", "forum_mirror_resumed", "forum_mirror_removed_by_hand",
+  "community_ban_kept", "community_room_left_out", "community_room_adopted", "community_decision_undone"]);
 
 // History shows 8, expands to 16, then pages; a search bar above.
 const FIRST = 8;
@@ -118,14 +134,14 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
       <h2 className={h2} data-repeats-place="">Mod history</h2>
       <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); setPage(0); setQuery(q.trim()); }}>
         <input className={input} type="search" value={q} onChange={(e) => setQ(e.target.value)}
-          placeholder="Search — who, which mod, action, reason" aria-label="Search the mod history" />
+          placeholder="Search" aria-label="Search the mod history" />
         <button type="submit" className={btn}>Search</button>
         {query && <button type="button" className={btn} onClick={() => { setQ(""); setQuery(""); setPage(0); }}>Clear</button>}
       </form>
       {!loaded ? (
         <LoadingState />
       ) : entries.length === 0 ? (
-        <EmptyState>{query ? "Nothing in the mod history matches." : "Every mod action — bans, timeouts, deletes, purges, lockdown changes — is logged here. None yet."}</EmptyState>
+        <EmptyState>{query ? "Nothing in the mod history matches." : "No mod actions"}</EmptyState>
       ) : (
         <ul className="space-y-1">
           {entries.map((e) => (
@@ -135,7 +151,7 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
                 className="w-full text-left flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm hover:bg-surface-1 transition-colors"
               >
                 <span className={`shrink-0 text-xs font-medium uppercase tracking-wide ${
-                  e.action === "unban" ? "text-emerald-400"
+                  e.action === "unban" || e.action === "community_ban_lifted" ? "text-emerald-400"
                   // Site-wide raid posture (v82) — deliberately louder than a
                   // per-user action, because "who closed the doors, and when"
                   // is the first question asked after a raid.
@@ -144,17 +160,17 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
                   : e.action === "slowmode" || e.action === "slowmode_user" ? "text-sky-400"
                   : e.action === "delete" || CALM.has(e.action) ? "text-secondary"
                   : "text-red-400"
-                }`} data-action={e.action}>{ACTION_LABEL[e.action] ?? e.action}</span>
+                }`} data-action={e.action}>{platformEventWords(e.action, e.performedBy)?.action ?? ACTION_LABEL[e.action] ?? e.action}</span>
                 <span className="text-body-dim truncate">{shortName(e.targetId, e.targetName)}</span>
                 {e.durationMinutes != null && <span className="text-xs text-muted shrink-0">{e.durationMinutes}m</span>}
                 {!!e.failedPlatforms?.length && (
-                  <span className="text-xs text-red-400 shrink-0" title="Did not land there — open the row to retry">
+                  <span className="text-xs text-red-400 shrink-0" title={`Failed on ${e.failedPlatforms.map(platformLabel).join(", ")}`}>
                     ✗ {e.failedPlatforms.map(platformLabel).join(", ")}
                   </span>
                 )}
                 {e.reason && <span className="text-xs text-muted truncate">“{e.reason}”</span>}
                 <span className="ml-auto text-xs text-muted shrink-0">
-                  {shortName(e.performedBy, e.modName)} · {timeAgo(e.at)}
+                  {platformEventWords(e.action, e.performedBy)?.by ?? shortName(e.performedBy, e.modName)} · {timeAgo(e.at)}
                 </span>
               </button>
               {expanded === e.id && (
@@ -177,9 +193,9 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
                         {!a.ok && a.detail && a.detail !== "unsupported" && (
                           <span className="text-muted truncate max-w-48">{a.detail}</span>
                         )}
-                        <span className="text-faint ml-auto shrink-0">{timeAgo(a.at)}</span>
+                        <span className="text-muted ml-auto shrink-0">{timeAgo(a.at)}</span>
                         {!a.ok && a.detail !== "unsupported" && ["ban", "timeout", "unban", "slowmode"].includes(a.action) && (a.supersededBy ? (
-                          <span className="text-faint shrink-0">{supersededLabel(a.supersededBy)}</span>
+                          <span className="text-muted shrink-0">{supersededLabel(a.supersededBy)}</span>
                         ) : (
                           <button
                             className="text-sky-400/90 hover:text-sky-300 shrink-0 disabled:opacity-40"

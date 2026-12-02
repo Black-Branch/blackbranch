@@ -10,8 +10,9 @@
 // without B's file); the release tool's digest table; the script's lint; and the two workflows' shape.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -66,9 +67,9 @@ test("🔴 release C is broken where the update's health check looks: the REAL s
 
 // A stand-in box: an install folder (.env, the release pointer, results/) and a `blackbranch` and a
 // `docker` that answer from it. SCENARIO picks what the stand-in update does.
-function standIn(w) {
+function standIn(w, versions = ["0.0.0-ci.1", "0.0.0-ci.2", "0.0.0-ci.3"]) {
   const box = path.join(w, "box"), bin = path.join(w, "bin");
-  for (const v of ["0.0.0-ci.1", "0.0.0-ci.2", "0.0.0-ci.3"]) {
+  for (const v of versions) {
     mkdirSync(path.join(box, "releases", v, "install", "ci"), { recursive: true });
     writeFileSync(path.join(box, "releases", v, "RELEASE"), `${v}\n`);
   }
@@ -91,9 +92,9 @@ case "$1 \${2:-}" in
   "update --apply")
     v="$3"; cur=$(head -1 "$B/release/RELEASE")
     case "$SCENARIO" in
-      good|no-signin) on "$v"; cp "$RC_WORK/tree-B/install/ci/RC-MARKER" "$B/release/install/ci/RC-MARKER"; last "$cur" "$v" updated; echo "Updated: $cur → $v" ;;
+      good|no-signin|built-image) on "$v"; cp "$RC_WORK/tree-B/install/ci/RC-MARKER" "$B/release/install/ci/RC-MARKER"; last "$cur" "$v" updated; echo "Updated: $cur → $v" ;;
       good-without-file) on "$v"; last "$cur" "$v" updated; echo "Updated: $cur → $v" ;;
-      rollback|rollback-exit0|rollback-still-on-c)
+      rollback|rollback-exit0|rollback-still-on-c|rollback-built-image)
         echo "   [FAIL] ws — the socket closed before a frame"
         [ "$SCENARIO" = rollback-still-on-c ] && on "$v"
         last "$cur" "$v" rolled-back; echo "ROLLED BACK: $v failed its health check; back on $cur"
@@ -106,10 +107,20 @@ case "$1 \${2:-}" in
   *) echo "stand-in blackbranch: $*" >&2; exit 9 ;;
 esac
 `);
+  // The digests table the rehearsal's own image step writes: every release's images of ours, pushed.
+  const table = {};
+  versions.forEach((v, i) => { for (const a of ["web", "stream-api", "stream-ingest", "backup", "ooye"]) table[`localhost:5000/blackbranch/${a}:${v}`] = { digest: `sha256:${String(i).repeat(64)}`, size: 1000 }; });
+  writeFileSync(path.join(w, "work", "digests.json"), JSON.stringify(table));
+  // A container runs the release's pulled image (localhost:5000/blackbranch/<service>:<version>@<its digest>);
+  // SCENARIO=built-image: the shape a box that BUILT it gives (blackbranch/<service>:<version>).
   writeFileSync(path.join(bin, "docker"), `#!/usr/bin/env bash
-case "$*" in
-  *" ps -q stream-api") echo cid-api ;;
-  "inspect -f {{.Config.Image}} cid-api") echo "blackbranch/stream-api:$(head -1 "$RC_BOX/release/RELEASE")" ;;
+a="$*"
+case "$a" in
+  *" ps -q stream-api"|*" ps -q stream-ingest") echo "cid-\${a##* }" ;;
+  "inspect -f {{.Config.Image}} cid-"*) svc="\${a##* cid-}"; v=$(head -1 "$RC_BOX/release/RELEASE")
+    if [ "$SCENARIO" = built-image ] || [ "$SCENARIO" = rollback-built-image ]; then echo "blackbranch/$svc:$v"; exit 0; fi
+    d=$(node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]]; process.stdout.write(t.digest)' "$RC_WORK/digests.json" "localhost:5000/blackbranch/$svc:$v")
+    echo "localhost:5000/blackbranch/$svc:$v@$d" ;;
   *) echo "stand-in docker: $*" >&2; exit 9 ;;
 esac
 `);
@@ -132,6 +143,8 @@ test("🔴 the rollback verdict: green only when the box says it rolled back AND
     const fails = {
       "rollback-exit0": /must not report success/,
       "rollback-still-on-c": /BB_RELEASE is "0\.0\.0-ci\.3", expected 0\.0\.0-ci\.2/,
+      // Back on B, but not on B's pulled images.
+      "rollback-built-image": /stream-api runs blackbranch\/stream-api:0\.0\.0-ci\.2, not release B's pinned image/,
     };
     for (const [scenario, why] of Object.entries(fails)) {
       s.on("0.0.0-ci.2");
@@ -161,6 +174,11 @@ test("🔴 the update verdict: the box runs B with B's changed file, its record 
     r = runStep(w, s, "update-good", "no-signin");
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /did not sign the first admin in/);
+    // A box that BUILT B's images (the shape before task 74) is not the box a release makes: red.
+    s.on("0.0.0-ci.1");
+    r = runStep(w, s, "update-good", "built-image");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /stream-api runs blackbranch\/stream-api:0\.0\.0-ci\.2, not release B's pinned image \(localhost:5000\/blackbranch\/stream-api:0\.0\.0-ci\.2@sha256:1{64}\)/);
   } finally { rmSync(w, { recursive: true, force: true }); }
 });
 
@@ -194,6 +212,127 @@ printf '{"digest":"sha256:%s"}\\n' "$(printf '%s' "$4" | sha256sum | cut -d' ' -
   } finally { rmSync(w, { recursive: true, force: true }); }
 });
 
+// ── the fourth stage: from the last PUBLISHED release ───────────────────────────────────────
+const rcAsync = (args, env = {}) => new Promise((resolve) => execFile("bash", [SCRIPT, ...args], { encoding: "utf8", env: { ...process.env, ...env } },
+  (err, stdout, stderr) => resolve({ status: err ? err.code : 0, stdout, stderr })));
+
+test("D, the candidate as a published install receives it: above the published release, from the tag when that is above it", () => {
+  const w = tmp("version-d");
+  try {
+    const d = (pub, tag) => { mkdirSync(path.join(w, "published"), { recursive: true }); writeFileSync(path.join(w, "published", "version"), `${pub}\n`); return rc(["version", "D"], { RC_WORK: w, RC_TAG: tag }); };
+    assert.equal(d("0.1.0-preview.5", "v0.1.0-preview.6").stdout.trim(), "0.1.0-preview.6.ci.4");
+    assert.equal(d("0.1.0-preview.5", "").stdout.trim(), "0.1.0-preview.5.ci.4", "a run by hand (0.0.0) is not above it");
+    assert.equal(d("0.1.0-preview.5", "v0.1.0-preview.4").stdout.trim(), "0.1.0-preview.5.ci.4", "nor is an older tag");
+    assert.equal(d("1.2.3", "").stdout.trim(), "1.2.4-ci.4", "a final release: the next patch's pre-release");
+    assert.equal(d("1.2.3", "v1.3.0").stdout.trim(), "1.3.0-ci.4");
+    for (const [pub, v] of [["0.1.0-preview.5", "0.1.0-preview.5.ci.4"], ["1.2.3", "1.2.4-ci.4"]]) {
+      assert.equal(spawnSync(process.execPath, [path.join(root, "install", "update", "release.mjs"), "compare", v, pub], { encoding: "utf8" }).stdout.trim(), "1", `${v} > ${pub}`);
+    }
+    rmSync(path.join(w, "published"), { recursive: true });
+    const r = rc(["version", "D"], { RC_WORK: w });
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /run the published step first/);
+  } finally { rmSync(w, { recursive: true, force: true }); }
+});
+
+test("🔴 published: the newest live release, checked with the tree's own key, not expired, and an installer stamped with exactly that release", async () => {
+  const w = tmp("published");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { publicKeyString, signFeed } = await import("../update/release.mjs");
+  const { sha256Line, signInstaller } = await import("../update/sshsig.mjs");
+  const pair = () => { const pem = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }); return { pem, pub: publicKeyString(pem) }; };
+  const KEY = pair(), OTHER = pair();
+  // A tree as the public cut is: the release tool, the box's verifier, and the project's key (here KEY).
+  const tree = path.join(w, "tree");
+  for (const d of ["tools", "install/update"]) mkdirSync(path.join(tree, d), { recursive: true });
+  cpSync(path.join(root, "tools", "release.mjs"), path.join(tree, "tools", "release.mjs"));
+  cpSync(path.join(root, "install", "update"), path.join(tree, "install", "update"), { recursive: true });
+  writeFileSync(path.join(tree, "install", "release-key.pub"), `${KEY.pub}\n`);
+  const D = (c) => `sha256:${c.repeat(64)}`;
+  const images = { postgres: `pgvector/pgvector:pg18@${D("1")}`, synapse: `ghcr.io/element-hq/synapse:v1@${D("2")}`, mas: `ghcr.io/element-hq/matrix-authentication-service:1@${D("3")}`,
+    caddy: `caddy:2@${D("4")}`, cloudflared: `cloudflare/cloudflared:1@${D("5")}`, restic: `restic/restic:1@${D("6")}`, node: `node:26@${D("7")}`, dockerfile: `docker/dockerfile:1@${D("8")}`, web: `ghcr.io/black-branch/blackbranch-web:1@${D("9")}` };
+  const iso = (ms) => new Date(Date.now() + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const man = (version, channel, over = {}) => ({ schema: 1, product: "blackbranch", version, channel, published: iso(-86_400_000), expires: iso(20 * 86_400_000),
+    security: false, notes: "", postgresMajor: 18, source: { url: `blackbranch-${version}.tar.gz`, sha256: "c".repeat(64), size: 4242 }, images, ...over });
+  const files = {};
+  const server = createServer((req, res) => { const f = files[req.url]; if (f === undefined) { res.writeHead(404); res.end(); return; } res.writeHead(200); res.end(f); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}/releases`;
+  const installer = (m, over = {}) => {
+    const v = { VERSION: m.version, SHA256: m.source.sha256, SIZE: String(m.source.size), BASE: base, CHANNEL: m.channel, ...over };
+    return `#!/usr/bin/env bash\n${Object.entries(v).map(([k, x]) => `BOOTSTRAP_${k}="${x}"`).join("\n")}\necho installing\n`;
+  };
+  const publish = (m, key = KEY, inst = installer(m)) => {
+    files[`/releases/${m.channel}.json`] = JSON.stringify(signFeed(m, key.pem));
+    files[`/releases/${m.channel === "stable" ? "install.sh" : `install-${m.channel}.sh`}`] = inst;
+  };
+  const run = () => rcAsync(["published", tree], { RC_WORK: path.join(w, "work"), RC_PUBLISHED_BASE: base });
+  try {
+    publish(man("0.1.0-preview.5", "beta"));
+    let r = await run();
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /stable: no feed/);
+    assert.match(r.stdout, /the last published release: 0\.1\.0-preview\.5 \(beta\); the candidate updates it as 0\.1\.0-preview\.5\.ci\.4/);
+    assert.match(r.stdout, /has no signature beside it/);
+    const P = path.join(w, "work", "published");
+    assert.equal(readFileSync(path.join(P, "version"), "utf8"), "0.1.0-preview.5\n");
+    assert.equal(readFileSync(path.join(P, "installer.sh"), "utf8"), files["/releases/install-beta.sh"], "the installer exactly as served");
+    // Both channels published: the newer release is the one installs run.
+    publish(man("0.1.0", "stable"));
+    r = await run();
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /the last published release: 0\.1\.0 \(stable\); the candidate updates it as 0\.1\.1-ci\.4/);
+    delete files["/releases/stable.json"];
+    // Its signature, when served, must be the project key's.
+    const inst = files["/releases/install-beta.sh"];
+    files["/releases/install-beta.sh.sha256"] = sha256Line(Buffer.from(inst), "install-beta.sh");
+    files["/releases/install-beta.sh.sig"] = signInstaller(Buffer.from(inst), KEY.pem);
+    r = await run();
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /ok: installer\.sh matches its sha256 and is signed by the release key/);
+    files["/releases/install-beta.sh.sig"] = signInstaller(Buffer.from(inst), OTHER.pem);
+    r = await run();
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /signature does not verify with the project's key/);
+    delete files["/releases/install-beta.sh.sig"]; delete files["/releases/install-beta.sh.sha256"];
+    // Refused: an installer stamped with anything but the signed release, a feed by another key, an expired feed, no feed.
+    const m = man("0.1.0-preview.5", "beta");
+    for (const over of [{ SHA256: "d".repeat(64) }, { VERSION: "0.1.0-preview.4" }, { SIZE: "4243" }, { BASE: "https://elsewhere.example/releases" }, { CHANNEL: "stable" }]) {
+      publish(m, KEY, installer(m, over));
+      r = await run();
+      assert.notEqual(r.status, 0, JSON.stringify(over)); assert.match(r.stderr, /is not stamped with the signed release 0\.1\.0-preview\.5/, JSON.stringify(over));
+    }
+    publish(m, OTHER);
+    r = await run();
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /the live beta feed does not verify with the project's key: release: the feed is signed by a key this box does not trust/);
+    publish(man("0.1.0-preview.5", "beta", { published: "2026-01-01T00:00:00Z", expires: "2026-01-31T00:00:00Z" }));
+    r = await run();
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /the live feed expired 2026-01-31T00:00:00Z/);
+    delete files["/releases/beta.json"];
+    r = await run();
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /no live feed names a release/);
+    // Run after prepare (the tree would trust the throwaway key): refused.
+    mkdirSync(path.join(w, "work", "key"), { recursive: true });
+    r = await run();
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /run published before prepare/);
+  } finally { server.close(); rmSync(w, { recursive: true, force: true }); }
+});
+
+test("🔴 the update-from-published verdict: green only when the published release's own update says it updated to D, and the box runs D, healthy, its admin signed in", () => {
+  const w = tmp("from-published");
+  try {
+    const s = standIn(w, ["0.1.0-preview.5", "0.1.0-preview.5.ci.4"]);
+    mkdirSync(path.join(w, "work", "published"), { recursive: true });
+    writeFileSync(path.join(w, "work", "published", "version"), "0.1.0-preview.5\n");
+    s.on("0.1.0-preview.5");
+    let r = runStep(w, s, "update-from-published", "good");
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /the update recorded: updated, 0\.1\.0-preview\.5 → 0\.1\.0-preview\.5\.ci\.4/);
+    assert.match(r.stdout, /the box runs 0\.1\.0-preview\.5\.ci\.4/);
+    for (const [scenario, why] of Object.entries({ rollback: /the update from the published 0\.1\.0-preview\.5 to 0\.1\.0-preview\.5\.ci\.4 failed/, "no-signin": /did not sign the first admin in/ })) {
+      s.on("0.1.0-preview.5");
+      r = runStep(w, s, "update-from-published", scenario);
+      assert.notEqual(r.status, 0, `${scenario} went green`); assert.match(r.stderr, why, scenario);
+    }
+  } finally { rmSync(w, { recursive: true, force: true }); }
+});
+
 test("the script passes bash -n, and shellcheck with no finding", (t) => {
   assert.equal(spawnSync("bash", ["-n", SCRIPT]).status, 0);
   if (!has("shellcheck")) { if (CI) assert.fail("shellcheck is required in CI"); return t.skip("shellcheck not installed"); }
@@ -217,9 +356,11 @@ test("the release-candidate workflows: not on every push, pinned, and the same s
     assert.match(y, /timeout-minutes: \d+/);
     assert.doesNotMatch(y, /ops\//, `${f} reaches into ops/`);
     // prepare's argument is the one difference: the private repo's public cut, the public repo's checkout.
-    steps.push((y.match(/release-candidate\.sh [^\n]+/g) ?? []).map((l) => l.replace(/ prepare .*/, " prepare")).join(" | "));
+    steps.push((y.match(/release-candidate\.sh [^\n]+/g) ?? []).map((l) => l.replace(/ (prepare|published) .*/, " $1")).join(" | "));
   }
   assert.match(steps[0], /prepare .*cut A.*install.*check-install.*cut B.*update-good.*cut C.*update-bad.*usage report.*logs/);
+  // The fourth stage, its own job: the published release first (before prepare swaps the key), then D.
+  assert.match(steps[0], /logs \| [^|]*published \| [^|]*prepare \| [^|]*cut D \| [^|]*install-published \| [^|]*check-published \| [^|]*update-from-published \| [^|]*usage report \| [^|]*logs$/);
   for (const s of steps) assert.equal(s, steps[0], "the two workflows run different steps");
   assert.match(readFileSync(files[0], "utf8"), existsSync(path.join(root, "public-root")) ? /CHECKS=0 tools\/public-export\.sh/ : /prepare \./);
 });

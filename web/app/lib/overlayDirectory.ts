@@ -82,8 +82,7 @@ export const OVERLAY_SOURCES: OverlaySource[] = [
     status: "live",
   },
   // The generic money overlays, served by stream-api like the poll and the sticker, driven by the
-  // same socket frames. The meter's page is the owner's module (a finance table outside the
-  // product), so it never moves on a standard install and is not listed.
+  // same socket frames.
   {
     id: "alert",
     name: "Alerts",

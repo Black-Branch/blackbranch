@@ -158,7 +158,7 @@ test("Stripe webhook: a destination for THIS address, enabled, sending every han
 });
 
 test("PayPal: a token, then the webhook id — it exists, points at this site and sends every handled event", async () => {
-  const route = readFileSync(new URL("../../api/billing/paypal/webhook/route.ts", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../paypalWebhookApply.ts", import.meta.url), "utf8");
   const handled = [...route.matchAll(/case "([A-Z.]+)":/g)].map((m) => m[1]).sort();
   assert.ok(handled.length >= 4, `vacuity: ${handled.length} PayPal cases read`);
   const paypal = (MODULES as { id: string; setup?: { id: string; paste: { label: string; value: string }[] }[] }[]).find((m) => m.id === "paypal")!;

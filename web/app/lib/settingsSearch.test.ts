@@ -67,3 +67,32 @@ test("against the real SECTIONS: a title query finds its group", () => {
   assert.deepEqual(out.map((s) => s.title), ["Timestamps"], "the Timestamps group did not match its own title");
   assert.ok(out[0]!.items.length >= 5, "a title match lost the group's items");
 });
+
+// ─── Both spellings (task 93) ─────────────────────────────────────────────────
+// Labels are written in American spelling; a person who types the British word
+// ("colour", "behaviour", "grey", "centre", "cancelled") lands on the same
+// rows. The fold (spellingFold.ts) is applied to the query AND the label, so a
+// label never carries a second, duplicated spelling.
+
+test("both spellings: 'colour' and 'color' find the same label rows", () => {
+  const us: Record<string, string> = { a1: "Font family", a2: "Line height", b1: "Glow color", hidden1: "Glow width" };
+  const usOf = (k: string) => us[k] ?? "";
+  const keys = (q: string) => filterMenuSections(FAKE, q, usOf, allVisible).flatMap((s) => s.items.map((i) => (i as { key: string }).key));
+  assert.deepEqual(keys("color"), ["b1"]);
+  assert.deepEqual(keys("colour"), ["b1"], "the British spelling no longer finds the American label");
+  assert.deepEqual(keys("Glow Colour"), ["b1"]);
+});
+
+test("both spellings: a British query finds an American group TITLE", () => {
+  const titled = [{ title: "Panel colors", tab: "colours", items: [item("p1")] }] as MenuSection[];
+  assert.equal(filterMenuSections(titled, "panel colour", () => "", allVisible).length, 1);
+  assert.equal(filterMenuSections(titled, "panel color", () => "", allVisible).length, 1);
+});
+
+test("against the real SECTIONS: the color groups are spelled American and found by both spellings", () => {
+  const titles = (q: string) => filterMenuSections(SECTIONS, q, () => "", () => true).map((s) => s.title);
+  const us = titles("colors");
+  assert.ok(us.includes("Text colors") && us.includes("Panel colors"), `the color groups' titles: ${us.join(", ")}`);
+  assert.deepEqual(titles("colours"), us, "typing the British spelling must find the same groups");
+  for (const s of SECTIONS) assert.doesNotMatch(s.title, /colour|behaviour|centre|grey/i, `a group title is British: ${s.title}`);
+});

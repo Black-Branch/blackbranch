@@ -8,11 +8,25 @@ Description=Black Branch: finish an update that was cut off
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
+# Tried again for as long as it fails (below): no start limit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/blackbranch update --reconcile
-TimeoutStartSec=30min
+# No clock: going back restores the snapshot, and a large media store takes as long as it takes — a
+# 30-min limit stopped such a restore and the next boot began it again, for ever. Only
+# blackbranch-matrix.service is ordered after it, and only after its first try; the boot is not held.
+TimeoutStartSec=infinity
+# A try that fails (after a slow boot the services were not healthy in time; an up held their folders too long)
+# is tried again, at first every 5 minutes, then less often (up to once an hour: a way back that restores a
+# snapshot is heavy on a box that is already down). The front door must not stay closed until a person types a
+# command; the same unfinished update alerts once, not at every try. RestartSteps/RestartMaxDelaySec are systemd
+# 254+; an older systemd logs an unknown key, ignores it (systemd.unit(5)) and keeps the 5 minutes.
+Restart=on-failure
+RestartSec=5min
+RestartSteps=4
+RestartMaxDelaySec=1h
 
 [Install]
 WantedBy=multi-user.target

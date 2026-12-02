@@ -92,9 +92,12 @@ function EditableNum({ value, unit, label, onCommit }: {
   );
 }
 
-export function Slider({ label, min, max, step = 1, value, onChange, display, title, edit }: {
+export function Slider({ label, min, max, step = 1, value, onChange, display, title, scale: fixedScale, edit }: {
   label: string; min: number; max: number; step?: number;
   value: number; onChange: (v: number) => void; display: string;
+  /** Readout units per slider unit. Without it the ratio is read off the current value, which
+   *  cannot be done at 0 (a percent slider sitting at 0 % would take a typed 150 as 150 steps). */
+  scale?: number;
   // Tooltip for a word readout ("Auto") that needs its meaning spelled out.
   title?: string;
   // When provided, the readout becomes a typeable field. When omitted, it's
@@ -109,7 +112,7 @@ export function Slider({ label, min, max, step = 1, value, onChange, display, ti
     const dispNum = parseFloat(m[1] ?? "");
     const unit = m[2] || undefined;
     const ratio = value !== 0 ? dispNum / value : NaN;
-    const scale = Number.isFinite(ratio) && ratio !== 0 ? ratio : 1; // display units per raw unit
+    const scale = fixedScale ?? (Number.isFinite(ratio) && ratio !== 0 ? ratio : 1); // display units per raw unit
     return {
       value: dispNum,
       unit,
@@ -118,7 +121,7 @@ export function Slider({ label, min, max, step = 1, value, onChange, display, ti
         onChange(Math.min(max, Math.max(min, raw)));
       },
     };
-  }, [edit, display, value, min, max, onChange]);
+  }, [edit, display, value, min, max, onChange, fixedScale]);
   const eff = edit ?? auto;
   const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
@@ -150,7 +153,9 @@ export function Slider({ label, min, max, step = 1, value, onChange, display, ti
 // stays as-is since the switch names itself.
 export function Toggle({ on, onToggle, label, disabled }: { on: boolean; onToggle: () => void; label?: string; disabled?: boolean }) {
   // On = light track + dark knob, off = dark track + light knob (decision 1):
-  // the two states differ in brightness, not just in knob position.
+  // the two states differ in brightness, not just in knob position. The OFF knob sits on the
+  // fixed control fill, so it takes that fill's own ink (on-control), never the page's: on a
+  // light page `strong` is black, and the knob vanished into the dark track (task 89).
   return (
     <button
       type="button"
@@ -161,7 +166,7 @@ export function Toggle({ on, onToggle, label, disabled }: { on: boolean; onToggl
       disabled={disabled}
       className={`relative w-9 h-5 rounded-full transition-colors shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-edge-bright disabled:opacity-50 ${on ? "bg-strong" : "bg-control"}`}
     >
-      <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${on ? "translate-x-4 bg-on-accent" : "bg-strong"}`} />
+      <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${on ? "translate-x-4 bg-on-accent" : "bg-on-control"}`} />
     </button>
   );
 }
@@ -199,11 +204,10 @@ export function Choice<V extends string | number>({ label, options, value, onCha
 
 // Spacing standard (decision 11): title → first row 6px, row → row 4px. The
 // 16px between sections is the caller's stack.
-export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
       <p className="mb-1.5 text-2xs text-secondary uppercase tracking-wide font-semibold">{title}</p>
-      {hint && <p className="-mt-0.5 mb-1.5 text-2xs text-muted">{hint}</p>}
       <div className="space-y-1">{children}</div>
     </div>
   );

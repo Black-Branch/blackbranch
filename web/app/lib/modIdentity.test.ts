@@ -31,6 +31,50 @@ test("ids asked in one tick go in ONE request, and an answer is cached", async (
   }
 });
 
+test("a failed lookup is asked again, and its state says so meanwhile (task 111: the Ban item never came back)", async () => {
+  const calls: string[][] = [];
+  let fail = true;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids;
+    calls.push(ids);
+    if (fail) return new Response("Service Unavailable", { status: 503 });
+    return new Response(JSON.stringify({ ids: Object.fromEntries(ids.map((id) => [id, { canonicalId: `c-${id}`, matrixId: null }])) }));
+  }) as typeof fetch;
+  try {
+    const { modIdsNow, modLookupState, askAgain } = await import("./modIdentity.ts");
+    assert.equal(modIdsNow("fX"), null);
+    assert.equal(modLookupState("fX"), "looking");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(calls.length, 1);
+    assert.equal(modLookupState("fX"), "failed", "a failed lookup reads as failed, not as nobody");
+    fail = false;
+    askAgain("fX");                       // the menu opening on that line
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(calls.length, 2, "a failed lookup was never asked again");
+    assert.equal(modLookupState("fX"), "known");
+    assert.deepEqual(modIdsNow("fX"), { canonicalId: "c-fX", matrixId: null });
+    askAgain("fX");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(calls.length, 2, "a known id is not asked again");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a lookup that answers nobody is 'none' (the item shows off, with the reason)", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ids: {} }))) as typeof fetch;
+  try {
+    const { modIdsNow, modLookupState } = await import("./modIdentity.ts");
+    modIdsNow("nobodyZ");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(modLookupState("nobodyZ"), "none");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 const route = stripComments(readFileSync(join(process.cwd(), "app", "api", "mod", "identity", "resolve", "route.ts"), "utf8"));
 
 test("the resolve route is moderators only, bounded, and drops what does not read back", () => {

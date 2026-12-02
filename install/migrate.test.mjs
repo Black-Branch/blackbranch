@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitProblems } from "../tools/check-migration-commit.mjs";
+import { numberProblems } from "../tools/check-migration-numbers.mjs";
+import { dockerScope } from "./docker-scope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CI = process.env.CI === "true";
@@ -36,7 +38,8 @@ const SEED = `INSERT INTO public.lockdown (id) VALUES (1) ON CONFLICT (id) DO NO
 INSERT INTO public.timer_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 `;
 
-test("migrate.sh: the baseline and its seeds commit together, the seeds heal an older box, and a migration is one transaction", { skip, timeout: 180_000 }, () => {
+test("migrate.sh: the baseline and its seeds commit together, the seeds heal an older box, and a migration is one transaction", { skip, timeout: 180_000 }, (t) => {
+  const scope = dockerScope(t);
   const dir = mkdtempSync(path.join(tmpdir(), "bb-migrate-"));
   const name = `bb-migrate-test-${process.pid}`;
   const sh = (...a) => spawnSync("docker", a, { encoding: "utf8" });
@@ -46,7 +49,7 @@ test("migrate.sh: the baseline and its seeds commit together, the seeds heal an 
     put("baseline/schema.sql", SCHEMA);
     // The seed fails after its first row (a killed run, a full disk — any failure).
     put("baseline/seed.sql", `${SEED}SELECT 1 / 0;\n`);
-    const up = sh("run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test-only",
+    const up = sh("run", "-d", "--rm", ...scope.labels, "--name", name, "-e", "POSTGRES_PASSWORD=test-only",
       "-v", `${dir}:/m:ro`, "-v", `${path.join(here, "migrate.sh")}:/i/migrate.sh:ro`, IMAGE);
     assert.equal(up.status, 0, up.stderr);
     // TCP: the image's first-start server listens on its socket only, then restarts.
@@ -95,12 +98,14 @@ test("migrate.sh: the baseline and its seeds commit together, the seeds heal an 
     assert.equal(q("SELECT count(*) FROM public.schema_migrations WHERE version = 5"), "1", "and its row says it was applied");
     assert.notEqual(commitProblems(after).length, 0, "the static check refuses this file");
   } finally {
-    sh("rm", "-f", name);
+    // The image declares its data folder a volume: without -v a removed --rm container keeps it.
+    sh("rm", "-fv", name);
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("the first start makes the three roles with the .env's passwords, read by psql from its environment", { skip, timeout: 180_000 }, () => {
+test("the first start makes the three roles with the .env's passwords, read by psql from its environment", { skip, timeout: 180_000 }, (t) => {
+  const scope = dockerScope(t);
   const name = `bb-initdb-test-${process.pid}`;
   const sh = (...a) => spawnSync("docker", a, { encoding: "utf8" });
   const pw = { stream: "stream-pw-0123456789", synapse: "synapse-pw-0123456789", mas: "mas-pw-0123456789" };
@@ -109,7 +114,7 @@ test("the first start makes the three roles with the .env's passwords, read by p
   const login = (role, p) => sh("exec", "-e", `PGPASSWORD=${p}`, "-e", `R=${role}`, name, "sh", "-c",
     'psql -XAtq -h "$(hostname -i | cut -d" " -f1)" -U "$R" -d "$R" -c "SELECT current_user"');
   try {
-    const up = sh("run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test-only",
+    const up = sh("run", "-d", "--rm", ...scope.labels, "--name", name, "-e", "POSTGRES_PASSWORD=test-only",
       "-e", `STREAM_DB_PASSWORD=${pw.stream}`, "-e", `SYNAPSE_DB_PASSWORD=${pw.synapse}`, "-e", `MAS_DB_PASSWORD=${pw.mas}`,
       "-v", `${path.join(here, "postgres/init-databases.sh")}:/docker-entrypoint-initdb.d/10-databases.sh:ro`, IMAGE);
     assert.equal(up.status, 0, up.stderr);
@@ -124,7 +129,7 @@ test("the first start makes the three roles with the .env's passwords, read by p
       assert.equal(r.stdout.trim(), role);
     }
     assert.notEqual(login("stream", "wrong").status, 0, "a wrong password is refused (the password is really set)");
-  } finally { sh("rm", "-f", name); }
+  } finally { sh("rm", "-fv", name); }
 });
 
 test("nothing follows a migration's own COMMIT: the check reads statements, not text, and every shipped file passes it", () => {
@@ -152,6 +157,55 @@ test("nothing follows a migration's own COMMIT: the check reads statements, not 
   const r = spawnSync(process.execPath, [path.join(here, "..", "tools/check-migration-commit.mjs")], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^check-migration-commit: [1-9]\d* migrations, nothing after a COMMIT\n$/);
+});
+
+// Two branches can each take the next number; git conflicts only when both files have the SAME name.
+// migrate.sh applies every migrate-vN.sql in number order and silently skips a name that is not one
+// (migrate-v191-patreon.sql), so: one file per number, no gap from v2 to the highest, nothing named
+// otherwise, and the Doctor's SCHEMA_VERSION (the version a release says its database is) the highest.
+test("🔴 migration numbers: one per number, none missing from v2 to the highest, and the Doctor's version is the highest", () => {
+  const names = (n, extra = []) => [...Array.from({ length: n - 1 }, (_, i) => `migrate-v${i + 2}.sql`), ...extra];
+  assert.deepEqual(numberProblems(names(9), 9), []);
+  assert.deepEqual(numberProblems([...names(9), "README.md", "baseline", "schema.sql"], 9), [], "other files are not migrations");
+  const refused = {
+    "a gap": [names(9).filter((f) => f !== "migrate-v6.sql"), 9, "v6 is missing (the numbers run v2 to v9 with no gap)"],
+    "two gaps": [names(9).filter((f) => !["migrate-v3.sql", "migrate-v4.sql"].includes(f)), 9, "v3, v4 are missing (the numbers run v2 to v9 with no gap)"],
+    "a duplicate by leading zero": [names(9, ["migrate-v07.sql"]), 9, "migrate-v07.sql: not a name the runner applies as written (migrate-v<N>.sql, N without leading zeros)"],
+    "the same number twice": [names(9, ["migrate-v009.sql"]), 9, "v9 is taken by 2 files: migrate-v009.sql, migrate-v9.sql"],
+    "a name the runner skips": [names(9, ["migrate-v10-patreon.sql"]), 9, "migrate-v10-patreon.sql: not a name the runner applies as written (migrate-v<N>.sql, N without leading zeros)"],
+    "a capital": [names(9, ["Migrate-v10.sql"]), 9, "Migrate-v10.sql: not a name the runner applies as written (migrate-v<N>.sql, N without leading zeros)"],
+    "not from v2": [names(9).filter((f) => f !== "migrate-v2.sql"), 9, "v2 is missing (the numbers run v2 to v9 with no gap)"],
+    "the Doctor behind": [names(9), 8, "config/doctor.mjs SCHEMA_VERSION is 8; the highest migration is v9"],
+    "the Doctor ahead": [names(9), 10, "config/doctor.mjs SCHEMA_VERSION is 10; the highest migration is v9"],
+  };
+  for (const [what, [list, version, why]] of Object.entries(refused)) {
+    assert.ok(numberProblems(list, version).includes(why), `${what}: ${JSON.stringify(numberProblems(list, version))}`);
+  }
+  // With a baseline (a public tree ships only the files after an older cut-off): the chain starts at the
+  // lowest file shipped, which must reach back to the baseline; the Doctor is the highest of both.
+  const from = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => `migrate-v${a + i}.sql`);
+  assert.deepEqual(numberProblems(from(147, 192), 192, 192), [], "the public tree's shape");
+  assert.deepEqual(numberProblems(from(147, 192), 192, 190), [], "two files newer than the baseline");
+  assert.deepEqual(numberProblems([], 192, 192), [], "everything folded into the baseline");
+  assert.ok(numberProblems(from(194, 195), 195, 192).includes("v193 is missing (the numbers run from the baseline's v192 to v195 with no gap)"));
+  assert.ok(numberProblems([...from(147, 150), ...from(152, 192)], 192, 192).includes("v151 is missing (the numbers run from the baseline's v192 to v192 with no gap)"));
+  assert.ok(numberProblems(from(147, 192), 191, 192).includes("config/doctor.mjs SCHEMA_VERSION is 191; the highest migration is v192"));
+  // The repository itself, by the tool (what CI's install job runs here, and the public repo's bundle job).
+  const r = spawnSync(process.execPath, [path.join(here, "..", "tools/check-migration-numbers.mjs")], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const m = /^check-migration-numbers: v(\d+) to v(\d+), one file each \(the baseline holds v\d+\), and the Doctor's SCHEMA_VERSION is v\2\n$/.exec(r.stdout);
+  assert.ok(m && Number(m[2]) >= 190 && Number(m[2]) - Number(m[1]) >= 40, `vacuity: the real chain was read (${r.stdout})`);
+  // A tree with a gap fails the command itself, naming it.
+  const t = mkdtempSync(path.join(tmpdir(), "bb-mig-nums-"));
+  try {
+    for (const f of names(5)) writeFileSync(path.join(t, f), "");
+    rmSync(path.join(t, "migrate-v4.sql"));
+    const bad = spawnSync(process.execPath, [path.join(here, "..", "tools/check-migration-numbers.mjs"), t, "--schema-version", "5"], { encoding: "utf8" });
+    assert.equal(bad.status, 1); assert.match(bad.stderr, /^check-migration-numbers: v4 is missing \(the numbers run v2 to v5 with no gap\)\n$/);
+    // The folder named alone is the one read (the Doctor's version then comes from the repository).
+    const alone = spawnSync(process.execPath, [path.join(here, "..", "tools/check-migration-numbers.mjs"), t], { encoding: "utf8" });
+    assert.equal(alone.status, 1); assert.match(alone.stderr, /v4 is missing \(the numbers run v2 to v5 with no gap\)/);
+  } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
 test("no migration the runner may apply uses what a transaction refuses", () => {

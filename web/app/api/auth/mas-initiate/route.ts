@@ -4,6 +4,7 @@ import { pkcePair, randomToken } from "@/app/lib/pkce";
 import { authOrigin } from "@/app/lib/authOrigin";
 import { authMetadata } from "@/app/lib/matrixAuthMetadata";
 import { matrixOAuthClientId, matrixServerName } from "@/app/lib/matrixConfig";
+import { signInPrompt } from "@/app/lib/signInPrompt";
 
 // The URI must be REGISTERED in MAS's client config — deriving it is
 // necessary but not sufficient (localhost:3002 is the registered dev one).
@@ -56,6 +57,10 @@ export async function POST(req: NextRequest) {
   if (typeof hint === "string" && /^@[a-z0-9._=/-]{1,64}:[a-z0-9.:-]+$/.test(hint) && hint.endsWith(`:${matrixServerName()}`)) {
     url.searchParams.set("login_hint", `mxid:${hint}`);
   }
+  // "Create account": the account server opens on its register screen, then finishes this same
+  // authorization (same device scope, PKCE and state) — one path for both.
+  const prompt = signInPrompt(body);
+  if (prompt) url.searchParams.set("prompt", prompt);
 
   return Response.json({ authorizationUrl: url.toString() });
 }

@@ -8,17 +8,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
+import { prepaintScript } from "./testPrepaint.ts";
 
-const layout = readFileSync(join(process.cwd(), "app", "layout.tsx"), "utf8");
 const reg = readFileSync(join(process.cwd(), "app", "lib", "settingsRegistry.ts"), "utf8");
-const start = layout.indexOf("__html: `");
-const end = layout.indexOf("`}}", start);
-assert.ok(start > 0 && end > start, "the pre-paint script body was found");
-// The template's one interpolation is the legacy-storage carry (its own test runs it); the rest is
-// the literal script, with the template's escapes applied as the build applies them.
-const body = layout.slice(start + "__html: `".length, end).replace("${carryLegacyStorageScript()}", "");
-assert.ok(!body.includes("${"), "no other interpolation in the script");
-const script = (0, eval)("`" + body + "`") as string;
+// The script as the browser gets it, its two injections (the legacy-storage carry and the
+// readable-text function) filled by the shared helper.
+const script = prepaintScript();
+assert.ok(script.includes("_inkProps") && !script.includes("${"), "the pre-paint script body was found, injections filled");
 
 function prepaint(stored: Record<string, string>, path = "/"): DOMTokenList {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: `https://site.test${path}`, runScripts: "outside-only", pretendToBeVisual: true });

@@ -35,10 +35,15 @@ test("/purge <user> 10m reaches the route as a 10-minute window, not 24 h", asyn
   await runCommand("/purge casey 10m", mod);
   const [body] = purgeBodies(calls);
   assert.ok(body, "the command posted to the purge route");
-  const read = parsePurgeRequest(body);
+  // The name goes as typed (the server finds the person, modTargetName.ts); the window is read by
+  // the route's own parser once the name is a target.
+  assert.equal((body as { name?: string }).name, "casey");
+  const read = parsePurgeRequest({ ...(body as object), targetId: "@casey:site.test" });
   assert.equal(read?.windowMinutes, 10);
-  assert.match(String(read?.targetId), /^@casey:/);
-  assert.match(notices.join("\n"), /last 10m/);
+  // The result's one place is the box (task 112): its words name the window.
+  const { statusLines } = await import("../modPropagation.ts");
+  assert.match(statusLines().at(-1)?.label ?? "", /last 10m/);
+  assert.deepEqual(notices, []);
 });
 
 test("/purge <user> 2h is 120 minutes; bare /purge <user> is the 24 h default", async () => {
@@ -46,7 +51,7 @@ test("/purge <user> 2h is 120 minutes; bare /purge <user> is the 24 h default", 
   const { runCommand } = createCommandRunner({ setSendError: () => {}, showNotice: () => {} });
   await runCommand("/purge casey 2h", mod);
   await runCommand("/purge casey", mod);
-  const [two, bare] = purgeBodies(calls).map((b) => parsePurgeRequest(b)?.windowMinutes);
+  const [two, bare] = purgeBodies(calls).map((b) => parsePurgeRequest({ ...(b as object), targetId: "@casey:site.test" })?.windowMinutes);
   assert.equal(two, 120);
   assert.equal(bare, PURGE_MAX_MINUTES);
 });
@@ -69,12 +74,14 @@ test("the parser caps at 24 h and refuses a body with no target or a bad window"
 test("every purge caller goes through the shared request type", () => {
   const read = (rel: string) => stripComments(readFileSync(new URL(rel, import.meta.url), "utf8"));
   const route = read("../../api/mod/purge/route.ts");
-  assert.match(route, /parsePurgeRequest\(body\)/, "the route reads the shared shape");
-  for (const rel of ["./run.ts", "../modQuickActions.ts", "../../components/UserCard.tsx", "../../features/moderation/sections/PurgeSection.tsx"]) {
+  assert.match(route, /parsePurgeRequest\(\{ \.\.\.\(body \?\? \{\}\), /, "the route reads the shared shape");
+  // The user card purges through modQuickActions.ts purgeTarget (the ⋯ menu's own path).
+  assert.match(read("../../components/UserCard.tsx"), /purgeTarget\(banTarget, PURGE_MAX_MINUTES\)/);
+  for (const rel of ["./run.ts", "../modQuickActions.ts", "../../features/moderation/sections/PurgeSection.tsx"]) {
     const src = read(rel);
     const at = src.indexOf('"/api/mod/purge"');
     assert.ok(at > 0, `${rel} posts to the purge route`);
     assert.match(src.slice(at, at + 160), /purgeRequest\(/, `${rel} builds its body with purgeRequest()`);
   }
-  assert.match(route, /return Response\.json\(\{ ok: true, batchId, purged \}\);\s*\}\s*$/, "vacuity anchor: the route was read to its end");
+  assert.match(route, /return Response\.json\(\{ ok: true, target: targetId, who: \(await reachedText\(accounts, named\)\) \?\? named\.who, batchId, purged, accounts: accounts\.length \}\);\s*\}\s*$/, "vacuity anchor: the route was read to its end");
 });

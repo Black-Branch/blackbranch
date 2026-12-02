@@ -233,11 +233,13 @@ test("the panel says, at the switch itself, which platforms the age lever cannot
   // are has to be readable where the decision is made — the lever's line comes from the view's
   // `checkable` through lockdownAge.ts (its own test runs every case).
   const section = stripComments(read("app/features/moderation/sections/LockdownSection.tsx"));
-  assert.match(section, /const age = ageLeverText\(minAge, state\?\.checkable\);/, "the lever's text is built from the checkable answer");
-  assert.match(section, /age\.unknown\.map\(/, "each uncheckable platform gets its own line");
+  assert.match(section, /const age = ageLeverText\(state\?\.checkable\);/, "the lever's labels are built from the checkable answer");
+  // Task 104: labels at the lever, not lines under it — "Holds …" and one "Not held: …".
+  assert.match(section, /<StateLabel>\{age\.held\}<\/StateLabel>/, "what it holds, as a label");
+  assert.match(section, /age\.notHeld && <span className="inline-flex" data-age-unknown=""><StateLabel tone="warn">\{age\.notHeld\}<\/StateLabel><\/span>/, "the uncheckable platforms, as one label");
   assert.match(section, /minAccountAgeDays: ageOn \? 0 : DEFAULT_MIN_AGE_DAYS/,
     "the lever must actually toggle the threshold");
-  assert.match(stripComments(read("app/features/moderation/lockdownAge.ts")), /`Age unknown on \$\{name\} — not held\.`/);
+  assert.match(stripComments(read("app/features/moderation/lockdownAge.ts")), /`Not held: \$\{list\(notHeld\)\}`/);
 });
 
 test("lifting the lockdown clears the age lever too", () => {

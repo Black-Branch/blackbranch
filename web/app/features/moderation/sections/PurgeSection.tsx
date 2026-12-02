@@ -5,31 +5,47 @@
 
 import { useState } from "react";
 import { postJson } from "@/app/lib/http";
-import { card, h2, btn, shortName, resolveTarget } from "../shared";
+import { card, h2, btn, shortName } from "../shared";
 import { matrixServerName } from "@/app/lib/matrixConfig";
 import { purgeRequest } from "@/app/lib/modRequests";
+import { readRefusal, purgeDone, actedOn, chosenTarget, type ModChoice } from "@/app/lib/modQuickActions";
+import { trackPropagation } from "@/app/lib/modPropagation";
+import { useArm } from "@/app/lib/useArm";
 
 // ─── Purge ────────────────────────────────────────────────────────────────────
 
-export default function PurgeSection({ note, initialTarget }: { note: (m: string) => void; initialTarget?: string }) {
+export default function PurgeSection({ initialTarget }: { note?: (m: string) => void; initialTarget?: string }) {
   const [target, setTarget] = useState(initialTarget ?? "");
   const [hours, setHours] = useState("24");
-  const [armed, setArmed] = useState(false);
+  // The confirm is not lost by moving off the button (useArm).
+  const { armed, arm: armIt, disarm, ref: armRef } = useArm();
+  const setArmed = (on: boolean) => (on ? armIt() : disarm());
   const [busy, setBusy] = useState(false);
+  // What the last press came to, said here until the next press (a purge of nobody is never "done").
+  const [result, setResult] = useState<{ text: string; failed: boolean; choices?: ModChoice[] } | null>(null);
 
-  async function purge() {
-    const matrixId = resolveTarget(target);
+  // What was typed (the server finds the person, modTargetName.ts), or the choice pressed, sent
+  // back as its id and matched exactly.
+  async function purge(choice?: ModChoice) {
+    const name = choice ? choice.id : target.trim();
+    if (!name || busy) return;
     setBusy(true);
     setArmed(false);
+    setResult(null);
     try {
-      const res = await postJson("/api/mod/purge", purgeRequest({ targetId: matrixId }, Number(hours) * 60));
-      const d = await res.json().catch(() => ({} as { purged?: number }));
-      note(res.ok
-        ? `Purged ${d.purged ?? 0} message(s) from ${shortName(matrixId)} (last ${hours}h); platform removal is fanning out.`
-        : "Purge failed.");
-      if (res.ok) setTarget("");
+      const res = await postJson("/api/mod/purge", purgeRequest(chosenTarget(choice, name), Number(hours) * 60));
+      if (!res.ok) {
+        const r = await readRefusal(res, `The purge was refused (${res.status}).`);
+        setResult({ text: r.error, failed: true, choices: r.choices });
+        return;
+      }
+      const d = await res.json().catch(() => ({} as { purged?: number; batchId?: string; target?: string; who?: string }));
+      const who = d.who ?? choice?.label ?? (d.target?.startsWith("@") ? shortName(d.target) : name);
+      setResult({ text: actedOn(purgeDone(d.purged), who, name), failed: false });
+      trackPropagation(actedOn(purgeDone(d.purged), who, name), { batchId: d.batchId, platforms: [], purged: d.purged ?? 0 });
+      setTarget("");
     } catch {
-      note("Purge failed.");
+      setResult({ text: "The site could not be reached. Try again.", failed: true });
     } finally {
       setBusy(false);
     }
@@ -41,8 +57,13 @@ export default function PurgeSection({ note, initialTarget }: { note: (m: string
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={target}
-          onChange={(e) => { setTarget(e.target.value); setArmed(false); }}
+          onChange={(e) => {
+            setTarget(e.target.value); setArmed(false);
+            // The choices were for the name that was there: a new name asks again.
+            setResult((r) => (r?.choices ? null : r));
+          }}
           placeholder={`username or @user:${matrixServerName()}`}
+          aria-label="Whose messages"
           className="flex-1 min-w-40 rounded-lg bg-surface-1 border border-edge px-3 py-1.5 text-sm text-body placeholder:text-muted outline-none focus:border-edge-strong"
         />
         <select
@@ -55,17 +76,30 @@ export default function PurgeSection({ note, initialTarget }: { note: (m: string
           <option value="24">last 24h</option>
         </select>
         <button
+          ref={armRef}
           className={`${btn} ${armed ? "!bg-red-900/60 !text-red-100 !border-red-500/40" : "hover:!bg-red-900/50"}`}
           disabled={busy || !target.trim()}
-          onClick={() => (armed ? purge() : setArmed(true))}
+          onClick={() => (armed ? void purge() : setArmed(true))}
         >
-          {armed ? "Confirm purge?" : "Purge"}
+          {busy ? "Working…" : armed ? "Confirm purge?" : "Purge"}
         </button>
+        {armed && <button className={btn} onClick={() => setArmed(false)}>Cancel</button>}
       </div>
-      <p className="mt-2 text-xs text-muted">
-        Flags their recent messages everywhere on the site and removes them platform-side
-        (Twitch via 1s timeout; Kick/YouTube per-message, capped).
-      </p>
+      {result && (
+        <div data-purge-result="" role={result.failed ? "alert" : "status"}
+          className={`mt-2 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${result.failed ? "border-red-500/40 text-red-200" : "border-edge text-body"}`}>
+          <span className="flex-1 min-w-40">{result.text}</span>
+          {result.choices?.map((c) => (
+            <button key={c.id} className={btn} disabled={busy} onClick={() => void purge(c)}>{c.label}</button>
+          ))}
+          <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong" onClick={() => setResult(null)}>✕</button>
+        </div>
+      )}
+      {/* The side effect a person sees on Twitch, said at the confirm step (task 104 fix 1): where the
+          purge reaches Twitch (the person has an account there and the moderator's link can act), their
+          messages are cleared by a one-second timeout (platformMod/index.ts). It says HOW, not that it
+          will: this page cannot know whether it applies to this person. */}
+      {armed && <p className="mt-2 text-xs text-secondary" data-purge-twitch="">On Twitch, a purge is a 1-second timeout.</p>}
     </section>
   );
 }

@@ -31,6 +31,31 @@ const SPAN: Record<Exclude<HistoryWindow, "none">, string> = { "1h": "the last h
 const SITE_SPAN = "the last 24 hours";
 const SITE_CAP = "at most 250 messages";
 
+/** Who a member card's Ban / Unban reaches, said on the confirm before it is pressed (task 70's F1).
+ *  `ghost`: a Discord bridge account. `linked`: the mod-only answer "this bridged account belongs to a
+ *  site account" (GET /api/mod/ban `linkedAccount`) — true, false, or null while unknown (not asked
+ *  yet, or the read failed: then the reach is said as a condition, never left out). A viewer
+ *  without site-mod rights places no site ban, so for them it is the rooms only. */
+export type ReachFacts = { channels: string; ghost: boolean; isSiteMod: boolean; linked: boolean | null };
+
+export function banReachLabel(f: ReachFacts): string {
+  const base = `Confirm ban from ${f.channels}`;
+  if (!f.isSiteMod) return `${base}?`;
+  if (!f.ghost) return `${base}, the site and platforms?`;
+  if (f.linked === false) return `${base}?`;
+  return f.linked
+    ? `${base}? This Discord account belongs to a site account: that person is also banned on the site and the platforms.`
+    : `${base}? If this Discord account belongs to a site account, that person is also banned on the site and the platforms.`;
+}
+
+export function unbanReachLabel(f: ReachFacts): string {
+  const base = `Confirm unban in ${f.channels}`;
+  if (!f.isSiteMod || !f.ghost || f.linked === false) return `${base}?`;
+  return f.linked
+    ? `${base}? This Discord account belongs to a site account: that person's site ban is lifted too.`
+    : `${base}? If this Discord account belongs to a site account, that person's site ban is lifted too.`;
+}
+
 /** The confirm sentence: what disappears. `sitePurge` = the ban's site-chat purge will run. */
 export function banConfirmText(name: string, w: HistoryWindow, sitePurge: boolean): string {
   if (w === "none") {

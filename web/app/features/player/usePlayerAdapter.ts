@@ -26,7 +26,15 @@ export type UsePlayerAdapterOpts = {
   create: (() => PlayerAdapter | null) | null;
   /** Re-create when this changes — a new channel, a new video id. */
   key: string;
+  /** False for recorded video (the community fallback playlist): no live-edge correction. A
+   *  return to a hidden tab measured the NEXT video's length as "drift" and seeked a VOD to its
+   *  end. Default true (a live source). */
+  liveEdge?: boolean;
+  /** Told what is playing and where when the tab hides and at teardown (leaving the page, a source
+   *  switch) — for a source that can say (adapter.nowPlaying). No timer: the player is never polled. */
+  onPosition?: (p: { videoId: string; time: number; duration: number | null }) => void;
 };
+
 
 export type UsePlayerAdapterResult = {
   blocked: boolean;
@@ -37,7 +45,11 @@ export type UsePlayerAdapterResult = {
   play: () => void;
 };
 
-export function usePlayerAdapter({ source, create, key }: UsePlayerAdapterOpts): UsePlayerAdapterResult {
+export function usePlayerAdapter({ source, create, key, liveEdge = true, onPosition }: UsePlayerAdapterOpts): UsePlayerAdapterResult {
+  // The latest callback, read when a position is taken: the effect below must not re-create the
+  // player when a parent hands a new function.
+  const onPositionRef = useRef(onPosition);
+  useEffect(() => { onPositionRef.current = onPosition; });
   const adapterRef = useRef<PlayerAdapter | null>(null);
   const mountedAtRef = useRef(0);
   const hiddenAtRef = useRef<number | null>(null);
@@ -107,17 +119,23 @@ export function usePlayerAdapter({ source, create, key }: UsePlayerAdapterOpts):
     // Drift is sampled at the two visibility EDGES and nowhere else. Polling it
     // would be both waste and a temptation to correct mid-watch, which is ruled
     // out: the trigger is returning from a hidden tab.
+    const tellPosition = () => {
+      const cb = onPositionRef.current;
+      const p = readySeen && cb ? adapter.nowPlaying?.() ?? null : null;
+      if (p && cb) cb(p);
+    };
     const onVisibility = () => {
       const a = adapterRef.current;
       if (!a) return;
       if (document.visibilityState === "hidden") {
+        tellPosition();
         hiddenAtRef.current = Date.now();
         driftAtHideRef.current = a.drift();
         return;
       }
       const hiddenAt = hiddenAtRef.current;
       hiddenAtRef.current = null;
-      if (hiddenAt === null) return;
+      if (hiddenAt === null || !liveEdge) return;
       const action = liveEdgeAction({
         driftAtHide: driftAtHideRef.current,
         driftOnReturn: a.drift(),
@@ -139,6 +157,7 @@ export function usePlayerAdapter({ source, create, key }: UsePlayerAdapterOpts):
     });
 
     return () => {
+      tellPosition();
       offProbe();
       document.removeEventListener("visibilitychange", onVisibility);
       // Belt-and-suspenders: every event above already captures the level,
@@ -149,7 +168,7 @@ export function usePlayerAdapter({ source, create, key }: UsePlayerAdapterOpts):
       adapter.destroy();
       adapterRef.current = null;
     };
-  }, [create, key, source]);
+  }, [create, key, source, liveEdge]);
 
   return {
     blocked,

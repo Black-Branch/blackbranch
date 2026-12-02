@@ -45,6 +45,7 @@
 
 const { NATIVE_SQL, NATIVE_PLATFORM } = require('./native-platform');
 const { AUTOMOD_HELD_RETENTION_DAYS } = require('./automod');
+const { DELETION_IN_PROGRESS } = require('./deletionInProgress.generated');
 
 // The name a kept payment record shows once its person is deleted (the column is NOT NULL).
 const ERASED_NAME = '(deleted)';
@@ -125,14 +126,33 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
     const client = await pool.connect();
     let rollbackErr = null;
     const out = { memory: forgot.deleted, optOutCarried: 0, chatLog: 0, quotes: 0, supportEvents: 0, unpriced: 0, restrictionsKept: 0, links: 0, profiles: 0, sharedSkipped: ids.shared.length };
+    let patreonIds = [];
     try {
       await client.query('BEGIN');
+      // The site account's own lock first (membership-lock.js has the order): a Link Patreon or a
+      // membership write in flight for this person finishes before the erase reads what they linked.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`billing:viewer:${matrixId}`]);
+      // Then the Patreon accounts they linked, each under the one per-account lock its link, unlink and
+      // payments take (`link:patreon:<id>`, web subscriptions/patreon.ts, identity.js resolveOrCreate) —
+      // sorted, so a payment resolving at this instant is either before the erase (and its link goes
+      // below) or after it (held while the deletion is in progress, a new person's once it is done).
+      const linkedPatreon = (await client.query(
+        `SELECT provider_user_id FROM site.subscription_accounts WHERE provider = 'patreon' AND matrix_id = $1 ORDER BY 1`, [matrixId])).rows.map((r) => r.provider_user_id);
+      for (const id of linkedPatreon) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`link:patreon:${id}`]);
+      // Their Patreon user ids: their own identities' Patreon links, and the Patreon accounts they linked.
+      patreonIds = [...new Set([...linkedPatreon, ...(await client.query(
+        `SELECT platform_id FROM stream.links WHERE platform = 'patreon' AND canonical = ANY($1)`, [ids.canonicalIds])).rows.map((r) => r.platform_id)])];
       // Every platform id that was theirs, captured BEFORE any link is removed: the unpriced
       // payments below carry a platform id, and the restriction record below is keyed by them.
       const pids = (await client.query(
         `SELECT platform, platform_id FROM stream.links WHERE canonical = ANY($1)
          UNION SELECT platform, platform_id FROM site.platform_links WHERE matrix_id = $2 AND canonical_id = ANY($1)
+         UNION SELECT provider, provider_account_id FROM site.accounts WHERE matrix_id = $2 AND provider = 'discord'
          UNION SELECT $3::text, $2::text`, [ids.canonicalIds, matrixId, NATIVE_PLATFORM])).rows;
+      // A Discord link joins no stream identity, but the bridge's account for that Discord user is
+      // this person's (web discordPuppets.ts, ADR 0158): its id is restricted with the rest, so a
+      // banned person deleting their account never frees their bridged account, and nobody new can
+      // link that Discord account while the restriction lasts (web platformAccountLink.ts).
       if (keepLinks || keepEvidence) {
         const real = pids.filter((r) => r.platform !== NATIVE_PLATFORM && !String(r.platform_id).startsWith('name:'));
         const expiresAt = restrictionEnd({ keepLinks, restrictionExpiresAt });
@@ -192,8 +212,46 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
                                                  WHERE n.name_lower = lower(trim(x.username)) AND n.canonical = ANY($4)))))`,
         [pids.map((r) => r.platform), pids.map((r) => r.platform_id), ERASED_NAME, ids.canonicalIds]);
       out.unpriced = u.rowCount;
+      // A ban made on a platform BY them (task 112: Kick names who did it): their platform id and name
+      // go from the event row, matched by every platform id that was theirs (Mod history reads who did
+      // it from that row, so it says only the platform from now on). The ban itself stays.
+      await client.query(
+        `UPDATE site.platform_mod_events e SET by_platform_user_id = NULL, by_name = NULL
+          WHERE (e.by_platform_user_id IS NOT NULL OR e.by_name IS NOT NULL)
+            AND EXISTS (SELECT 1 FROM unnest($1::text[], $2::text[]) AS p(platform, pid)
+                         WHERE p.platform = e.platform AND p.pid = e.by_platform_user_id)`,
+        [pids.map((r) => r.platform), pids.map((r) => r.platform_id)]);
+      // Kick sometimes names who did it with no id: a name-only row goes when its name (any case) is
+      // one the site holds for one of their own identities ON THAT PLATFORM (stream.nameidx, the names
+      // memory.js and the unpriced payments above read; read before it is deleted below). A false
+      // match only removes a label from someone else's row, the safe direction. If the site holds no
+      // name for that identity (they moderated there but never chatted there), the row keeps the name.
+      if (ids.canonicalIds.length) {
+        await client.query(
+          `UPDATE site.platform_mod_events e SET by_name = NULL
+            WHERE e.by_platform_user_id IS NULL AND e.by_name IS NOT NULL
+              AND EXISTS (SELECT 1 FROM stream.nameidx n JOIN stream.links l ON l.canonical = n.canonical
+                           WHERE n.canonical = ANY($1) AND l.platform = e.platform AND n.name_lower = lower(e.by_name))`,
+          [ids.canonicalIds]);
+      }
+      // A purge's list of their messages still to remove on Kick or YouTube (task 112) names them by
+      // the account or an identity of theirs alone: it goes (Remove the rest then has nothing left).
+      await client.query(`DELETE FROM site.platform_purge_items WHERE target_id = $1 OR target_id = ANY($2)`, [matrixId, ids.canonicalIds]);
       const l = await client.query(`DELETE FROM stream.links WHERE platform IN ${NATIVE_SQL} AND platform_id = $1`, [matrixId]);
       out.links = l.rowCount;
+      // Their Patreon payments stay the streamer's payment records (the ledger lines, the pledge
+      // records and any held refund keep Patreon's member id: it is what dedupes a redelivery and
+      // matches a refund; patreon-pledges.js prunes the pledge records by age). What ties a member to
+      // THIS person goes: the inbox rows naming their Patreon user, the Patreon user's identity link
+      // (below), and — in web's half — the link and the membership records.
+      // Web's inbox rows name the Patreon user too (body.user).
+      await client.query(`DELETE FROM site.subscription_events WHERE provider = 'patreon' AND body->>'user' = ANY($1)`, [patreonIds]);
+      // The Patreon accounts they linked are theirs wherever their identity link sits — also on an
+      // identity that is not theirs alone (another account's; skipped above by design): the link goes,
+      // so that Patreon user's next payment is a new person's, never the other account's.
+      if (linkedPatreon.length) {
+        await client.query(`DELETE FROM stream.links WHERE platform = 'patreon' AND platform_id = ANY($1)`, [linkedPatreon]);
+      }
       if (ids.canonicalIds.length) {
         // The kept rows move onto the erased-person row first: both columns reference stream.users.
         await client.query(`INSERT INTO stream.users (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [ERASED_CANONICAL, ERASED_NAME]);
@@ -201,15 +259,20 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
           `UPDATE stream.chat_log SET user_id = $2, username = $3, username_color = NULL WHERE user_id = ANY($1)`,
           [ids.canonicalIds, ERASED_CANONICAL, ERASED_NAME]);
         await client.query(`UPDATE stream.support_events SET user_id = $2 WHERE user_id = ANY($1)`, [ids.canonicalIds, ERASED_CANONICAL]);
-        await client.query(`DELETE FROM stream.user_stats WHERE user_id = ANY($1)`, [ids.canonicalIds]);
+        // A ban a platform reported (task 112): its Mod history row stays, like every moderation record;
+        // the event row is kept on the erased-person row with no name and no platform id, and is
+        // never offered again (a moderator cannot ban a deleted person everywhere).
+        await client.query(
+          `UPDATE site.platform_mod_events SET canonical_id = $2, platform_user_id = NULL, username = NULL,
+                  answered_at = COALESCE(answered_at, now())
+            WHERE canonical_id = ANY($1)`, [ids.canonicalIds, ERASED_CANONICAL]);
         await client.query(`DELETE FROM stream.nameidx WHERE canonical = ANY($1)`, [ids.canonicalIds]);
         await client.query(`DELETE FROM stream.links WHERE canonical = ANY($1)`, [ids.canonicalIds]);
         // This account's own site links to them: removed here too so nothing can resolve to a
         // deleted canonical (web removes the rest of its links right after). A ban's record of
         // the platform ids is stream.erased_restrictions above — never an identity table.
         await client.query(`DELETE FROM site.platform_links WHERE matrix_id = $1 AND canonical_id = ANY($2)`, [matrixId, ids.canonicalIds]);
-        const p = await client.query(`DELETE FROM stream.users WHERE id = ANY($1)`, [ids.canonicalIds]);
-        out.profiles = p.rowCount;
+        out.profiles = await deleteStreamUsers(client, ids.canonicalIds);
       }
       await client.query('COMMIT');
     } catch (e) {
@@ -227,6 +290,8 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
     out.live = items.length;
     // In-memory copies: the identity cache (platform id → canonical) and the sponsor pool (their
     // name and aliases on the public credit frame). Best-effort — the rows are already gone.
+    // The Patreon accounts they linked, whatever identity theirs sat on (the link is gone above).
+    try { identity?.forgetPlatformIds?.('patreon', patreonIds); } catch (e) { log.warn(`[account] identity cache: ${e.message}`); }
     if (ids.canonicalIds.length) {
       try { identity?.forgetCanonicals?.(ids.canonicalIds); } catch (e) { log.warn(`[account] identity cache: ${e.message}`); }
       try { sponsors?.erase?.({ canonicalIds: ids.canonicalIds, names: sponsorNames }); } catch (e) { log.warn(`[account] sponsor pool: ${e.message}`); }
@@ -256,4 +321,30 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
   return { erase, exclusiveIdentities, registerAccountEraseRoutes };
 }
 
-module.exports = { createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd };
+/** Delete these stream.users rows with the totals aggregates.js derived for them. The aggregates
+ *  rebuild (another connection) can write a row's totals between the two deletes; the second is then
+ *  refused (23503), so both are tried again — a bounded few times, inside the caller's transaction. */
+async function deleteStreamUsers(client, ids) {
+  for (let attempt = 1; ; attempt++) {
+    await client.query('SAVEPOINT delete_stream_users');
+    try {
+      await client.query(`DELETE FROM stream.user_stats WHERE user_id = ANY($1)`, [ids]);
+      const r = await client.query(`DELETE FROM stream.users WHERE id = ANY($1)`, [ids]);
+      await client.query('RELEASE SAVEPOINT delete_stream_users');
+      return r.rowCount;
+    } catch (e) {
+      await client.query('ROLLBACK TO SAVEPOINT delete_stream_users');
+      if (e?.code !== '23503' || attempt >= 5) throw e;
+    }
+  }
+}
+
+/** SQL, $1 the membership provider and $2 its user id: the site account that linked this account is
+ *  being DELETED right now (config/deletion-in-progress.mjs — the deletion's current attempt, stamped
+ *  by web under the account's viewer lock before the stream erase, ended when it fails or the site
+ *  erase commits). A payment of theirs then is HELD (webhooks.js answers 503 before writing anything,
+ *  and Patreon redelivers) and the person is never resolved to (identity.js). */
+const DELETION_IN_FLIGHT_SQL = `SELECT 1 FROM site.subscription_accounts sa
+   WHERE sa.provider = $1 AND sa.provider_user_id = $2 AND ${DELETION_IN_PROGRESS.predicate('sa.matrix_id')}`;
+
+module.exports = { createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL };

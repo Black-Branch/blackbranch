@@ -49,7 +49,7 @@ test("the install summary ends with the help line, read from the release's docto
   assert.ok(!installSh.includes("discord.gg"), "the invite is written into install.sh");
   // It ends the "Installed" summary (the setup link stays the installer's last line: bundle.test.mjs).
   const at = (re) => { const m = re.exec(installSh); assert.ok(m, String(re)); return m.index; };
-  const summary = at(/\nsay "Installed"\n/), call = at(/\n\[ "\$MODE" = internal \] && echo [^\n]*\nhelp_line\n/), link = at(/\nBB_HOME="\$BB_HOME" \/usr\/local\/bin\/blackbranch setup-link \|\| true\nexit 0\n$/);
+  const summary = at(/\nsay "Installed"\n/), call = at(/\n\[ "\$MODE" = internal \] && echo [^\n]*\nhelp_line\n/), link = at(/\nBB_HOME="\$BB_HOME" \/usr\/local\/bin\/blackbranch setup-link \|\| true\nexit 0\n\} # end of the group opened at the top\n$/);
   assert.ok(summary < call && call < link, "after the summary, before the setup link");
 });
 

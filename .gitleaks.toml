@@ -13,6 +13,11 @@ targetRules = ["generic-api-key"]
 paths = ['''^(.*/)?web/app/api/billing/__fixtures__/stripe/[a-z_.]+\.json$''']
 
 [[allowlists]]
+description = "RFC 8291's published example (its section 5 and Appendix A): the keys, salt and auth secret printed in the RFC, which the Web Push encryption test reproduces byte for byte. Public by definition; they open nothing."
+targetRules = ["generic-api-key"]
+paths = ['''^(.*/)?web/app/lib/push/webPush\.test\.ts$''']
+
+[[allowlists]]
 description = "Placeholders in tests, written to look like secrets on purpose (a value that must never be echoed, a wrong-size key, a counting fixture, a sample setup token)."
 regexTarget = "match"
 regexes = [

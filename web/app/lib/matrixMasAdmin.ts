@@ -1,6 +1,10 @@
 // The homeserver account server's (MAS) admin API, as this site's own confidential client with the
-// `urn:mas:admin` scope (client_credentials). SERVER ONLY. Two callers: "Delete my account"
-// (matrixAccountErase.ts) and the setup pages' first step, which creates the first admin.
+// `urn:mas:admin` scope (client_credentials). SERVER ONLY. Its callers, each for ONE account the
+// site already knows (never an id from a browser): "Delete my account" (matrixAccountErase.ts:
+// deactivate, then remove the account's sign-in links), the setup pages' first step (creates the
+// first admin), a refused refresh's device check (masDeviceStatus), the sign-in pre-link
+// (signinPrelink.ts: read the account's links), and Settings › Ways to sign in (signinWays.ts: read
+// the providers and the signed-in person's own links, remove one of their own links).
 //
 // The operator has to allow the scope: the client listed in MAS's `policy.data.admin_clients` and
 // the `adminapi` resource on a listener (the bundle renders both — the resource on an internal
@@ -136,4 +140,87 @@ export async function createPasswordAccount(admin: MasAdmin, username: string, p
     if (!p.ok) return { ok: false, code: `password_http_${p.status}`, id };
   } catch { return { ok: false, code: "unreachable", id }; }
   return { ok: true, id };
+}
+
+/** One link between an account here and an account at an upstream sign-in provider, as MAS keeps
+ *  it: MAS made it only after that provider's own sign-in, and `subject` is the provider's id for
+ *  the person (its `sub`). Shape verified against MAS 1.26's admin API. */
+export type MasUpstreamLink = { id: string; providerId: string; subject: string; userId: string; accountName: string | null };
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** Every upstream link of the account with this MAS user id (at most 50), or a code. */
+export async function masUpstreamLinks(admin: MasAdmin, token: string, userId: string): Promise<{ ok: true; links: MasUpstreamLink[] } | { ok: false; code: string }> {
+  try {
+    const q = new URLSearchParams({ "filter[user]": userId, "page[first]": "50" });
+    const r = await admin.fetch(`${admin.base}/upstream-oauth-links?${q}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000),
+    });
+    if (!r.ok) return { ok: false, code: `links_http_${r.status}` };
+    const j = (await r.json().catch(() => null)) as { data?: unknown } | null;
+    if (!Array.isArray(j?.data)) return { ok: false, code: "bad_response" };
+    const links: MasUpstreamLink[] = [];
+    for (const d of j.data as { type?: unknown; id?: unknown; attributes?: Record<string, unknown> }[]) {
+      const a = d?.attributes;
+      if (d?.type !== "upstream-oauth-link" || !a || typeof d.id !== "string" || !ULID.test(d.id)) continue;
+      const { provider_id: providerId, subject, user_id: owner, human_account_name: name } = a;
+      if (typeof providerId !== "string" || !ULID.test(providerId) || typeof subject !== "string" || typeof owner !== "string") continue;
+      links.push({ id: d.id, providerId, subject, userId: owner, accountName: typeof name === "string" ? name : null });
+    }
+    return { ok: true, links };
+  } catch { return { ok: false, code: "unreachable" }; }
+}
+
+/** The issuer MAS has for this upstream provider id, or a code. */
+export async function masUpstreamIssuer(admin: MasAdmin, token: string, providerId: string): Promise<{ ok: true; issuer: string | null } | { ok: false; code: string }> {
+  if (!ULID.test(providerId)) return { ok: false, code: "bad_id" };
+  try {
+    const r = await admin.fetch(`${admin.base}/upstream-oauth-providers/${providerId}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000),
+    });
+    if (!r.ok) return { ok: false, code: `provider_http_${r.status}` };
+    const j = (await r.json().catch(() => null)) as { data?: { id?: unknown; attributes?: { issuer?: unknown } } } | null;
+    if (j?.data?.id !== providerId) return { ok: false, code: "bad_response" };
+    const issuer = j.data.attributes?.issuer;
+    return { ok: true, issuer: typeof issuer === "string" ? issuer : null };
+  } catch { return { ok: false, code: "unreachable" }; }
+}
+
+/** A sign-in provider MAS offers on its sign-in page (enabled), as its admin API lists it. */
+export type MasUpstreamProvider = { id: string; name: string; brand: string | null };
+
+/** Every ENABLED upstream provider (at most 50), or a code. The name is the owner's `human_name`
+ *  (a provider without one is named by its issuer's host). */
+export async function masUpstreamProviders(admin: MasAdmin, token: string): Promise<{ ok: true; providers: MasUpstreamProvider[] } | { ok: false; code: string }> {
+  try {
+    const q = new URLSearchParams({ "filter[enabled]": "true", "page[first]": "50" });
+    const r = await admin.fetch(`${admin.base}/upstream-oauth-providers?${q}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000),
+    });
+    if (!r.ok) return { ok: false, code: `providers_http_${r.status}` };
+    const j = (await r.json().catch(() => null)) as { data?: unknown } | null;
+    if (!Array.isArray(j?.data)) return { ok: false, code: "bad_response" };
+    const providers: MasUpstreamProvider[] = [];
+    for (const d of j.data as { type?: unknown; id?: unknown; attributes?: Record<string, unknown> }[]) {
+      const a = d?.attributes;
+      if (d?.type !== "upstream-oauth-provider" || !a || typeof d.id !== "string" || !ULID.test(d.id) || a.disabled_at) continue;
+      let host = "";
+      try { host = typeof a.issuer === "string" ? new URL(a.issuer).host : ""; } catch { /* no usable issuer: the id names it */ }
+      const name = typeof a.human_name === "string" && a.human_name.trim() ? a.human_name.trim() : host || d.id;
+      providers.push({ id: d.id, name: name.slice(0, 60), brand: typeof a.brand_name === "string" ? a.brand_name : null });
+    }
+    return { ok: true, providers };
+  } catch { return { ok: false, code: "unreachable" }; }
+}
+
+/** Remove ONE upstream link by its id. MAS answers 204; a link already gone (404) counts as removed.
+ *  The caller has proved the link is the account's own (signinWays.ts removeWay). */
+export async function masDeleteUpstreamLink(admin: MasAdmin, token: string, linkId: string): Promise<{ ok: true } | { ok: false; code: string }> {
+  if (!ULID.test(linkId)) return { ok: false, code: "bad_id" };
+  try {
+    const r = await admin.fetch(`${admin.base}/upstream-oauth-links/${linkId}`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000),
+    });
+    return r.ok || r.status === 404 ? { ok: true } : { ok: false, code: `unlink_http_${r.status}` };
+  } catch { return { ok: false, code: "unreachable" }; }
 }

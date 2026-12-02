@@ -55,7 +55,8 @@ test("while the stream is live, Apply is held back and the page says why", async
   current = viewOf(true);
   const { el, unmount } = await mount();
   assert.equal(applyButton(el).disabled, true);
-  assert.match(el.querySelector("[data-live-hold]")?.textContent ?? "", /The stream is live: an update takes the site down for a few minutes, so Apply waits until the stream ends\./);
+  // The reason Apply is off, as a state label beside it, not a sentence (task 103).
+  assert.equal(el.querySelector("[data-live-hold] [data-state-label]")?.textContent, "Stream is live");
   await unmount();
 });
 
@@ -67,4 +68,17 @@ test("the release on offer shows its notes from the signed feed (the host's chec
   assert.ok(el.textContent?.includes("Adds a Leaderboard switch."), "every line");
   await unmount();
   current = viewOf(false);
+});
+
+test("the money kept while the site showed \"Updating\" (task 79): the sentence the server sends, warned when some still wait; none when nothing was kept", async () => {
+  current = { ...viewOf(false), money: { tone: "warn", text: "1 payment event kept during the last update is still waiting to be added (3 of 4 added)." } } as typeof current;
+  let m = await mount();
+  const p = m.el.querySelector("[data-money-kept]");
+  assert.equal(p?.textContent, "1 payment event kept during the last update is still waiting to be added (3 of 4 added).");
+  assert.match(p?.className ?? "", /text-amber-300/);
+  await m.unmount();
+  current = { ...viewOf(false), money: null } as typeof current;
+  m = await mount();
+  assert.ok(m.el.querySelector("[data-money-kept]") === null);
+  await m.unmount();
 });

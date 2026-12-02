@@ -1,5 +1,6 @@
 "use client";
 
+import PatreonLink from "./PatreonLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmbeddedCheckoutProvider, EmbeddedCheckout } from "@stripe/react-stripe-js";
 import { useStripe, useBillingAvailability } from "@/app/lib/useStripe";
@@ -14,7 +15,7 @@ import {
 } from "@/app/features/support";
 import { pointsForCents } from "@/app/lib/coins";
 import { currencyOnItsWay } from "@/app/lib/currency";
-import { subscriptionStatusLine, queuedGiftLine, giftSubscribeNotes, giftPurchaseLine, giftReceivedLine, type GiftPurchaseView, type GiftReceivedView } from "@/app/lib/supportStatus";
+import { subscriptionStatusLine, supporterPill, queuedGiftLine, giftSubscribeNotes, giftPurchaseLine, giftReceivedLine, type GiftPurchaseView, type GiftReceivedView } from "@/app/lib/supportStatus";
 import type { SubscriptionView } from "@/app/lib/supportStatus";
 import { usePaymentResult } from "@/app/lib/usePaymentResult";
 
@@ -304,7 +305,7 @@ export default function SupportContent({
         setErr(res.status === 429 ? "Too many attempts — try again in a minute." : "Couldn’t reach PayPal. Try again.");
         return;
       }
-      setCancelNote("Cancelled. PayPal confirms it in a moment; you stay a Supporter until the end of the month you paid for.");
+      setCancelNote("Canceled. PayPal confirms it in a moment; you stay a Supporter until the end of the month you paid for.");
       confirmTimer.current = setTimeout(() => void refreshMe(), 4_000);
     } catch {
       setErr("Network error. Try again.");
@@ -531,14 +532,16 @@ export default function SupportContent({
           <h3 className="text-sm font-semibold text-heading">Supporter</h3>
           {subscribedHere && (
             <span className="ml-auto rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300">
-              {me?.subStatus === "past_due" || paypalRecords.some((r) => r.status === "past_due") ? "Payment due" : "Active"}
+              {supporterPill({ subStatus: me?.subStatus, paypalPastDue: paypalRecords.some((r) => r.status === "past_due") })}
             </span>
           )}
         </div>
-        <p className="mt-2 text-sm text-secondary">
-          Support the stream for <span className="text-body">{monthlyPrice || (paypalSub?.price ? formatPrice(paypalSub.price.amount, paypalSub.price.currency) : "")}/month</span> — a Supporter badge in chat
-          and a faster chat rate limit.
+        {/* The price and what it gets, as values (task 104): no sentence around them. */}
+        <p className="mt-2 text-sm text-secondary" data-supporter-offer="">
+          <span className="text-body">{monthlyPrice || (paypalSub?.price ? formatPrice(paypalSub.price.amount, paypalSub.price.currency) : "")}/month</span> · Supporter badge · faster chat
         </p>
+        {/* A patron links Patreon here too: what it gives, and paying twice (task 71). */}
+        <PatreonLink className="mt-3" />
         {loadingMe ? (
           <LoadingState className="mt-3" />
         ) : subscribedHere ? (
@@ -560,7 +563,7 @@ export default function SupportContent({
                       disabled={busy}
                       className="rounded-lg bg-raised px-3 py-1 text-xs font-medium text-heading hover:bg-control disabled:opacity-50 transition-colors"
                     >
-                      {busy ? "Cancelling…" : "Cancel"}
+                      {busy ? "Canceling…" : "Cancel"}
                     </button>
                   )}
                 </div>
@@ -645,7 +648,6 @@ export default function SupportContent({
           <span className="text-emerald-400">♥</span>
           <h3 className="text-sm font-semibold text-heading">One-time tip</h3>
         </div>
-        <p className="mt-2 text-sm text-secondary">Chip in a one-off tip to support the stream.</p>
         <TipForm
           busy={busy}
           signedIn={signedIn}
@@ -674,9 +676,8 @@ export default function SupportContent({
           <span className="text-violet-400">🎁</span>
           <h3 className="text-sm font-semibold text-heading">Gift Supporter</h3>
         </div>
-        <p className="mt-2 text-sm text-secondary">
-          Give Supporter to someone else — one-time, no auto-renew.
-        </p>
+        {/* A paid line (task 104 "stays", as values): it is paid once and does not renew. */}
+        <p className="mt-2 text-sm text-secondary" data-gift-terms="">One-time · no auto-renew</p>
 
         {/* Direct vs community */}
         <div className="mt-3 inline-flex rounded-lg bg-raised p-0.5 text-xs font-medium">
@@ -711,7 +712,7 @@ export default function SupportContent({
                 } else if (e.key === "Escape") { setSuggestOpen(false); }
               }}
               onBlur={() => { setTimeout(() => setSuggestOpen(false), 120); checkRecipient(); }}
-              placeholder="username — type to search"
+              placeholder="Username"
               aria-label="Gift recipient username"
               autoComplete="off"
               className="w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-heading outline-none focus:border-violet-500"
@@ -745,11 +746,12 @@ export default function SupportContent({
           </div>
         ) : (
           <div className="mt-3 flex items-center gap-2">
-            <label className="text-sm text-secondary">How many random viewers?</label>
+            <label className="text-sm text-secondary">Random viewers</label>
             <input
               type="number"
               min={1}
               max={MAX_COMMUNITY}
+              aria-label="Random viewers"
               value={giftCount}
               onChange={(e) => {
                 setGiftCount(Math.trunc(Number(e.target.value)) || 0);

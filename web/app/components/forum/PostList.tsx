@@ -17,7 +17,8 @@ export function PostList({
   onTogglePin,
   onVote,
   loadMore = null,
-  emptyText = "No posts yet. Be the first to start a discussion!",
+  // A value and the toolbar's New post beside it: nothing to urge (task 105).
+  emptyText = "No posts yet",
 }: {
   posts: readonly ForumPostView[];
   query: string;

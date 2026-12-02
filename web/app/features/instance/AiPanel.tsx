@@ -18,6 +18,7 @@ import { getJson, postJson } from "@/app/lib/http";
 import type { AiView, AiTask, AiCustomConnection, RouteSummary, SlotHealth } from "@/app/lib/aiAdminView";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
 import { Toggle, Choice } from "@/app/components/SettingsControls";
+import { SettingRow, CardSave, CardTitle, StateLabel, LockMark, boxClass, SECRET_BOX } from "@/app/components/SettingRows";
 import { card, h2, h3, btn, input, chip, ago, Fold } from "./parts";
 import { aiSubOf, keyGroupsFor, serviceName, type AiSub } from "./adminLayout";
 import KeyCards from "./KeyCards";
@@ -107,7 +108,7 @@ function RoutePicker({ connection, model, onChange, allowDefault, label, embedOn
     <div className="flex flex-wrap items-center gap-2">
       <select className={`${input} basis-36 flex-none`} value={connection} onChange={(e) => onChange(e.target.value, model)} aria-label={`Connection for ${label}`}>
         {allowDefault && <option value="">default model</option>}
-        {!allowDefault && <option value="">choose a connection…</option>}
+        {!allowDefault && <option value="">Connection…</option>}
         {view.connections.filter((c) => !embedOnly || c.kind === "openai-compatible").map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
       </select>
       {connection && (
@@ -135,7 +136,7 @@ function ConnectionEditor({ c }: { c: Conn }) {
     setBusy(true);
     const next = custom.map((x) => (x.id === c.id ? { ...x, label: label.trim(), baseUrl: baseUrl.trim() } : x));
     const err = await saveKey("ai.connections", next);
-    note(err ? `${c.label}: ${err}` : `${c.label}: saved${moved && c.key.stored ? " — its saved key was cleared (new address)" : ""}.`);
+    note(err ? `${c.label}: ${err}` : `${c.label}: saved${moved && c.key.stored ? "; key cleared" : ""}.`);
     setBusy(false);
     if (!err) reload();
   }
@@ -166,10 +167,11 @@ function ConnectionEditor({ c }: { c: Conn }) {
           <button type="button" className={btn} disabled={busy} onClick={remove}>Remove</button>
         </span>
       </form>
-      {moved && c.key.stored && <p className="text-xs text-amber-300">A new address clears the saved key: a key is only ever sent to the address it was saved for.</p>}
+      {/* What Save is about to lose: the one line a person needs (task 103). */}
+      {moved && c.key.stored && <p className="text-xs text-amber-300" data-key-clears>Saving this address clears the saved key.</p>}
       <form className="flex flex-wrap items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); if (key.trim()) void saveSecret(false); }}>
-        <input className={input} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)}
-          placeholder={c.key.stored ? `saved ${c.key.stored.display} — type to replace` : "key (optional for a local server) — never shown again"}
+        <input className={input} {...SECRET_BOX} name={`ai-connection-key-${c.id}`} value={key} onChange={(e) => setKey(e.target.value)}
+          placeholder={c.key.stored ? `saved ${c.key.stored.display}` : "key (optional)"}
           aria-label={`Key for ${c.label}`} />
         <button type="submit" className={btn} disabled={busy || !key.trim()}>Save key</button>
         {c.key.stored && <button type="button" className={btn} disabled={busy} onClick={() => void saveSecret(true)}>Clear key</button>}
@@ -202,13 +204,12 @@ function AddConnection() {
   }
   return (
     <form className="mt-3 space-y-2 rounded-lg border border-edge p-3" onSubmit={(ev) => { ev.preventDefault(); void add(); }} aria-label="Add a connection">
-      <p className="text-xs text-secondary">An OpenAI-compatible endpoint: OpenAI, OpenRouter, a local Ollama / LM Studio / vLLM / llama.cpp server. Use the address that ends where <span className="font-mono">/models</span> and <span className="font-mono">/chat/completions</span> begin (often <span className="font-mono">…/v1</span>).</p>
       <div className="flex flex-wrap gap-2">
         <input className={`${input} basis-28`} value={id} onChange={(e) => setId(e.target.value.toLowerCase())} placeholder="id (a-z 0-9 -)" aria-label="Connection id" spellCheck={false} />
         <input className={`${input} basis-32`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="label" aria-label="Connection label" />
       </div>
       <input className={`${input} w-full`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://10.0.0.5:11434/v1" aria-label="Connection address" spellCheck={false} />
-      <input className={`${input} w-full`} type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} placeholder="key (optional) — never shown again" aria-label="Connection key" />
+      <input className={`${input} w-full`} {...SECRET_BOX} name="ai-new-connection-key" value={key} onChange={(e) => setKey(e.target.value)} placeholder="key (optional)" aria-label="Connection key" />
       <div className="flex gap-2">
         <button type="submit" className={btn} disabled={busy || !SLUG.test(id) || !label.trim() || !baseUrl.trim()}>Add</button>
         <button type="button" className={btn} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
@@ -235,9 +236,7 @@ function ConnectionRow({ c }: { c: Conn }) {
         <span className="text-2xs text-muted">{[kindWord(c.kind) !== c.label ? kindWord(c.kind) : null, c.builtin ? "built in" : null].filter(Boolean).join(" · ")}</span>
       </div>
       <p className="mt-0.5 font-mono text-xs text-secondary break-all">{c.baseUrl}</p>
-      {!advanced && (
-        <p className={`mt-1 text-xs ${keySet ? "text-secondary" : "text-muted"}`} data-key-summary>Key {keySet ? "set" : "not set"}{c.builtin ? ": under Built-in connection keys below" : ""}.</p>
-      )}
+      {!advanced && <p className="mt-1" data-key-summary><StateLabel tone={keySet ? "good" : "plain"}>{keySet ? "Key set" : "No key"}</StateLabel></p>}
       {advanced && <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Key, per service">
         {c.key.packages.length === 0 && (
           <li className={`${chip} ${c.key.stored ? "text-secondary" : "text-muted"}`}>
@@ -257,8 +256,7 @@ function ConnectionRow({ c }: { c: Conn }) {
       {advanced && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" className={btn} disabled={busy} onClick={() => { setBusy(true); void detect(c.id).finally(() => setBusy(false)); }}>Detect models</button>
-          {found && <span className="text-2xs text-muted">{found.length} model{found.length === 1 ? "" : "s"} found, offered in the model boxes below</span>}
-          {c.builtin && <span className="text-2xs text-muted">Key: under Built-in connection keys below.</span>}
+          {found && <span className="text-2xs text-muted">{found.length} model{found.length === 1 ? "" : "s"} found</span>}
         </div>
       )}
       {!c.builtin && <ConnectionEditor c={c} />}
@@ -267,7 +265,8 @@ function ConnectionRow({ c }: { c: Conn }) {
 }
 
 /** One task's editor: on/off, and in Advanced mode its own connection, model and token cap. */
-function TaskEditor({ s }: { s: Slot }) {
+/** A task's switch (`part: "switch"`, on its row's line) or its route editor (Advanced, under it). */
+function TaskEditor({ s, part }: { s: Slot; part: "switch" | "route" }) {
   const { view, note, reload } = usePanel();
   const t: AiTask = s.task ?? {};
   const productOn = t.enabled === true;
@@ -311,26 +310,21 @@ function TaskEditor({ s }: { s: Slot }) {
   }
   const dirty = conn !== (t.connection ?? "") || model !== (t.model ?? "") || maxTokens !== (t.maxTokens ? String(t.maxTokens) : "");
 
-  return (
-    <div className="mt-2 space-y-2">
-      <div className="flex items-center gap-2 text-xs text-body">
-        <Toggle on={on} onToggle={toggle} disabled={busy} label={`${s.label}: on`} />
-        <span>{on ? "On" : "Off"}</span>
-        <span className="min-w-0 text-muted">{s.group === "product" ? "— a product task is off until switched on" : "— switching a plugin task off stops that part of the plugin"}</span>
-      </div>
-      {advanced ? (
-        <form className="space-y-2" onSubmit={(ev) => { ev.preventDefault(); saveRoute(); }}>
-          <RoutePicker label={s.id} connection={conn} model={model} allowDefault onChange={(c, m) => { setConn(c); setModel(c ? m : ""); }} />
-          <div className="flex flex-wrap items-center gap-2">
-            <input className={`${input} basis-28 flex-none`} inputMode="numeric" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value.replace(/\D/g, ""))} placeholder="max tokens (default)" aria-label={`Max tokens for ${s.label}`} />
-            <button type="submit" className={btn} disabled={busy || !dirty || (!!conn && !model)}>Save</button>
-          </div>
-        </form>
-      ) : (
-        <p className="text-2xs text-muted">Simple mode: runs on the default model{t.connection ? ` (its own ${t.connection} · ${t.model} is kept for Advanced mode)` : ""}{!view.defaultRoute && s.group === "plugin" ? ", or the plugin's own default while none is set" : ""}.</p>
-      )}
-    </div>
+  if (part === "switch") return (
+    <>
+      <Toggle on={on} onToggle={toggle} disabled={busy} label={`${s.label}: on`} />
+      <span className="w-6 text-xs text-secondary">{on ? "On" : "Off"}</span>
+    </>
   );
+  return advanced ? (
+    <form className="mt-2 space-y-2" onSubmit={(ev) => { ev.preventDefault(); saveRoute(); }}>
+      <RoutePicker label={s.id} connection={conn} model={model} allowDefault onChange={(c, m) => { setConn(c); setModel(c ? m : ""); }} />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className={`${input} basis-28 flex-none`} inputMode="numeric" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value.replace(/\D/g, ""))} placeholder="max tokens (default)" aria-label={`Max tokens for ${s.label}`} />
+        <button type="submit" className={btn} disabled={busy || !dirty || (!!conn && !model)}>Save</button>
+      </div>
+    </form>
+  ) : null;
 }
 
 function SlotRow({ s }: { s: Slot }) {
@@ -348,40 +342,43 @@ function SlotRow({ s }: { s: Slot }) {
     const where = r.package ? ` (${serviceName(r.package)})` : "";
     const budget = Number(view.automod["automod.holdBudgetMs"]?.value) || 1200;
     const slow = s.id === "automod.classify" && r.ok && typeof r.latencyMs === "number" && r.latencyMs > budget / 2
-      ? ` — too slow to hold messages reliably (the budget is ${budget} ms; over half of it per check means many go unchecked)` : "";
+      ? ` — over half its ${budget} ms budget` : "";
     note(`${s.label}${where}: ${r.ok ? `answered in ${r.latencyMs ?? "?"} ms${r.dim ? ` · ${r.dim} dims` : ""}${slow}` : r.unanswered ? "the service did not answer in time" : CODE[r.code ?? ""] ?? REASON[r.code ?? ""] ?? r.code}`);
   }
+  // One line (the row rules): its name, its switch and Test; today's use as a value; a problem
+  // stays in the open (task 101: no "?").
   return (
-    <li className="border-t border-edge pt-3 first:border-t-0 first:pt-0" data-slot={s.id}>
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-sm font-medium text-body">{s.label}</span>
-        <span className="font-mono text-2xs text-muted break-all">{s.id}</span>
-        {!s.running && <span className="text-2xs text-amber-300">· not running (no report for 10 min)</span>}
-      </div>
-      <p className="mt-0.5 text-xs text-secondary">{s.description}</p>
-      {!advanced && <p className="mt-1 text-xs text-secondary" data-runs-on>Runs on: <span className="font-mono text-body-dim break-all">{routeText(runsOn)}</span></p>}
-      <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={advanced ? "What it runs on, per service" : "Problems"}>
-        {advanced && s.routes.map((r) => (
-          <li key={r.package} className={`${chip} min-w-0 max-w-full flex-wrap ${r.route?.enabled ? "text-secondary" : "text-muted"}`}>
-            <span className="font-medium text-body">{serviceName(r.package)}</span>
-            <span className={r.route?.enabled ? "min-w-0 font-mono text-body-dim break-all" : ""}>{routeText(r.route)}</span>
-            {r.route?.enabled && (
-              <span>({SOURCE[r.route.source] ?? r.route.source}{r.route.source === "env" && r.route.envName ? `: ${r.route.envName}` : ""})</span>
-            )}
-          </li>
-        ))}
-        {s.routes.map((r) => <HealthChip key={`h-${r.package}`} h={r.health} />)}
-      </ul>
-      {s.envPinned && (
-        <p className="mt-1 text-xs text-muted">Set on the server (<span className="font-mono">{s.envPinned}</span>) — change it there, or remove that setting to manage it here.</p>
-      )}
-      {s.lockedBy && <p className="mt-1 text-xs text-muted">Locked: {s.lockedBy}</p>}
-      {s.kind === "embed" && !s.lockedBy && <p className="mt-1 text-xs text-muted">The embedder is chosen under Memory below (it turns memory on with a probe), not here.</p>}
-      {editable && <TaskEditor s={s} />}
-      <div className="mt-2"><button type="button" className={btn} disabled={busy} onClick={test}>Test</button></div>
-      <p className="mt-1 text-2xs text-muted">
-        Today: {u ? `${u.calls} call${u.calls === 1 ? "" : "s"} · ${u.errors} error${u.errors === 1 ? "" : "s"}${u.unchecked ? ` · ${u.unchecked} unchecked` : ""} · ${u.tokensIn.toLocaleString()} in / ${u.tokensOut.toLocaleString()} out tokens` : "no calls"}
-      </p>
+    <li className="border-t border-edge py-1.5 first:border-t-0" data-slot={s.id}>
+      <SettingRow layout="line" name={s.label} control={
+        <>
+          {editable && <TaskEditor s={s} part="switch" />}
+          {/* Set by the server's environment, or held by a plugin: the lock, not a paragraph (task 103). */}
+          {(s.envPinned || s.lockedBy) && <LockMark />}
+          <button type="button" className={btn} disabled={busy} onClick={test}>Test</button>
+        </>
+      } state={(!s.running || (s.kind === "embed" && !s.lockedBy)) && (
+        <>
+          {!s.running && <StateLabel tone="warn">Not running</StateLabel>}
+          {/* No switch here: the embedder is the Memory card's (task 103 fix 1). */}
+          {s.kind === "embed" && !s.lockedBy && <StateLabel>Follows Memory</StateLabel>}
+        </>
+      )}>
+        {u && u.calls > 0 && <p className="text-xs text-secondary tabular-nums" data-usage>Today: {u.calls} call{u.calls === 1 ? "" : "s"} · {u.errors} error{u.errors === 1 ? "" : "s"}</p>}
+        {!advanced && <p className="text-xs text-secondary" data-runs-on>Runs on: <span className="font-mono text-body-dim break-all">{routeText(runsOn)}</span></p>}
+        <ul className="mt-1 flex flex-wrap gap-1.5 empty:hidden" aria-label={advanced ? "Per service" : "Problems"}>
+          {advanced && s.routes.map((r) => (
+            <li key={r.package} className={`${chip} min-w-0 max-w-full flex-wrap ${r.route?.enabled ? "text-secondary" : "text-muted"}`}>
+              <span className="font-medium text-body">{serviceName(r.package)}</span>
+              <span className={r.route?.enabled ? "min-w-0 font-mono text-body-dim break-all" : ""}>{routeText(r.route)}</span>
+              {r.route?.enabled && (
+                <span>({SOURCE[r.route.source] ?? r.route.source}{r.route.source === "env" && r.route.envName ? `: ${r.route.envName}` : ""})</span>
+              )}
+            </li>
+          ))}
+          {s.routes.map((r) => <HealthChip key={`h-${r.package}`} h={r.health} />)}
+        </ul>
+        {editable && <TaskEditor s={s} part="route" />}
+      </SettingRow>
     </li>
   );
 }
@@ -392,15 +389,6 @@ async function memoryAction(action: "enable" | "start-fresh" | "resume", body: R
     const res = await postJson(`/api/admin/ai/memory/${action}`, body, "POST", { timeoutMs: 70_000 });
     return { status: res.status, j: (await res.json().catch(() => ({}))) as MemoryAnswer };
   } catch { return { status: 0, j: { error: "network" } }; }
-}
-
-/** The memory store's state as one sentence: on or off, the embedder, how much is kept and for how long. */
-function memorySentence(status: string, st: { connection: string; model: string } | null, m: { rows: number; oldest: string | null; retentionDays: number | null; nextPurge: number }): string {
-  const kept = `${m.rows.toLocaleString()} message${m.rows === 1 ? "" : "s"} kept${m.oldest ? ` since ${new Date(m.oldest).toLocaleDateString()}` : ""}`;
-  const keep = m.retentionDays == null ? "kept forever" : `kept for ${m.retentionDays} days${m.nextPurge ? ` (${m.nextPurge.toLocaleString()} go at the next daily run)` : ""}`;
-  if (status === "off" || !st) return m.rows ? `Memory is off. ${kept}.` : "Memory is off.";
-  const word = status === "paused" ? "paused" : status === "switching" ? "switching embedders" : "on";
-  return `Memory is ${word} with ${st.connection} · ${st.model}: ${kept}, ${keep}.`;
 }
 
 const RETENTION: { value: number | null; key: string; label: string }[] = [
@@ -414,8 +402,8 @@ function MemoryPanel({ m }: { m: AiView["memory"] }) {
   const [model, setModel] = useState(st?.model ?? "");
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!m) return <p className="text-xs text-muted">The chat service did not report the memory store.</p>;
-  if ("error" in m) return <p className="text-xs text-red-300">{m.error}</p>;
+  if (!m) return <><MemoryTitle status={null} /><p className="mt-1 text-xs text-muted">The chat service did not report the memory store.</p></>;
+  if ("error" in m) return <><MemoryTitle status={null} /><p className="mt-1 text-xs text-red-300">{m.error}</p></>;
   const status = !m.enabled || !st ? "off" : st.status;
   const lockedBy = view.slots.find((x) => x.id === "embeddings")?.lockedBy ?? null;
 
@@ -428,7 +416,7 @@ function MemoryPanel({ m }: { m: AiView["memory"] }) {
     const r = await memoryAction("enable", { connection: conn, model });
     setBusy(false);
     if (!r.j.ok) return say("Turn on memory", r);
-    note(r.j.already ? "Memory is already on with this embedder." : `Memory is on: ${conn} · ${model}, ${r.j.dim} dimensions${r.j.reduced ? " (asked for 1,536)" : ""}${r.j.retyped ? " — the empty store was set to this length" : ""}. New messages are remembered from now; older ones are not.`);
+    note(r.j.already ? "Memory: already on." : `Memory: on, ${conn} · ${model}, ${r.j.dim} dimensions${r.j.reduced ? " (reduced)" : ""}.`);
     reload();
   }
   async function startFresh() {
@@ -438,7 +426,7 @@ function MemoryPanel({ m }: { m: AiView["memory"] }) {
     const n = ask.j.count;
     const oldest = ask.j.oldest ? ` (oldest from ${new Date(ask.j.oldest).toLocaleDateString()})` : "";
     if (!window.confirm(`This clears all ${n.toLocaleString()} stored memor${n === 1 ? "y" : "ies"}${oldest}. Memory restarts from now with ${model}. This cannot be undone.`)) { setBusy(false); return; }
-    note("Starting fresh — memory pauses for about 10 seconds while in-flight messages finish…");
+    note("Starting fresh…");
     const r = await memoryAction("start-fresh", { connection: conn, model, confirm: n });
     setBusy(false);
     if (!r.j.ok) return say("Start fresh", r);
@@ -451,7 +439,7 @@ function MemoryPanel({ m }: { m: AiView["memory"] }) {
     const r = await memoryAction("resume");
     setBusy(false);
     if (!r.j.ok) return say("Resume (probed the embedder first)", r);
-    note("Memory resumed — the embedder answered at the right length.");
+    note("Memory: resumed.");
     reload();
   }
   async function setRetention(v: number | null) {
@@ -467,46 +455,75 @@ function MemoryPanel({ m }: { m: AiView["memory"] }) {
   const picker = (
     <RoutePicker label="memory" embedOnly connection={conn} model={model} onChange={(c, mm) => { setConn(c); setModel(c ? mm : ""); }} />
   );
+  const kept = m.rows ? `${m.rows.toLocaleString()} message${m.rows === 1 ? "" : "s"}${m.oldest ? ` since ${new Date(m.oldest).toLocaleDateString()}` : ""}${m.nextPurge ? ` · ${m.nextPurge.toLocaleString()} due for deletion` : ""}` : null;
+  // Task 103 fix 1: the card's state is a label in its title row; the embedder is a named row whose
+  // control is the picker and its action (Turn on, Start fresh); nothing sits in a box of its own.
+  const embedder = lockedBy ? (
+    <SettingRow layout="line" name="Embedder" control={<>{st && <span className="text-xs text-body">{st.connection} · {st.model}</span>}<LockMark /></>} />
+  ) : status === "off" ? (
+    <form onSubmit={(ev) => { ev.preventDefault(); void turnOn(); }} aria-label="Turn on memory">
+      <SettingRow layout="line" name="Embedder" control={<>{picker}<button type="submit" className={btn} disabled={busy || !conn || !model}>Turn on memory</button></>} />
+    </form>
+  ) : changing ? (
+    <form onSubmit={(ev) => { ev.preventDefault(); void startFresh(); }} aria-label="Start fresh">
+      <SettingRow layout="line" name="Embedder" control={
+        <>
+          {picker}
+          <button type="submit" className={btn} disabled={busy || !conn || !model}>Start fresh…</button>
+          <button type="button" className={btn} disabled={busy} onClick={() => setChanging(false)}>Cancel</button>
+        </>
+      } />
+    </form>
+  ) : (
+    <SettingRow layout="line" name="Embedder" control={
+      <>
+        {st && <span className="text-xs text-body break-all">{st.connection} · {st.model}</span>}
+        {status === "paused" && <button type="button" className={btn} disabled={busy} onClick={() => void resume()}>Resume</button>}
+      </>
+    } />
+  );
   return (
-    <div className="space-y-3">
+    <>
+      <MemoryTitle status={status} />
       {status === "paused" && st && (
-        <div role="alert" className="rounded-lg border border-red-400/40 px-3 py-2 text-xs text-red-300">
-          Memory is paused{st.pausedReason ? ` — ${st.pausedReason.replace(/_/g, " ")}` : ""}{st.pausedAt ? `, since ${ago(st.pausedAt)}` : ""}. Nothing new is remembered; the bot answers without memory meanwhile.
-          <div className="mt-2"><button type="button" className={btn} disabled={busy} onClick={() => void resume()}>Resume</button>
-            <span className="ml-2 text-muted">probes the embedder first, and resumes only if it answers at {st.dim} dimensions</span></div>
-        </div>
+        <p role="alert" className="mt-1 text-xs text-red-300">
+          Paused{st.pausedReason ? `: ${st.pausedReason.replace(/_/g, " ")}` : ""}{st.pausedAt ? `, since ${ago(st.pausedAt)}` : ""}
+        </p>
       )}
-      <p role="status" data-memory-status className={`text-xs ${status === "on" ? "text-emerald-400" : status === "paused" ? "text-red-300" : "text-secondary"}`}>{memorySentence(status, st, m)}</p>
-      <fieldset disabled={busy} className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted">Keep memories for</span>
-        <Choice label="Memory retention" value={RETENTION.find((o) => o.value === (m.retentionDays ?? null))?.key ?? ""}
-          options={RETENTION.map((o) => ({ value: o.key, label: o.label }))}
-          onChange={(k) => { const o = RETENTION.find((x) => x.key === k); if (o && m.retentionDays !== o.value) void setRetention(o.value); }} />
-      </fieldset>
-      {lockedBy ? (
-        <p className="text-xs text-muted">The embedder is locked: {lockedBy}</p>
-      ) : status === "off" ? (
-        <form className="space-y-2 rounded-lg border border-edge p-3" onSubmit={(ev) => { ev.preventDefault(); void turnOn(); }} aria-label="Turn on memory">
-          <p className="text-xs text-secondary">Pick a connection and an embedding model. New messages are remembered from then on; older ones are not.</p>
-          {picker}
-          <button type="submit" className={btn} disabled={busy || !conn || !model}>Turn on memory</button>
-        </form>
-      ) : changing ? (
-        <form className="space-y-2 rounded-lg border border-edge p-3" onSubmit={(ev) => { ev.preventDefault(); void startFresh(); }} aria-label="Start fresh">
-          <p className="text-xs text-secondary">A new embedder starts with an empty memory. You are told how many memories are cleared before anything happens.</p>
-          {picker}
-          <div className="flex gap-2">
-            <button type="submit" className={btn} disabled={busy || !conn || !model}>Start fresh…</button>
-            <button type="button" className={btn} disabled={busy} onClick={() => setChanging(false)}>Cancel</button>
-          </div>
-        </form>
-      ) : null}
+      <ul className="mt-2">
+        <li className="py-1.5">{embedder}</li>
+        {kept && <li className="border-t border-edge py-1.5"><SettingRow layout="line" name="Kept" control={<span className="text-xs text-body tabular-nums">{kept}</span>} /></li>}
+        <li className="border-t border-edge py-1.5">
+          <fieldset disabled={busy}>
+            <SettingRow layout="line" name="Keep memories for" control={
+              <Choice label="Memory retention" value={RETENTION.find((o) => o.value === (m.retentionDays ?? null))?.key ?? ""}
+                options={RETENTION.map((o) => ({ value: o.key, label: o.label }))}
+                onChange={(k) => { const o = RETENTION.find((x) => x.key === k); if (o && m.retentionDays !== o.value) void setRetention(o.value); }} />
+            } />
+          </fieldset>
+        </li>
+      </ul>
       {!lockedBy && (status !== "off" || changing) && (
         <Fold id="ai.memory.advanced" summary="Advanced">
           {!changing && <button type="button" className={btn} disabled={busy || status === "switching"} onClick={() => setChanging(true)}>Change embedder…</button>}
-          <p className="text-2xs text-muted">The store holds vectors of {m.columnDim ? `${m.columnDim}` : "an unknown number of"} numbers{st ? ` (${st.dim} from this embedder${st.reduced ? ", reduced" : ""})` : ""}.</p>
+          <SettingRow layout="line" name="Vector size" control={<span className="text-xs text-body tabular-nums" data-vector-size>{m.columnDim ?? "unknown"}{st && st.dim !== m.columnDim ? ` (${st.dim} from this embedder)` : ""}</span>} />
           <WordFloor />
         </Fold>
+      )}
+    </>
+  );
+}
+
+const MEMORY_WORD: Record<string, string> = { on: "On", off: "Off", paused: "Paused", switching: "Switching" };
+/** The Memory card's title row: its name and its state as a label (as Announcements' Room card). */
+function MemoryTitle({ status }: { status: string | null }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-card-title>
+      <h2 className={h2}>Memory</h2>
+      {status && (
+        <span role="status" data-memory-status>
+          <StateLabel tone={status === "on" ? "good" : status === "paused" ? "bad" : "plain"}>{MEMORY_WORD[status] ?? status}</StateLabel>
+        </span>
       )}
     </div>
   );
@@ -526,12 +543,13 @@ function WordFloor() {
     if (!err) reload();
   }
   return (
-    <form className="flex flex-wrap items-center gap-2 text-xs text-secondary" onSubmit={(ev) => { ev.preventDefault(); void save(); }} data-word-floor>
-      <span>Remember a message once it has at least</span>
-      <input className={`${input} basis-14 flex-none`} inputMode="numeric" value={v} disabled={!!env} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} aria-label="Memory word floor" />
-      <span>words</span>
-      <button type="submit" className={btn} disabled={busy || !!env || !v || v === String(view.memoryMinWords.value)}>Save</button>
-      {env && <span className="text-2xs text-muted">set on the server ({env})</span>}
+    <form onSubmit={(ev) => { ev.preventDefault(); void save(); }} data-word-floor>
+      <SettingRow layout="line" name="Fewest words to remember" labelFor="memory-word-floor" control={
+        <>
+          <input id="memory-word-floor" className={boxClass("number")} inputMode="numeric" value={v} disabled={!!env} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} aria-label="Memory word floor" />
+          {env ? <LockMark /> : <button type="submit" className={btn} disabled={busy || !v || v === String(view.memoryMinWords.value)}>Save</button>}
+        </>
+      } />
     </form>
   );
 }
@@ -546,11 +564,11 @@ async function saveContent(key: string, body: string | null): Promise<string | n
   } catch { return "not saved (network)"; }
 }
 
-const textarea = "w-full rounded-lg border border-edge bg-surface-1 px-3 py-2 font-mono text-xs leading-5 text-body placeholder:text-faint outline-none focus:border-edge-strong";
+const textarea = "w-full rounded-lg border border-edge bg-surface-1 px-3 py-2 font-mono text-xs leading-5 text-body placeholder:text-muted outline-none focus:border-edge-strong";
 
 /** One content body: the shipped default (or nothing), this install's own text, edit, revert. */
-function ContentEditor({ contentKey, label, help, defaultText, own, maxLength }: {
-  contentKey: string; label: string; help: string; defaultText: string | null; own: { body: string; updatedBy: string; updatedAt: string } | null; maxLength: number;
+function ContentEditor({ contentKey, label, defaultText, own, maxLength }: {
+  contentKey: string; label: string; defaultText: string | null; own: { body: string; updatedBy: string; updatedAt: string } | null; maxLength: number;
 }) {
   const { note, reload } = usePanel();
   const [text, setText] = useState(own?.body ?? defaultText ?? "");
@@ -560,12 +578,12 @@ function ContentEditor({ contentKey, label, help, defaultText, own, maxLength }:
   async function save() {
     setBusy(true);
     const err = await saveContent(contentKey, text);
-    note(err ? `${label}: ${err}` : `${label}: saved — used from the next call.`);
+    note(err ? `${label}: ${err}` : `${label}: saved.`);
     setBusy(false);
     if (!err) reload();
   }
   async function revert() {
-    if (!window.confirm(defaultText ? `Go back to the shipped default for ${label}? Your text is kept in the change history.` : `Clear ${label}? It is kept in the change history.`)) return;
+    if (!window.confirm(defaultText ? `Revert ${label} to the default?` : `Clear ${label}?`)) return;
     setBusy(true);
     const err = await saveContent(contentKey, null);
     note(err ? `${label}: ${err}` : `${label}: ${defaultText ? "back to the default" : "cleared"}.`);
@@ -578,7 +596,6 @@ function ContentEditor({ contentKey, label, help, defaultText, own, maxLength }:
         <span className="text-sm font-medium text-body">{label}</span>
         <span className={`${chip} ${own ? "text-secondary" : "text-muted"}`}>{own ? `yours · ${ago(own.updatedAt)}` : defaultText ? "default" : "empty"}</span>
       </div>
-      <p className="mt-0.5 text-xs text-muted">{help}</p>
       <form className="mt-2 space-y-2" onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
         <textarea className={`${textarea} min-h-40`} value={text} maxLength={maxLength} onChange={(e) => setText(e.target.value)} aria-label={label} spellCheck />
         <div className="flex flex-wrap items-center gap-2">
@@ -605,33 +622,23 @@ function PromptsCard({ sub }: { sub: AiSub }) {
   return (
     <section className={card} aria-label="Prompts">
       <h2 className={h2}>Prompts</h2>
-      <p className="mt-0.5 mb-3 text-xs text-muted">
-        What each task is told. <span className="font-mono">{"{{bot.name}}"}</span> and <span className="font-mono">{"{{site.name}}"}</span> are filled in when it runs.
-        What a task needs to work — its answer format, who is asking, the reference text — is added after your words, so editing a prompt cannot break it.
-      </p>
-      {!view.contentReachable && <p className="mb-2 text-xs text-amber-300">The chat service did not answer when asked for this install&apos;s prompts — what you see may be the defaults, not this install&apos;s text.</p>}
+      {!view.contentReachable && <p className="mt-1 text-xs text-amber-300" data-prompts-unread>Could not read this install&apos;s prompts: showing the defaults.</p>}
       {(product.length > 0 || withFacts) && (
-        <ul className="space-y-3">
+        <ul className="mt-2 space-y-3">
           {product.map((p) => (
-            <ContentEditor key={`${p.slot}:${p.own?.updatedAt ?? "d"}`} contentKey={`prompt.${p.slot}`} label={p.label} defaultText={p.defaultPrompt} own={p.own} maxLength={16000}
-              help={p.slot === "automod.classify" ? "What counts as risky, in your words. The categories below are added for you." : "How the help desk answers. The person's account and the reference text below are added for you."} />
+            <ContentEditor key={`${p.slot}:${p.own?.updatedAt ?? "d"}`} contentKey={`prompt.${p.slot}`} label={p.label} defaultText={p.defaultPrompt} own={p.own} maxLength={16000} />
           ))}
           {withFacts && (
-            <ContentEditor key={`facts:${view.facts?.updatedAt ?? "d"}`} contentKey="helpdesk.facts" label="Help desk reference" defaultText={null} own={view.facts} maxLength={32768}
-              help="Everything the help desk may answer from: features, how-tos, rules, links. Plain text or Markdown. Empty = it answers from its prompt alone." />
+            <ContentEditor key={`facts:${view.facts?.updatedAt ?? "d"}`} contentKey="helpdesk.facts" label="Help desk reference" defaultText={null} own={view.facts} maxLength={32768} />
           )}
         </ul>
       )}
       {plugin.length > 0 && (
         <>
-          <h3 className={`${product.length ? "mt-4" : ""} ${h3}`}>This install&apos;s plugin</h3>
-          <p className="mt-0.5 mb-3 text-xs text-muted">
-            Prompts a plugin on this install uses. They are used exactly as written — names in <span className="font-mono">{"{{ }}"}</span> are not filled in. Revert goes back to the plugin&apos;s own text.
-          </p>
+          <h3 className={`${product.length ? "mt-4" : ""} mb-2 ${h3}`}>This install&apos;s plugin</h3>
           <ul className="space-y-3">
             {plugin.map((p) => (
-              <ContentEditor key={`${p.slot}:${p.own?.updatedAt ?? "d"}`} contentKey={`prompt.${p.slot}`} label={p.label} defaultText={p.defaultPrompt} own={p.own} maxLength={16000}
-                help={p.help ?? ""} />
+              <ContentEditor key={`${p.slot}:${p.own?.updatedAt ?? "d"}`} contentKey={`prompt.${p.slot}`} label={p.label} defaultText={p.defaultPrompt} own={p.own} maxLength={16000} />
             ))}
           </ul>
         </>
@@ -648,16 +655,6 @@ function defaultBehavior(): Behavior {
   return d.value;
 }
 const FACT_TAGS = ["schedule", "rules", "links", "jokes", "other"] as const;
-
-/** Where the bot answers a mention, in one sentence: the site, Twitch once a bot account is linked
- *  there; the other platforms' mentions are skipped.
- *  @test-only exported so aiPanel.render.test.ts can hold each case's words (the panel calls it here). */
-export function answersOn(speak: { site: boolean; twitch: string | null } | null | undefined): string {
-  if (!speak) return "Answers messages that mention its name. Which platforms it answers on shows once the ingest service reports.";
-  const on = [speak.site ? "the site" : null, speak.twitch ? "Twitch" : null].filter(Boolean) as string[];
-  const where = on.length ? `on ${on.join(" and ")}` : "nowhere yet: no bot account is linked";
-  return `Answers messages that mention its name ${where}. Mentions on ${speak.twitch ? "YouTube, Kick and Streamplace" : "Twitch, YouTube, Kick and Streamplace"} are skipped.`;
-}
 
 /** The chat bot: its name, its switch, where it can speak, and its behavior file with the
  *  render-time meter (the same renderBotBehavior the bot runs). */
@@ -678,31 +675,40 @@ function BotSection() {
   const check = parseBotBehavior(json);
   const meter = check.ok ? renderBotBehavior(check.value, 6000) : null;
   const dirty = json !== JSON.stringify(base);
-  const speak = view.bot?.speakOn;
 
-  async function saveName(clear: boolean) {
+  const nameChanged = !nameEnv && !!name.trim() && name.trim() !== (view.botName.stored ?? "");
+
+  async function saveName(clear: boolean): Promise<boolean> {
     setBusy(true);
     const err = await saveKey("bot.name", clear ? undefined : name.trim());
-    note(err ? `Bot name: ${err}` : `Bot name: ${clear ? "cleared — shown as \"Bot\" (\"Help\" for the help desk)" : "saved"}.`);
+    note(err ? `Bot name: ${err}` : `Bot name: ${clear ? "cleared" : "saved"}.`);
     setBusy(false);
-    if (!err) { if (clear) setName(""); reload(); }
+    if (!err && clear) setName("");
+    return !err;
   }
   async function toggle() {
     setBusy(true);
     const err = await saveKey("bot.enabled", !view.botEnabled.value);
-    note(err ? `Chat bot: ${err}` : `Chat bot: ${view.botEnabled.value ? "off" : "on — it starts within a few seconds, no restart"}.`);
+    note(err ? `Chat bot: ${err}` : `Chat bot: ${view.botEnabled.value ? "off" : "on"}.`);
     setBusy(false);
     if (!err) reload();
   }
-  async function saveBehavior() {
+  async function saveBehavior(): Promise<boolean> {
     setBusy(true);
     const err = await saveContent("bot.behavior", json);
-    note(err ? `Behavior file: ${err}` : "Behavior file: saved — used from the next reply.");
+    note(err ? `Behavior file: ${err}` : "Behavior file: saved.");
     setBusy(false);
-    if (!err) reload();
+    return !err;
+  }
+  // The card's one Save (the row rules' rule 3): the name and the behavior file, whichever changed.
+  async function saveAll() {
+    let ok = false;
+    if (nameChanged) ok = (await saveName(false)) || ok;
+    if (dirty && check.ok) ok = (await saveBehavior()) || ok;
+    if (ok) reload();
   }
   async function resetBehavior() {
-    if (!window.confirm("Go back to the shipped default behavior? Your file is kept in the change history.")) return;
+    if (!window.confirm("Revert the behavior file to the default?")) return;
     setBusy(true);
     const err = await saveContent("bot.behavior", null);
     note(err ? `Behavior file: ${err}` : "Behavior file: back to the default.");
@@ -710,95 +716,89 @@ function BotSection() {
     if (!err) { setB(defaultBehavior()); setAvoidText(""); reload(); }
   }
   const setFact = (i: number, f: Partial<Behavior["facts"][number]>) => setB((x) => ({ ...x, facts: x.facts.map((y, j) => (j === i ? { ...y, ...f } : y)) }));
+  const changes = (nameChanged ? 1 : 0) + (dirty ? 1 : 0);
 
   return (
     <section className={card} aria-label="Chat bot">
-      <h2 className={h2}>Chat bot</h2>
-      <p className="mt-0.5 mb-3 text-xs text-muted" data-answers-on>{answersOn(speak)} It sends the message, recent chat and (when memory is on) a few remembered lines to its task&apos;s connection.</p>
-
-      <h3 className={h3}>Name</h3>
-      <p className="mt-0.5 mb-1 text-2xs text-muted">Also the help desk&apos;s name, in chat, the help pop-up and the prompts. Unset = &quot;Bot&quot; (&quot;Help&quot; for the help desk).</p>
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); void saveName(false); }}>
-        <input className={`${input} basis-48`} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} disabled={!!nameEnv} placeholder="Bot" aria-label="Bot name" />
-        <button type="submit" className={btn} disabled={busy || !!nameEnv || !name.trim() || name.trim() === (view.botName.stored ?? "")}>Save</button>
-        {view.botName.stored && !nameEnv && <button type="button" className={btn} disabled={busy} onClick={() => void saveName(true)}>Clear</button>}
-      </form>
-      {nameEnv && <p className="mt-1 text-2xs text-muted">Set on the server ({nameEnv.envName}) — change it there.</p>}
-
-      <h3 className={`mt-4 ${h3}`}>Switch</h3>
-      {view.providesBot ? (
-        <p className="mt-1 text-xs text-muted">Off on this install: {view.providesBot} answers chat. One identity, one bot.</p>
-      ) : (
-        <>
-          <div className="mt-1 flex items-center gap-2 text-xs text-body">
-            <Toggle on={view.botEnabled.value} onToggle={() => void toggle()} disabled={busy || !!enabledEnv} label="Answer mentions" />
-            <span className="whitespace-nowrap">Answer mentions</span>
-          </div>
-          {/* Its own line, so the switch's label never wraps beside it at phone width. */}
-          {(!taskOn || enabledEnv) && <p className="mt-1 text-2xs text-muted">{!taskOn ? "Switch the Chat bot replies task on below first." : `Set on the server (${enabledEnv!.envName}).`}</p>}
-        </>
-      )}
-      <p className="mt-1 text-2xs text-muted">
-        Can speak on: {speak ? [speak.site ? "Site" : null, speak.twitch ? `Twitch (as ${speak.twitch})` : null].filter(Boolean).join(" · ") || "nowhere yet — no bot account linked" : "the ingest service has not reported yet"}
-        {" "}· YouTube, Kick and stream.place are not supported yet (mentions there are skipped).
-        {view.bot && ` Since its last start: ${view.bot.replies} repl${view.bot.replies === 1 ? "y" : "ies"}, ${view.bot.skippedUnlinked} skipped (no account there), ${view.bot.screened} held back by the chat filter, ${view.bot.failed} failed.`}
-      </p>
-
-      <h3 className={`mt-4 ${h3}`}>Behavior file</h3>
-      {!stored.ok && <p className="mt-1 text-xs text-amber-300">The stored file does not parse ({stored.error}) — the bot is using the default.</p>}
-      <form className="mt-1 space-y-3" onSubmit={(ev) => { ev.preventDefault(); void saveBehavior(); }} aria-label="Behavior file">
-        <label className="block text-xs text-secondary">Persona
-          <textarea className={`${textarea} mt-1 min-h-24`} value={b.persona} maxLength={2000} onChange={(e) => setB((x) => ({ ...x, persona: e.target.value }))} aria-label="Persona" />
-        </label>
-        <label className="block text-xs text-secondary">Never discuss (one topic per line)
-          <textarea className={`${textarea} mt-1 min-h-16`} value={avoidText} onChange={(e) => setAvoidText(e.target.value)} aria-label="Topics to avoid" />
-        </label>
-        <div className="space-y-2">
-          <p className="text-xs text-secondary">Facts — added to the prompt in this order, whole, while they fit</p>
-          {b.facts.map((f, i) => (
-            <div key={i} className={`flex flex-wrap items-start gap-2 ${meter?.omitted.includes(i) ? "opacity-60" : ""}`}>
-              <select className={`${input} basis-28 flex-none`} value={f.tag} onChange={(e) => setFact(i, { tag: e.target.value as Behavior["facts"][number]["tag"] })} aria-label={`Tag of fact ${i + 1}`}>
-                {FACT_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-              <input className={input} value={f.text} maxLength={300} onChange={(e) => setFact(i, { text: e.target.value })} aria-label={`Fact ${i + 1}`} />
-              <button type="button" className={btn} onClick={() => setB((x) => ({ ...x, facts: x.facts.filter((_, j) => j !== i) }))} aria-label={`Remove fact ${i + 1}`}>Remove</button>
-              {meter?.omitted.includes(i) && <span className="w-full text-2xs text-amber-300">does not fit in the prompt — it is left out</span>}
+      <CardTitle title="Chat bot" />
+      <form className="mt-2" onSubmit={(ev) => { ev.preventDefault(); void saveAll(); }} aria-label="Chat bot settings">
+        <ul>
+          {/* The switch first: it applies at once (rule 3). */}
+          <li className="py-1.5">
+            {view.providesBot ? (
+              // A plugin's bot answers chat on this install: who answers is the label (task 103).
+              <SettingRow layout="line" name="Answer mentions" control={<StateLabel>Off: {view.providesBot} answers</StateLabel>} />
+            ) : (
+              <SettingRow layout="line" name="Answer mentions" control={
+                <>
+                  <Toggle on={view.botEnabled.value} onToggle={() => void toggle()} disabled={busy || !!enabledEnv} label="Answer mentions" />
+                  <span className="w-6 text-xs text-secondary">{view.botEnabled.value ? "On" : "Off"}</span>
+                  {enabledEnv && <LockMark />}
+                </>
+              } state={!taskOn && !enabledEnv && <StateLabel tone="warn">Replies task off</StateLabel>} />
+            )}
+          </li>
+          <li className="border-t border-edge py-1.5">
+            <SettingRow layout="stack" name="Name" labelFor="bot-name"
+              control={<>
+                <input id="bot-name" className={boxClass("short")} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} disabled={!!nameEnv} placeholder="Bot" aria-label="Bot name" />
+                {nameEnv && <LockMark />}
+                {view.botName.stored && !nameEnv && <button type="button" className={btn} disabled={busy} onClick={() => void saveName(true).then((ok) => { if (ok) reload(); })}>Clear</button>}
+              </>} />
+          </li>
+          <li className="border-t border-edge py-1.5 space-y-2" aria-label="Behavior file">
+            <SettingRow layout="line" name="Behavior file" control={view.botBehavior ? <button type="button" className={btn} disabled={busy} onClick={() => void resetBehavior()}>Revert to default</button> : <StateLabel>Default</StateLabel>} />
+            {!stored.ok && <p className="text-xs text-amber-300">The stored file does not parse ({stored.error}) — the bot is using the default.</p>}
+            <label className="block text-xs text-secondary">Persona
+              <textarea className={`${textarea} mt-1 min-h-24`} value={b.persona} maxLength={2000} onChange={(e) => setB((x) => ({ ...x, persona: e.target.value }))} aria-label="Persona" />
+            </label>
+            <label className="block text-xs text-secondary">Never discuss
+              <textarea className={`${textarea} mt-1 min-h-16`} value={avoidText} onChange={(e) => setAvoidText(e.target.value)} aria-label="Topics to avoid" />
+            </label>
+            <div className="space-y-2">
+              <p className="text-xs text-secondary">Facts</p>
+              {b.facts.map((f, i) => (
+                <div key={i} className={`flex flex-wrap items-start gap-2 ${meter?.omitted.includes(i) ? "opacity-60" : ""}`}>
+                  <select className={`${input} basis-28 flex-none`} value={f.tag} onChange={(e) => setFact(i, { tag: e.target.value as Behavior["facts"][number]["tag"] })} aria-label={`Tag of fact ${i + 1}`}>
+                    {FACT_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <input className={input} value={f.text} maxLength={300} onChange={(e) => setFact(i, { text: e.target.value })} aria-label={`Fact ${i + 1}`} />
+                  <button type="button" className={btn} onClick={() => setB((x) => ({ ...x, facts: x.facts.filter((_, j) => j !== i) }))} aria-label={`Remove fact ${i + 1}`}>Remove</button>
+                  {meter?.omitted.includes(i) && <StateLabel tone="warn">Left out</StateLabel>}
+                </div>
+              ))}
+              <button type="button" className={`${btn} block`} disabled={b.facts.length >= 60} onClick={() => setB((x) => ({ ...x, facts: [...x.facts, { text: "", tag: "other" }] }))}>Add fact</button>
             </div>
-          ))}
-          <button type="button" className={`${btn} block`} disabled={b.facts.length >= 60} onClick={() => setB((x) => ({ ...x, facts: [...x.facts, { text: "", tag: "other" }] }))}>Add fact</button>
-        </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {([
-            ["replyLength", "Reply length", [["short", "short"], ["medium", "medium"]]],
-            ["swearing", "Swearing", [["avoid", "avoid"], ["allow", "allow"]]],
-            ["emoji", "Emoji", [["allow", "allow"], ["avoid", "avoid"]]],
-          ] as const).map(([k, label, opts]) => (
-            <div key={k} className="flex items-center gap-2 text-xs text-secondary">
-              <span>{label}</span>
-              <Choice label={label} value={b.settings[k] as string} options={opts.map(([v, t]) => ({ value: v as string, label: t }))}
-                onChange={(v) => setB((x) => ({ ...x, settings: { ...x.settings, [k]: v } }))} />
-            </div>
-          ))}
-        </div>
-        <p role="status" className={`text-2xs ${!check.ok || (meter && meter.omitted.length) ? "text-amber-300" : "text-muted"}`}>
-          {!check.ok ? `Not valid yet: ${check.error}`
-            : `Used ${meter!.used.toLocaleString()} of ${meter!.cap.toLocaleString()} characters in the prompt${meter!.omitted.length ? ` — ${meter!.omitted.length} fact${meter!.omitted.length === 1 ? "" : "s"} will not fit: ${meter!.omitted.map((i) => `#${i + 1}`).join(", ")}` : ""}.`}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" className={btn} disabled={busy || !check.ok || !dirty}>Save behavior</button>
-          {view.botBehavior && <button type="button" className={btn} disabled={busy} onClick={() => void resetBehavior()}>Revert to default</button>}
-        </div>
+            {/* A choice is one line (rule 1). */}
+            {([
+              ["replyLength", "Reply length", [["short", "short"], ["medium", "medium"]]],
+              ["swearing", "Swearing", [["avoid", "avoid"], ["allow", "allow"]]],
+              ["emoji", "Emoji", [["allow", "allow"], ["avoid", "avoid"]]],
+            ] as const).map(([k, label, opts]) => (
+              <SettingRow key={k} layout="line" name={label} control={
+                <Choice label={label} value={b.settings[k] as string} options={opts.map(([v, t]) => ({ value: v as string, label: t }))}
+                  onChange={(v) => setB((x) => ({ ...x, settings: { ...x.settings, [k]: v } }))} />
+              } />
+            ))}
+            <p role="status" className={`text-2xs ${!check.ok || (meter && meter.omitted.length) ? "text-amber-300" : "text-muted"}`}>
+              {!check.ok ? `Not valid yet: ${check.error}`
+                : `${meter!.used.toLocaleString()} / ${meter!.cap.toLocaleString()} characters${meter!.omitted.length ? ` · ${meter!.omitted.length} left out` : ""}`}
+            </p>
+          </li>
+        </ul>
+        <CardSave changes={changes} busy={busy || (dirty && !check.ok)} what="Chat bot" />
       </form>
     </section>
   );
 }
 
-const AUTOMOD_NUMBERS: { key: string; label: string; help: string }[] = [
-  { key: "automod.holdBudgetMs", label: "Time budget (ms)", help: "how long a site message may wait on the check" },
-  { key: "automod.minConfidence", label: "Confidence floor (0–1)", help: "below this a risky verdict counts as ok" },
-  { key: "automod.holdExpiry", label: "Drop an unreviewed hold after (s)", help: "only automod's holds; word-filter and link holds wait" },
-  { key: "automod.markAfterCount", label: "Mark after (messages)", help: "risky messages before a suspicious mark" },
-  { key: "automod.markAfterHours", label: "…within (hours)", help: "" },
+/** The numbers, each a name and its box (the row rules); what each means is the wiki's (task 103). */
+const AUTOMOD_NUMBERS: { key: string; label: string }[] = [
+  { key: "automod.holdBudgetMs", label: "Time budget (ms)" },
+  { key: "automod.minConfidence", label: "Confidence floor (0–1)" },
+  { key: "automod.holdExpiry", label: "Drop unreviewed holds after (s)" },
+  { key: "automod.markAfterCount", label: "Mark after (messages)" },
+  { key: "automod.markAfterHours", label: "Mark window (hours)" },
 ];
 
 function AutomodSettings() {
@@ -818,35 +818,50 @@ function AutomodSettings() {
   }
   return (
     <section className={card} aria-label="Automod">
-      <h2 className={h2}>Automod</h2>
-      <p className="mt-0.5 mb-2 text-xs text-muted">Holds a risky site message for a moderator before anyone sees it, and flags risky platform messages (already public there). It never removes, bans or times anyone out. If the model is slow or down, messages are delivered unchecked. It sends each checked message&apos;s text to the Automod check task&apos;s connection; staff, mods, the bot and wholly encrypted messages are never checked.</p>
-      <div className="flex items-center gap-2 text-xs text-body">
-        <Toggle on={on} onToggle={() => void put("automod.enabled", !on, "Automod")} disabled={busy || !!a["automod.enabled"]?.envName} label="Check chat messages" />
-        <span>Check chat messages</span>
-        <span className="min-w-0 text-muted">{!taskOn ? "— switch the Automod check task on below first" : a["automod.enabled"]?.envName ? `— set on the server (${a["automod.enabled"]?.envName})` : ""}</span>
-      </div>
-      <div className="mt-2 flex items-center gap-2 text-xs text-body">
-        <Toggle on={a["automod.skipSupporters"]?.value === true} disabled={busy || !!a["automod.skipSupporters"]?.envName} label="Do not check paying supporters"
-          onToggle={() => void put("automod.skipSupporters", a["automod.skipSupporters"]?.value !== true, "Skip supporters")} />
-        <span>Do not check paying supporters</span>
-      </div>
+      <CardTitle title="Automod" />
+      <ul className="mt-2">
+        <li className="py-1.5">
+          <SettingRow layout="line" name="Check chat messages" control={
+            <>
+              <Toggle on={on} onToggle={() => void put("automod.enabled", !on, "Automod")} disabled={busy || !!a["automod.enabled"]?.envName} label="Check chat messages" />
+              <span className="w-6 text-xs text-secondary">{on ? "On" : "Off"}</span>
+              {a["automod.enabled"]?.envName && <LockMark />}
+            </>
+          } state={!taskOn && <StateLabel tone="warn">Check task off</StateLabel>} />
+        </li>
+        <li className="border-t border-edge py-1.5">
+          <SettingRow layout="line" name="Skip paying supporters" control={
+            <>
+              <Toggle on={a["automod.skipSupporters"]?.value === true} disabled={busy || !!a["automod.skipSupporters"]?.envName} label="Skip paying supporters"
+                onToggle={() => void put("automod.skipSupporters", a["automod.skipSupporters"]?.value !== true, "Skip supporters")} />
+              <span className="w-6 text-xs text-secondary">{a["automod.skipSupporters"]?.value === true ? "On" : "Off"}</span>
+              {a["automod.skipSupporters"]?.envName && <LockMark />}
+            </>
+          } />
+        </li>
+      </ul>
       <Fold id="ai.automod.advanced" summary="Advanced">
-      <form className="grid gap-2 sm:grid-cols-2" onSubmit={(ev) => ev.preventDefault()} data-automod-numbers>
+      <form onSubmit={(ev) => ev.preventDefault()} data-automod-numbers>
+        <ul>
         {AUTOMOD_NUMBERS.map((n) => {
           const env = a[n.key]?.envName;
+          const id = `automod-${n.key.split(".")[1]}`;
           return (
-            <label key={n.key} className="flex flex-col gap-1 text-xs text-secondary">
-              <span>{n.label}{n.help ? <span className="text-muted"> — {n.help}</span> : null}</span>
-              <span className="flex gap-2">
-                <input className={`${input} basis-24`} inputMode="decimal" value={vals[n.key] ?? ""} disabled={!!env}
-                  onChange={(e) => setVals((v) => ({ ...v, [n.key]: e.target.value }))} aria-label={n.label} />
-                <button type="button" className={btn} disabled={busy || !!env || vals[n.key] === String(a[n.key]?.value ?? "") || !vals[n.key]?.trim()}
-                  onClick={() => void put(n.key, Number(vals[n.key]), n.label)}>Save</button>
-              </span>
-              {env && <span className="text-2xs text-muted">set on the server ({env})</span>}
-            </label>
+            <li key={n.key} className="border-t border-edge py-1.5 first:border-t-0">
+              <SettingRow layout="line" name={n.label} labelFor={id} control={
+                <>
+                  <input id={id} className={boxClass("number")} inputMode="decimal" value={vals[n.key] ?? ""} disabled={!!env}
+                    onChange={(e) => setVals((v) => ({ ...v, [n.key]: e.target.value }))} aria-label={n.label} />
+                  {env ? <LockMark /> : (
+                    <button type="button" className={btn} disabled={busy || vals[n.key] === String(a[n.key]?.value ?? "") || !vals[n.key]?.trim()}
+                      onClick={() => void put(n.key, Number(vals[n.key]), n.label)}>Save</button>
+                  )}
+                </>
+              } />
+            </li>
           );
         })}
+        </ul>
       </form>
       </Fold>
     </section>
@@ -870,12 +885,10 @@ function AutomodCategories() {
   return (
     <section className={card} aria-label="Categories">
       <h2 className={h2}>Categories</h2>
-      <p className="mt-0.5 text-xs text-muted">What the check may call risky. Comma-separated, lower case.</p>
-      <form className="mt-2 flex gap-2" onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
-        <input className={input} value={cats} onChange={(e) => setCats(e.target.value)} aria-label="Automod categories" disabled={!!env} />
-        <button type="submit" className={btn} disabled={busy || !!env}>Save</button>
+      <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
+        <input className={boxClass("long")} value={cats} onChange={(e) => setCats(e.target.value)} aria-label="Automod categories" placeholder="spam, threats" disabled={!!env} />
+        {env ? <LockMark /> : <button type="submit" className={btn} disabled={busy}>Save</button>}
       </form>
-      {env && <p className="mt-1 text-2xs text-muted">Set on the server ({env}).</p>}
     </section>
   );
 }
@@ -911,23 +924,20 @@ function ModeSection() {
         <Choice label="AI mode" value={view.mode.value}
           options={[{ value: "simple", label: "Simple" }, { value: "advanced", label: "Advanced" }] as const}
           onChange={(m) => { if (view.mode.value !== m) void put("ai.mode", m, "Mode"); }} />
-        {modeEnv && <span className="text-2xs text-muted">set on the server ({modeEnv.envName})</span>}
+        {modeEnv && <LockMark />}
       </fieldset>
-      <p className="mt-1 text-xs text-muted" data-mode-line>Simple: one model for everything. Advanced: pick a model per task.</p>
 
       <h3 className={`mt-4 ${h3}`}>Default model</h3>
       <form className="mt-1 space-y-2" onSubmit={(ev) => { ev.preventDefault(); saveDefault(); }}>
         <RoutePicker label="default" connection={conn} model={model} onChange={(c, m) => { setConn(c); setModel(c ? m : ""); }} />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button type="submit" className={btn} disabled={busy || !dirty || (!!conn && !model)}>Save</button>
           {view.defaultRoute && <button type="button" className={btn} disabled={busy} onClick={() => { setConn(""); setModel(""); void put("ai.default", undefined, "Default model"); }}>Clear</button>}
+          {simple && !affected.length && <StateLabel>No task on</StateLabel>}
         </div>
       </form>
-      {simple && (
-        <p className="mt-1 text-2xs text-muted">
-          {affected.length ? `In Simple mode a default runs: ${affected.map((s) => s.label).join(", ")}.` : "No task would run on it yet — switch a task on in its tab."}
-        </p>
-      )}
+      {/* What the default runs, as a value; none yet is a state (task 103). */}
+      {simple && affected.length > 0 && <p className="mt-1 text-2xs text-muted" data-default-runs>Runs: {affected.map((s) => s.label).join(", ")}</p>}
     </section>
   );
 }
@@ -946,12 +956,13 @@ function HelpdeskSwitch() {
   }
   return (
     <section className={card} aria-label="Help desk">
-      <h2 className={h2}>Help desk</h2>
-      <div className="mt-2 flex items-center gap-2 text-xs text-body">
-        <Toggle on={view.helpdeskEnabled.value} onToggle={() => void toggle()} disabled={busy || !!helpEnv} label="Help desk answers with the AI" />
-        <span>Help desk answers with the AI</span>
-      </div>
-      <p className="mt-1 text-xs text-muted">Sends the visitor&apos;s help question and the help desk&apos;s reference text to its task&apos;s connection.{helpEnv ? ` Set on the server (${helpEnv.envName}).` : ""}</p>
+      <SettingRow layout="line" name="Help desk" title control={
+        <>
+          <Toggle on={view.helpdeskEnabled.value} onToggle={() => void toggle()} disabled={busy || !!helpEnv} label="Answer with the AI" />
+          <span className="w-6 text-xs text-secondary">{view.helpdeskEnabled.value ? "On" : "Off"}</span>
+          {helpEnv && <LockMark />}
+        </>
+      } />
     </section>
   );
 }
@@ -965,8 +976,7 @@ function TasksCard({ sub, title = "Tasks" }: { sub: AiSub; title?: string }) {
   if (!mine.length) return null;
   return (
     <section className={card} aria-label={title}>
-      <h2 className={h2}>{title}</h2>
-      <p className="mt-0.5 mb-3 text-xs text-muted">What each runs on in each service right now{view.usageDay ? ` (usage: ${view.usageDay}, UTC)` : ""}.</p>
+      <h2 className={`mb-2 ${h2}`}>{title}</h2>
       {product.length > 0 && <ul className="space-y-3">{product.map((s) => <SlotRow key={s.id} s={s} />)}</ul>}
       {plugin.length > 0 && (
         <>
@@ -1015,8 +1025,7 @@ export default function AiPanel({ sub, inst, reloadInst, note }: {
         <>
           <ModeSection />
           <section className={card} aria-label="Connections">
-            <h2 className={h2}>Connections</h2>
-            <p className="mt-0.5 mb-3 text-xs text-muted">Where model calls go. A key belongs to its connection and is only ever sent to that address.</p>
+            <h2 className={`mb-2 ${h2}`}>Connections</h2>
             <ul className="space-y-3">{view.connections.map((c) => <ConnectionRow key={c.id} c={c} />)}</ul>
             <AddConnection />
           </section>
@@ -1042,7 +1051,7 @@ export default function AiPanel({ sub, inst, reloadInst, note }: {
       {sub === "scoring" && (
         view.slots.some((s) => aiSubOf(s.id, s.group) === "scoring")
           ? <TasksCard sub="scoring" />
-          : <p className={`${card} text-xs text-muted`}>No scoring task runs on this install.</p>
+          : <p className={`${card} text-xs text-muted`}>No scoring tasks</p>
       )}
 
       {sub === "automod" && (
@@ -1067,8 +1076,6 @@ export default function AiPanel({ sub, inst, reloadInst, note }: {
         <>
           <TasksCard sub="embeddings" />
           <section className={card} aria-label="Memory">
-            <h2 className={h2}>Memory</h2>
-            <p className="mt-0.5 mb-3 text-xs text-muted">Lets the bot recall earlier chat. Needs an OpenAI-compatible connection (OpenAI, Ollama, LM Studio); Anthropic has none.</p>
             <MemoryPanel m={view.memory} />
           </section>
         </>

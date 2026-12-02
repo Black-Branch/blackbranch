@@ -92,7 +92,7 @@ export const SETUP_CORE = [
   },
   {
     id: 'donations', label: 'Ko-fi, Patreon and Streamlabs', release: 'now',
-    description: 'Tips and memberships through outside services, shown as alerts and counted on the support bar. They make nobody a supporter here: the site\'s supporter perks come from a Stripe subscription or a gift sub.',
+    description: 'Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets Supporter perks only for a Patreon tier you map to them (none by default).',
     steps: [
       {
         id: 'kofi', title: 'Ko-fi', need: 'optional',
@@ -103,10 +103,17 @@ export const SETUP_CORE = [
       },
       {
         id: 'patreon', title: 'Patreon', need: 'optional',
-        explain: 'Patreon → the developer portal → My Webhooks: add the address below for member events, then copy the webhook secret into this page.',
+        explain: 'Patreon → the developer portal → My Webhooks: add the address below with every members trigger ticked (members:create, members:update, members:delete, members:pledge:create, members:pledge:update, members:pledge:delete), then copy the webhook secret into this page.',
         links: [{ label: 'Patreon: webhooks', url: 'https://www.patreon.com/portal/registration/register-webhooks' }],
         paste: [{ label: 'Webhook URL', value: '{apiOrigin}/webhook/patreon' }],
         fields: ['patreon.webhookSecret'], test: null,
+      },
+      {
+        id: 'patreon-link', title: 'Patreon: let patrons link their account', need: 'optional',
+        explain: 'Patreon → the developer portal → My Clients → Create Client. Give it this site\'s name, and paste the redirect URI below into its Redirect URIs. Then copy the client\'s Client ID, Client Secret and Creator\'s Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is the Patreon perks card under Payments; nothing until you pick it.',
+        links: [{ label: 'Patreon: my clients', url: 'https://www.patreon.com/portal/registration/register-clients' }],
+        paste: [{ label: 'Redirect URI', value: '{origin}/api/billing/patreon/callback' }],
+        fields: ['patreon.clientId', 'patreon.clientSecret', 'patreon.creatorRefreshToken'], test: null,
       },
       {
         id: 'streamlabs', title: 'Streamlabs', need: 'optional',

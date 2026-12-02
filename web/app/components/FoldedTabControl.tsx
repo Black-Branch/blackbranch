@@ -4,6 +4,10 @@ import { useState, useEffect, useRef, type RefObject } from "react";
 import { Columns } from "@phosphor-icons/react/dist/ssr";
 import { BarButton, Sections, type TabItem } from "@/app/components/chrome";
 import { fullToggleLabel } from "@/app/components/fullToggleLabel";
+import { splitToggleLabel } from "@/app/components/splitToggleLabel";
+import { isChatPaneKey, tabLabel, type TabKey } from "@/app/lib/tabLayout";
+import type { SiteTabKey } from "@/app/lib/tabRegistry";
+import type { SplitPair } from "@/app/lib/splitPair";
 
 type FoldedTabControlProps = {
   asideRef: RefObject<HTMLElement | null>;
@@ -15,6 +19,10 @@ type FoldedTabControlProps = {
   liveUnseen: boolean;
   matrixUnseen: boolean;
   splitAvailable: boolean;
+  /** The pair joined and shown (useChatSplitView), null/absent when apart. */
+  splitPair?: SplitPair | null;
+  /** The split toggle's names (ChatTabBar's own prop): null = nothing to join, no toggle. */
+  splitNames?: readonly [string, string] | null;
   onToggleFull?: () => void;
   isFull?: boolean;
   /** What `onToggleFull` actually does — see ChatTabBar's own doc: desktop's
@@ -23,6 +31,10 @@ type FoldedTabControlProps = {
   fullKind?: "community" | "fold";
   /** Closes any mobile content tab (News/VODs) covering the live/matrix pair. */
   onLeaveContentTab?: () => void;
+  /** A computer's side panel holding page tabs too: the pill offers them, in the bar's order. */
+  rowKeys?: readonly TabKey[];
+  contentTab?: SiteTabKey | null;
+  onOpenContentTab?: (k: SiteTabKey) => void;
   /** Compact view (video bars hidden) — mirrors the tab bar's far-left toggle. */
   compact?: boolean;
   onToggleCompact?: () => void;
@@ -34,8 +46,8 @@ type FoldedTabControlProps = {
 // the message list, low-opacity until hovered.
 export function FoldedTabControl({
   asideRef, tab, setTab, split, setSplitPref, setMatrixOpened,
-  liveUnseen, matrixUnseen, splitAvailable, onToggleFull, isFull, fullKind,
-  onLeaveContentTab, compact, onToggleCompact,
+  liveUnseen, matrixUnseen, splitAvailable, splitPair = null, splitNames, onToggleFull, isFull, fullKind,
+  onLeaveContentTab, compact, onToggleCompact, rowKeys, contentTab = null, onOpenContentTab,
 }: FoldedTabControlProps) {
   // Folded-tab-bar detection. The fold is driven by the `.chat-tabbar-hidden`
   // class on <html> (applied pre-paint + by the settings effect), so we follow
@@ -70,11 +82,11 @@ export function FoldedTabControl({
 
   if (!tabsFolded) return null;
 
-  // Typed on the pair so `setTab(k)` narrows without a cast.
-  const items: TabItem<"live" | "matrix">[] = [
-    { key: "live", label: "Live", dot: liveUnseen },
-    { key: "matrix", label: "Matrix", dot: matrixUnseen },
-  ];
+  const items: TabItem<TabKey>[] = (rowKeys ?? ["live", "matrix"]).map((k) => ({
+    key: k, label: tabLabel(k), dot: k === "live" ? liveUnseen : k === "matrix" ? matrixUnseen : undefined,
+  }));
+  const current: TabKey = contentTab ?? tab;
+  const inPair = (k: TabKey) => !!splitPair && (k === splitPair.left || k === splitPair.right);
 
   return (
     // The pill is the player top bar's mode-rail tray — same radius, padding
@@ -83,32 +95,32 @@ export function FoldedTabControl({
     // scrim and border stay: unlike the rail, this floats over chat and needs
     // the contrast.
     <div ref={pillRef} data-folded-ctl className="absolute top-1.5 right-1.5 z-30 flex items-center gap-[2px] rounded-[.5625rem] bg-scrim-heavy border border-edge-strong p-[2px] text-2xs font-medium shadow-lg opacity-70 hover:opacity-100 active:opacity-100 transition-opacity">
-      {/* Live / Matrix as Sections in floating density — the same strip as
-          the bar, without its band. In split neither side is selected (they
-          are "collapse split to this side" actions), so value is null. Every
-          pick also leaves an open content tab — without that these read as
-          dead buttons, since the content tab keeps covering the pair. */}
+      {/* The bar's tabs as Sections in floating density — the same strip as
+          the bar, without its band. While the pair is on screen neither half is
+          selected (each is a "collapse the split to this half" action), so value
+          is null. Picking another tab shows it alone and keeps the pair. Every
+          pick of Live or Community also leaves an open content tab. */}
       <Sections
         density="floating"
         items={items}
-        value={split ? null : tab}
+        value={inPair(current) ? null : current}
         onChange={(k) => {
+          if (inPair(k) && inPair(current)) setSplitPref(false);
+          if (!isChatPaneKey(k)) { onOpenContentTab?.(k); return; }
           onLeaveContentTab?.();
-          setSplitPref(false);
           setTab(k);
           if (k === "matrix") setMatrixOpened(true);
         }}
         label="Chat sections"
       />
-      {splitAvailable && (
+      {splitAvailable && splitNames !== null && (
         <BarButton
           icon={<Columns size={13} weight="bold" />}
-          // Unlike the tab bar's split button (rendered only while unsplit),
-          // this one stays while split IS on — so its name carries the state
-          // that `active` only paints (BarButton never sets aria-pressed).
-          label={split ? "Split view — on" : "Split view — live chat + Matrix"}
+          // The bar's own toggle, floated (splitToggleLabel): its name carries the state that
+          // `active` only paints (BarButton never sets aria-pressed), and while joined it un-joins.
+          label={splitToggleLabel(split, splitNames)}
           active={split}
-          onClick={() => { onLeaveContentTab?.(); setSplitPref(true); setMatrixOpened(true); }}
+          onClick={() => setSplitPref(!split)}
         />
       )}
       {/* Compact toggle — an EXIT, not a convenience: fold + compact together

@@ -16,7 +16,8 @@ const OPTIONS: { value: SelfStatus; label: string; dot: "site" | "away" | "dnd" 
   { value: "invisible", label: "Invisible", dot: "offline" },
 ];
 
-export default function PresenceStatusPicker() {
+/** `twoByTwo`: the four choices always in two rows of two (Home's own card: one fixed height). */
+export default function PresenceStatusPicker({ twoByTwo = false }: { twoByTwo?: boolean } = {}) {
   const [status, setStatus] = useState<SelfStatus>("online");
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -80,8 +81,12 @@ export default function PresenceStatusPicker() {
 
   return (
     <div className="px-2 pt-3">
-      <p className="px-3 pb-1 text-3xs uppercase tracking-wider text-muted">Status</p>
-      <div className="flex flex-wrap gap-1 px-3">
+      {/* Two by two (Home's own card): one fixed height — the save error takes the label's place
+          instead of a line of its own, and each choice keeps to one line. */}
+      {twoByTwo && error
+        ? <p role="alert" className="px-3 pb-1 text-3xs text-red-400 truncate">{error}</p>
+        : <p className="px-3 pb-1 text-3xs uppercase tracking-wider text-muted">Status</p>}
+      <div className={twoByTwo ? "grid grid-cols-2 gap-1 px-3" : "flex flex-wrap gap-1 px-3"}>
         {OPTIONS.map((o) => (
           <button key={o.value} type="button" data-status-option={o.value}
             // The text input's onBlur fires BEFORE this button's onClick — a
@@ -91,9 +96,9 @@ export default function PresenceStatusPicker() {
             // stops the input from ever blurring into the click at all.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => { if (inFlight.current) return; setStatus(o.value); void save(o.value, text); }}
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors ${status === o.value ? "bg-surface-2 text-strong" : "text-secondary hover:bg-surface-1"}`}>
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors${twoByTwo ? " min-w-0 whitespace-nowrap" : ""} ${status === o.value ? "bg-surface-2 text-strong" : "text-secondary hover:bg-surface-1"}`}>
             <PresenceDot state={o.dot} size={8} />
-            {o.label}
+            {twoByTwo ? <span className="min-w-0 truncate">{o.label}</span> : o.label}
           </button>
         ))}
       </div>
@@ -102,7 +107,7 @@ export default function PresenceStatusPicker() {
         onBlur={() => { if (text !== saved.text) void save(status, text); }}
         onKeyDown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
         className="mt-2 mx-3 w-[calc(100%-1.5rem)] rounded-lg border border-control bg-canvas px-3 py-1.5 text-xs text-heading outline-none focus:border-accent" />
-      {error && <p role="alert" className="mt-1 mx-3 text-xs text-red-400">{error}</p>}
+      {error && !twoByTwo && <p role="alert" className="mt-1 mx-3 text-xs text-red-400">{error}</p>}
     </div>
   );
 }

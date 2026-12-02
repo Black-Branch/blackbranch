@@ -1,0 +1,316 @@
+// Home's widget layout: which cards Home shows, in what order, how wide, how many rows, and the
+// few settings each card has. Pure — no React, no storage — so the stored forms (the person's,
+// the site's) are tested here and the page only renders the answer.
+//
+// Three layers, each over the one below: the PRODUCT's default (WIDGETS order) ⊕ the SITE's
+// layout (an admin's, instance key home.layout) ⊕ the PERSON's own (the home_layout setting,
+// synced per device class, so a phone and a computer keep their own). A layer lists widgets in
+// its order; a widget a layer does not name (one added after it was saved) takes its place from
+// the layer below, after the nearest widget before it there. A stored form is a short string
+// ("1:" + one token per widget), because a settings value syncs only up to 256 characters.
+//
+// Token: [-]id[.ws|.w1|.w2|.wf][.rs|.rm|.rl][.F][.<option><0|1>]… — "-" = hidden (in the Add-a-card
+// tray), w = width (beside the cards — the own card only —, one column, two columns, the full
+// row), r = rows (the widget's small / medium / large row count), F = folded to its title line,
+// then each option that differs from the widget's default. Anything unreadable is dropped token by
+// token, never the whole layout; an unknown widget id is dropped. The format is still "1:": a
+// reader from before this (task 98) skips the parts and the id it does not know, so a layout
+// written now still draws on it, and one written then reads here unchanged.
+//
+// The own card ("me": the person's profile card signed in, the sign-in card signed out) is a card
+// of the same layout. Its default width "s" is the column beside the cards that Home always had;
+// placed among them it is a card like any other. Signed out it is never hidden: the page must
+// always offer a way to sign in (signInKept).
+
+export type HomeWidgetId = "me" | "status" | "vods" | "threads" | "highlights" | "boards" | "news" | "here";
+export type WidgetWidth = "s" | "1" | "2" | "f";
+export type WidgetRows = "s" | "m" | "l";
+
+type OptionDef = { key: string; label: string; on: boolean };
+
+export type HomeWidgetDef = {
+  id: HomeWidgetId;
+  title: string;
+  /** The title on a phone when the widget keeps its own row count (VODs: "Last stream"). */
+  narrowTitle?: string;
+  width: WidgetWidth;
+  /** The widths it can take, narrowest first (the resize corner's ←/→ steps through them). */
+  widths: readonly WidgetWidth[];
+  /** Rows per size, or null for a widget with no list. */
+  rows: Readonly<Record<WidgetRows, number>> | null;
+  /** The size with no choice made; null = the widget's own (VODs: one on a phone, three on a computer). */
+  defaultRows: WidgetRows | null;
+  /** The settings this card has besides width and rows. Every one changes what the card shows. */
+  options: readonly OptionDef[];
+  /** In the Add-a-card tray until someone adds it. */
+  hiddenByDefault?: true;
+  /** Its title is state (the Leaderboard's is the board it shows), so there is no title switch. */
+  ownTitle?: true;
+};
+
+const TITLE: OptionDef = { key: "t", label: "Title", on: true };
+const CARD_WIDTHS: readonly WidgetWidth[] = ["1", "2", "f"];
+
+// The product's order: the own card beside the cards → what's going on → VODs → threads →
+// highlights → leaderboard → news; Here now starts in the tray.
+export const WIDGETS: readonly HomeWidgetDef[] = [
+  { id: "me", title: "Your profile", width: "s", widths: ["s", ...CARD_WIDTHS], rows: null, defaultRows: null, ownTitle: true, options: [] },
+  { id: "status", title: "What's going on", width: "f", widths: CARD_WIDTHS, rows: null, defaultRows: null,
+    options: [TITLE, { key: "n", label: "Next stream", on: true }, { key: "c", label: "Other streamers live", on: true }] },
+  { id: "vods", title: "Latest VODs", narrowTitle: "Last stream", width: "1", widths: CARD_WIDTHS, rows: { s: 1, m: 3, l: 6 }, defaultRows: null,
+    options: [TITLE, { key: "p", label: "Pictures", on: true }] },
+  { id: "threads", title: "Active threads", width: "1", widths: CARD_WIDTHS, rows: { s: 2, m: 4, l: 8 }, defaultRows: "m",
+    options: [TITLE, { key: "d", label: "Replies, room and time", on: true }] },
+  { id: "highlights", title: "Highlights", width: "1", widths: CARD_WIDTHS, rows: { s: 2, m: 4, l: 8 }, defaultRows: "m",
+    options: [TITLE, { key: "d", label: "Who and when", on: true }] },
+  { id: "boards", title: "Leaderboard", width: "1", widths: CARD_WIDTHS, rows: { s: 3, m: 5, l: 10 }, defaultRows: "l", ownTitle: true,
+    options: [{ key: "c", label: "Board choices", on: true }, { key: "w", label: "Stream · Week · Month · All", on: true }] },
+  { id: "news", title: "News", width: "1", widths: CARD_WIDTHS, rows: { s: 2, m: 4, l: 8 }, defaultRows: "m",
+    options: [TITLE, { key: "p", label: "Pictures", on: true }, { key: "d", label: "Source and time", on: true }] },
+  { id: "here", title: "Here now", width: "1", widths: CARD_WIDTHS, rows: null, defaultRows: null, hiddenByDefault: true,
+    options: [TITLE, { key: "c", label: "In Community", on: true }] },
+];
+
+const DEF = new Map(WIDGETS.map((w) => [w.id, w]));
+const SIZES: readonly WidgetRows[] = ["s", "m", "l"];
+const VERSION = "1:";
+
+/** One widget as a layer places it. `rows` null = the widget's default; `opts` holds only choices made. */
+export type Placement = {
+  id: HomeWidgetId;
+  width: WidgetWidth;
+  rows: WidgetRows | null;
+  hidden: boolean;
+  /** Folded to its title line (in normal use as well as in Edit layout). */
+  folded: boolean;
+  opts: Readonly<Record<string, boolean>>;
+};
+export type HomeLayout = readonly Placement[];
+
+export function widgetDef(id: HomeWidgetId): HomeWidgetDef {
+  return DEF.get(id)!;
+}
+
+/** The product's layout: every widget, in WIDGETS order, at its defaults. */
+export function productLayout(): HomeLayout {
+  return WIDGETS.map((w) => ({ id: w.id, width: w.width, rows: null, hidden: !!w.hiddenByDefault, folded: false, opts: {} }));
+}
+
+function parseToken(raw: string): Placement | null {
+  const [head, ...parts] = raw.split(".");
+  const hidden = head!.startsWith("-");
+  const def = DEF.get((hidden ? head!.slice(1) : head) as HomeWidgetId);
+  if (!def) return null;
+  const p = { id: def.id, width: def.width, rows: null as WidgetRows | null, hidden, folded: false, opts: {} as Record<string, boolean> };
+  for (const part of parts) {
+    const k = part[0], v = part.slice(1);
+    if (part === "F") p.folded = true;
+    else if (k === "w" && (def.widths as readonly string[]).includes(v)) p.width = v as WidgetWidth;
+    else if (k === "r" && def.rows && (SIZES as readonly string[]).includes(v)) p.rows = v === def.defaultRows ? null : (v as WidgetRows);
+    else if ((v === "0" || v === "1") && def.options.some((o) => o.key === k)) {
+      const on = v === "1";
+      if (on !== def.options.find((o) => o.key === k)!.on) p.opts[k!] = on;
+    }
+  }
+  return p;
+}
+
+/** A stored layout, read token by token; null when there is none or it is not this format. */
+export function parseLayout(raw: string | null | undefined): HomeLayout | null {
+  if (!raw || !raw.startsWith(VERSION)) return null;
+  const seen = new Set<HomeWidgetId>();
+  const out: Placement[] = [];
+  for (const tok of raw.slice(VERSION.length).split(",")) {
+    const p = tok ? parseToken(tok) : null;
+    if (!p || seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+  }
+  return out.length ? out : null;
+}
+
+/** The stored form of a layout: every widget it lists, in order, each with only what differs from
+ *  the widget's defaults. Never longer than a settings value may be (homeLayout.test.ts). */
+export function serializeLayout(layout: HomeLayout): string {
+  return VERSION + layout.map((p) => {
+    const def = widgetDef(p.id);
+    let t = (p.hidden ? "-" : "") + p.id;
+    if (p.width !== def.width) t += `.w${p.width}`;
+    if (p.rows && def.rows && p.rows !== def.defaultRows) t += `.r${p.rows}`;
+    if (p.folded) t += ".F";
+    for (const o of def.options) {
+      const v = p.opts[o.key];
+      if (v !== undefined && v !== o.on) t += `.${o.key}${v ? 1 : 0}`;
+    }
+    return t;
+  }).join(",");
+}
+
+/** `over` on top of `base`: over's order and choices; a widget only base names goes after the
+ *  nearest widget before it in base (or first, when none of those is placed). */
+function mergeLayout(base: HomeLayout, over: HomeLayout | null): HomeLayout {
+  if (!over) return base;
+  const out = [...over];
+  base.forEach((b, i) => {
+    if (out.some((p) => p.id === b.id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.findIndex((p) => p.id === base[j]!.id);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    out.splice(at, 0, b);
+  });
+  return out;
+}
+
+/** What Home shows for this viewer: the product's layout, under the site's, under the person's. */
+export function resolveLayout(site: string | null | undefined, mine: string | null | undefined): HomeLayout {
+  return mergeLayout(mergeLayout(productLayout(), parseLayout(site)), parseLayout(mine));
+}
+
+// ── what a placement shows ──────────────────────────────────────────────────────────────
+
+export function optionOn(p: Placement, key: string): boolean {
+  return p.opts[key] ?? widgetDef(p.id).options.find((o) => o.key === key)?.on ?? true;
+}
+
+/** The rows a widget shows, or null for "its own" (VODs with no choice made). */
+export function rowCount(p: Placement): number | null {
+  const def = widgetDef(p.id);
+  const size = p.rows ?? def.defaultRows;
+  return def.rows && size ? def.rows[size] : null;
+}
+
+export function sizeOf(p: Placement): WidgetRows | null {
+  return p.rows ?? widgetDef(p.id).defaultRows;
+}
+
+/** The cards in the page's one wrapping flow, in order: every placement `shown` answers true for,
+ *  never a hidden one, never the own card while it sits beside the cards (sideCard). The flow is
+ *  a wrapping flex row (HomeView): a full-row card takes a line of its own, the rest fill each
+ *  line, so DOM order is reading order is visual order. */
+export function flowOf(layout: HomeLayout, shown: (id: HomeWidgetId) => boolean): Placement[] {
+  return layout.filter((p) => !p.hidden && shown(p.id) && p.width !== "s");
+}
+
+/** The own card when it sits beside the cards (width "s"), else null. */
+export function sideCard(layout: HomeLayout, shown: (id: HomeWidgetId) => boolean): Placement | null {
+  const p = layout.find((x) => x.id === "me");
+  return p && !p.hidden && p.width === "s" && shown("me") ? p : null;
+}
+
+/** Signed out the own card is the sign-in card, and the page must always offer a way to sign in:
+ *  a layout that closed the own card (signed in, on this device) shows it anyway. */
+export function signInKept(layout: HomeLayout): HomeLayout {
+  return layout.map((p) => (p.id === "me" && p.hidden ? { ...p, hidden: false } : p));
+}
+
+// ── edits (each returns a new layout; repeating one changes nothing more) ───────────────────
+
+const edit = (layout: HomeLayout, id: HomeWidgetId, fn: (p: Placement) => Placement): HomeLayout =>
+  layout.map((p) => (p.id === id ? fn(p) : p));
+
+export function setWidth(layout: HomeLayout, id: HomeWidgetId, width: WidgetWidth): HomeLayout {
+  if (!widgetDef(id).widths.includes(width)) return layout;
+  return edit(layout, id, (p) => ({ ...p, width }));
+}
+
+export function setRows(layout: HomeLayout, id: HomeWidgetId, rows: WidgetRows): HomeLayout {
+  const def = widgetDef(id);
+  if (!def.rows) return layout;
+  return edit(layout, id, (p) => ({ ...p, rows: rows === def.defaultRows ? null : rows }));
+}
+
+export function setOption(layout: HomeLayout, id: HomeWidgetId, key: string, on: boolean): HomeLayout {
+  const o = widgetDef(id).options.find((x) => x.key === key);
+  if (!o) return layout;
+  return edit(layout, id, (p) => {
+    const opts = { ...p.opts };
+    if (on === o.on) delete opts[key]; else opts[key] = on;
+    return { ...p, opts };
+  });
+}
+
+export function hideWidget(layout: HomeLayout, id: HomeWidgetId): HomeLayout {
+  return edit(layout, id, (p) => ({ ...p, hidden: true }));
+}
+
+export function setFolded(layout: HomeLayout, id: HomeWidgetId, folded: boolean): HomeLayout {
+  return edit(layout, id, (p) => ({ ...p, folded }));
+}
+
+/** One width step narrower (-1) or wider (+1) among the widths the card can take. */
+export function stepWidth(layout: HomeLayout, id: HomeWidgetId, delta: -1 | 1): HomeLayout {
+  const p = layout.find((x) => x.id === id);
+  if (!p) return layout;
+  const steps = widgetDef(id).widths;
+  const i = Math.max(0, Math.min(steps.length - 1, steps.indexOf(p.width) + delta));
+  return setWidth(layout, id, steps[i]!);
+}
+
+/** Out of the tray: shown again, placed after the last widget `shown` shows. */
+export function addWidget(layout: HomeLayout, id: HomeWidgetId, shown: (id: HomeWidgetId) => boolean): HomeLayout {
+  const p = layout.find((x) => x.id === id);
+  if (!p) return layout;
+  if (!p.hidden) return layout;
+  const rest = layout.filter((x) => x.id !== id);
+  let at = 0;
+  rest.forEach((x, i) => { if (!x.hidden && shown(x.id)) at = i + 1; });
+  return [...rest.slice(0, at), { ...p, hidden: false }, ...rest.slice(at)];
+}
+
+/** Drop `id` before or after `target`. */
+export function moveTo(layout: HomeLayout, id: HomeWidgetId, target: HomeWidgetId, side: "before" | "after"): HomeLayout {
+  if (id === target) return layout;
+  const p = layout.find((x) => x.id === id);
+  if (!p || !layout.some((x) => x.id === target)) return layout;
+  const rest = layout.filter((x) => x.id !== id);
+  const at = rest.findIndex((x) => x.id === target) + (side === "after" ? 1 : 0);
+  return [...rest.slice(0, at), p, ...rest.slice(at)];
+}
+
+/** One step earlier (-1) or later (+1) among the cards in the flow — a hidden or unavailable
+ *  widget between two is stepped over, never "moved past" invisibly; the own card beside the
+ *  cards is not in the flow, so it neither moves this way nor is stepped past. */
+export function moveBy(layout: HomeLayout, id: HomeWidgetId, delta: -1 | 1, shown: (id: HomeWidgetId) => boolean): HomeLayout {
+  const seq = flowOf(layout, shown).map((p) => p.id);
+  const i = seq.indexOf(id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= seq.length) return layout;
+  return moveTo(layout, id, seq[j]!, delta < 0 ? "before" : "after");
+}
+
+/** Where `id` sits among the widgets on screen, 1-based, and how many there are — for the words a
+ *  screen reader hears after a move. */
+export function positionOf(layout: HomeLayout, id: HomeWidgetId, shown: (id: HomeWidgetId) => boolean): { at: number; of: number } {
+  const seq = flowOf(layout, shown).map((p) => p.id);
+  return { at: seq.indexOf(id) + 1, of: seq.length };
+}
+
+/** The width a resize drag lands on: how many nominal columns the dragged edge covers. */
+export function widthForSpan(span: number): WidgetWidth {
+  return span <= 1 ? "1" : span === 2 ? "2" : "f";
+}
+
+/** The size a resize drag lands on: the step whose row count is nearest `want` rows. */
+export function sizeForRows(id: HomeWidgetId, want: number): WidgetRows | null {
+  const rows = widgetDef(id).rows;
+  if (!rows) return null;
+  let best: WidgetRows = "s";
+  for (const s of SIZES) if (Math.abs(rows[s] - want) < Math.abs(rows[best] - want)) best = s;
+  return best;
+}
+
+/** How many columns an auto-fit row of 17rem tracks with 12px gaps makes in `px` of width. */
+export function columnsIn(px: number): number {
+  return Math.max(1, Math.floor((px + GAP_PX) / (TRACK_PX + GAP_PX)));
+}
+const TRACK_PX = 272;
+export const GAP_PX = 12;
+
+/** To the first (Home) or last (End) place among the cards in the flow. */
+export function moveToEnd(l: HomeLayout, id: HomeWidgetId, where: "first" | "last", shown: (id: HomeWidgetId) => boolean): HomeLayout {
+  const seq = flowOf(l, shown).filter((p) => p.id !== id).map((p) => p.id);
+  if (!seq.length) return l;
+  return where === "first" ? moveTo(l, id, seq[0]!, "before") : moveTo(l, id, seq[seq.length - 1]!, "after");
+}

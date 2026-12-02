@@ -21,6 +21,7 @@ import { syncIgnoredBots } from "@/app/lib/ignoredBots";
 import { verificationSlot } from "@/app/lib/verificationKind";
 import { installSyncCryptoDoor, markTrackedDevicesStale, refusedKeyUploadFetch } from "@/app/lib/matrixSyncCrypto";
 import { registerReadiness } from "./readiness";
+import { COMMUNITY } from "./communityName";
 import { bootWatchStart, bootWatchStep, bootWatchSay, type BootStageId } from "./matrixBootWatch";
 import { SERVER_HELD_REFRESH_TOKEN, serverTokenRefresher } from "./matrixTokenRefresh";
 import { statusToMatrix, isSelfStatus } from "./presenceState";
@@ -28,6 +29,8 @@ import { MATRIX_READINESS_KEY, setMatrixHandle } from "./matrixHandle";
 import { runSignOutHooks } from "./plugins/session";
 import { setSyncState } from "./syncHealth";
 import { sessionEndFrom, cryptoStorePrefix, userStorePrefix } from "./matrixSessionEnd";
+import { SESSION_END_EVENT, takePendingSessionEnd } from "./sessionEndSignal";
+import { claimEvent } from "./claimableEvent";
 
 // Module-level key store: holds the decoded recovery key briefly while 4S operations run.
 // Set via setPendingSecretStorageKey before any crypto.loadSessionBackupPrivateKeyFromSecretStorage()
@@ -111,7 +114,7 @@ export { MATRIX_READINESS_KEY };
 // retry.
 const matrixReadiness = registerReadiness(MATRIX_READINESS_KEY, [
   { id: "token", label: "Checking your session" },
-  { id: "sdk", label: "Loading Matrix" },
+  { id: "sdk", label: `Loading ${COMMUNITY}` },
   { id: "crypto", label: "Preparing encryption" },
   { id: "sync", label: "Syncing the community" },
 ]);
@@ -182,7 +185,7 @@ export function useMatrixIdentity(): { matrixId: string | null; identityKnown: b
  * fine.
  *
  * Do NOT call this from a widely-mounted component to "make the dot work".
- * The encryption dot and SecureAccountPrompt render *absent* while the client is
+ * The encryption dot and the encryption ask render *absent* while the client is
  * down (a null verdict yields no dot), which is correct:
  * they describe the security state of a Matrix session that is not in use, and
  * their natural start triggers are the two surfaces above.
@@ -241,6 +244,14 @@ async function handleRevokedSession(prefix: string | null): Promise<void> {
   await signOut({ callbackUrl: "/" }).catch(() => {});
 }
 
+/** THE one place a route's "the session ended" answer is acted on: the token route's own, and every
+ *  other route's through sessionEndSignal.ts (the event, or kept for this provider's mount). */
+async function applySessionEnd(status: number, body: unknown): Promise<void> {
+  const end = sessionEndFrom(status, body);
+  if (end?.kind === "wipe") await handleRevokedSession(end.prefix);
+  else if (end?.kind === "sign-out") await handleSignedOut();
+}
+
 type TokenData = { accessToken: string; expiresAt: number; homeserver: string; deviceId?: string; presenceStatus?: string };
 
 // In-flight refresh dedup: if multiple callers ask for a token at once (e.g.
@@ -254,12 +265,7 @@ async function fetchFreshToken(): Promise<TokenData | null> {
     try {
       const res = await fetch("/api/matrix/token");
       if (!res.ok) {
-        if (res.status === 401) {
-          const body: unknown = await res.json().catch(() => null);
-          const end = sessionEndFrom(res.status, body);
-          if (end?.kind === "wipe") await handleRevokedSession(end.prefix);
-          else if (end?.kind === "sign-out") await handleSignedOut();
-        }
+        if (res.status === 401) await applySessionEnd(res.status, await res.json().catch(() => null));
         return null;
       }
       return await res.json();
@@ -756,6 +762,22 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
   // whenever the user next opened the community, which for most viewers is
   // never. One request per load is cheap; it also resolves `notoken` so
   // signed-out surfaces settle.
+  // Another route's "the session ended" (sessionEndSignal.ts): one kept by a page without this
+  // provider is acted on FIRST — before the token request below, which can only say "signed_out"
+  // once the row is gone and would otherwise win over a confirmed revoke.
+  useEffect(() => {
+    const kept = takePendingSessionEnd();
+    if (kept) void applySessionEnd(kept.status, kept.body);
+    const onEnded = (e: Event) => {
+      const d = (e as CustomEvent<{ status?: unknown; body?: unknown }>).detail;
+      if (typeof d?.status !== "number") return;
+      claimEvent(e);
+      void applySessionEnd(d.status, d.body);
+    };
+    window.addEventListener(SESSION_END_EVENT, onEnded);
+    return () => window.removeEventListener(SESSION_END_EVENT, onEnded);
+  }, []);
+
   useEffect(() => {
     fetchFreshToken()
       .then((d) => { if (!d?.accessToken) setStatus("notoken"); })

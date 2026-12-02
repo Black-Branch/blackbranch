@@ -33,6 +33,23 @@ type VisitFold = {
   openHome: boolean;
 };
 
+/**
+ * The server render's shape for a device with nothing stored, from what the server knows: the
+ * player tab the status poll's first answer would move to (playerSource.edgeTab from "nothing
+ * on"), and whether the player paints folded ("none") or open (null). Open exactly when
+ * foldForVisit would unfold it — live, or a featured streamer live — so neither the hydration
+ * nor the visit rule changes the shape after the first paint. A playlist alone keeps the player
+ * folded (the visit rule's default) but is still what the Featured tab plays.
+ */
+export function firstPaintFor<T extends string>(a: { live: boolean; community: boolean; playlist: boolean; offlineTab: T }): {
+  tab: T | "live" | "community";
+  playerMode: null | "none";
+} {
+  if (a.live) return { tab: "live", playerMode: null };
+  if (a.community) return { tab: "community", playerMode: null };
+  return { tab: a.playlist ? "community" : a.offlineTab, playerMode: "none" };
+}
+
 export function foldForVisit(a: {
   live: boolean;
   /** A featured community stream is on (offline): the video has something to show. */

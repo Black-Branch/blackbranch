@@ -17,11 +17,16 @@
 // and closes its group, and a nested item shows only while its parent or a sibling is selected
 // (lib/chrome/railFold.ts). Folded items are not rendered, so they leave the tab sequence too.
 // `foldKey` remembers the open groups (localStorage); `expandAll` (a search is on) opens all.
+// A group's places sit in FoldRegion (Fold.tsx), so a heading opens and closes them with the same
+// motion as every other fold. The region mounts on first open (lazy) and then stays: a closed one
+// is inert (out of the tab order and the accessibility tree) and its places are stand-ins outside
+// the tab list, so arrow keys still move only over the places shown.
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 import { useTabList, type TabItem } from "@/app/lib/chrome/useTabList";
 import { openGroups, visibleRailItems, hasChildren } from "@/app/lib/chrome/railFold";
 import { useLocalStorageString } from "@/app/lib/useClientState";
+import { FoldRegion } from "./Fold";
 
 export type RailProps<K extends string> = {
   items: readonly TabItem<K>[];
@@ -36,7 +41,12 @@ export type RailProps<K extends string> = {
   expandAll?: boolean;
 };
 
-function RailTab<K extends string>({ t, props, parent }: { t: TabItem<K>; props: ReturnType<ReturnType<typeof useTabList<K>>["tabProps"]>; parent: boolean }) {
+type RailTabProps = Partial<ReturnType<ReturnType<typeof useTabList>["tabProps"]>>;
+
+/** A closed group's place while its region closes: drawn, but not in the tab list (the region is inert). */
+const STAND_IN: RailTabProps = { role: "tab", type: "button", "aria-selected": false, tabIndex: -1 };
+
+function RailTab<K extends string>({ t, props, parent }: { t: TabItem<K>; props: RailTabProps; parent: boolean }) {
   return (
     <button {...props} className="chrome-tab" title={t.group ? `${t.group} · ${t.label}` : t.label}
       data-depth={t.depth ? String(t.depth) : undefined} data-parent={parent ? "" : undefined}>
@@ -74,19 +84,29 @@ export function Rail<K extends string>({ items, value, onChange, label, fold = f
   };
   // Every group's heading, even a folded one's (it is how the group opens again).
   const groups = fold ? [...new Set(items.map((t) => t.group).filter((g): g is string => !!g))] : [];
+  const baseId = useId();
+  // A closed group's places as they would show once open — what its region holds while it closes.
+  const placesOf = (g: string) => (open.has(g) ? shown : visibleRailItems(items, value, new Set([...open, g]), expandAll))
+    .filter((t) => t.group === g);
   return (
     <div {...listProps} className="chrome-rail" data-fold={fold ? "" : undefined}>
       {fold
         ? groups.map((g, gi) => {
-          const mine = shown.filter((t) => t.group === g);
           const isOpen = open.has(g);
+          const headId = `${baseId}-g${gi}`;
+          const regionId = `${baseId}-r${gi}`;
           return (
             <Fragment key={g}>
-              <button type="button" className="chrome-rail-group chrome-rail-group-toggle" aria-expanded={isOpen}
-                data-first={gi === 0 ? "" : undefined} onClick={() => toggle(g)}>
+              <button type="button" id={headId} className="chrome-rail-group chrome-rail-group-toggle" aria-expanded={isOpen}
+                aria-controls={regionId} data-first={gi === 0 ? "" : undefined} onClick={() => toggle(g)}>
                 <span>{g}</span><span aria-hidden="true" className="chrome-rail-caret">{isOpen ? "▾" : "▸"}</span>
               </button>
-              {mine.map((t) => <RailTab key={t.key} t={t} props={tabProps(shown.indexOf(t))} parent={hasChildren(items, t.key)} />)}
+              <FoldRegion open={isOpen} id={regionId} labelledBy={headId} lazy>
+                {placesOf(g).map((t) => {
+                  const i = shown.indexOf(t);
+                  return <RailTab key={t.key} t={t} props={i >= 0 ? tabProps(i) : STAND_IN} parent={hasChildren(items, t.key)} />;
+                })}
+              </FoldRegion>
             </Fragment>
           );
         })

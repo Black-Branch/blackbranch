@@ -57,8 +57,11 @@ function bannerGradient(displayName: string): string {
  * the banner): top two-thirds over the banner, bottom third below its edge.
  */
 export function CardBanner({
-  displayName, avatar, topRight, bannerMxc,
+  displayName, avatar, topRight, bannerMxc, grow = false,
 }: {
+  /** Home's own card (task 102): the banner takes whatever height its cell has beyond the card's
+   *  parts (under one grid row), so the card fills its cell with no empty band. */
+  grow?: boolean;
   displayName: string;
   avatar: ReactNode;
   /** Control painted ON the banner, top-right. Actions aimed at the person. */
@@ -69,7 +72,7 @@ export function CardBanner({
   const bannerUrl = mxcToScaled(bannerMxc);
   return (
     <>
-      <div className="relative h-20 bg-surface-3 overflow-hidden" style={{ background: bannerGradient(displayName) }}>
+      <div className={`relative ${grow ? "min-h-18 flex-1" : "h-20"} bg-surface-3 overflow-hidden`} style={{ background: bannerGradient(displayName) }}>
         {bannerUrl && (
           <img
             src={bannerUrl}
@@ -106,7 +109,7 @@ export function CardBanner({
  * re-derived previews drift from chat.
  */
 export function StyledName({
-  name, color, style, badges, fit, replay,
+  name, color, style, badges, fit, fitHeight = false, replay,
 }: {
   name: string;
   color: string;
@@ -115,6 +118,9 @@ export function StyledName({
   /** Shrink to fit the parent's width instead of wrapping or being clipped,
    *  and enlarge up to this zoom when there is room (1 = never enlarge). */
   fit?: number;
+  /** With `fit`: also shrink to the parent's HEIGHT (Home's own card holds its name line at the
+   *  height it counts, whatever the reader's chat text size — cardRows.ts). */
+  fitHeight?: boolean;
   /** Replay an equipped entrance every few seconds (the pickers — an entrance
    *  preview should show the animation). Elsewhere it plays once. */
   replay?: boolean;
@@ -130,18 +136,23 @@ export function StyledName({
     if (!fit || !el || !host) return;
     let last = "";
     const run = () => {
-      const cs = getComputedStyle(host);
-      const avail = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      // The room is read with the name at its own size: a host as wide as its content (Home's own
+      // card, Edit profile beside the name) would otherwise report the last fit's width, and a
+      // name once shrunk could never grow back (task 102, the lead's look).
       const prev = el.style.zoom;
       el.style.zoom = "1";
+      const cs = getComputedStyle(host);
+      const avail = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       const need = el.scrollWidth;
+      const availH = fitHeight ? host.clientHeight : 0, needH = fitHeight ? el.scrollHeight : 0;
       // Guarded, because setting the zoom resizes `el`, which is observed too.
-      const key = `${avail}:${need}`;
+      const key = `${avail}:${need}:${availH}:${needH}`;
       if (key === last) { el.style.zoom = prev; return; }
       last = key;
       // Still too wide at the floor, a centred host must lose the END, not
       // both ends — the hosts centre with `justify-center-safe` for that.
-      el.style.zoom = String(fitZoom(need, avail, fit));
+      const z = fitZoom(need, avail, fit);
+      el.style.zoom = String(fitHeight && needH > availH && availH > 0 ? Math.min(z, Math.floor((availH / needH) * 100) / 100) : z);
     };
     run();
     // Widths change when the box resizes, when the face finishes loading, and
@@ -152,7 +163,7 @@ export function StyledName({
     const refit = () => { last = ""; run(); };
     document.fonts?.addEventListener("loadingdone", refit);
     return () => { ro.disconnect(); document.fonts?.removeEventListener("loadingdone", refit); };
-  }, [fit, name, style, badges.length]);
+  }, [fit, fitHeight, name, style, badges.length]);
   return (
     <div
       ref={boxRef}
@@ -213,10 +224,10 @@ export function StyledName({
   );
 }
 
-/** A small labelled stat pill (Credit · Msgs · Streams …). */
-export function Pill({ label, children }: { label?: string; children: ReactNode }) {
+/** A small labelled stat pill (Karma · Msgs · Streams …). `title` says what the number is. */
+export function Pill({ label, title, children }: { label?: string; title?: string; children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 text-2xs text-body-dim whitespace-nowrap">
+    <span title={title} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 text-2xs text-body-dim whitespace-nowrap">
       {label && <span className="text-muted">{label}</span>}
       {children}
     </span>

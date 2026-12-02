@@ -53,7 +53,7 @@ export async function rigAction(body: { action?: unknown; name?: unknown; what?:
   const post = async (path: string, payload: unknown) => {
     try {
       const res = await streamApiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      return { status: res.status === 404 ? 409 : res.status, body: res.status === 404 ? { error: "the OBS module is off" } : await res.json().catch(() => ({})) };
+      return { status: res.status === 404 ? 409 : res.status, body: res.status === 404 ? { error: "OBS control is switched off" } : await res.json().catch(() => ({})) };
     } catch {
       return { status: 502, body: { error: "the chat service did not answer" } };
     }

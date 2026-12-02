@@ -24,6 +24,8 @@ import { claimEvent } from "./claimableEvent.ts";
 //   bb:open-linked-accounts   (no detail — card jumps to Linked accounts;
 //                                  the link-account nudge's CTA)
 //   bb:open-chat-appearance   (no detail)
+//   bb:open-notifications     (no detail — card jumps to Notifications; Settings ›
+//                                  Behavior › Notifications sends it)
 //   bb:open-modpanel          detail { target? } — claimable, same as
 //                                  open-profile-card. Opens the ModWindow tool
 //                                  window; its host is whoever hosts the card
@@ -65,6 +67,7 @@ export function useUserMenuEvents(h: {
   onAccountSettings?: () => void;
   onLinkedAccounts?: () => void;
   onChatAppearance?: () => void;
+  onNotifications?: () => void;
   onProfileSynced?: () => void;
   onAvatarChanged?: () => void;
 }): void {
@@ -126,6 +129,11 @@ export function useUserMenuEvents(h: {
       claimEvent(e);
       ref.current.onChatAppearance();
     };
+    const onNotifications = (e: Event) => {
+      if (e.defaultPrevented || !ref.current.onNotifications) return;
+      claimEvent(e);
+      ref.current.onNotifications();
+    };
     // Broadcasts — every hub refreshes; claiming these would break the others.
     const onProfileSynced = () => ref.current.onProfileSynced?.();
     const onAvatarChanged = () => ref.current.onAvatarChanged?.();
@@ -138,6 +146,7 @@ export function useUserMenuEvents(h: {
     window.addEventListener("bb:open-account-settings", onAccountSettings);
     window.addEventListener("bb:open-linked-accounts", onLinkedAccounts);
     window.addEventListener("bb:open-chat-appearance", onChatAppearance);
+    window.addEventListener("bb:open-notifications", onNotifications);
     window.addEventListener("bb:profile-synced", onProfileSynced);
     window.addEventListener("bb:avatar-changed", onAvatarChanged);
     return () => {
@@ -149,6 +158,7 @@ export function useUserMenuEvents(h: {
       window.removeEventListener("bb:open-account-settings", onAccountSettings);
       window.removeEventListener("bb:open-linked-accounts", onLinkedAccounts);
       window.removeEventListener("bb:open-chat-appearance", onChatAppearance);
+      window.removeEventListener("bb:open-notifications", onNotifications);
       window.removeEventListener("bb:profile-synced", onProfileSynced);
       window.removeEventListener("bb:avatar-changed", onAvatarChanged);
     };

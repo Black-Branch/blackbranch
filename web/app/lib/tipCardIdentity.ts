@@ -4,6 +4,11 @@
 // that account in public, so the card is PLAIN: the typed name and nothing that ties it to them.
 // Anonymous shows no name at all. ADR 0145.
 //
+// "Hide my username styling" (ADR 0150): a signed-in tipper may also ask for the plain card under
+// their OWN name. `hideStyling` makes the card plain whatever the name — the same plain shape a
+// typed name gets, so nothing downstream (stream-api, history, pins, the overlay) needs a second
+// rule. It is a presentation choice only: the payer still rides as `payerMatrixId`.
+//
 // The money record is not touched: a plain card's payer travels as `payerMatrixId`, which
 // stream-api puts on the ledger and the persisted row (refunds, statements, a moderator's reach)
 // and never on the card (stream-api/alert.js donationPayer).
@@ -34,8 +39,8 @@ export function tipWearsIdentity(a: { anonymous: boolean; matrixId: string | nul
  * the tip (tipDisplayNameServer.ts); `identity` the account's look (chatIdentity.ts), null when
  * there is no account or it was not looked up.
  */
-export function tipCardIdentity(a: { anonymous: boolean; matrixId: string | null; shownName: string | null; identity: Look | null }) {
-  const wears = tipWearsIdentity({ anonymous: a.anonymous, matrixId: a.matrixId, shownName: a.shownName, accountName: a.identity?.username });
+export function tipCardIdentity(a: { anonymous: boolean; matrixId: string | null; shownName: string | null; identity: Look | null; hideStyling?: boolean }) {
+  const wears = a.hideStyling !== true && tipWearsIdentity({ anonymous: a.anonymous, matrixId: a.matrixId, shownName: a.shownName, accountName: a.identity?.username });
   const typed = (a.shownName ?? "").trim();
   if (wears && a.identity) {
     return {
@@ -48,8 +53,11 @@ export function tipCardIdentity(a: { anonymous: boolean; matrixId: string | null
       usernameStyle: a.identity.usernameStyle,
     };
   }
+  // Hidden styling keeps the tipper's own NAME: a blank box (an account with no display name)
+  // shows the account's name as plain text, never "Anonymous" — hiding the look is not anonymity.
+  const ownName = a.hideStyling === true && a.matrixId && a.identity ? a.identity.username : "";
   return {
-    donor: a.anonymous ? "Anonymous" : typed || "Anonymous",
+    donor: a.anonymous ? "Anonymous" : typed || ownName || "Anonymous",
     donorMatrixId: null,
     payerMatrixId: a.anonymous ? null : a.matrixId,
     tipIdentity: "plain" as const,
@@ -71,4 +79,14 @@ export function persistedTipWearsAccount(card: Record<string, unknown>, account:
   if (card.tipIdentity === "plain") return false;
   const shown = typeof card.username === "string" ? card.username : "";
   return tipWearsIdentity({ anonymous: false, matrixId: account.matrixId, shownName: shown, accountName: account.accountName });
+}
+
+/**
+ * Whether a tip's checkout request asks for "Hide my username styling" (ADR 0150). Both tip
+ * routes (donate, PayPal order) read the body through this one rule: only a literal `true`, only
+ * from a signed-in tipper (a guest's card is plain already), and never beside anonymous (which
+ * shows no name at all). Presentation only — it never reaches an amount.
+ */
+export function hideStylingRequested(raw: unknown, a: { matrixId: string | null; anonymous: boolean }): boolean {
+  return raw === true && !!a.matrixId && !a.anonymous;
 }

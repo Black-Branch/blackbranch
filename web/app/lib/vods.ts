@@ -254,6 +254,12 @@ async function fetchVodsViaScrape(playlist: string): Promise<Vod[]> {
   return parseVods(await res.text());
 }
 
+/** The VOD list as last fetched, or null when nothing is cached — never a YouTube call (the
+ *  Community player's "replay the last stream" reads it so it costs no quota). */
+export function cachedVods(): Vod[] | null {
+  return cache?.vods ?? null;
+}
+
 export async function getVods(): Promise<Vod[]> {
   const playlist = vodPlaylist();
   if (!playlist) return [];

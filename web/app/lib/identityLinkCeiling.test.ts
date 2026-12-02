@@ -13,7 +13,8 @@ test("an identity merge passes the same privilege ceiling as ban and purge, for 
   assert.ok(post > 0);
   const body = src.slice(post);
   const guard = body.indexOf("for (const id of ids)");
-  const check = body.indexOf("await assertCanModerate(mod, id)");
+  // noSelf: nobody merges their OWN identity; merges are admin-only (run in identity/link/selfMerge.test.ts).
+  const check = body.indexOf("await assertCanModerate(mod, id, { noSelf: true })");
   const merge = body.indexOf('streamApiFetch("/identity/merge"');
   assert.ok(guard > 0 && check > guard, "each of the two canonical ids is checked");
   assert.ok(merge > check, "the check runs before the merge is requested");

@@ -173,6 +173,25 @@ test('the boot writers chained on the settings load are held in bootLoads; ai.st
   assert.ok(iAiStop < iPoolEnd, 'ai.stop() flushes after the pool ended');
 });
 
+// A deploy restart must not move a running night's end (task 110 fix round): the clock is saved as
+// the process stops, and the next process counts from that save. The save is the LAST write the
+// timer makes, so it waits for everything that can still move the clock — in-flight HTTP (a money
+// route), the kept money lines' replay, the boot loads — and lands while the pool is still open.
+// The liveness watchdog stops first, so it cannot pause the night in the middle of the drain.
+test('the night clock is saved at the stop: after everything that can move it, before the pool ends', () => {
+  const start = src.indexOf('async function shutdown(');
+  const end = src.indexOf("process.on('SIGTERM'");
+  assert.ok(start !== -1 && end !== -1 && start < end, 'the shutdown function was not found in the scan');
+  const drain = src.slice(start, end);
+  const at = (needle) => { const i = drain.indexOf(needle); assert.ok(i !== -1, `${needle} is not in the drain`); return i; };
+  const iSave = at('await timer.stop()');
+  assert.ok(at('nightLiveness.stop()') < at('await closed'), 'the watchdog can still pause the night during the drain');
+  for (const before of ['await closed', 'await moneyHold.stop()', 'await Promise.allSettled(bootLoads)', 'await webhookOut.stop()']) {
+    assert.ok(at(before) < iSave, `the clock is saved before ${before}: a later write could move it`);
+  }
+  assert.ok(iSave < at('await pool.end()'), 'the clock is saved after the pool ended: the save is lost');
+});
+
 test('the Streamlabs socket is closed so no donation lands after the pool is gone', () => {
   assert.match(src, /const streamlabs = startStreamlabs/,
     'startStreamlabs returns a { stop } handle; discarding it leaves a live donation socket ' +

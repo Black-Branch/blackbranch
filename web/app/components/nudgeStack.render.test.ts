@@ -1,6 +1,7 @@
 // The first-run prompts, RENDERED: one at a time (the shared slot), sitting on the bottom bar's
 // live height so a growing composer pushes them up instead of being covered; and the old
-// first-open Matrix-apps banner gone with its event.
+// first-open Matrix-apps banner gone with its event. (The encryption ask left the bottom for the
+// conversations themselves in task 62 — its slot behaviour is encryptionAsk.render.test.ts.)
 // Run: systemd-run --user --scope -p MemoryMax=8G node --test app/components/nudgeStack.render.test.ts
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -12,15 +13,12 @@ import { dom, React, act, fakePhoneViewport } from "../lib/testDom.ts";
 import { installResizeObserverStub } from "../lib/testTsx.ts";
 import { stripComments } from "../lib/testSource.ts";
 
-// The two heavy hooks are swapped for switchable stand-ins: useMatrixSettings drags in the
-// matrix-js-sdk crypto stack, usePwaInstall waits on a browser event jsdom never sends.
-// Registered after testTsx's hooks, so these run first and hand everything else on.
-type Stand = { flowState: string; pwa: { canInstall: boolean; isIos: boolean; isStandalone: boolean }; settingsOpts: unknown };
+// usePwaInstall waits on a browser event jsdom never sends, so it is a switchable stand-in.
+// Registered after testTsx's hooks, so it runs first and hands everything else on.
+type Stand = { pwa: { canInstall: boolean; isIos: boolean; isStandalone: boolean } };
 const stand = globalThis as unknown as { __nudgeStand: Stand };
-stand.__nudgeStand = { flowState: "setup", pwa: { canInstall: true, isIos: false, isStandalone: false }, settingsOpts: null };
+stand.__nudgeStand = { pwa: { canInstall: true, isIos: false, isStandalone: false } };
 const STUBS: Record<string, string> = {
-  "@/app/lib/useMatrixSettings":
-    "export function useMatrixSettings(o){ globalThis.__nudgeStand.settingsOpts = o; return { flowState: globalThis.__nudgeStand.flowState }; }",
   "@/app/lib/usePwaInstall":
     "export function usePwaInstall(){ return { ...globalThis.__nudgeStand.pwa, promptInstall: () => {} }; }",
 };
@@ -36,7 +34,6 @@ const STUBS: Record<string, string> = {
 
 const ro = installResizeObserverStub();
 fakePhoneViewport();
-const { default: SecureAccountPromptInner } = await import("./SecureAccountPromptInner.tsx");
 const { default: PwaInstallNudge } = await import("./PwaInstallNudge.tsx");
 const { Bar } = await import("./chrome/index.ts");
 const { useNudgeSlot, _resetNudgeSlotForTests } = await import("../lib/nudgeSlot.ts");
@@ -64,50 +61,30 @@ function mount(children: () => React.ReactNode) {
   };
 }
 
-const PROMPTS = { secure: "Secure your account", pwa: "Install", help: "Help desk greeting" } as const;
+const PROMPTS = { pwa: "Install", help: "Help desk greeting" } as const;
 const visible = (text: string) => (Object.keys(PROMPTS) as (keyof typeof PROMPTS)[]).filter((k) => text.includes(PROMPTS[k]));
 
 beforeEach(() => {
   _resetNudgeSlotForTests();
-  stand.__nudgeStand.flowState = "setup";
   stand.__nudgeStand.pwa = { canInstall: true, isIos: false, isStandalone: false };
 });
 
-test("all three wanting → exactly one visible, and its dismissal shows no other this load", async () => {
-  let secureMounted = true;
+test("both wanting → exactly one visible, and its dismissal shows no other this load", async () => {
+  let pwaMounted = true;
   const m = mount(() => [
-    React.createElement(PwaInstallNudge, { key: "pwa" }),
-    secureMounted && React.createElement(SecureAccountPromptInner, { key: "secure", onDismiss: () => { secureMounted = false; } }),
-    React.createElement(HelpDeskProbe, { key: "help" }),
-  ]);
-  await m.render();
-  assert.deepEqual(visible(m.text()), ["secure"], m.text());
-  // The real crypto rule stays: this mount only reads flowState.
-  assert.deepEqual(stand.__nudgeStand.settingsOpts, { consumeVerification: false });
-
-  const later = [...m.host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Later");
-  assert.ok(later, "no Later button");
-  await act(async () => { later.click(); });
-  await m.render(); // the outer SecureAccountPrompt unmounts Inner on dismiss
-  assert.deepEqual(visible(m.text()), [], `after the dismissal: ${m.text()}`);
-  await m.unmount();
-});
-
-test("with nothing to secure, the install prompt takes the slot", async () => {
-  stand.__nudgeStand.flowState = "ready";
-  const m = mount(() => [
-    React.createElement(PwaInstallNudge, { key: "pwa" }),
-    React.createElement(SecureAccountPromptInner, { key: "secure", onDismiss: () => {} }),
+    pwaMounted && React.createElement(PwaInstallNudge, { key: "pwa" }),
     React.createElement(HelpDeskProbe, { key: "help" }),
   ]);
   await m.render();
   assert.deepEqual(visible(m.text()), ["pwa"], m.text());
+  pwaMounted = false; // its dismissal unmounts it
+  await m.render();
+  assert.deepEqual(visible(m.text()), [], `after the dismissal: ${m.text()}`);
   await m.unmount();
 });
 
 test("each prompt's bottom style uses --chrome-bottom-live", async () => {
   for (const [name, el] of [
-    ["SecureAccountPromptInner", React.createElement(SecureAccountPromptInner, { onDismiss: () => {} })],
     ["PwaInstallNudge", React.createElement(PwaInstallNudge)],
   ] as const) {
     _resetNudgeSlotForTests();
@@ -166,11 +143,16 @@ test("the help-desk greeting opens only while it holds the slot", () => {
   assert.match(src, /<\/aside>\s*\);\s*\}\s*$/, "END of ChatSidebar.tsx not read");
   assert.match(src, /const greetHolds = useNudgeSlot\("help-desk", greeting !== null\);/);
   // The answer from /api/nudges only records what to say; it opens nothing itself.
-  const fetchAt = src.indexOf('getJson<{ link_account?: { show: boolean; offerNever: boolean } }>("/api/nudges")');
+  const fetchAt = src.indexOf('getJson<{ link_account?: { show: boolean; offerNever: boolean }; spoken?: boolean }>("/api/nudges")');
   assert.ok(fetchAt > 0, "the load-time nudge fetch moved");
   const fetchBody = src.slice(fetchAt, src.indexOf("}, [isPopout, isSignedIn]);", fetchAt));
   assert.ok(fetchBody.length > 100, "the fetch effect's end moved");
   assert.doesNotMatch(fetchBody, /convoOpen|setSupportActive|lsSet/, "the fetch opens the greeting itself");
+  // Task 62: a newcomer who has not said anything yet gets NEITHER opener (the link reminder nor the
+  // first-visit hello) — the check comes before both setGreeting calls.
+  const spokeGate = fetchBody.indexOf("if (d.spoken !== true) return;");
+  assert.ok(spokeGate > 0 && spokeGate < fetchBody.indexOf("setGreeting({ kind: \"link\"") && spokeGate < fetchBody.indexOf("setGreeting({ kind: \"first\" })"),
+    "an opener can greet before the person's first message");
   // The opening effect returns early unless the slot is held, then greets.
   const gate = src.indexOf("if (!greetHolds || !greeting || greeted.current) return;");
   assert.ok(gate > fetchAt, "no slot gate after the fetch");

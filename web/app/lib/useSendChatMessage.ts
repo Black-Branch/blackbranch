@@ -1,6 +1,7 @@
 import { postJson, networkFailureKind } from "./http";
 import { siteName } from "./siteName.ts";
 import { platformLabel, isRoutablePlatform } from "./platforms";
+import { postingStepWords } from "./prelinkCopy";
 import { setCoinBalance } from "./useCoinBalance";
 import { pokeCoinHeartbeat } from "./useCoinHeartbeat";
 import { refreshStorePrices } from "./useStorePrices";
@@ -10,9 +11,9 @@ import { featureOn } from "./siteFeatures";
 import type { ChatMsg } from "./chatMsg";
 import { emitChatNotice } from "./chatNotice";
 import { announceHeld, HELD_PENDING_TEXT } from "./heldMessages";
-import { pollVoteNotice, type DeliveryReport } from "./sendDelivery";
+import { pollVoteNotice, deliveredPlatforms, type DeliveryReport } from "./sendDelivery";
 import { markUndelivered } from "./undeliveredLines";
-import { recordFailures, skippedPlatforms } from "./platformRefusals";
+import { recordFailures, recordDelivered, skippedPlatforms } from "./platformRefusals";
 
 /**
  * A line that IS on the site but did not reach every platform it was aimed at.
@@ -105,6 +106,8 @@ export function useSendChatMessage(
     /** The composer's id for this line, kept across its retries; minted here when the caller has none. */
     clientMsgId: string = crypto.randomUUID(),
   ): Promise<string | null> {
+    // A platform that cannot take a line right now (YouTube with no live broadcast) is the ROUTE's
+    // call, from the channel it will use (platformLineRule.ts) — not sent from here.
     const skip = skippedPlatforms();
     // Send to = exactly one platform. A reply goes where the replied-to person is
     // (the route ignores the toggle), and All is several — neither is "alone".
@@ -229,6 +232,7 @@ export function useSendChatMessage(
       if (d.error === "not_linked") {
         if (d.platform === "all") throw new Error("Link a platform account first — Settings → Linked accounts");
         const label = platformLabel(d.platform);
+        if (d.step === "posting") throw new Error(postingStepWords(label));
         throw new Error(`Link your ${label} account to reply there — Settings → Linked accounts`);
       }
       setBanExpiry(d.expiresAt ?? null);
@@ -265,6 +269,7 @@ export function useSendChatMessage(
       if (d.error === "not_live") throw new Error(`${label} isn't live yet — message not sent.`);
       if (d.error === "not_featured_platform") throw new Error(`${d.featured ?? "The featured streamer"} isn't on ${label} — message not sent.`);
       if (d.error === "missing_scope") throw new Error(`Your ${label} link is missing the posting permission — re-link it in Settings → Linked accounts.`);
+      if (d.error === "needs_reconnect") throw new Error(`Your ${label} link stopped working — reconnect it in Settings → Linked accounts. Message not sent.`);
       throw new Error(`Couldn't reach ${label} — message not sent.`);
     }
     if (!res.ok) {
@@ -287,6 +292,8 @@ export function useSendChatMessage(
     // so nothing in `d` can report it. Nudge the heartbeat, which is the
     // channel that can. Coalesced and delayed; see pokeCoinHeartbeat.
     pokeCoinHeartbeat();
+    // The platforms its copy landed on: a refusal there before is over (platformRefusals.ts).
+    recordDelivered(deliveredPlatforms(d));
     // Accepted, but a platform it was aimed at did not take it (a partial fan-out,
     // or a reply that only reached the site).
     if (d && typeof d === "object" && Array.isArray(d.failed) && d.failed.length > 0) recordUndelivered(d, alone);

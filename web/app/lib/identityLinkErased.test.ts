@@ -23,7 +23,7 @@ test("the merge (POST) refuses the erased row on either side, before the ceiling
   const post = src.slice(src.indexOf("export async function POST("));
   const at = post.indexOf(REFUSE);
   assert.ok(at > 0, "POST does not refuse the erased row");
-  assert.ok(at < post.indexOf("assertCanModerate(mod, id)"), "refused only after other work");
+  assert.ok(at < post.indexOf("assertCanModerate(mod, id, { noSelf: true })"), "refused only after other work");
   assert.ok(at < post.indexOf('streamApiFetch("/identity/merge"'), "refused after the merge call");
 });
 

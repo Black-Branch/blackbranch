@@ -14,9 +14,12 @@ const CANONICAL_RE = /^[0-9a-f]{12}$/i;
 /** The longest window a purge reaches back. */
 export const PURGE_MAX_MINUTES = 24 * 60;
 
-export type PurgeRequest = ModTarget & { windowMinutes: number };
+/** What a moderator typed, for the server to find (modTargetName.ts): the typed commands and forms. */
+export type TypedTarget = { name: string };
 
-export function purgeRequest(target: ModTarget, windowMinutes: number): PurgeRequest {
+export type PurgeRequest = (ModTarget | TypedTarget) & { windowMinutes: number };
+
+export function purgeRequest(target: ModTarget | TypedTarget, windowMinutes: number): PurgeRequest {
   return { ...target, windowMinutes };
 }
 

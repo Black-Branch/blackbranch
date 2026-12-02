@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agoLabel, durationLabel } from "./relativeTime.ts";
+import { agoLabel, durationLabel, untilLabel } from "./relativeTime.ts";
 
 const T0 = Date.UTC(2026, 8, 25, 12, 0, 0);
 const at = (ms: number) => new Date(T0 - ms).toISOString();
@@ -23,4 +23,13 @@ test("durationLabel", () => {
   assert.equal(durationLabel(42 * 60_000), "42m");
   assert.equal(durationLabel(0), "0m");
   assert.equal(durationLabel(-5), "0m");
+});
+
+test("untilLabel: how far off a start is, in plain words; due or past is any minute", () => {
+  assert.equal(untilLabel(T0 + 40 * 60_000, T0), "in 40m");
+  assert.equal(untilLabel(T0 + 3 * 3_600_000 + 20 * 60_000, T0), "in 3h 20m");
+  assert.equal(untilLabel(T0 + 30 * 3_600_000, T0), "tomorrow");
+  assert.equal(untilLabel(T0 + 3 * 86_400_000, T0), "in 3 days");
+  assert.equal(untilLabel(T0 - 5 * 60_000, T0), "any minute");
+  assert.equal(untilLabel(Number.NaN, T0), "");
 });

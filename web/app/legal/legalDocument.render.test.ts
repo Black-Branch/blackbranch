@@ -97,6 +97,9 @@ const CROSS_POSTING = "Linking an account is private: the link itself is shown o
 function common(html: string) {
   assert.ok(html.length > 8000 && /\[contact e-mail not set\]<\/div><\/div><\/div>$/.test(html), "vacuity: the whole page rendered, to its footer");
   assert.ok(html.includes(CROSS_POSTING), "the cross-posting sentences, verbatim");
+  // The pair comes from crossPostCopy.ts as two expressions; the sentence after it starts on a new source
+  // line, where JSX drops the space unless it is written.
+  assert.ok(html.replace(/<!-- -->/g, "").includes(`${CROSS_POSTING} The link is private by default`), "a space between the pair and the sentence after it");
   assert.match(html, /Direct messages started on Example Stream are end-to-end encrypted/);
   assert.match(html, /Other rooms are encrypted\s+only if encryption was switched on for them/);
   assert.doesNotMatch(html, /Private and direct Matrix rooms are end-to-end encrypted/, "the old, wrong encryption claim");
@@ -294,6 +297,15 @@ test("deleting an account: the page says copies stay in backups and a restore br
   }
 });
 
+// The Discord sentence is fixed (2026-11-29): the same words whatever the install's Discord copying is doing.
+test("deleting an account: the one fixed sentence about copies on Discord, in every install", () => {
+  for (const html of [render(DEFAULT), render(EVERYTHING)]) {
+    const flat = html.replace(/&#x27;/g, "'").replace(/<!-- -->/g, "").replace(/\s+/g, " ");
+    assert.ok(flat.includes("and deactivates your Matrix account. If this site copies forum posts to Discord, deleting your account also deletes the copies of your posts there the next time that copying runs. Some things may remain on Discord, such as the title of a post you started, other people's replies to it, and any copy the site can no longer find or reach. To have those removed, write to "));
+    assert.ok(flat.includes(". Posts you wrote on Discord itself stay until you remove them there. We keep payment records"));
+  }
+});
+
 test("held rows are pruned by automod.js at the page's number; only automod's open marks go, and only with their evidence", () => {
   // The page says a held row goes AUTOMOD_HELD_RETENTION_DAYS after it was held, an automatic mark
   // goes when its last evidence is deleted, and a cleared mark stays. All three are held here: the
@@ -353,7 +365,7 @@ test("subscriptions are described only when a subscription price is set", () => 
 test("a site that sells subscriptions through PayPal only states the subscription terms (renewal, cancelling, refunds), and no gift subscriptions", () => {
   const html = render({ ...DEFAULT, paypal: true, subscriptions: true });
   assert.ok(html.length > 8000, "vacuity: the page rendered");
-  assert.match(html, /Subscriptions<\/strong> renew automatically each billing period until cancelled\./);
+  assert.match(html, /Subscriptions<\/strong> renew automatically each billing period until canceled\./);
   assert.match(html, /Subscriptions:<\/strong> you can cancel at any\s+time/);
   assert.match(html, /a customer or payment identifier and your subscription status/);
   assert.doesNotMatch(html, /Gift subscriptions/, "gifts are card checkouts: none without Stripe");

@@ -91,9 +91,7 @@ test("the fold region carries the mode sizing, because .player-area no longer ca
     "fill mode must grow the REGION, or the video is no longer centred in the column");
   assert.match(css, /\.player-attached\s+\.player-fold-region\s*\{[^}]*flex:\s*none/,
     "attached mode must pin the region, or it shrinks and its overflow:hidden clips the video");
-  assert.match(css, /\.player-radio\s+\.player-fold-region\s*\{[^}]*flex:\s*none/,
-    "radio the same");
-  for (const mode of ["player-fill", "player-attached", "player-radio"]) {
+  for (const mode of ["player-fill", "player-attached"]) {
     const rule = new RegExp(`\\.${mode}\\s+\\.player-area\\s*\\{([^}]*)\\}`).exec(css);
     assert.ok(rule, `${mode} must still style .player-area`);
     assert.equal(/flex:/.test(rule[1]!), false,

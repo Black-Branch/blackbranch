@@ -37,6 +37,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "../../lib/testSource.ts";
+import { defaultLayout } from "../../lib/tabLayout.ts";
 
 const read = (...p: string[]) => stripComments(readFileSync(join(process.cwd(), ...p), "utf8"));
 
@@ -53,8 +54,10 @@ test("the pager owns the middle only on narrow AND unsplit — off it, the pair 
   // there and the split pair would never render.
   assert.match(
     SIDEBAR,
-    /ref=\{pagerScrollerRef\}\s*className=\{\s*pagerOn\s*\?\s*"flex flex-1 min-h-0 overflow-x-auto overflow-y-hidden snap-x snap-mandatory overscroll-x-contain no-scrollbar"\s*:\s*`flex flex-1 min-h-0 \$\{contentTab !== null \? "hidden" : ""\}`/,
-    "the middle's two skins are gone or changed — check overscroll-x-contain (a rubber-band must not become a history nav), overflow-y-hidden (each pane owns its own vertical scroll), and the pair wrapper's content-tab cover",
+    // Task 95 moved this pin: off the pager the page tabs render IN this row (a half of a split, or
+    // alone with the live and Community columns hidden), so the row itself is never hidden.
+    /ref=\{pagerScrollerRef\}\s*className=\{\s*pagerOn\s*\?\s*"flex flex-1 min-h-0 overflow-x-auto overflow-y-hidden snap-x snap-mandatory overscroll-x-contain no-scrollbar"\s*:\s*"flex flex-1 min-h-0"/,
+    "the middle's two skins are gone or changed — check overscroll-x-contain (a rubber-band must not become a history nav) and overflow-y-hidden (each pane owns its own vertical scroll)",
   );
   // Exactly one snap row in the file: off the pager the middle must render no
   // pager DOM at all.
@@ -87,8 +90,8 @@ test("the middle is ONE element in TWO skins — a second element here remounts 
   // then reconciles against a different parent — a remount by another route.
   assert.match(SIDEBAR, /pagerOn\s*\?\s*`\$\{PANE_SLOT\} relative`/,
     "the live column no longer wears the pane slot itself — check for a wrapper around it");
-  assert.equal((SIDEBAR.match(/PANE_SLOT/g) ?? []).length, 5,
-    "the pane-slot geometry has a new (or lost a) wearer — there are exactly four slots (leading, live, matrix, rest) plus the const");
+  assert.equal((SIDEBAR.match(/PANE_SLOT/g) ?? []).length, 4,
+    "the pane-slot geometry has a new (or lost a) wearer — there are exactly three slots (live, matrix, the content map) plus the const");
   // The container's first child is the live column, unwrapped.
   assert.equal((SIDEBAR.match(/\{liveColumnEl\}/g) ?? []).length, 1,
     "the live column is rendered from more than one place — only one can be the reconciled slot");
@@ -99,19 +102,19 @@ test("ONE ordered key list feeds both the bar's items and the row's children —
   // to make impossible: a fractional `progress` is an index into the BAR's
   // items and is read as an index into the ROW's panes, so a single element of
   // drift points the indicator at the wrong tab for the whole gesture.
-  assert.match(
-    SIDEBAR,
-    /const paneKeys: ChatTabKey\[\] = \[\s*\.\.\.leadingTabs\.map\(\(t\) => t\.key\), "live", "matrix", \.\.\.restTabs\.map\(\(t\) => t\.key\),\s*\];/,
-    "paneKeys is no longer leading · live · matrix · rest in that one order (Home leads)",
-  );
-  // The bar derives its own row from the SAME prop, in the SAME order.
-  assert.match(
-    TABBAR,
-    /leadingTabs\.map\(\(t\) => \(\{ key: t\.key[^]{0,120}\{ key: "live",[^]{0,120}\{ key: "matrix",[^]{0,200}restTabs\.map\(\(t\) => \(\{ key: t\.key/,
-    "ChatTabBar's items no longer read leading · live · matrix · rest in that order (Home leads)",
-  );
-  // Both lists are handed the same `contentTabs` value.
-  assert.match(SIDEBAR, /contentTabs=\{contentTabs\}/, "the bar is fed a different list than the row");
+  // The list is the tab layout's row (the person's order), and the panes ARE it.
+  assert.match(SIDEBAR, /const rowKeys: ChatTabKey\[\] = shownIn\(layout, group, ready\);/,
+    "the bar's row is no longer the layout's shown row");
+  assert.match(SIDEBAR, /const paneKeys = rowKeys;/, "the pager's panes are no longer the bar's tabs");
+  // The bar derives its own items from the SAME list, in the SAME order.
+  assert.match(TABBAR, /const items: TabItem<ChatTabKey>\[\] = rowKeys\.map\(\(k\) => \(\{ key: k,/,
+    "ChatTabBar's items are no longer rowKeys, in order");
+  assert.match(SIDEBAR, /rowKeys=\{rowKeys\}/, "the bar is fed a different list than the row");
+  // The row places every pane by `order` from that one list — the DOM never moves (the draft survives a re-order).
+  assert.match(SIDEBAR, /const paneOrder = \(k: ChatTabKey\) => \(\{ order: paneKeys\.indexOf\(k\) \}\);/);
+  assert.match(SIDEBAR, /pagerOn \? paneOrder\("live"\)/, "the live column is not placed by the list");
+  assert.match(SIDEBAR, /pagerOn \? paneOrder\("matrix"\)/, "the Matrix pane is not placed by the list");
+  assert.match(SIDEBAR, /style=\{paneOrder\(k\)\}/, "the content panes are not placed by the list");
 });
 
 test("the panes are native scroll-snap slots: one pane per swipe, geometry held whether or not the content is mounted", () => {
@@ -123,7 +126,7 @@ test("the panes are native scroll-snap slots: one pane per swipe, geometry held 
   // The geometry is on the SLOT, not on any content, so an unmounted content
   // pane is still a pane-width spacer and the scroller never shifts under a
   // gesture. The content panes are mapped, so a newly armed tab gets one too.
-  assert.match(SIDEBAR, /pagerOn && restTabs\.map\(\(\{ key: k \}\) => \(\s*<div key=\{k\} inert=\{k !== activePane\} className=\{`\$\{PANE_SLOT\} relative`\}>/,
+  assert.match(SIDEBAR, /pagerOn && shownContent\.map\(\(k\) => \(\s*<div key=\{k\} inert=\{k !== activePane\} className=\{`\$\{PANE_SLOT\} relative`\} style=\{paneOrder\(k\)\}>/,
     "the content panes are no longer one mapped slot per armed tab — an unmounted slot would collapse the row");
 });
 
@@ -180,9 +183,13 @@ test("every content pane keeps a literal per-key guard, now widened by the appro
   for (const key of ["news", "vods"]) {
     assert.ok(SIDEBAR.includes(`{k === "${key}" && paneMounted("${key}") && ${key}PaneEl}`),
       `the pager row's ${key} guard is gone or is no longer literal`);
-    assert.ok(SIDEBAR.includes(`{!pagerOn && contentTab === "${key}" && ${key}PaneEl}`),
-      `the at-rest ${key} guard is gone, or lost its !pagerOn term (a second mount of the same pane while the row already holds one)`);
+    // Task 95 moved this pin: the at-rest guard is now inside the row's off-pager map (one slot
+    // per page tab on screen), which carries the !pagerOn term once for every key.
+    assert.ok(SIDEBAR.includes(`{k === "${key}" && ${key}PaneEl}`),
+      `the at-rest ${key} guard is gone or is no longer literal`);
   }
+  assert.match(SIDEBAR, /\{!pagerOn && deskContent\.map\(\(k\) => \(/,
+    "the at-rest map lost its !pagerOn term (a second mount of the same pane while the pager row holds one)");
   // One element per pane, so neither branch can drift from the other and no
   // pane body has a second, unguarded mount point.
   for (const tag of ["<FeedPanel", "<VodList", "<MatrixPanel"]) {
@@ -190,7 +197,9 @@ test("every content pane keeps a literal per-key guard, now widened by the appro
       `${tag} has more than one mount point — each one needs its own guard`);
   }
   // The live column, and so every ref inside it, is built exactly once.
-  for (const ref of ["ref={liveColRef}", "ref={scrollRef}", "ref={composerRef}"]) {
+  // (Task 95 dropped `ref={liveColRef}`: the divider now writes the left half's width as one
+  // custom property on the aside, so the live column needs no ref of its own.)
+  for (const ref of ["ref={scrollRef}", "ref={composerRef}"]) {
     assert.equal((SIDEBAR.match(new RegExp(ref.replace(/[{}]/g, "\\$&"), "g")) ?? []).length, 1,
       `${ref} appears twice — the two branches are rendering two live columns`);
   }
@@ -378,16 +387,14 @@ test("vacuity anchor — the sidebar was read whole", () => {
   assert.match(TABBAR, /\/>\s*\);\s*\}\s*$/, "vacuity anchor");
 });
 
-test("Home leads: paneKeys puts the leading content tabs BEFORE live/matrix, and the bar splits the same way", () => {
-  assert.match(SIDEBAR, /const \{ leading: leadingTabs, rest: restTabs \} = splitLeading\(contentTabs\);/);
-  assert.match(SIDEBAR, /const paneKeys: ChatTabKey\[\] = \[\s*\.\.\.leadingTabs\.map\(\(t\) => t\.key\), "live", "matrix", \.\.\.restTabs\.map\(\(t\) => t\.key\),\s*\];/);
-  // The DOM order must match: the leading map renders above the live column.
-  const leadingAt = SIDEBAR.indexOf("pagerOn && leadingTabs.map(");
-  const liveAt = SIDEBAR.indexOf("{liveColumnEl}");
-  const restAt = SIDEBAR.indexOf("pagerOn && restTabs.map(");
-  assert.ok(leadingAt > 0 && leadingAt < liveAt && liveAt < restAt, `order: leading ${leadingAt}, live ${liveAt}, rest ${restAt}`);
-  assert.match(TABBAR, /const \{ leading: leadingTabs, rest: restTabs \} = splitLeading\(contentTabs\);/);
-  assert.match(TABBAR, /\.\.\.\(narrow \? leadingTabs\.map[\s\S]{0,200}\{ key: "live", label: "Live"/);
-  assert.match(SIDEBAR, /home: !isPopout,/, "the popout renders no Home");
+test("Home leads by DEFAULT (the layout's phone row); the person's order rules after that, and the DOM never re-orders", () => {
+  assert.deepStrictEqual(defaultLayout().phone.slice(0, 3), ["home", "live", "matrix"]);
   assert.match(REGISTRY, /leading\?: true;/);
+  // One content map, AFTER the live column and Matrix in the DOM: `order` alone places the panes,
+  // so a re-order never moves the keyed live/Matrix slots (which hold a half-typed draft).
+  const liveAt = SIDEBAR.indexOf("{liveColumnEl}");
+  const mapAt = SIDEBAR.indexOf("pagerOn && shownContent.map(");
+  assert.ok(liveAt > 0 && liveAt < mapAt, `order: live ${liveAt}, content map ${mapAt}`);
+  assert.equal(SIDEBAR.indexOf("leadingTabs"), -1, "a second, leading-only pane map came back");
+  assert.match(SIDEBAR, /home: !isPopout,/, "the popout renders no Home");
 });

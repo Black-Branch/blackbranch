@@ -36,7 +36,8 @@ test("the band's height is a window-only token, fixed — not the tab-size slide
 test("the title is plain case, 12px / 600 (④ text scale: 12.5 → the 12px step)", () => {
   const m = chromeCss.match(/\.chrome-window-title\s*\{([^}]*)\}/);
   assert.ok(m, "title rule exists");
-  assert.match((m?.[1] ?? ""), /font-size:\s*\.75rem/);
+  // The 12px step as a text step (12px outside a window; × Windows › Text size inside one, #256).
+  assert.match((m?.[1] ?? ""), /font-size:\s*var\(--text-xs, \.75rem\)/);
   assert.match((m?.[1] ?? ""), /font-weight:\s*600/);
   assert.doesNotMatch((m?.[1] ?? ""), /text-transform|letter-spacing/, "plain case, normal tracking");
 });

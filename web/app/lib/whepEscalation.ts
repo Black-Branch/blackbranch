@@ -188,8 +188,13 @@ export function watchdogVerdict(input: {
   elapsedMs: number;
   answeredAtMs: number | null;
   everConnected: boolean;
+  /** The page was hidden at some point of this attempt (playerBackground.attemptWasHidden). A
+   *  phone in a pocket freezes or throttles the page while the clock runs on, so a deadline that
+   *  passed then says nothing about the network: such an attempt is retried, never handed the
+   *  "can't connect" choice. */
+  hiddenDuringAttempt?: boolean;
 }): WatchdogVerdict {
-  const { phase, elapsedMs, answeredAtMs, everConnected } = input;
+  const { phase, elapsedMs, answeredAtMs, everConnected, hiddenDuringAttempt = false } = input;
   if (phase === "media") return { kind: "none" };
   if (phase === "ice" || phase === "signal") {
     const left = SIGNAL_DEADLINE_MS - elapsedMs;
@@ -198,7 +203,7 @@ export function watchdogVerdict(input: {
   const deadline = Math.max(CONNECT_TIMEOUT_MS, (answeredAtMs ?? 0) + ICE_CHECK_MS);
   const left = deadline - elapsedMs;
   if (left > 0) return { kind: "wait", ms: left };
-  return everConnected ? { kind: "reconnect" } : { kind: "fallback" };
+  return everConnected || hiddenDuringAttempt ? { kind: "reconnect" } : { kind: "fallback" };
 }
 
 export type EscalationInput = {

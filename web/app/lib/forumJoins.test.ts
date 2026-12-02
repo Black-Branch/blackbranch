@@ -29,7 +29,7 @@ test("loadForumJoins: a failed query is empty joins, never a rejection (the list
 });
 
 test("applyJoins fills score/myVote/pinned and proxies the thumbnail", () => {
-  const p: ReaderPost = { roomId: "!r", roomName: "Content", id: "$a", sender: "@a:x", senderName: "a", senderAvatar: null, title: "t", preview: "", body: "", formatted: null, tags: [], thumbnailMxc: "mxc://site.test/abc", replyCount: 0, lastTs: 1, postedTs: 1 };
+  const p: ReaderPost = { roomId: "!r", roomName: "Content", id: "$a", sender: "@a:x", senderName: "a", senderAvatar: null, title: "t", preview: "", body: "", formatted: null, tags: [], thumbnailMxc: "mxc://site.test/abc", replyCount: 0, lastTs: 1, postedTs: 1, removed: false };
   const v = applyJoins(p, { scores: new Map([["$a", 4]]), myVotes: new Map([["$a", -1]]), pins: new Set(["$a"]) });
   assert.equal(v.score, 4); assert.equal(v.myVote, -1); assert.equal(v.pinned, true);
   assert.equal(v.thumbnail, "/api/matrix/media/thumbnail/site.test/abc?width=256&height=256&method=crop");

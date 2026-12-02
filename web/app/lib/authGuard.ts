@@ -10,6 +10,14 @@ import { authRefusal } from "@/app/lib/siteSession";
 // Routes that need more of the session than the user id keep calling auth()
 // directly; routes that deliberately answer signed-out requests with a soft
 // 200 (me/color GET etc.) are not guards and don't belong here.
+/** A page's question, not a route guard: is anyone signed in? A page that needs a role answers a
+ *  signed-out visitor "Sign in to see this" (SignInToSee) and sends a signed-in one without the
+ *  role home. */
+export async function isSignedIn(): Promise<boolean> {
+  const session = await auth();
+  return !!session?.user?.id;
+}
+
 export async function requireUser(): Promise<string | Response> {
   const session = await auth();
   if (!session?.user?.id) return authRefusal(session) ?? new Response("Unauthorized", { status: 401 });

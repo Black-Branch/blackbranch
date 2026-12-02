@@ -18,6 +18,8 @@ import { chooseHlsImpl, hlsFailureKind, hlsPlaylistUrl } from "@/app/lib/hlsPath
 import { lsGet, lsRemove, lsSet } from "@/app/lib/safeLocalStorage";
 import { parseTransport, TRANSPORT_KEY, type Transport } from "@/app/lib/playerTransport";
 import { siteIcon } from "@/app/lib/siteIcons";
+import { defaultFor } from "@/app/lib/settingsRegistry";
+import { attemptWasHidden, autoPipOn, mediaMetadataFor, resumeOnReturn } from "@/app/lib/playerBackground";
 import { toggleFullscreen } from "./fullscreen";
 import {
   clampVolume, restorableVolume, isSilent, sliderPercent, unmuteVolume, volumeKeyFor, migrateLegacyVolume,
@@ -34,6 +36,7 @@ import {
   Play,
   Pause,
   Pulse,
+  GearSix,
 } from "@phosphor-icons/react/dist/ssr";
 
 // The in-house player's own volume key (playerVolume.ts rule 3).
@@ -118,14 +121,20 @@ function setJitterBuffer(r: RTCRtpReceiver, smooth: boolean): void {
   } catch { /* a value this engine refuses — its own buffer stands */ }
 }
 
+/** The stream's own data for the lock screen and the notification shade (Media Session). */
+export type PlayerMedia = { streamTitle: string; streamerName: string; streamerAvatar: string | null };
+const NO_MEDIA: PlayerMedia = { streamTitle: "", streamerName: "", streamerAvatar: null };
+
 export default function StreamplaceThinPlayer({
   startMuted,
   onFallback,
   channel,
+  media = NO_MEDIA,
 }: {
   startMuted: boolean;
   onFallback: () => void;
   channel: string;
+  media?: PlayerMedia;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -150,6 +159,16 @@ export default function StreamplaceThinPlayer({
   const nodeRef = useRef<string | null>(null);
   // Previous getStats sample, for computing deltas (loss %, bitrate).
   const statsPrevRef = useRef<StatsSample | null>(null);
+  // THE PAGE PUT AWAY (ticket #265; the engines' rules: app/lib/playerBackground.ts). Nothing here
+  // pauses, mutes or tears anything down on hide — the browser does that or it does not.
+  // When the page last went hidden or came back (ms), for the watchdogs: an attempt that spanned
+  // a hidden page has a clock that ran on while the page was frozen, so its deadline is no verdict.
+  const hiddenEdgeAtRef = useRef<number | null>(null);
+  // A pause the VIEWER made (the Pause button, the lock screen) — never undone by us.
+  const viewerPausedRef = useRef(false);
+  // The element paused while the page was hidden and not by the viewer: the browser's own pause
+  // (iOS backgrounding, Android Chrome's compatibility mode), undone when the page comes back.
+  const pausedWhileHiddenRef = useRef(false);
 
   const [rendition, setRendition] = useState("source");
   const [status, setStatus] = useState<Status>("connecting");
@@ -345,6 +364,9 @@ export default function StreamplaceThinPlayer({
     const startedAt = Date.now();
     let phase: NegotiationPhase = "ice";
     let answeredAt: number | null = null;
+    const wasHidden = () => attemptWasHidden({
+      hiddenNow: document.visibilityState === "hidden", lastHiddenEdgeAt: hiddenEdgeAtRef.current, startedAt,
+    });
 
     pc.addTransceiver("video", { direction: "recvonly" });
     pc.addTransceiver("audio", { direction: "recvonly" });
@@ -373,11 +395,12 @@ export default function StreamplaceThinPlayer({
       const attempt = retryCountRef.current;
       const states = { connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState };
       const at = { phase, elapsedMs: Date.now() - startedAt };
+      const hidden = wasHidden();
       void pc.getStats()
         .then((reports) => readInboundVideoCounters(reports.values()))
         .catch(() => null)
         .then((counters) => {
-          const ev = buildPlayerEvent({ kind, reason, ...states, ...at, attempt, node: nodeRef.current, mode: "webrtc", counters });
+          const ev = buildPlayerEvent({ kind, reason, ...states, ...at, attempt, node: nodeRef.current, mode: "webrtc", counters, hidden });
           const err = new Error(ev.message);
           err.stack = ev.stack; // describe() forwards .stack verbatim — the JSON payload rides there
           reportClientError("player", err);
@@ -470,7 +493,10 @@ export default function StreamplaceThinPlayer({
     const judgeWatchdog = () => {
       watchdog = null;
       if (aborted || pc.connectionState === "connected") return;
-      const v = watchdogVerdict({ phase, elapsedMs: Date.now() - startedAt, answeredAtMs: answeredAt, everConnected: everConnectedRef.current });
+      const v = watchdogVerdict({
+        phase, elapsedMs: Date.now() - startedAt, answeredAtMs: answeredAt, everConnected: everConnectedRef.current,
+        hiddenDuringAttempt: wasHidden(),
+      });
       if (v.kind === "wait") watchdog = setTimeout(judgeWatchdog, v.ms);
       else if (v.kind === "reconnect") scheduleReconnect("watchdog");
       else if (v.kind === "fallback") failIfStalled("watchdog");
@@ -709,9 +735,22 @@ export default function StreamplaceThinPlayer({
     // would otherwise leave "Connecting…" up forever. Same window as the WebRTC watchdog;
     // giveUp() still defers to advancing frames.
     start().catch(() => { if (!cancelled) giveUp(); });
-    const watchdog = setTimeout(() => {
-      if (!cancelled && !playedOnce) giveUp();
-    }, CONNECT_TIMEOUT_MS);
+    // A start that ran while the page was hidden is not judged: a backgrounded phone pauses or
+    // freezes it (playerBackground.ts). Its window starts again where the page came back (or now,
+    // while it is still away), and is judged a full CONNECT_TIMEOUT_MS after that.
+    let windowFrom = Date.now();
+    let watchdog: ReturnType<typeof setTimeout>;
+    const judgeStart = () => {
+      if (cancelled || playedOnce) return;
+      const hiddenNow = document.visibilityState === "hidden";
+      if (attemptWasHidden({ hiddenNow, lastHiddenEdgeAt: hiddenEdgeAtRef.current, startedAt: windowFrom })) {
+        windowFrom = hiddenNow ? Date.now() : (hiddenEdgeAtRef.current ?? Date.now());
+        watchdog = setTimeout(judgeStart, Math.max(0, CONNECT_TIMEOUT_MS - (Date.now() - windowFrom)));
+        return;
+      }
+      giveUp();
+    };
+    watchdog = setTimeout(judgeStart, CONNECT_TIMEOUT_MS);
     return () => {
       cancelled = true;
       clearTimeout(watchdog);
@@ -738,17 +777,18 @@ export default function StreamplaceThinPlayer({
   // Play goes through tryPlay so a refusal (the browser wants a gesture)
   // surfaces the tap-to-play overlay instead of clearing `paused` over a
   // still-paused video; pause is unconditional.
+  // The title, streamer and picture are the stream's own (playerBackground.mediaMetadataFor).
+  const { streamTitle, streamerName, streamerAvatar } = media;
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
     try {
-      ms.metadata = new MediaMetadata({
-        title: `${siteName()} — Live`,
-        artist: "Streamplace",
-        artwork: [{ src: siteIcon("icon.png"), sizes: "512x512", type: "image/png" }],
-      });
-      ms.setActionHandler("play", tryPlay);
-      ms.setActionHandler("pause", () => { videoRef.current?.pause(); setPaused(true); });
+      ms.metadata = new MediaMetadata(mediaMetadataFor({
+        streamTitle, streamerName, streamerAvatar, site: siteName(), icon: siteIcon("icon.png"),
+      }));
+      ms.setActionHandler("play", () => { viewerPausedRef.current = false; tryPlay(); });
+      // The lock screen's pause is the viewer's: coming back to the page never undoes it.
+      ms.setActionHandler("pause", () => { viewerPausedRef.current = true; videoRef.current?.pause(); setPaused(true); });
     } catch {
       // Some engines throw on unsupported actions — ignore.
     }
@@ -760,13 +800,36 @@ export default function StreamplaceThinPlayer({
         ms.playbackState = "none";
       } catch { /* ignore */ }
     };
-  }, [tryPlay]);
+  }, [tryPlay, streamTitle, streamerName, streamerAvatar]);
 
   useEffect(() => {
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       navigator.mediaSession.playbackState = paused ? "paused" : "playing";
     }
   }, [paused]);
+
+  // Coming back to the page. Every edge is noted for the watchdogs; a pause the browser made
+  // while the page was away is undone — the low-latency path plays the live stream again, and
+  // compatibility mode reloads its playlist (a buffer paused for minutes is minutes behind live,
+  // or out of the playlist's window altogether). A pause the viewer made stays.
+  const modeRef = useRef(mode);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
+  useEffect(() => {
+    const onVisibility = () => {
+      hiddenEdgeAtRef.current = Date.now();
+      if (document.visibilityState === "hidden") return;
+      const v = videoRef.current;
+      const resume = !!v && resumeOnReturn({
+        paused: v.paused, pausedWhileHidden: pausedWhileHiddenRef.current, viewerPaused: viewerPausedRef.current,
+      });
+      pausedWhileHiddenRef.current = false;
+      if (!resume) return;
+      if (modeRef.current === "hls") setNonce((n) => n + 1);
+      else tryPlay();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [tryPlay]);
 
   // Poll getStats while the diagnostics panel is open — surfaces packet loss /
   // jitter so "is the audio crackle the network or the source?" is answerable.
@@ -871,8 +934,8 @@ export default function StreamplaceThinPlayer({
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) { v.play().then(() => setPaused(false)).catch(() => setNeedsTap(true)); }
-    else { v.pause(); setPaused(true); }
+    if (v.paused) { viewerPausedRef.current = false; v.play().then(() => setPaused(false)).catch(() => setNeedsTap(true)); }
+    else { viewerPausedRef.current = true; v.pause(); setPaused(true); }
   };
 
   const enterPiP = () => {
@@ -929,10 +992,37 @@ export default function StreamplaceThinPlayer({
   const audioOnly = mode === "webrtc" && activeRendition.audioOnly;
   const showControls = controlsVisible || menuOpen || needsTap || status !== "playing";
 
+  // "Picture in picture when you leave the page" (settingsRegistry playerAutoPip; on by default
+  // on a phone, off on a computer, where a tab switch must not pop a window unasked). Two asks,
+  // both the browser's to grant: the `autopictureinpicture` attribute (Chromium's, for an
+  // installed app; WebKit only reflects it) and the Media Session `enterpictureinpicture` action
+  // (Chrome 134+ desktop calls it on a tab switch; Chrome's own automatic PiP leaves MediaStream
+  // video out, so this player must register it). Set in an effect, never rendered: the default
+  // depends on the device, which the server render cannot know. Not on the audio-only rendition —
+  // there is no picture to put in a window.
+  const autoPipRaw = useSetting("chatStyle_playerAutoPip");
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const on = pipOk && !audioOnly && autoPipOn(autoPipRaw, defaultFor("playerAutoPip"));
+    if (on) v.setAttribute("autopictureinpicture", "");
+    else v.removeAttribute("autopictureinpicture");
+    if (!on || typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    // Not in every lib.dom's MediaSessionAction union yet; an engine without it throws here.
+    const action = "enterpictureinpicture" as MediaSessionAction;
+    try {
+      ms.setActionHandler(action, () => { void v.requestPictureInPicture().catch(() => {}); });
+    } catch { return; }
+    return () => { try { ms.setActionHandler(action, null); } catch { /* ignore */ } };
+  }, [autoPipRaw, pipOk, audioOnly]);
+
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0 bg-black select-none"
+      // The size container the control bar's narrow variants (`@max-[30rem]/player:`) query: the
+      // PLAYER's width, not the screen's — the box is what the row has to fit.
+      className="@container/player absolute inset-0 bg-black select-none"
       onPointerMove={revealControls}
       onPointerDown={revealControls}
       onTouchStart={revealControls}
@@ -946,10 +1036,12 @@ export default function StreamplaceThinPlayer({
         autoPlay
         playsInline
         muted={muted}
-        // @ts-expect-error — Safari-only hint so PiP can auto-engage on tab away.
-        autoPictureInPicture="true"
         onPlay={() => setPaused(false)}
-        onPause={() => setPaused(true)}
+        onPause={() => {
+          setPaused(true);
+          // Not the viewer's and the page is away: the browser paused it (undone on return).
+          if (document.visibilityState === "hidden" && !viewerPausedRef.current) pausedWhileHiddenRef.current = true;
+        }}
         // Ground truth for playbackHealthy(). timeupdate fires ~4x/sec ONLY while
         // frames are actually advancing, which is the one signal that can't be
         // contradicted by connection-state bookkeeping.
@@ -1174,7 +1266,14 @@ export default function StreamplaceThinPlayer({
           control (which focuses it) doesn't pin the bar open past the auto-hide
           (playerKeyboard.test.ts). */}
       <div
-        className={`absolute bottom-0 inset-x-0 flex items-center gap-1 px-2 py-1.5 bg-gradient-to-t from-scrim-heavy to-transparent transition-opacity duration-(--anim-default) has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto ${
+        // A NARROW BAR (task 92 follow-up). At its own sizes the row is 468 px; at 390 the last
+        // control (the way back to the embed) ended off the screen. Below 30rem, simplest first: the
+        // volume slider goes (Mute stays — a phone has volume keys), the transport switch and the
+        // stats move into the options menu (Quality's, whose label becomes an icon), and every
+        // control left is a 44 × 44 tap box with no gap, so neighbours' areas meet and never
+        // overlap: 7 × 44 + 2 × 4 = 316 px, inside a 332 px player at 360. Desktop is unchanged.
+        // playerBarFits.render.test.ts does this sum from these classes.
+        className={`absolute bottom-0 inset-x-0 flex items-center gap-1 px-2 py-1.5 @max-[30rem]/player:gap-0 @max-[30rem]/player:px-1 @max-[30rem]/player:py-0.5 bg-gradient-to-t from-scrim-heavy to-transparent transition-opacity duration-(--anim-default) has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto ${
           showControls ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
@@ -1182,7 +1281,7 @@ export default function StreamplaceThinPlayer({
           type="button"
           onClick={togglePlay}
           title={paused ? "Play" : "Pause"}
-          className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors"
+          className="flex items-center justify-center w-8 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 rounded text-strong/90 hover:bg-surface-3 transition-colors"
         >
           {paused ? <Play size={16} weight="fill" /> : <Pause size={16} weight="fill" />}
         </button>
@@ -1191,7 +1290,7 @@ export default function StreamplaceThinPlayer({
           type="button"
           onClick={toggleMute}
           title={silent ? "Unmute" : "Mute"}
-          className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors"
+          className="flex items-center justify-center w-8 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 rounded text-strong/90 hover:bg-surface-3 transition-colors"
         >
           {silent ? <SpeakerSlash size={16} weight="fill" /> : <SpeakerHigh size={16} weight="fill" />}
         </button>
@@ -1207,7 +1306,7 @@ export default function StreamplaceThinPlayer({
           onChange={(e) => applyVolume(Number(e.target.value) / 100)}
           title="Volume"
           aria-label="Volume"
-          className="w-16 shrink-0 cursor-pointer"
+          className="w-16 shrink-0 cursor-pointer @max-[30rem]/player:hidden"
           style={{ accentColor: "var(--accent)" }}
         />
 
@@ -1215,7 +1314,7 @@ export default function StreamplaceThinPlayer({
           type="button"
           onClick={reconnect}
           title="Jump to live / reconnect"
-          className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors"
+          className="flex items-center justify-center w-8 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 rounded text-strong/90 hover:bg-surface-3 transition-colors"
         >
           <ArrowClockwise size={15} weight="bold" />
         </button>
@@ -1227,7 +1326,7 @@ export default function StreamplaceThinPlayer({
           type="button"
           onClick={mode === "webrtc" ? switchToHls : retryLowLatency}
           title={mode === "webrtc" ? "Switch to HLS (compatibility mode)" : "Switch to low-latency (WebRTC)"}
-          className="flex items-center justify-center px-2 h-8 rounded text-2xs font-semibold text-strong/90 hover:bg-surface-3 transition-colors"
+          className="flex items-center justify-center px-2 h-8 @max-[30rem]/player:hidden rounded text-2xs font-semibold text-strong/90 hover:bg-surface-3 transition-colors"
         >
           {mode === "webrtc" ? "HLS" : "Low-latency"}
         </button>
@@ -1237,7 +1336,7 @@ export default function StreamplaceThinPlayer({
             type="button"
             onClick={() => setShowStats((s) => !s)}
             title="Connection stats"
-            className={`flex items-center justify-center w-8 h-8 rounded transition-colors ${
+            className={`flex items-center justify-center w-8 h-8 @max-[30rem]/player:hidden rounded transition-colors ${
               showStats ? "bg-surface-3 text-strong" : "text-strong/90 hover:bg-surface-3"
             }`}
           >
@@ -1245,33 +1344,39 @@ export default function StreamplaceThinPlayer({
           </button>
         )}
 
-        <div className="ml-auto flex items-center gap-1">
-          {/* Rendition (quality / audio-only) — WebRTC only; HLS is a single stream. */}
-          {mode === "webrtc" && (
-          <div ref={menuWrapRef} className="relative">
+        <div className="ml-auto flex items-center gap-1 @max-[30rem]/player:gap-0">
+          {/* Rendition (quality / audio-only) — WebRTC only; HLS is a single stream. On a narrow
+              bar this is the options menu: it also holds the transport switch and the stats, and
+              it is there in compatibility mode too (holding the switch back). */}
+          <div ref={menuWrapRef} className={`relative ${mode === "webrtc" ? "" : "@min-[30rem]/player:hidden"}`}>
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
               aria-expanded={menuOpen}
-              title="Quality"
-              className="flex items-center gap-1 px-2 h-8 rounded text-xs font-medium text-strong/90 hover:bg-surface-3 transition-colors"
+              title={mode === "webrtc" ? "Quality" : "Player options"}
+              className="flex items-center justify-center gap-1 px-2 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 @max-[30rem]/player:px-0 rounded text-xs font-medium text-strong/90 hover:bg-surface-3 transition-colors"
             >
-              {activeRendition.label}
-              <CaretDown size={11} weight="bold" />
+              {mode === "webrtc" && (
+                <span className="flex items-center gap-1 @max-[30rem]/player:hidden">
+                  {activeRendition.label}
+                  <CaretDown size={11} weight="bold" />
+                </span>
+              )}
+              <span className="hidden @max-[30rem]/player:flex"><GearSix size={15} weight="bold" /></span>
             </button>
             {/* Not role=menu ON PURPOSE: that role promises arrow-key traversal
                 to a SR user, and these are plain tab-reachable buttons (inline,
                 not portaled — Tab walks them naturally). aria-pressed carries
                 the selection that was otherwise only a background color. */}
             {menuOpen && (
-              <div className="absolute bottom-full right-0 mb-1 min-w-[9rem] rounded-lg glass overflow-hidden z-10">
-                {RENDITIONS.map((r) => (
+              <div aria-label="Player options menu" className="absolute bottom-full right-0 mb-1 min-w-[9rem] rounded-lg glass overflow-hidden z-10">
+                {mode === "webrtc" && RENDITIONS.map((r) => (
                   <button
                     key={r.name}
                     type="button"
                     onClick={() => { setRendition(r.name); setMenuOpen(false); }}
                     aria-pressed={r.name === rendition}
-                    className={`flex items-center gap-2 w-full px-3 py-1.5 text-xs text-left transition-colors ${
+                    className={`flex items-center gap-2 w-full px-3 py-1.5 @max-[30rem]/player:min-h-11 text-xs text-left transition-colors ${
                       r.name === rendition ? "bg-surface-3 text-strong" : "text-body-dim hover:bg-surface-2"
                     }`}
                   >
@@ -1279,10 +1384,33 @@ export default function StreamplaceThinPlayer({
                     {r.label}
                   </button>
                 ))}
+                {/* Narrow bar only: the two controls that left the row. */}
+                <div className="@min-[30rem]/player:hidden">
+                  <button
+                    type="button"
+                    onClick={() => { setMenuOpen(false); if (mode === "webrtc") switchToHls(); else retryLowLatency(); }}
+                    className="flex items-center gap-2 w-full px-3 py-1.5 @max-[30rem]/player:min-h-11 text-xs text-left text-body-dim hover:bg-surface-2 transition-colors"
+                  >
+                    <Pulse size={13} weight="bold" />
+                    {mode === "webrtc" ? "Compatibility mode (HLS)" : "Low-latency"}
+                  </button>
+                  {mode === "webrtc" && (
+                    <button
+                      type="button"
+                      onClick={() => { setMenuOpen(false); setShowStats((v) => !v); }}
+                      aria-pressed={showStats}
+                      className={`flex items-center gap-2 w-full px-3 py-1.5 @max-[30rem]/player:min-h-11 text-xs text-left transition-colors ${
+                        showStats ? "bg-surface-3 text-strong" : "text-body-dim hover:bg-surface-2"
+                      }`}
+                    >
+                      <Pulse size={13} weight="bold" />
+                      Connection stats
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
-          )}
 
           {/* No video surface in audio-only — PiP / fullscreen would pop out a
               black frame, so hide them for that rendition. */}
@@ -1291,7 +1419,7 @@ export default function StreamplaceThinPlayer({
               type="button"
               onClick={enterPiP}
               title="Picture in picture"
-              className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors"
+              className="flex items-center justify-center w-8 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 rounded text-strong/90 hover:bg-surface-3 transition-colors"
             >
               <PictureInPicture size={15} weight="bold" />
             </button>
@@ -1302,7 +1430,7 @@ export default function StreamplaceThinPlayer({
               type="button"
               onClick={onFullscreen}
               title="Fullscreen"
-              className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors"
+              className="flex items-center justify-center w-8 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 rounded text-strong/90 hover:bg-surface-3 transition-colors"
             >
               <CornersOut size={15} weight="bold" />
             </button>
@@ -1312,7 +1440,7 @@ export default function StreamplaceThinPlayer({
             type="button"
             onClick={onFallback}
             title="Switch back to the Streamplace embed"
-            className="px-2 h-8 rounded text-2xs font-semibold text-body-dim hover:text-strong hover:bg-surface-3 transition-colors"
+            className="px-2 h-8 @max-[30rem]/player:min-w-11 @max-[30rem]/player:h-11 rounded text-2xs font-semibold text-body-dim hover:text-strong hover:bg-surface-3 transition-colors"
           >
             Embed
           </button>

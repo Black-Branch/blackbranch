@@ -52,7 +52,9 @@ function VoteArrow({
             ? "hover:bg-surface-3"
             : "text-secondary hover:bg-surface-3"
       }`}
-      style={{ width: "1.5em", height: "1.5em", color }}
+      // Never under 24px (1.5rem, the design standard's control height): at the Community's 16px phone
+      // text the em box alone is 19px.
+      style={{ width: "max(1.5em, 1.5rem)", height: "max(1.5em, 1.5rem)", color }}
       onMouseEnter={disabled ? undefined : (e) => { if (!active) e.currentTarget.style.color = dir === 1 ? VOTE_UP : VOTE_DOWN; }}
       onMouseLeave={disabled ? undefined : (e) => { if (!active) e.currentTarget.style.color = ""; }}
     >
@@ -77,12 +79,13 @@ export function ForumVoteControl({
   /** When false, the score is still loading — show a placeholder, not a "0". */
   loaded?: boolean;
 }) {
-  const em = size === "sm" ? 0.8 : 0.9;
+  // sm (both call sites) is the row scale's label step, the forum's action-row size.
+  const fontSize = size === "sm" ? "var(--text-row-label)" : chatFontCalc(0.9);
   const scoreColor = myVote === 1 ? VOTE_UP : myVote === -1 ? VOTE_DOWN : "#d4d4d8";
   return (
     <div
       className="inline-flex items-center rounded-full bg-surface-1"
-      style={{ fontSize: chatFontCalc(em) }}
+      style={{ fontSize }}
     >
       <VoteArrow dir={1} myVote={myVote} onVote={onVote} disabled={disabled} />
       <span

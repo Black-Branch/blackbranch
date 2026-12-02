@@ -1,6 +1,6 @@
 import pool from "@/lib/db";
 import { auth } from "@/auth";
-import { requireMod, assertCanModerate } from "@/app/lib/admin";
+import { requireMod, assertCanModerate, isModerator } from "@/app/lib/admin";
 import { appendModLog } from "@/app/lib/modlog";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { setSlowModeOnTwitch } from "@/app/lib/platformMod/twitch";
@@ -17,17 +17,9 @@ export async function GET() {
   );
   const slowModeSeconds = rows[0]?.slow_mode_seconds ?? 0;
 
-  let exempt = false;
+  // The mod gate: a timed-out mod is neither exempt nor shown the per-user limits.
   const session = await auth().catch(() => null);
-  if (session?.user?.id) {
-    const { rows: u } = await pool
-      .query<{ is_mod: boolean; is_admin: boolean }>(
-        `SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`,
-        [session.user.id]
-      )
-      .catch(() => ({ rows: [] as { is_mod: boolean; is_admin: boolean }[] }));
-    exempt = !!(u[0]?.is_mod || u[0]?.is_admin);
-  }
+  const exempt = session?.user?.id ? await isModerator(session.user.id) : false;
 
   // Per-user limits (migrate-v78) are mod-only information — a viewer must not be
   // able to enumerate who is rate-limited.

@@ -13,22 +13,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import type { RigView } from "@/app/lib/rig/rigAdmin";
-import { card, h2, h3, btn, chip, ago } from "./parts";
+import { SettingRow, CardTitle, StateLabel } from "@/app/components/SettingRows";
+import { card, btn, chip, ago } from "./parts";
 
 const POLL_MS = 5_000;
 // obsstudio.getControlLevel() → the words OBS's "Page permissions" list uses.
 const LEVEL_WORDS = ["No access to OBS", "Read access to OBS status", "Read access to user information", "Basic access to OBS", "Advanced access to OBS", "Full access to OBS"];
 const ADVANCED = 4;
+/** The page's permission is below Advanced: scenes cannot be switched through it. */
+const SCENES_NEED = "Scenes need Advanced access";
+/** Where sound plays, as a value (task 103: what each means is the wiki's). */
 const SINK_WORDS: Record<NonNullable<RigView["sink"]>, string> = {
-  satellite: "the audio satellite on the streaming computer",
-  rig: "the rig page in OBS",
-  local: "this server's own audio output, if it has one — no rig page is connected",
+  satellite: "the audio satellite",
+  rig: "the rig page",
+  local: "this server",
 };
 const SCENE_REFUSED: Record<string, string> = {
   not_connected: "no rig page is connected",
   no_permission: "the rig page's permission is below \"Advanced access to OBS\"",
   unknown_scene: "OBS did not report that scene",
-  off: "the OBS module is off",
+  off: "OBS control is switched off",
 };
 
 function Light({ on, label, small = false }: { on: boolean; label: string; small?: boolean }) {
@@ -95,10 +99,12 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
   if (error) return <section className={card}><p className="text-sm text-red-300">Could not read the rig page&apos;s state: {error}</p></section>;
   if (!view) return <section className={card}><p role="status" className="text-sm text-muted">Loading the rig page…</p></section>;
   if (!view.on) {
+    // Its state as a word (the row rules' rule 5); what to do is one line, since the switch is right above.
     return (
-      <section className={`${card} space-y-1`} data-rig-panel="off">
-        <h2 className={h2}>The rig page</h2>
-        <p className="text-xs text-secondary">{view.error ? `Not available: ${view.error}.` : "The OBS module is off. Switch it on at the top of this page; it applies when the chat service restarts."}</p>
+      <section className={card} data-rig-panel="off">
+        <div className="flex flex-wrap items-center gap-2"><CardTitle title="The rig page" /><StateLabel>{view.error ? "Not available" : "Off"}</StateLabel></div>
+        {/* Off is the label: the switch and its restart state are the card right above (task 103). */}
+        {view.error && <p className="mt-0.5 text-xs text-secondary">Not available: {view.error}.</p>}
       </section>
     );
   }
@@ -106,52 +112,52 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
   const level = maxLevel(view);
   const masked = view.url ? view.url.replace(/key=[^&]+/, "key=••••••••") : "";
 
+  // The row rules: one line per thing; the one warning a person must see (the key in the address,
+  // which they would lose control of) left in the open as one line.
   return (
-    <section className={`${card} space-y-4`} data-rig-panel="on">
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className={h2}>The rig page</h2>
-          <Light on={view.connected > 0} label={connectedLabel(view)} />
-        </div>
-        <p className="text-xs text-secondary">One browser source in OBS carries the bot&apos;s voice, the sound alerts, its avatar and scene switching. It connects out from OBS, so it works from any network; nothing is installed on your computer.</p>
+    <section className={card} data-rig-panel="on">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle title="The rig page" />
+        <Light on={view.connected > 0} label={connectedLabel(view)} />
       </div>
-
-      <div className="space-y-1">
-        <h3 className={h3}>Browser source address</h3>
-        <div className="flex flex-wrap gap-2">
-          <code className="min-w-0 flex-1 basis-64 rounded-md border border-edge bg-surface-2 px-2 py-0.5 text-xs text-strong break-all" data-rig-url>{shown ? view.url : masked}</code>
-          <button type="button" className={btn} onClick={() => setShown((s) => !s)} aria-pressed={shown}>{shown ? "Hide" : "Show"}</button>
-          <button type="button" className={`${btn} w-20`} onClick={copy} aria-live="polite" disabled={!view.url}>{copied === "copied" ? "Copied" : copied === "failed" ? "Not copied" : "Copy"}</button>
-          <button type="button" className={btn} disabled={busy !== null}
-            onClick={() => { if (window.confirm("Make a new key? The current address stops working at once, and OBS needs the new one.")) void act("key", { action: "regenerate" }, () => "New key made — paste the new address into OBS."); }}>
-            Regenerate
-          </button>
-        </div>
-        <p className="text-2xs text-muted">The key in it lets a page play sound into your stream — keep it out of screenshots and chat. In OBS: Browser source, 1920 × 1080, tick &quot;Control audio via OBS&quot;, Page permissions &quot;Advanced access to OBS&quot;.</p>
-      </div>
-
-      {view.connected > 0 && (
-        <div className="space-y-1">
-          <h3 className={h3}>In OBS</h3>
-          <p className="text-xs text-secondary">
-            Page permission: <span className="text-body">{level == null ? "not reported (not a browser source in OBS?)" : LEVEL_WORDS[level] ?? level}</span>
-            {level != null && level < ADVANCED && <span className="text-amber-300"> — scene switching needs &quot;Advanced access to OBS&quot; (the source&apos;s Properties → Page permissions).</span>}
-          </p>
-          {view.scene && <p className="text-xs text-secondary">On air: <span className="text-body">{view.scene}</span></p>}
-        </div>
-      )}
-
-      {view.scenes.length > 0 && (
-        <div className="space-y-1">
-          <h3 className={h3}>Switch scene</h3>
-          <Scenes view={view} level={level} busy={busy} act={act} />
-        </div>
-      )}
-
-      <div className="space-y-1">
-        <h3 className={h3}>Test</h3>
-        <Tests view={view} busy={busy} act={act} />
-      </div>
+      <ul className="mt-2">
+        <li className="py-1.5">
+          <SettingRow layout="stack" name="Browser source address"
+            control={
+              <>
+                <code className="min-w-0 flex-1 basis-64 rounded-md border border-edge bg-surface-2 px-2 py-0.5 text-xs text-strong break-all" data-rig-url>{shown ? view.url : masked}</code>
+                <button type="button" className={btn} onClick={() => setShown((s) => !s)} aria-pressed={shown}>{shown ? "Hide" : "Show"}</button>
+                <button type="button" className={`${btn} w-20`} onClick={copy} aria-live="polite" disabled={!view.url}>{copied === "copied" ? "Copied" : copied === "failed" ? "Not copied" : "Copy"}</button>
+                <button type="button" className={btn} disabled={busy !== null}
+                  onClick={() => { if (window.confirm("Make a new key? The current address stops working at once, and OBS needs the new one.")) void act("key", { action: "regenerate" }, () => "New key made."); }}>
+                  Regenerate
+                </button>
+              </>
+            }>
+            <p className="mt-1 text-xs text-secondary" data-rig-key-warning>Keep it out of screenshots and chat: it lets a page play sound into your stream.</p>
+          </SettingRow>
+        </li>
+        {view.connected > 0 && (
+          <li className="border-t border-edge py-1.5">
+            <SettingRow layout="line" name="Page permission" control={
+              <>
+                <span className="text-xs text-body">{level == null ? "Not reported" : LEVEL_WORDS[level] ?? level}</span>
+                {/* Too low for scene switching: a state on the row, not a how-to (task 103). */}
+                {level != null && level < ADVANCED && <StateLabel tone="warn">{SCENES_NEED}</StateLabel>}
+                {view.scene && <StateLabel>On air: {view.scene}</StateLabel>}
+              </>
+            } />
+          </li>
+        )}
+        {view.scenes.length > 0 && (
+          <li className="border-t border-edge py-1.5">
+            <SettingRow layout="line" name="Switch scene" control={<Scenes view={view} level={level} busy={busy} act={act} />} />
+          </li>
+        )}
+        <li className="border-t border-edge py-1.5">
+          <SettingRow layout="line" name="Test" control={<Tests view={view} busy={busy} act={act} />} />
+        </li>
+      </ul>
     </section>
   );
 }
@@ -184,9 +190,9 @@ function Scenes({ view, level, busy, act }: { view: RigView; level: number | nul
 function Tests({ view, busy, act }: { view: RigView; busy: string | null; act: Act }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className={btn} disabled={busy !== null} onClick={() => void act("voice", { action: "test", what: "voice" }, () => "Test voice sent — the avatar moves while it plays.")}>Test voice</button>
+      <button type="button" className={btn} disabled={busy !== null} onClick={() => void act("voice", { action: "test", what: "voice" }, () => "Test voice sent.")}>Test voice</button>
       <button type="button" className={btn} disabled={busy !== null} onClick={() => void act("sound", { action: "test", what: "sound" }, () => "Test sound sent.")}>Test sound</button>
-      {view.sink && <span className={`${chip} text-secondary`}>Plays through {SINK_WORDS[view.sink]}</span>}
+      {view.sink && <span className={`${chip} text-secondary`} data-rig-sink>Plays on {SINK_WORDS[view.sink]}</span>}
     </div>
   );
 }
@@ -199,19 +205,17 @@ function StreamCard({ frame, view, error, busy, said, act }: { frame: Frame; vie
       <div className={frame.title}>
         <span>OBS</span>
         {view?.on && <span className="normal-case tracking-normal font-normal"><Light on={view.connected > 0} label={connectedLabel(view)} small /></span>}
+        {view && !view.on && !view.error && <span className="normal-case tracking-normal font-normal"><StateLabel>Off</StateLabel></span>}
       </div>
       {error ? (
         <p className="mt-2 text-xs text-red-300">Could not read the rig page&apos;s state: {error}</p>
       ) : !view ? (
         <p role="status" className="mt-2 text-xs text-muted">Loading…</p>
       ) : !view.on ? (
-        <p className="mt-2 text-xs text-muted">{view.error ? `Not available: ${view.error}.` : "The OBS module is off — switch it on in Settings › OBS below; it applies when the chat service restarts."}</p>
+        view.error ? <p className="mt-2 text-xs text-muted">Not available: {view.error}.</p> : null
       ) : (
         <div className="mt-2 space-y-2">
-          {view.connected === 0 && <p className="text-2xs text-muted">No rig page is connected — add its browser source in OBS (Settings › OBS below has the address).</p>}
-          {view.connected > 0 && level != null && level < ADVANCED && (
-            <p className="text-2xs text-amber-300">Scene switching needs &quot;Advanced access to OBS&quot; (the source&apos;s Properties → Page permissions).</p>
-          )}
+          {view.connected > 0 && level != null && level < ADVANCED && <StateLabel tone="warn">{SCENES_NEED}</StateLabel>}
           {view.scenes.length > 0 && <Scenes view={view} level={level} busy={busy} act={act} />}
           <Tests view={view} busy={busy} act={act} />
         </div>

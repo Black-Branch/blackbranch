@@ -160,7 +160,7 @@ function splitRuns(text) {
 }
 
 // The voice for one run (loud vs casual).
-// @parked plugin API: an install's site plugin voices its own lines with it (the radio DJ, owner/radio-dj.js)
+// @parked plugin API: an install's site plugin can voice its own lines with it (none does since the radio DJ left, ADR 0146)
 function voiceFor(loud) {
   const casual = voiceCasual(); const shout = voiceLoud();
   return (loud ? shout : casual) || casual || shout;
@@ -168,7 +168,7 @@ function voiceFor(loud) {
 
 // ── ElevenLabs synthesis (raw REST; Node fetch) ─────────────────────────────
 // Returns a Buffer of mp3 audio for one run, or throws.
-// @parked plugin API: an install's site plugin voices its own lines with it (the radio DJ, owner/radio-dj.js)
+// @parked plugin API: an install's site plugin can voice its own lines with it (none does since the radio DJ left, ADR 0146)
 async function synthRun(text, voiceId) {
   if (!apiKey()) throw new Error('ELEVENLABS_API_KEY not set');
   if (!voiceId) throw new Error('no voiceId configured');

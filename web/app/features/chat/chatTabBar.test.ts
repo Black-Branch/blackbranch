@@ -13,11 +13,11 @@ const read = (...p: string[]) => stripComments(readFileSync(join(process.cwd(), 
 
 test("the tab bar is a band Bar; Live/Matrix/content tabs are ONE Sections; the keyboard fold occludes, not hides", () => {
   const src = read("app", "features", "chat", "ChatTabBar.tsx");
-  assert.match(src, /import \{ Bar, BarButton, Panes, Sections, type TabItem \} from "@\/app\/components\/chrome"/);
+  assert.match(src, /import \{ Bar, BarButton, Panes, Sections, type SectionsArrange, type TabItem \} from "@\/app\/components\/chrome"/);
   assert.match(src, /<Bar\s+slot="top"\s+name="chat-top"\s+band\s+overlay=\{compactOverlay\}\s+occluded=\{foldForKeyboard\}/);
   assert.match(src, /const foldForKeyboard = keyboardOpen && !compactOverlay;/, "never fold the desktop overlay");
   assert.match(src, /<Sections[^>]*label="Chat sections"[^>]*onClose=\{/, "the ✕ on a content tab closes it");
-  assert.match(src, /split \?[\s\S]{0,80}<Panes/, "split view renders pane headers, not the retired expander buttons");
+  assert.match(src, /split && !hasPageTabs \?[\s\S]{0,80}<Panes/, "split view renders pane headers, not the retired expander buttons");
   assert.doesNotMatch(src, /flex-1 font-medium text-body-dim hover:text-strong transition-colors inline-flex/, "the old expander skin is gone");
   assert.doesNotMatch(src, /chat-tabbar|chat-tab-btn|collapse-row|min-h-9|peer-hover|role="tab"|aria-current/, "the old skin is gone");
   // Mobile compact DOES hide the bar for real (the reveal-swipe brings it
@@ -96,7 +96,7 @@ test("the console's button sits in the trailing lane before the fold arrow, unde
   const fold = src.indexOf("{onFoldChat && (");
   assert.ok(fold > 0 && btn!.index < fold, "before the fold arrow, next to the fold button");
   // The "+" is no longer in this lane (Task 5b round 1: it scrolls as the strip's last item).
-  assert.match(src, /const hasTrailing = \(!split && splitAvailable\) \|\| !!onToggleFull \|\| !!onFoldChat \|\| termButton;/,
+  assert.match(src, /const hasTrailing = splitAvailable \|\| !!onToggleFull \|\| !!onFoldChat \|\| termButton;/,  // the split toggle stays while joined (task 84)
     "the lane exists when the button is the only thing in it");
   const reg = read("app/lib", "settingsRegistry.ts");
   assert.match(reg, /termButton: E\(\{ ls: "chatStyle_termButton", prePaint: false, deviceLocal: true, behavior: true,\s*serialize: ser1, parse: bool1,/);

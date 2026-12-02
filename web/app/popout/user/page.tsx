@@ -1,20 +1,8 @@
 import { auth } from "@/auth";
-import pool from "@/lib/db";
+import { isModerator } from "@/app/lib/admin";
 import UserCardPopout from "@/app/components/UserCardPopout";
 import type { ChatMsg } from "@/app/lib/chatMsg";
 import { NATIVE_PLATFORM, normalizePlatform } from "@/app/lib/nativePlatform";
-
-async function isModUser(matrixId: string): Promise<boolean> {
-  try {
-    const { rows } = await pool.query(
-      `SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`,
-      [matrixId]
-    );
-    return !!(rows[0]?.is_mod || rows[0]?.is_admin);
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The user card in its own window.
@@ -37,7 +25,7 @@ export default async function UserCardPopoutPage({
   };
 
   const session = await auth();
-  const isMod = session?.user?.id ? await isModUser(session.user.id) : false;
+  const isMod = session?.user?.id ? await isModerator(session.user.id) : false;
 
   // Synthetic message — identity is what matters; see UserCardPopout.
   const msg: ChatMsg = {

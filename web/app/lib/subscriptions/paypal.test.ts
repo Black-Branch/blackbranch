@@ -67,6 +67,7 @@ function fakePaypal() {
 
 /** A fake stream-api: every card and every reversal, with a scripted answer. */
 function fakeStreamApi() {
+  const script: ChatEventOutcome[] = [];
   const cards: Card[] = [];
   const reversals: Card[] = [];
   let next: ChatEventOutcome["outcome"] = "delivered";
@@ -74,8 +75,12 @@ function fakeStreamApi() {
   return {
     cards, reversals,
     answerCardsWith: (o: ChatEventOutcome["outcome"], status = 400) => { next = o; refusedStatus = status; },
+    /** The next answers, one per card, before `answerCardsWith`'s (fix round 2: stream-api's 503 busy). */
+    script,
     deliver: async (p: Card): Promise<ChatEventOutcome> => {
       cards.push(p);
+      const scripted = script.shift();
+      if (scripted) return scripted;
       if (next === "delivered") return { outcome: "delivered", body: {} };
       if (next === "refused") return { outcome: "refused", status: refusedStatus, body: refusedStatus >= 500 ? { error: "effects_failed" } : {} };
       if (next === "undelivered") return { outcome: "undelivered" };
@@ -532,6 +537,23 @@ test("the PayPal subscription adapter, on a real database", { skip }, async (t) 
     assert.deepEqual([c.kind, c.spendId, c.months, c.amount, c.currency, c.netUsd, c.subscriberMatrixId], ["sub", `paypal-sub:${subId}`, 1, 500, "usd", 4.33, who]);
     assert.deepEqual((await payments(subId)).map((p) => [p.spend_id, p.credit, p.net_cents]), [[`paypal-sub:${subId}`, "landed", 433]]);
     assert.equal(await entitled(who), true, "a sale reads the subscription and writes it, so access needs no ACTIVATED");
+  });
+
+  await t.test("fix round 2: a card that meets an account lock (503 busy) is sent again at once, and lands — no redelivery", async () => {
+    const { subId, pp, sa, a } = await subscribed();
+    pp.subs.set(subId, active(subId, pp.subs.get(subId)!.custom_id!));
+    sa.script.push({ outcome: "unconfirmed", busy: true }, { outcome: "unconfirmed", busy: true });
+    await a.onSaleCompleted(evt("PAYMENT.SALE.COMPLETED", sale(subId), Date.now()));
+    assert.equal(sa.cards.length, 3, "busy, busy, then delivered");
+    assert.deepEqual((await payments(subId)).map((p) => p.credit), ["landed"]);
+  });
+
+  await t.test("fix round 2: a lock still held after the retries: the row stays pending and PayPal redelivers (nothing else sends it)", async () => {
+    const { subId, pp, sa, a } = await subscribed();
+    pp.subs.set(subId, active(subId, pp.subs.get(subId)!.custom_id!));
+    sa.script.push(...[1, 2, 3].map(() => ({ outcome: "unconfirmed" as const, busy: true as const })));
+    await assert.rejects(() => a.onSaleCompleted(evt("PAYMENT.SALE.COMPLETED", sale(subId), Date.now())), /busy/);
+    assert.deepEqual((await payments(subId)).map((p) => p.credit), ["pending"]);
   });
 
   await t.test("a duplicate sale (a RETRY of the same delivery) → one payment row and one card", async () => {

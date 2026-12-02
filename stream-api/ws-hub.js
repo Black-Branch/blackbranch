@@ -16,7 +16,8 @@ const { randomBytes } = require('crypto');
  *   blank for up to a minute after every OBS refresh). Each is called
  *   per connection and may throw or return null; both are skipped.
  */
-function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => false, maxClients, maxPerAddress, trustedProxies, localReserve }) {
+function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => false, maxClients, maxPerAddress, trustedProxies, localReserve,
+  heldAlertMax = HELD_ALERT_MAX, heldAlertMaxAgeMs = HELD_ALERT_MAX_AGE_MS, now = () => Date.now() }) {
   // Resource caps. This socket is broadcast-only, so:
   //   • maxPayload — bound inbound frames hard. Default ws is 100MB; nothing here needs
   //     more than control-frame + protocol overhead, so a small cap costs nothing and
@@ -36,7 +37,7 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
   // clients auto-pong, so the heartbeat never reaps an idle flood — and then every
   // overlay, every viewer's chat and web's internal socket gets 503: alerts and the timer
   // dark on stream. Generous on purpose: one OBS machine runs a browser source per
-  // overlay (alerts, timer, bar, credit, night, meter, sticker, poll…), all from one address.
+  // overlay (alerts, timer, bar, credit, night, sticker, poll…), all from one address.
   const MAX_WS_PER_ADDRESS = maxPerAddress ?? parseInt(process.env.MAX_WS_PER_ADDRESS || '32', 10);
   // Headroom under the global cap kept for sockets from the install's own network (an OBS
   // machine's overlays connect without the secret): a public flood stops this many short of
@@ -211,6 +212,36 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
     });
   }
 
+  // The on-stream alerts of the last heldAlertMaxAgeMs (the newest heldAlertMax), ALWAYS kept,
+  // whoever is connected: the overlays come back on their own retry (every 3 s, overlay-alert.html)
+  // after a restart, and after an update only once the front door opens, so a payment applied in that
+  // gap — a kept one replayed as the door opens, a live one as the port opens — was celebrated to
+  // nobody. EVERY public socket that connects as the alert overlay (?overlay=alert) is handed them;
+  // they are never taken on delivery, only aged out, so a viewer naming itself the overlay (to drain
+  // them, or parked open) takes nothing from the real one, and two alert sources both get them.
+  // Each carries `alertId` (a random part of this start and a counter: nothing of the payment or the
+  // person). THE CONTRACT OF ?overlay=alert: a page sends it only if it skips an alertId it has already
+  // shown — it is handed one it got live again whenever it reconnects inside the window.
+  const recentAlerts = [];
+  let alertSeq = 0;
+
+  /** The on-stream alert: to every socket as it fires, with its id, and kept for the window. */
+  function broadcastAlert(payload) {
+    const frame = { ...payload, alertId: `${epoch}.${++alertSeq}` };
+    broadcast(frame);
+    recentAlerts.push({ at: now(), data: publicJson(frame) });
+    if (recentAlerts.length > heldAlertMax) recentAlerts.splice(0, recentAlerts.length - heldAlertMax);
+  }
+
+  /** Hand the alerts of the window to an alert overlay that just connected (they stay for the next). */
+  function deliverRecentAlerts(ws) {
+    const cutoff = now() - heldAlertMaxAgeMs;
+    while (recentAlerts.length && recentAlerts[0].at < cutoff) recentAlerts.shift();
+    for (const h of recentAlerts) {
+      try { ws.send(h.data); } catch { /* socket already closing */ }
+    }
+  }
+
   // Heartbeat: mark each socket alive on pong; a sweep terminates any that didn't
   // answer the previous ping. Without this, half-open/zombie sockets accumulate in
   // wss.clients over a long stream and slow broadcast fan-out for everyone.
@@ -227,6 +258,9 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
   wss.on('connection', (ws, req) => {
     ws.isAlive = true;
     ws.internal = Boolean(req && req.headers && isInternalUpgrade(req.headers));
+    // The alert overlay says so on its URL (overlay-alert.html: ?overlay=alert; the contract is at
+    // broadcastAlert). A public socket only: web's server and stream-ingest are never an overlay.
+    ws.alertOverlay = !ws.internal && overlayKind(req && req.url) === 'alert';
     if (!ws.internal && !isLocalDirect(req, TRUSTED_PROXIES)) {
       const key = addressKey(req, TRUSTED_PROXIES);
       perAddress.set(key, (perAddress.get(key) || 0) + 1);
@@ -259,6 +293,8 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
         try { ws.send(ws.internal ? JSON.stringify(frame) : publicJson(frame)); } catch { /* socket already closing */ }
       }
     }
+    // Last, so the overlay has its state first: the alerts that fired while no alert overlay was here.
+    if (ws.alertOverlay) deliverRecentAlerts(ws);
     ws.on('error', (err) => console.error('[WS] Client error:', err.message));
   });
 
@@ -278,7 +314,21 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
   }, HEARTBEAT_MS);
   wss.on('close', () => clearInterval(wsHeartbeat));
 
-  return { wss, msgBuffer, broadcast, sendInternal, bufferPush, bufferReplace, redactBuffered, touchBuffered, routeUpgrade };
+  return { wss, msgBuffer, broadcast, broadcastAlert, sendInternal, bufferPush, bufferReplace, redactBuffered, touchBuffered, routeUpgrade };
+}
+
+// How many recent alerts a connecting alert overlay is handed, and from how far back. The overlays
+// retry every 3 s, so one that was open before a restart, or that the front door kept out, is back
+// within about that; a payment older than this is not shown late. The count bounds memory and a backlog's length on stream.
+const HELD_ALERT_MAX = 10;
+const HELD_ALERT_MAX_AGE_MS = 15_000;
+
+// `?overlay=<kind>` on the upgrade URL → the kind ('alert'), or null.
+function overlayKind(url) {
+  const q = String(url || '').indexOf('?');
+  if (q === -1) return null;
+  const kind = new URLSearchParams(String(url).slice(q + 1)).get('overlay');
+  return kind && /^[a-z-]{1,20}$/.test(kind) ? kind : null;
 }
 
 // `?since=<seq>&epoch=<hex>` on the upgrade URL → { since, epoch }, or null for anything else.

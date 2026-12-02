@@ -65,9 +65,9 @@ test('/user/lookup per platform identity against real Postgres', async (t) => {
   // A deleted person's kept Twitch line (account-erase.js moves it onto the erased-person row).
   await line(ERASED_CANONICAL, 'twitch', 'rktest_gone', 'rktest-s1', 1);
   // The merged profile row the aggregate pass would write — the figures that must NOT leak.
-  await pool.query(`INSERT INTO stream.user_stats (user_id, name, activity, streams, support, support_tier, regularity_tier, word_count_tier, intelligence, intelligence_tier)
-    VALUES ('rktestcanon', 'CaseySite', 10, 3, 25, 'Patron', 'Constant', 'Writer', 0.9, 'Smart'),
-           ('rktestother', 'plainviewer', 4, 1, 0, 'None', 'Familiar', 'Reactor', NULL, NULL)`);
+  await pool.query(`INSERT INTO stream.user_stats (user_id, name, activity, streams, regularity_tier, word_count_tier, intelligence, intelligence_tier)
+    VALUES ('rktestcanon', 'CaseySite', 10, 3, 'Constant', 'Writer', 0.9, 'Smart'),
+           ('rktestother', 'plainviewer', 4, 1, 'Familiar', 'Reactor', NULL, NULL)`);
 
   const routes = {};
   registerProfileRoutes({ get: (p, ...h) => { routes[p] = h[h.length - 1]; } }, {
@@ -89,7 +89,7 @@ test('/user/lookup per platform identity against real Postgres', async (t) => {
     assert.equal(r.body.scope, 'identity');
     assert.deepEqual([r.body.activity, r.body.streams, r.body.isMember], [3, 2, true], 'not the Twitch identity\'s own figures');
     const text = JSON.stringify(r.body);
-    for (const leak of ['CaseySite', 'rktestcanon', 'Patron', 'Constant', 'Writer', 'Smart', 'Warm']) {
+    for (const leak of ['CaseySite', 'rktestcanon', 'Constant', 'Writer', 'Smart', 'Warm']) {
       assert.ok(!text.includes(leak), `the per-identity answer carries "${leak}" — a merged/linked figure`);
     }
   });
@@ -166,7 +166,8 @@ test('/user/lookup per platform identity against real Postgres', async (t) => {
       assert.equal(r.status, 200);
       assert.equal(r.body.name, 'CaseySite');
       assert.equal(r.body.scope, 'merged');
-      assert.deepEqual([r.body.activity, r.body.supportTier, r.body.temperamentLabel], [10, 'Patron', 'Warm']);
+      assert.deepEqual([r.body.activity, r.body.regularityTier, r.body.temperamentLabel], [10, 'Constant', 'Warm']);
+      assert.equal(Object.hasOwn(r.body, 'supportTier') || Object.hasOwn(r.body, 'support'), false, 'the merged answer still carries a lifetime support figure');
       // The site name is consented to, so it is found from Twitch.
       const bySite = await lookup({ platform: 'twitch', username: 'CaseySite' });
       assert.equal(bySite.status, 200);

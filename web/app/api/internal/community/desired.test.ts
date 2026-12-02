@@ -83,6 +83,7 @@ test("with bearer → 200 and a DesiredFeed", async () => {
     spaces: [], rooms: [], roles: [{ key: "member", label: "Member", level: 0, colour: null, hoist: false, orderKey: "a5", builtin: true }],
     people: [], supporters: [], banned: [], timedOut: [], putBack: true, retentionCapDays: 365,
     siteBanReason: SITE_BAN_REASON, bridgeBots: [], bridgeUserPatterns: [], discordBot: null, discordSpaceLinked: false,
+    liftBans: [], adoptRooms: [],
   });
 });
 

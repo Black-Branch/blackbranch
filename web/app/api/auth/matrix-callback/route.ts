@@ -14,6 +14,7 @@ import { federatedServerAllowed, isOwnServer } from "@/app/lib/federatedSignInSw
 import { createLoginHandoff } from "@/app/lib/loginHandoff";
 import { endReplacedSession } from "@/app/lib/matrixSessionCore";
 import { upstreamDeps, sessionRefusals } from "@/app/lib/matrixSessionUpstream";
+import { revokeIssued, revokeAtIssuer, revokesOnDeleted, revokesOnGate } from "@/app/lib/signinRefusal";
 
 // Same origin as the MAS pair; this flow dynamically registers its
 // redirect_uris, so a localhost origin works in dev with no server config.
@@ -58,13 +59,18 @@ export async function GET(req: NextRequest) {
     return fail(outcome.error);
   }
   const { matrixId, tokens } = outcome;
+  // A refusal below that is a DECISION (a confirmed deleted account, the raid switch refusing a
+  // newcomer) throws away what the outside server just issued, at ITS revocation endpoint (vouched
+  // for on the issuer's origin by the callback), as this sign-in's client. A refusal that is a
+  // fault (the database unreadable) revokes nothing: the device must survive a transient failure.
+  const revokeHere = revokeAtIssuer(outcome.revocationEndpoint, outcome.clientId, (url, init) => safeFetch(url, init));
 
   // A deleted account is never signed in again — checked before the first write, so its
-  // tombstone gets no session row, no tokens and no fresh OIDC metadata. No revoke: the
-  // state does not record an outside server's revocation endpoint.
+  // tombstone gets no session row, no tokens and no fresh OIDC metadata.
   const deleted = await accountDeletedForSignIn(matrixId).catch(() => null);
-  if (deleted === null) return NextResponse.redirect(new URL("/auth/signin?error=unavailable", BASE_URL));
-  if (deleted) {
+  if (deleted !== false) {
+    if (revokesOnDeleted(deleted)) await revokeIssued(tokens, revokeHere);
+    if (deleted === null) return NextResponse.redirect(new URL("/auth/signin?error=unavailable", BASE_URL));
     console.warn("[matrix-callback] refused sign-in to a deleted account");
     return NextResponse.redirect(new URL("/auth/deleted", BASE_URL));
   }
@@ -80,6 +86,7 @@ export async function GET(req: NextRequest) {
   const gate = await checkSignupAllowed(matrixId);
   if (!gate.allowed) {
     console.warn(`[matrix-callback] signup refused (${gate.reason}) for ${matrixId}`);
+    if (revokesOnGate(gate)) await revokeIssued(tokens, revokeHere);
     return NextResponse.redirect(new URL(`/auth/signin?error=${gate.reason}`, BASE_URL));
   }
 

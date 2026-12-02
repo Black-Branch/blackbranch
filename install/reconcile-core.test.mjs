@@ -1395,6 +1395,146 @@ test("banner: a space this plan creates carries its banner from the start", () =
   assert.equal(plain.body.initial_state.find((s) => s.type === BANNER), undefined);
 });
 
+// ── The go-live announcements account's seat (web announce/, task 44) ──────────────────────────
+// It posts one line in its one room; its only credential is a token pasted into settings. So it is
+// seated at what posting needs there (and notifying everyone while the ping is on) and never at a
+// level that also moderates: every assertion reads the levels from the content the core writes.
+const ANN = u("announce");
+const withAnn = (d, room, ping = false) => ({ ...d, announcer: { userId: ANN, roomId: id(room), ping } });
+const levelIn = (pl, who) => pl.users?.[who] ?? pl.users_default ?? 0;
+const postNeeds = (pl) => pl.events?.["m.room.message"] ?? pl.events_default ?? 0;
+const notifyNeeds = (pl) => pl.notifications?.room ?? 50;
+const moderation = (pl) => ["ban", "kick", "redact", "state_default", "invite"].map((k) => pl[k] ?? 50);
+// What each other person may do in a room's content: post, notify everyone, moderate.
+const abilities = (pl, people) => Object.fromEntries(people.map((p) => {
+  const lv = levelIn(pl, p);
+  return [p, { post: lv >= postNeeds(pl), notify: lv >= notifyNeeds(pl), moderate: moderation(pl).some((m) => lv >= m) }];
+}));
+const withoutAnn = (pl) => ({ ...pl, users: Object.fromEntries(Object.entries(pl.users ?? {}).filter(([k]) => k !== ANN)) });
+const OTHERS = ["streamer", "staffer", "moddy", "botty", "alice", "bob", "tim"].map(u);
+/** The room's content as the core writes it: from a room with no levels, so every key is planned. */
+function planned(d, a, room) {
+  forgetPower(a, room);
+  const pl = powerFor(planPower(d, a), id(room));
+  assert.ok(pl, `a full power content for #${room}`);
+  return pl;
+}
+const seatedAt = (pl) => pl.users?.[ANN];
+
+test("announcer seat, ping off: in a room where everyone posts it needs no grant at all, and holds none", () => {
+  const { desired, actual } = fresh();
+  const pl = planned(withAnn(desired, "general"), actual, "general");
+  assert.equal(seatedAt(pl), undefined, "0 is everyone's level: never listed");
+  assert.ok(levelIn(pl, ANN) >= postNeeds(pl), "it can post");
+  for (const m of moderation(pl)) assert.ok(levelIn(pl, ANN) < m, `below every moderation level (${m})`);
+  assert.ok(levelIn(pl, ANN) < notifyNeeds(pl), "and it cannot notify everyone: the ping is off");
+});
+
+test("announcer seat, ping off: in a mods-only posting room (an announcement channel) it can post and cannot moderate; nobody else changes", () => {
+  const { desired, actual } = fresh();
+  const without = planned(desired, fresh().actual, "news");
+  assert.equal(postNeeds(without), 50, "the case is not vacuous: posting here is a mod's (spec §4.3)");
+  const pl = planned(withAnn(desired, "news"), actual, "news");
+  assert.ok(levelIn(pl, ANN) >= postNeeds(pl), `it can post: ${levelIn(pl, ANN)} vs ${postNeeds(pl)}`);
+  for (const m of moderation(pl)) assert.ok(levelIn(pl, ANN) < m, `below every moderation level: ${levelIn(pl, ANN)} vs ${m}`);
+  assert.ok(levelIn(pl, ANN) < notifyNeeds(pl), "no ping: it cannot notify everyone");
+  const supporter = levelIn(planned(fresh().desired, fresh().actual, "lounge"), u("alice"));
+  assert.ok(supporter > 0 && levelIn(pl, ANN) > supporter, `above every member's and supporter's level (${supporter})`);
+  assert.deepEqual(abilities(pl, OTHERS), abilities(without, OTHERS), "every other person may do exactly what they could before");
+  assert.equal(pl.events_default, without.events_default, "who may post other kinds of event: unchanged");
+  assert.deepEqual(pl.notifications, without.notifications);
+  assert.deepEqual(withoutAnn(pl), withoutAnn({ ...without, events: { ...without.events, "m.room.message": pl.events["m.room.message"] } }),
+    "the one change besides the seat is the message level, lowered to the seat");
+});
+
+test("announcer seat, ping on: it can notify everyone in its room and still cannot moderate; nobody else may notify who could not before", () => {
+  for (const room of ["general", "news", "lounge"]) {
+    const { desired, actual } = fresh();
+    const without = planned(desired, fresh().actual, room);
+    const pl = planned(withAnn(desired, room, true), actual, room);
+    assert.ok(levelIn(pl, ANN) >= postNeeds(pl), `#${room}: it can post`);
+    assert.ok(levelIn(pl, ANN) >= notifyNeeds(pl), `#${room}: it can notify everyone (${levelIn(pl, ANN)} vs ${notifyNeeds(pl)})`);
+    for (const m of moderation(pl)) assert.ok(levelIn(pl, ANN) < m, `#${room}: below every moderation level (${levelIn(pl, ANN)} vs ${m})`);
+    assert.deepEqual(abilities(pl, OTHERS), abilities(without, OTHERS), `#${room}: every other person may do exactly what they could before`);
+    assert.ok(!apply(withAnn(desired, room, true), actual).ops.some((o) => o.op === "warn" && o.code === "announcer_can_moderate"), `#${room}: nothing to say`);
+  }
+});
+
+test("announcer seat: a room where posting needs more than a mod's level is posted in at that level, and the run says it can moderate there", () => {
+  const { desired, actual } = fresh();
+  const without = planned(desired, fresh().actual, "staff");
+  const pl = planned(withAnn(desired, "staff"), actual, "staff");
+  assert.equal(levelIn(pl, ANN), postNeeds(without), "posting here is Staff's; lowering it would let mods post");
+  assert.deepEqual(abilities(pl, OTHERS), abilities(without, OTHERS), "mods still cannot post here");
+  const warns = apply(withAnn(desired, "staff"), actual).ops.filter((o) => o.op === "warn" && o.code === "announcer_can_moderate");
+  assert.equal(warns.length, 1, "said once, for that room");
+  assert.equal(warns[0].roomId, id("staff"));
+  assert.match(describe(warns[0]), new RegExp(`${ANN}.*power ${postNeeds(without)}.*#staff.*moderate`));
+});
+
+test("announcer seat: turning the ping off again lowers it on the next run, and the room's notify level goes back", () => {
+  const { desired, actual } = fresh();
+  const on = planned(withAnn(desired, "news", true), actual, "news");
+  actual.rooms[id("news")].powerLevels = on; // the write landed
+  const off = powerFor(planPower(withAnn(desired, "news", false), actual), id("news"));
+  assert.ok(off, "the next run writes the room again");
+  assert.ok(levelIn(off, ANN) < notifyNeeds(off), "it can no longer notify everyone");
+  assert.ok(levelIn(off, ANN) >= postNeeds(off), "it can still post");
+  assert.deepEqual(off.notifications, planned(desired, fresh().actual, "news").notifications, "the room's notify level is the community's again");
+  // The module off (the feed names no announcer): its seat and its message level go.
+  actual.rooms[id("news")].powerLevels = off;
+  const gone = powerFor(planPower(desired, actual), id("news"));
+  assert.equal(gone?.users?.[ANN], undefined);
+  assert.deepEqual(gone, planned(desired, fresh().actual, "news"));
+});
+
+test("announcer seat: an account that already holds more (the streamer's own id typed as the separate account, a mod's) is never lowered to the seat", () => {
+  for (const ping of [false, true]) {
+    const { desired, actual } = fresh();
+    const before = planned(desired, fresh().actual, "news");
+    for (const who of [u("streamer"), u("moddy")]) {
+      const had = levelIn(before, who);
+      assert.ok(had > 40, `the case is not vacuous: ${who} holds ${had}`);
+      const d = { ...desired, announcer: { userId: who, roomId: id("news"), ping } };
+      const pl = planned(d, actual, "news");
+      assert.equal(levelIn(pl, who), had, `${who} keeps ${had} (ping ${ping})`);
+    }
+  }
+});
+
+test("announcer seat, restart: a fresh run on the seated room writes nothing more (ping on and off)", () => {
+  for (const ping of [false, true]) {
+    const { desired, actual } = fresh();
+    const d = withAnn(desired, "news", ping);
+    actual.rooms[id("news")].powerLevels = planned(d, actual, "news");
+    actual.rooms[id("news")].members[ANN] = "join";
+    const plan = apply(d, actual);
+    assert.deepEqual([...plan.ops, ...plan.drift].map(describe), [], `ping ${ping}`);
+  }
+});
+
+test("announcer seat, retry: a run whose write was lost plans the same write again", () => {
+  const { desired, actual } = fresh();
+  const d = withAnn(desired, "news", true);
+  const first = powerFor(planPower(d, actual), id("news"));
+  const again = powerFor(planPower(d, actual), id("news"));
+  assert.ok(first);
+  assert.deepEqual(again, first);
+});
+
+test("announcer seat, put-back off: the seat's own two levels still apply with it; other rule edits stay drift", () => {
+  const { desired, actual } = fresh();
+  const d = { ...withAnn(desired, "news", true), putBack: false };
+  actual.rooms[id("news")].powerLevels = { ...actual.rooms[id("news")].powerLevels, state_default: 60 }; // an Element edit
+  const ops = planPower(d, actual).filter((o) => o.roomId === id("news"));
+  const written = ops.find((o) => o.op === "setPowerLevels")?.content;
+  assert.ok(written, ops.map(describe).join("; "));
+  assert.equal(written.state_default, 60, "the Element edit stays");
+  assert.ok(levelIn(written, ANN) >= postNeeds(written), "it can post with what is written");
+  assert.ok(levelIn(written, ANN) >= notifyNeeds(written), "and notify");
+  assert.ok(ops.some((o) => o.op === "setPowerRules"), "the other rule difference is a drift entry");
+});
+
 // ── Source scans (negative assertions → anchored on the END of each file) ──────────────────────
 const coreSrc = readFileSync(path.join(here, "matrix/reconcile-core.mjs"), "utf8");
 test("the core is pure: it imports nothing and calls no network, file or clock", () => {
@@ -1402,6 +1542,85 @@ test("the core is pure: it imports nothing and calls no network, file or clock",
   assert.doesNotMatch(coreSrc, /^\s*import\b/m);
   assert.doesNotMatch(coreSrc, /\bfetch\(|\brequire\(|process\.|Date\.now|new Date|Math\.random/);
 });
+// ── Bans made outside the site and rooms not in the panel: the owner's decisions (task 85) ──────
+// The Community page's "Made outside the site" card: a hand-made room ban is reported with the id of
+// its ban event (so a Keep holds for THAT ban only, and a ban lifted and placed again is new); the
+// feed's `liftBans` names the bans an admin chose to Unban, `adoptRooms` the rooms to Adopt. The core
+// acts on a decision only while the room still holds exactly what was decided on.
+const handBans = (actual, eventOf = (roomId) => `$ban-${roomId}`) => {
+  handMade(actual, "spam");
+  for (const [rid, r] of Object.entries(actual.rooms)) if (r.banReasons) r.banEvents = { [u("mallory")]: eventOf(rid) };
+};
+
+test("outside_bans_carry_their_ban_event_id_in_the_drift", () => {
+  const { desired, actual } = fresh();
+  handBans(actual);
+  desired.banned = [];
+  const hand = apply(desired, actual).drift.filter((e) => e.kind === "ban");
+  assert.equal(hand.length, 9);
+  assert.ok(hand.every((e) => e.eventId === `$ban-${e.roomId}`), JSON.stringify(hand[0]));
+  // A reader older than this (no banEvents): the entry carries no eventId, never a guess.
+  for (const r of Object.values(actual.rooms)) delete r.banEvents;
+  assert.ok(apply(desired, actual).drift.filter((e) => e.kind === "ban").every((e) => !("eventId" in e)));
+});
+
+test("an_unban_decided_on_the_community_page_lifts_that_ban_and_only_while_it_is_the_same_ban", () => {
+  const { desired, actual } = fresh();
+  handBans(actual);
+  desired.banned = [];
+  desired.liftBans = [{ roomId: id("general"), userId: u("mallory"), eventId: `$ban-${id("general")}` },
+    { roomId: id("talk"), userId: u("mallory"), eventId: "$an-older-ban" }];
+  for (const putBack of [true, false]) {
+    desired.putBack = putBack;
+    const plan = apply(desired, actual);
+    const lifts = plan.ops.filter((o) => o.op === "unban");
+    assert.deepEqual(lifts.map((o) => [o.roomId, o.userId]), [[id("general"), u("mallory")]], `put-back ${putBack}: the decided ban, not one placed again since`);
+    assert.match(describe(lifts[0]), /^lift the ban on @mallory:example\.test in #general$/);
+    assert.ok(!plan.drift.some((e) => e.kind === "ban" && e.roomId === id("general")), "a lifted ban is no longer reported");
+    assert.ok(plan.drift.some((e) => e.kind === "ban" && e.roomId === id("talk")), "a ban placed again is reported again");
+  }
+  // A check names it as what an apply would do; nothing is lifted.
+  const rep = planAll(desired, actual, { mode: "report" });
+  assert.deepEqual(rep.ops, []);
+  assert.ok(rep.drift.some((o) => o.op === "unban" && o.roomId === id("general")));
+  // A site ban always wins: someone the site bans is never let back in by an old decision.
+  desired.banned = [u("mallory")];
+  assert.ok(!apply(desired, actual).ops.some((o) => o.op === "unban"));
+  // A reader that knows no event id lifts nothing on a decision (it cannot tell the ban apart).
+  desired.banned = [];
+  for (const r of Object.values(actual.rooms)) delete r.banEvents;
+  assert.ok(!apply(desired, actual).ops.some((o) => o.op === "unban"));
+  // Junk in the feed is no decision.
+  desired.liftBans = [null, "x", { roomId: id("general") }, { roomId: id("general"), userId: u("mallory"), eventId: 7 }];
+  for (const r of Object.values(actual.rooms)) if (r.banReasons) r.banEvents = { [u("mallory")]: 7 };
+  assert.ok(!apply(desired, actual).ops.some((o) => o.op === "unban"));
+});
+
+test("a_room_the_owner_chose_to_adopt_is_imported_by_the_next_apply_and_no_other", () => {
+  const { desired, actual } = fresh();
+  const hub = actual.rooms[id("hub")];
+  const a = id("strayA"), b = id("strayB");
+  hub.children = [...(hub.children ?? []), { roomId: a, order: null, via: [S] }, { roomId: b, order: null, via: [S] }];
+  actual.hub.children = hub.children;
+  for (const [r, name] of [[a, "stray a"], [b, "stray b"]]) {
+    actual.rooms[r] = { ...structuredClone(actual.rooms[id("lounge")]), name, tombstone: null, type: null, children: [] };
+  }
+  const before = apply(desired, actual);
+  assert.deepEqual(before.ops.filter((d) => d.code === "not_in_panel").map((d) => d.roomId).sort(), [a, b].sort(), "vacuity: both reported (a warn, said by the run)");
+  assert.ok(!before.ops.some((o) => o.op === "adoptRow"));
+  desired.adoptRooms = [a, "junk", 5];
+  const after = apply(desired, actual);
+  const adopted = after.ops.filter((o) => o.op === "adoptRow");
+  assert.deepEqual(adopted.map((o) => o.matrixRoomId), [a]);
+  assert.equal(adopted[0].table, "rooms");
+  assert.match(describe(adopted[0]), /^import #stray a into the panel$/);
+  assert.deepEqual(planAll(desired, actual, { mode: "report" }).ops, []);
+  assert.ok(planAll(desired, actual, { mode: "report" }).drift.some((o) => o.op === "adoptRow" && o.matrixRoomId === a));
+  // A room a row knows already is never adopted twice.
+  desired.adoptRooms = [id("lounge")];
+  assert.ok(!apply(desired, actual).ops.some((o) => o.op === "adoptRow"));
+});
+
 test("vacuity: this file was read to its end", () => {
   const me = readFileSync(fileURLToPath(import.meta.url), "utf8");
   assert.match(me, /\n\/\/ END: reconcile-core\.test\.mjs\n$/);

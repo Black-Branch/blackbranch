@@ -119,6 +119,8 @@ export async function legalFacts(): Promise<LegalFacts> {
     cloudflare,
     homeserverRetention: await homeserverRetention(),
     errorLogDays: PRUNE_AFTER_DAYS,
+    // A failed read gives the fuller sentence, as the news feed's does: naming a copy the site does
+    // not make is the smaller error.
     plugin: pluginPrivacy(),
   });
 }

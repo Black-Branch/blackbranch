@@ -1,6 +1,7 @@
 // Shared by the install tests: a scratch install home for `blackbranch render`. Not a test file.
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { after } from "node:test";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,13 +9,79 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+// ── A hung test must fail (task 94) ────────────────────────────────────────────────────────────
+// A stand-in server or child left running when a step fails keeps node's event loop alive, and the
+// test file hangs until something outside kills it (in CI: a hung job burning paid minutes instead of
+// going red). Two tools: every stand-in a test starts is registered and stopped when the file's tests
+// end, whatever path they took; and every wait on a process has a deadline that stops it and fails the
+// test with a plain message.
+const LIVE = new Set();
+/** Kills a child, and its whole process group when it leads one (a child spawned `detached`). */
+export function killTree(p) {
+  try { process.kill(-p.pid, "SIGKILL"); } catch { /* not a group leader */ }
+  try { p.kill("SIGKILL"); } catch { /* already gone */ }
+}
+/** Registers a stand-in server or child process; it is stopped when the file's tests end. */
+export function standIn(thing) {
+  LIVE.add(thing);
+  thing.once(typeof thing.listen === "function" ? "close" : "exit", () => LIVE.delete(thing));
+  return thing;
+}
+after(() => {
+  for (const t of LIVE) {
+    if (typeof t.listen === "function") { t.endAll?.(); t.closeAllConnections?.(); t.close(); } else killTree(t);
+  }
+  LIVE.clear();
+});
+/** `promise`, or a plain failure after `ms` — `onLate` (a kill) runs first. */
+export function deadline(promise, ms, what, onLate = () => {}) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => { onLate(); reject(new Error(`${what}: still waiting after ${ms / 1000} s — stopped it; the test fails instead of hanging`)); }, ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+/** The end of a child (resolves with its exit code, or its signal's name), within `ms`; past it the child is
+ *  killed. `on`: "close" (default: its output is all read) or "exit" (the process alone, not what it left running). */
+export function ended(p, what, ms = 120_000, on = "close") {
+  const gone = on === "exit" ? p.exitCode !== null || p.signalCode !== null : p.stdout ? p.stdout.closed && p.exitCode !== null : p.exitCode !== null || p.signalCode !== null;
+  const done = gone
+    ? Promise.resolve(p.exitCode ?? p.signalCode)
+    : new Promise((resolve) => p.once(on, (code, signal) => resolve(code ?? signal)));
+  return deadline(done, ms, what, () => killTree(p));
+}
+/** spawnSync with a deadline: a command still running after `ms` is killed, and the test fails saying so. */
+export function spawnSyncWithin(ms, cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { ...opts, timeout: ms, killSignal: "SIGKILL" });
+  if (r.error?.code === "ETIMEDOUT") throw new Error(`${path.basename(cmd)} ${args.map((a) => path.basename(String(a))).slice(0, 4).join(" ")}: still running after ${ms / 1000} s — stopped it; the test fails instead of hanging`);
+  return r;
+}
+// One host command against the stand-ins: the slowest real run in the suite takes seconds, so five minutes is a hang.
+const HOST_COMMAND_MS = 300_000;
+
+// Every scratch home is removed when the file's tests end, whatever path they took (task 106: 170
+// were left in one day's /tmp, which is memory on the builders' machine). A test that removes its own
+// first loses nothing; files a container wrote there as root are removed by the test that ran it.
+const HOMES = new Set();
+after(() => {
+  for (const h of HOMES) { try { rmSync(h, { recursive: true, force: true }); } catch { /* not ours to remove */ } }
+  HOMES.clear();
+});
+
 // A scratch install home for `blackbranch render`: .env.example made concrete for example.test
 // (every placeholder secret a fresh hex value, as install.sh writes them), `extra` lines appended
 // (a later line wins for that key), and a stand-in for MAS's signing keys so render needs no Docker.
 export function renderHome(extra = "") {
   const home = mkdtempSync(path.join(tmpdir(), "bb-home-"));
+  HOMES.add(home);
   let env = readFileSync(path.join(here, ".env.example"), "utf8").replaceAll("example.com", "example.test")
-    .replace(/=change-me$/gm, () => `=${randomBytes(32).toString("hex")}`);
+    .replace(/=change-me$/gm, () => `=${randomBytes(32).toString("hex")}`)
+    // Its OWN Compose project and file: `render` and the doctor ask docker compose what runs (to
+    // reload caddy, to read a service's state), and under the example's `blackbranch` /
+    // /opt/blackbranch they found a REAL install on the same machine and reloaded its caddy
+    // (2026-11-11: a lab install on the builders' machine failed 31 install tests of another task).
+    .replace(/^COMPOSE_PROJECT_NAME=.*$/m, `COMPOSE_PROJECT_NAME=bbtest-${path.basename(home).replace(/[^a-z0-9]/gi, "").toLowerCase()}`)
+    .replace(/^COMPOSE_FILE=.*$/m, `COMPOSE_FILE=${path.join(home, "compose.yaml")}`);
   for (const line of extra.split("\n").filter(Boolean)) {
     const key = line.split("=")[0];
     env = env.match(new RegExp(`^${key}=`, "m")) ? env.replace(new RegExp(`^${key}=.*$`, "m"), line) : `${env}${line}\n`;
@@ -30,7 +97,7 @@ export function renderHome(extra = "") {
   writeFileSync(path.join(home, "matrix/mas-keys.yaml"), "  keys:\n  - key: |\n      -----BEGIN EC PRIVATE KEY-----\n      test-only\n      -----END EC PRIVATE KEY-----\n", { mode: 0o600 });
   return home;
 }
-export const runRender = (home, ...args) => spawnSync("bash", [path.join(here, "blackbranch"), "render", ...args],
+export const runRender = (home, ...args) => spawnSyncWithin(HOST_COMMAND_MS, "bash", [path.join(here, "blackbranch"), "render", ...args],
   { encoding: "utf8", env: { ...process.env, BB_HOME: home, PATH: "/usr/bin:/bin" } });
 
 // A stand-in `docker` for the host commands that read the database through `compose exec`: each
@@ -49,7 +116,16 @@ export function fakeHome(extra = "") {
 # A test may limit the size of every file written (a full disk, install/write-failure.test.mjs);
 # this stand-in is not what it tests, so its own log is never cut short.
 ulimit -S -f unlimited 2>/dev/null || true
+# The label every docker compose run inside up carries (com.blackbranch.up-run=<its pid>, task 107) is dropped
+# here: the calls these tests match are the same with it or without it.
+if [ "\${1:-}" = compose ] && [ "\${2:-}" = run ] && [ "\${3:-}" = --label ] && [[ "\${4:-}" == com.blackbranch.up-run=* ]]; then set -- compose run "\${@:5}"; fi
 echo "$*" >> "$FAKE/calls"
+FAKE_ARGS=("$@")
+# fake/security-options: what \`docker info\` says of how the daemon runs (userns-remap, rootless).
+if [ "$*" = "info -f {{json .SecurityOptions}}" ] && [ -f "$FAKE/security-options" ]; then cat "$FAKE/security-options"; exit 0; fi
+# fake/anon-<service>: that service's container (id-<service>) holds an anonymous volume; its mounts, as inspect prints them.
+if [ "\${1:-} \${2:-} \${3:-}" = "compose ps -aq" ] && [ -f "$FAKE/anon-\${4:-}" ]; then echo "id-\$4"; exit 0; fi
+if [ "\${1:-}" = inspect ] && [[ "\${@: -1}" == id-* ]] && [ -f "$FAKE/anon-\${@: -1}" ]; then cat "$FAKE/anon-\${@: -1}"; exit 0; fi
 # fake/fail-<n>: line 1 is a call's start ("compose up -d postgres"; ending in $, the whole call);
 # that call fails, printing the rest of the file as Docker's own error text.
 for f in "$FAKE"/fail-*; do
@@ -61,9 +137,130 @@ for f in "$FAKE"/fail-*; do
   esac
   tail -n +2 "$f" >&2; exit 1
 done
+# FAKE_STRICT=1: Docker as a released box must never use it. Any fetch of an image of ours BY NAME —
+# a pull, a \`docker (container) run\` or a compose command that would have to fetch a name without a
+# digest — is refused and recorded in fake/refused, and every compose build is recorded in
+# fake/builds. Compose resolves its images from the compose files in use (-f, else COMPOSE_FILE in the
+# env file), with \${BB_RELEASE:-local} from that env file. \`docker run --entrypoint node <image> …\`
+# of an image that is here runs FAKE_NODE with the -v mounts mapped (the verifier's own runs).
+if [ "\${FAKE_STRICT:-}" = 1 ]; then
+  here_img() { case "$1" in *@sha256:*) grep -qxF -- "$1" "$FAKE/pulled" 2>/dev/null ;; *) grep -qxF -- "$1" "$FAKE/tagged" 2>/dev/null || grep -qxF -- "$1" "$FAKE/built" 2>/dev/null ;; esac; }
+  refuse() { echo "$1" >> "$FAKE/refused"; echo "strict stand-in docker: refused: $1" >&2; exit 1; }
+  envval() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" | tail -n 1 | sed 's/^"//; s/"$//'; }
+  svc_lines() { # svc_lines <file> → "service image build(0|1)" lines
+    awk '/^[a-z]/ { ins = ($0 ~ /^services:/); svc = "" }
+      ins && /^  [a-z0-9][a-z0-9-]*:[[:space:]]*$/ { if (svc != "") print svc, img, b; svc = $1; sub(/:$/, "", svc); img = "-"; b = 0; next }
+      svc != "" && /^    image:/ { img = $2; gsub(/"/, "", img) } svc != "" && /^    build:/ { b = 1 }
+      END { if (svc != "") print svc, img, b }' "$1"
+  }
+  ours() { case "$1" in blackbranch/*|docker.io/blackbranch/*|index.docker.io/blackbranch/*|registry-1.docker.io/blackbranch/*) return 0 ;; esac; return 1; }
+  # Docker's own options before the subcommand (--context, -H, --config, -l, --log-level, --tls…, -D)
+  # are read as Docker reads them, and left out: what follows them is the subcommand.
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --context|-c|--host|-H|--config|--log-level|-l|--tlscacert|--tlscert|--tlskey) shift 2 ;;
+      --context=*|--host=*|--config=*|--log-level=*|--tlscacert=*|--tlscert=*|--tlskey=*|-D|--debug|--tls|--tlsverify) shift ;;
+      *) break ;;
+    esac
+  done
+  FAKE_ARGS=("$@")
+  a1="\${1:-}"; [ "$a1" = container ] && [ "\${2:-}" = run ] && { shift; a1=run; }
+  [ "$a1" = image ] && [ "\${2:-}" = pull ] && { shift; a1=pull; }
+  [ "$a1" = image ] && [ "\${2:-}" = build ] && { shift; a1=build; }
+  [ "$a1" = buildx ] && [ "\${2:-}" = build ] && { shift; a1=build; }
+  [ "$a1" = builder ] && [ "\${2:-}" = build ] && { shift; a1=build; }
+  case "$a1" in
+    pull) shift; ref=""; while [ $# -gt 0 ]; do case "$1" in --platform) shift ;; -*) ;; *) ref="$1" ;; esac; shift; done
+      case "$ref" in *@sha256:*) ;; *) refuse "pull by name: $ref" ;; esac ;;
+    # A build of a name of ours: on a released box nothing is built at all.
+    build) shift; while [ $# -gt 0 ]; do case "$1" in -t|--tag) ours "$2" && refuse "build of a name of ours: $2"; shift ;; --tag=*) ours "\${1#--tag=}" && refuse "build of a name of ours: \${1#--tag=}" ;; esac; shift; done ;;
+    run)
+      shift; img=""; never=""; ep=""; mounts=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          # The last --pull wins, as in Docker.
+          --pull=never) never=1 ;; --pull) if [ "$2" = never ]; then never=1; else never=""; fi; shift ;; --pull=*) never="" ;;
+          -v|--volume) mounts+=("$2"); shift ;;
+          --entrypoint) ep="$2"; shift ;;
+          -e|--env|--user|-u|--network|--security-opt|--cap-drop|--name|-w|--workdir|--mount|--label|-l|--add-host|--tmpfs) shift ;;
+          -*) ;;
+          *) img="$1"; shift; break ;;
+        esac; shift
+      done
+      if ! here_img "$img"; then
+        [ -n "$never" ] && { echo "Unable to find image '$img' locally" >&2; exit 125; }
+        case "$img" in *@sha256:*) echo "$img" >> "$FAKE/run-digest-fetches" ;; *) refuse "docker run fetches by name: $img" ;; esac
+      fi
+      echo "ran $img" >> "$FAKE/run-ran"
+      if [ "$ep" = node ] && [ -n "\${FAKE_NODE:-}" ]; then
+        out=(); for x in "$@"; do for m in "\${mounts[@]}"; do src="\${m%%:*}"; rest="\${m#*:}"; dst="\${rest%%:*}"; case "$x" in "$dst"|"$dst"/*) x="$src\${x#"$dst"}" ;; esac; done; out+=("$x"); done
+        exec "$FAKE_NODE" "\${out[@]}"
+      fi
+      exit 0 ;;
+    compose)
+      shift; files=(); envf=""; sub=""; svcs=(); pd="$PWD"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --env-file) envf="$2"; shift ;; -f|--file) files+=("$2"); shift ;; --project-directory) pd="$2"; shift ;; --profile|-p|--project-name) shift ;;
+          -*) [ -n "$sub" ] && case "$1" in -e|-v|--entrypoint|--name|-u|-w|--label|-l|--user) shift ;; esac ;;
+          *) if [ -z "$sub" ]; then sub="$1"; else svcs+=("$1"); [ "$sub" = run ] && break; fi ;;
+        esac; shift
+      done
+      [ -n "$envf" ] || envf="$pd/.env"
+      if [ "\${#files[@]}" = 0 ]; then IFS=: read -r -a files <<< "$(envval "$envf" COMPOSE_FILE)"; fi
+      rel=$(envval "$envf" BB_RELEASE); rel="\${rel:-local}"
+      table=$(for f in "\${files[@]}"; do case "$f" in /*) ;; *) f="$pd/$f" ;; esac; [ -f "$f" ] && svc_lines "$f"; done)
+      case "$sub" in
+        pull) refuse "compose pull \${svcs[*]}" ;;
+        build) for sv in "\${svcs[@]}"; do l=$(awk -v s="$sv" '$1 == s && $3 == 1 { print; exit }' <<< "$table"); [ -n "$l" ] || continue
+                 i=$(awk '{ print $2 }' <<< "$l"); i="\${i/'\${BB_RELEASE:-local}'/$rel}"
+                 ours "$i" && refuse "compose build of a name of ours: $i"
+                 echo "$i" >> "$FAKE/built"; echo "$i" >> "$FAKE/builds"; done ;;
+        run|up|create)
+          [ "\${#svcs[@]}" = 0 ] && mapfile -t svcs < <(awk '{ print $1 }' <<< "$table")
+          for sv in "\${svcs[@]}"; do
+            i=$(awk -v s="$sv" '$1 == s && $2 != "-" { i = $2 } END { print i }' <<< "$table"); [ -n "$i" ] || continue
+            i="\${i/'\${BB_RELEASE:-local}'/$rel}"
+            here_img "$i" && continue
+            case "$i" in *@sha256:*) echo "$i" >> "$FAKE/compose-digest-fetches" ;; *) refuse "compose $sub $sv fetches by name: $i" ;; esac
+          done ;;
+      esac ;;
+  esac
+  set -- "\${FAKE_ARGS[@]}"
+fi
+# \`compose --env-file <f> …\` (a render against another .env) answers as \`compose …\`.
+if [ "$1" = compose ] && [ "\${2:-}" = --env-file ]; then set -- compose "\${@:4}"; fi
 case "$*" in
+  # An image pinned by digest is on this server only once pulled (fake/pulled); one named by a tag (a
+  # checkout's, built here) always is. A pull records what it fetched.
+  # FAKE_TRACK_TAGS=1: a name without a digest is here only once \`docker tag\` gave it (fake/tagged),
+  # as on a box that pulled its images and built none.
+  # An image's ID: a pinned one's is its digest; a name's the ID \`docker tag\` gave it (fake/tag-ids), or a
+  # built one's own. FAKE_TAG_WRONG_ID=1: a tag that names another image.
+  "image inspect -f {{.Id}} "*) ref="\${@: -1}"; case "$ref" in
+      *@sha256:*) grep -qxF -- "$ref" "$FAKE/pulled" 2>/dev/null || exit 1; echo "sha256:\${ref##*@sha256:}" ;;
+      *) id=$(awk -v r="$ref" '$1 == r { i = $2 } END { print i }' "$FAKE/tag-ids" 2>/dev/null)
+         if [ -n "$id" ]; then echo "$id"; elif [ "\${FAKE_TRACK_TAGS:-}" = 1 ]; then exit 1; else echo "sha256:built-$ref"; fi ;;
+    esac; exit 0 ;;
+  "image inspect "*) ref="\${@: -1}"; case "$ref" in
+      *@sha256:*) grep -qxF -- "$ref" "$FAKE/pulled" 2>/dev/null || exit 1 ;;
+      *) if [ "\${FAKE_TRACK_TAGS:-}" = 1 ]; then grep -qxF -- "$ref" "$FAKE/tagged" 2>/dev/null || grep -qxF -- "$ref" "$FAKE/built" 2>/dev/null || exit 1; fi ;;
+    esac; exit 0 ;;
+  "pull -q "*) echo "\${@: -1}" >> "$FAKE/pulled"; echo "sha256:pulled"; exit 0 ;;
+  "tag "*) src="$2"; grep -qxF -- "$src" "$FAKE/pulled" 2>/dev/null || grep -qxF -- "$src" "$FAKE/tagged" 2>/dev/null || exit 1; echo "$3" >> "$FAKE/tagged"
+    id="sha256:\${src##*@sha256:}"; [ "\${FAKE_TAG_WRONG_ID:-}" = 1 ] && id="sha256:another-image"; echo "$3 $id" >> "$FAKE/tag-ids"; exit 0 ;;
+  # \`docker run\` as Docker does it: an image not here is fetched by its name first (logged to
+  # fake/run-pulls), unless --pull=never, which fails instead. The image is the word after --entrypoint <x>.
+  "run "*) img=""; never=""; prev=""; for a in "$@"; do [ "$a" = --pull=never ] && never=1; if [ "$prev" = --entrypoint ]; then ep=1; elif [ -n "\${ep:-}" ] && [ -z "$img" ]; then img="$a"; fi; prev="$a"; done
+    if [ -n "$img" ]; then
+      here=""; case "$img" in *@sha256:*) grep -qxF -- "$img" "$FAKE/pulled" 2>/dev/null && here=1 ;; *) grep -qxF -- "$img" "$FAKE/tagged" 2>/dev/null && here=1 ;; esac
+      if [ -z "$here" ]; then [ -n "$never" ] && { echo "Unable to find image '$img' locally" >&2; exit 125; }; echo "$img" >> "$FAKE/run-pulls"; exit 125; fi
+      echo "ran $img" >> "$FAKE/run-ran"
+    fi ;;
   "inspect -f {{.State.Status}}"*) echo "\${FAKE_STATE:-running}" ;;
-  "inspect -f {{if .State.Health}}"*) id="\${@: -1}"; case " \${FAKE_UNHEALTHY:-} " in *" \${id#id-} "*) echo unhealthy ;; *) echo healthy ;; esac ;;
+  # FAKE_NOHEALTH="mas …": containers with no health check of their own (MAS's image has none).
+  "inspect -f {{if .State.Health}}"*) id="\${@: -1}"; case " \${FAKE_NOHEALTH:-} " in *" \${id#id-} "*) echo; exit 0 ;; esac
+    case " \${FAKE_UNHEALTHY:-} " in *" \${id#id-} "*) echo unhealthy ;; *) echo healthy ;; esac ;;
   # A container that keeps stopping: fake/restarts-<service> holds its restart count, one more each read.
   "inspect -f {{.RestartCount}}"*) id="\${@: -1}"; f="$FAKE/restarts-\${id#id-}"
     if [ -f "$f" ]; then n=$(cat "$f"); echo "$n"; echo $(( n + 1 )) > "$f"; else echo 0; fi ;;
@@ -79,6 +276,9 @@ case "$*" in
     cat "$FAKE/community-whoami" 2>/dev/null; exit "\${FAKE_COMMUNITY_WHOAMI_STATUS:-0}" ;;
   # The homeserver asked from inside its container (the token on stdin, never here): whoami fails
   # when fake/reader-invalid exists (a token MAS no longer knows); a join is logged and works.
+  # The Twitch sign-in relay, asked from Synapse's container (the doctor): curl's "<code> <relay header>"
+  # is fake/signin-relay, none by default (no answer).
+  "compose exec -T synapse curl"*"/signin/twitch/token"*) cat "$FAKE/signin-relay" 2>/dev/null; exit 0 ;;
   "compose exec -T synapse curl"*"/account/whoami"*) cat >/dev/null; [ -f "$FAKE/reader-invalid" ] && exit 22; exit 0 ;;
   "compose exec -T synapse curl"*"/join/"*) cat >> "$FAKE/join-stdin"; exit "\${FAKE_JOIN_STATUS:-0}" ;;
   # The Discord bridge's own word for what it does (its entrypoint's state file): fake/ooye-state,
@@ -179,7 +379,7 @@ case " $* " in
   *" disable "*) rm -f "$FAKE/enabled-$unit" ;;
 esac
 `, { mode: 0o755 });
-  const runWith = (extraEnv, ...args) => spawnSync("bash", [path.join(here, "blackbranch"), ...args], {
+  const runWith = (extraEnv, ...args) => spawnSyncWithin(HOST_COMMAND_MS, "bash", [path.join(here, "blackbranch"), ...args], {
     encoding: "utf8", env: { ...process.env, BB_HOME: home, FAKE: fake, PATH: `${path.join(fake, "bin")}:/usr/bin:/bin`, ...extraEnv },
   });
   const run = (...args) => runWith({}, ...args);

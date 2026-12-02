@@ -14,4 +14,8 @@ export type TipDraft = {
    *  purchase: message/displayName/anonymous are always ""/""/false, and the
    *  host posts to /api/billing/points (checkoutRequestFor, tipCheckout.ts). */
   announce: boolean;
+  /** "Hide my username styling" (ADR 0150): the tip's card is plain — the name as text, no
+   *  badges, colours, font or picture — even under the account's own name. TipForm always sets
+   *  it (false signed out, anonymous, or for a quiet purchase); absent = false. */
+  hideStyling?: boolean;
 };

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { NAME_CORNER, nameCornerInline } from "./nameCornerMark";
 
 // The pronoun symbol after a name in chat, small and raised in its upper-right
 // corner like the Fund-the-Night clock (SponsorClockBadge — same lift, gap and
@@ -41,16 +42,9 @@ export function PronounMark({ pronouns }: { pronouns?: string | null }) {
       role="img"
       title={pronouns!}
       aria-label={pronouns!}
-      style={{
-        display: "inline-block",
-        color: COLOUR[pronouns!],
-        verticalAlign: "0.45em",
-        marginLeft: "0.12em",
-        lineHeight: 0,
-        filter: "drop-shadow(0 1px 1px rgba(0,0,0,0.55))",
-      }}
+      style={{ ...nameCornerInline, color: COLOUR[pronouns!] }}
     >
-      <svg viewBox="0 0 16 16" width="0.6em" height="0.6em" aria-hidden="true">{glyph}</svg>
+      <svg viewBox="0 0 16 16" width={NAME_CORNER.size} height={NAME_CORNER.size} aria-hidden="true">{glyph}</svg>
     </span>
   );
 }

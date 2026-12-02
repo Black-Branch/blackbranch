@@ -8,13 +8,13 @@ import assert from "node:assert/strict";
 import { playerPanelClass } from "./playerPanelClass.ts";
 
 test("open: exactly one mode class", () => {
-  assert.equal(playerPanelClass({ folded: false, fallbackClass: "player-radio", fillMode: false }), "player-radio");
+  assert.equal(playerPanelClass({ folded: false, fallbackClass: "player-jukebox", fillMode: false }), "player-jukebox");
   assert.equal(playerPanelClass({ folded: false, fallbackClass: null, fillMode: true }), "player-fill md:flex-1 md:min-h-0");
   assert.equal(playerPanelClass({ folded: false, fallbackClass: null, fillMode: false }), "player-attached");
 });
 
 test("folded: the mode class STAYS, player-folded is added", () => {
-  assert.equal(playerPanelClass({ folded: true, fallbackClass: "player-radio", fillMode: false }), "player-radio player-folded");
+  assert.equal(playerPanelClass({ folded: true, fallbackClass: "player-jukebox", fillMode: false }), "player-jukebox player-folded");
   assert.equal(playerPanelClass({ folded: true, fallbackClass: null, fillMode: false }), "player-attached player-folded");
   assert.equal(playerPanelClass({ folded: true, fallbackClass: null, fillMode: true }), "player-fill md:flex-1 md:min-h-0 player-folded");
 });

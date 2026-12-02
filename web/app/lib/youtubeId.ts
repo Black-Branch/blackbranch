@@ -16,33 +16,65 @@
 export function youtubeVideoIdFromUrl(raw: string): string | null {
   try {
     const u = new URL(raw);
-    const h = u.hostname.replace(/^www\./, "");
+    const h = youtubeHost(u.hostname);
     let id: string | null = null;
     if (h === "youtu.be") {
       id = u.pathname.slice(1).split("/")[0] || null;
-    } else if (h === "youtube.com" || h === "m.youtube.com" || h === "music.youtube.com") {
+    } else if (h) {
       if (u.pathname === "/watch") id = u.searchParams.get("v");
       else {
-        const m = u.pathname.match(/^\/(?:shorts|embed|v)\/([^/?#]+)/);
+        // /live/<id> is what YouTube's Share button gives for a live stream and its VOD (task 84,
+        // k: "it doesn't allow live vod URLs to be pasted").
+        const m = u.pathname.match(/^\/(?:shorts|embed|v|live)\/([^/?#]+)/);
         if (m) id = m[1] ?? null;
       }
     }
-    return id && /^[A-Za-z0-9_-]{6,15}$/.test(id) ? id : null;
+    return id && ID_SHAPE.test(id) ? id : null;
   } catch {
     return null;
   }
 }
 
+const ID_SHAPE = /^[A-Za-z0-9_-]{6,15}$/;
+/** The YouTube host a person copies a link from, normalised ("youtube.com" for www./m./music.
+ *  and the no-cookie embed host, "youtu.be" for the short host), or null for any other host. */
+function youtubeHost(hostname: string): "youtube.com" | "youtu.be" | null {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  if (h === "youtu.be" || h === "www.youtu.be") return "youtu.be";
+  if (/^(?:(?:www|m|music)\.)?youtube\.com$/.test(h) || /^(?:www\.)?youtube-nocookie\.com$/.test(h)) return "youtube.com";
+  return null;
+}
+
 /**
- * Accepts what a mod would actually paste: a full URL, or a bare video id.
+ * Accepts what a mod would actually paste: a full URL (any form a person copies — watch, youtu.be,
+ * /live/, /shorts/, /embed/, with t=/si= or other parameters, www./m./music. hosts, with or
+ * without https://), or a bare video id.
  *
  * A bare string is only taken as an id when it is EXACTLY id-shaped. Being
  * lenient here would turn a mistyped URL, a channel handle, or a whole sentence
  * into a "video id" that silently yields a dead embed in the rotation.
  */
 export function parseYoutubeVideoId(input: string): string | null {
+  const r = parseYoutubeLink(input);
+  return "id" in r ? r.id : null;
+}
+
+/** The fixed sentences a refused link gets (never the input echoed back).
+ *  @test-only fallbackPlaylist.test.ts pins each case's sentence; parseYoutubeLink in this file is the reader */
+export const YOUTUBE_LINK_REFUSAL = {
+  empty: "Paste a YouTube link or a video id.",
+  notYouTube: "That link isn't from YouTube. Paste a YouTube video link or its id.",
+  noVideo: "That YouTube link doesn't point at one video. Open the video and copy its link.",
+} as const;
+
+/** The ONE reading of a pasted YouTube link: its video id, or the plain sentence saying why not. */
+export function parseYoutubeLink(input: string): { id: string } | { error: string } {
   const s = input.trim();
-  if (!s) return null;
-  if (/^[A-Za-z0-9_-]{6,15}$/.test(s) && !s.includes(".")) return s;
-  return youtubeVideoIdFromUrl(s.startsWith("http") ? s : `https://${s}`);
+  if (!s) return { error: YOUTUBE_LINK_REFUSAL.empty };
+  if (ID_SHAPE.test(s) && !s.includes(".")) return { id: s };
+  let u: URL;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`); } catch { return { error: YOUTUBE_LINK_REFUSAL.notYouTube }; }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || !youtubeHost(u.hostname)) return { error: YOUTUBE_LINK_REFUSAL.notYouTube };
+  const id = youtubeVideoIdFromUrl(u.href);
+  return id ? { id } : { error: YOUTUBE_LINK_REFUSAL.noVideo };
 }

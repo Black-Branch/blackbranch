@@ -40,6 +40,28 @@ test("the other classes log their class; a transient refusal's free-text reason 
   assert.doesNotMatch(h.lines.join("\n"), /casey/, "a platform's own sentence can name people — never logged");
 });
 
+test("a transient refusal logs a name-free code from the platform and HTTP status — never the sentence (task 89)", () => {
+  // Since 11-05, 17 Kick lines read `code=refused` with no cause. The status is Kick's, never a person.
+  const h = harness();
+  h.log("kick", { error: "refused", reason: "Some sentence Kick wrote about casey", httpStatus: 400 }, 7);
+  h.log("twitch", { error: "refused", reason: "Another sentence", httpStatus: 422 });
+  h.log("kick", { error: "refused", reason: "followers-only", httpStatus: 403 }, 8);
+  assert.deepEqual(h.lines, [
+    "[chat/send] copy not delivered platform=kick class=transient error=refused code=kick.refused_http_400 msg=7",
+    "[chat/send] copy not delivered platform=twitch class=transient error=refused code=twitch.refused_http_422",
+    "[chat/send] copy not delivered platform=kick class=persistent error=refused reason=followers-only code=refused msg=8",
+  ]);
+  assert.doesNotMatch(h.lines.join("\n"), /casey|sentence/i);
+  // The post-stream greps keep their meaning: a worded refusal never reads as Kick's bare 403s.
+  assert.doesNotMatch(h.lines.join("\n"), /kick\.http_403|class=infrastructure/);
+});
+
+test("the Twitch and Kick senders hand the HTTP status to the route with a worded refusal", () => {
+  const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
+  const n = (chat.match(/if \(refusal\) return \{ ok: false, error: "refused", reason: refusal\.reason, httpStatus: res\.status \};/g) ?? []).length;
+  assert.equal(n, 2, "Twitch's and Kick's refusal branches");
+});
+
 test("a Twitch drop is logged with Twitch's drop code, always, and never its message text (P03)", () => {
   // The defect: one viewer's every Twitch copy was dropped (0/178) and the line said only
   // class=transient error=refused — no cause. The drop CODE names the cause and never a person.

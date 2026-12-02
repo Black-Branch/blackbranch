@@ -1,4 +1,6 @@
 import { instanceString } from "./instanceConfigServer.ts";
+import { OWNER_WRITE_SCOPES } from "./streamInfo.ts";
+import { DISCORD_ENDPOINTS, DISCORD_SCOPES } from "./discordIdentity.ts";
 // Single source of truth for per-platform OAuth 2.0 configuration.
 // getPlatformConfig() returns null if env vars are absent — the UI hides
 // link buttons for unconfigured platforms; routes return 404.
@@ -19,12 +21,19 @@ export type PlatformConfig = {
    *  the linking user is a mod/admin. Regular viewers keep the lean baseline
    *  `scopes` and never see a mod-permission consent screen. */
   modScopes?: string[];
+  /** The streamer's own scopes — asked only of the account named streamer.matrixId, whose links
+   *  write the stream's info (the Stream tab's Stream info card). Nobody else is asked for them. */
+  ownerScopes?: string[];
   /** Extract the stable platform user ID from the user-info response. */
   extractId: (userInfo: unknown) => string;
   /** Extract the display name / login handle from the user-info response. */
   extractDisplayName: (userInfo: unknown) => string;
   /** Extra headers to include on user-info requests (e.g. Twitch's Client-Id). */
   userInfoHeaders?: Record<string, string>;
+  /** A link that proves WHO the person is there and keeps no token (Discord, ADR 0158): the
+   *  callback reads the account, revokes the token, and leaves an identity-only row. Nothing to
+   *  "update permissions" for. */
+  identityOnly?: true;
 };
 
 function build(): Record<string, PlatformConfig | null> {
@@ -47,6 +56,7 @@ function build(): Record<string, PlatformConfig | null> {
       "moderator:manage:chat_settings", // slow mode (mod suite)
       "moderator:manage:automod",       // automod-held queue (broadcaster link powers it)
     ],
+    ownerScopes: [OWNER_WRITE_SCOPES.twitch],
     userInfoHeaders: { "Client-Id": twitchId! },
     extractId: (u) => {
       const item = (u as { data: { id: string }[] }).data[0];
@@ -113,6 +123,7 @@ function build(): Record<string, PlatformConfig | null> {
     // on the app token), so it is not requested.
     scopes: ["user:read", "chat:write"],
     modScopes: ["moderation:ban", "moderation:chat_message:manage"],
+    ownerScopes: [OWNER_WRITE_SCOPES.kick],
     extractId: (u) => {
       const d = (u as { data: { user_id?: number } | { user_id?: number }[] }).data;
       const item = Array.isArray(d) ? d[0] : d;
@@ -126,13 +137,32 @@ function build(): Record<string, PlatformConfig | null> {
     },
   } : null;
 
+  // --- Discord (identity only: who the person is on Discord; ADR 0158) ---
+  // The Discord application the sign-in provider uses (signin.discord.*: on a site with the bridge, the bridge's
+  // own application) — one application, no second secret. Its redirect list needs
+  // <site>/api/auth/link/discord/callback beside the sign-in one.
+  const dcId = instanceString("signin.discord.clientId");
+  const dcSecret = instanceString("signin.discord.clientSecret");
+  configs.discord = dcId && dcSecret ? {
+    clientId: dcId,
+    clientSecret: dcSecret,
+    authorizationUrl: DISCORD_ENDPOINTS.authorize,
+    tokenUrl: DISCORD_ENDPOINTS.token,
+    userInfoUrl: DISCORD_ENDPOINTS.me,
+    scopes: [...DISCORD_SCOPES],
+    identityOnly: true,
+    // The callback reads the account through discordIdentity.ts, never these.
+    extractId: (u) => String((u as { id?: unknown }).id ?? ""),
+    extractDisplayName: (u) => String((u as { username?: unknown }).username ?? ""),
+  } : null;
+
   return configs;
 }
 
 // Build once at module load — env vars don't change at runtime.
 const PLATFORM_CONFIGS = build();
 
-const SUPPORTED_PLATFORMS = ["twitch", "youtube", "kick"] as const;
+const SUPPORTED_PLATFORMS = ["twitch", "youtube", "kick", "discord"] as const;
 export type SupportedPlatform = typeof SUPPORTED_PLATFORMS[number];
 
 export function getPlatformConfig(platform: string): PlatformConfig | null {
@@ -146,11 +176,18 @@ export function getConfiguredPlatforms(): SupportedPlatform[] {
 
 /** The scope set to request for a given user: baseline for everyone, plus the
  *  moderation scopes only for mods/admins (their tokens power the platformMod
- *  fan-out; a regular viewer's token is never used to moderate). */
-export function scopesFor(platform: string, isMod: boolean): string[] {
+ *  fan-out; a regular viewer's token is never used to moderate), plus the
+ *  streamer's own scopes only for the streamer. */
+export function scopesFor(platform: string, isMod: boolean, isOwner = false): string[] {
   const config = PLATFORM_CONFIGS[platform];
   if (!config) return [];
-  return isMod ? [...config.scopes, ...(config.modScopes ?? [])] : config.scopes;
+  return [...config.scopes, ...(isMod ? config.modScopes ?? [] : []), ...(isOwner ? config.ownerScopes ?? [] : [])];
+}
+
+/** Whether this site account is the streamer's (instance key streamer.matrixId). Unset = nobody. */
+export function isStreamerAccount(matrixId: string): boolean {
+  const streamer = instanceString("streamer.matrixId");
+  return !!streamer && streamer === matrixId;
 }
 
 /**
@@ -160,7 +197,8 @@ export function scopesFor(platform: string, isMod: boolean): string[] {
  * relink would upgrade it. Unknown platforms (streamplace/ATProto has no
  * scopes) → [].
  */
-export function missingScopes(platform: string, granted: string | null, isMod: boolean): string[] {
+export function missingScopes(platform: string, granted: string | null, isMod: boolean, isOwner = false): string[] {
+  if (PLATFORM_CONFIGS[platform]?.identityOnly) return [];
   const have = new Set((granted ?? "").split(/[\s,]+/).filter(Boolean));
-  return scopesFor(platform, isMod).filter(s => !have.has(s));
+  return scopesFor(platform, isMod, isOwner).filter(s => !have.has(s));
 }

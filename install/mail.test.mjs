@@ -16,7 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeHome, renderHome } from "./scratch-home.mjs";
+import { fakeHome, renderHome, ended } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -141,12 +141,13 @@ function smtpServer({ auth = null, refuseRcpt = false } = {}) {
   });
   return new Promise((resolve) => srv.listen(0, "127.0.0.1", () => resolve({ srv, port: srv.address().port, got })));
 }
-const send = (env, to) => new Promise((resolve) => {
+const send = async (env, to) => {
   const p = spawn(process.execPath, [path.join(here, "matrix/mail-send.cjs"), to], { env: { PATH: process.env.PATH, ...env } });
   let out = "", err = "";
   p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { err += d; });
-  p.on("close", (status) => resolve({ status, out, err }));
-});
+  const status = await ended(p, "the mail test");
+  return { status, out, err };
+};
 
 test("mail test sends one message, signed in, to the address given; the answer is a fixed code", async () => {
   const { srv, port, got } = await smtpServer({ auth: Buffer.from("\0site\0pw").toString("base64") });

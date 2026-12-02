@@ -55,11 +55,11 @@ Its **Test** button checks the values work before the page moves on. A step you 
 
 ## 3. The supporter subscription's price (optional)
 
-Subscriptions need a monthly Price in Stripe. Product catalogue → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.
+Subscriptions need a monthly Price in Stripe. Product catalog → Add product: a name (Supporter), Recurring, Monthly, your amount and currency → Save. Open the price and copy its id (price_…). Leave it empty and the site offers no card subscriptions or gift subs; tips and points still work. Check asks Stripe that the price is active, recurring and monthly; the key needs Read on Prices for that.
 
 Links:
 
-- [Stripe: product catalogue](https://dashboard.stripe.com/products)
+- [Stripe: product catalog](https://dashboard.stripe.com/products)
 
 This step fills:
 

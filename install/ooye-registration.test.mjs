@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { DOCTOR } from "../config/doctor.mjs";
 import { loadConfig, countLiterals } from "../tools/check-owner-literals.mjs";
 import { planAll, planMembership } from "./matrix/reconcile-core.mjs";
-import { fakeHome, renderHome, runRender } from "./scratch-home.mjs";
+import { fakeHome, renderHome, runRender, standIn, ended, killTree } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -144,12 +144,13 @@ test("the router's /bridge/ block is spike 0.2's, byte for byte, with the site i
   const { h } = home();
   try {
     const caddy = file(h, "rendered/caddy/Caddyfile");
-    const site = /\n# The site, and the Matrix discovery files it serves itself \(\/\.well-known\/matrix\/\*\)\.\nhttp:\/\/example\.test \{\n([\s\S]*?)\n\}\n/.exec(caddy);
+    // The front door first (task 72; with its pass for the signed money webhooks, task 79), then the spike's block, one level in, inside the name's catch-all handle.
+    const site = /\n# The site, and the Matrix discovery files it serves itself \(\/\.well-known\/matrix\/\*\)\.\nhttp:\/\/example\.test \{\n\timport door_overlay\n\timport door_money text\/html `[^`\n]+` \/api\/billing\/webhook \/api\/billing\/paypal\/webhook\n\thandle \{\n\t\trequest_header -X-Blackbranch-Door\n([\s\S]*?)\n\t\}\n\}\n/.exec(caddy);
     assert.ok(site, caddy);
-    assert.equal(site[1], SPIKE_BLOCK.replace('\t\trespond "site (stand-in for web:3000)" 200', "\t\timport upstream web:3000"));
+    assert.equal(site[1], SPIKE_BLOCK.replace('\t\trespond "site (stand-in for web:3000)" 200', "\t\timport upstream web:3000").replace(/^/gm, "\t"));
     // Only the site's host carries it; the api and the homeserver are as they were.
     assert.equal(caddy.match(/ooye:6693/g).length, 1);
-    assert.match(caddy, /\nhttp:\/\/api\.example\.test \{\n\timport upstream stream-api:3001\n\}\n/);
+    assert.match(caddy, /\nhttp:\/\/api\.example\.test \{\n\timport door_overlay\n\timport door_money application\/json `[^`\n]+` \/webhook\/kofi \/webhook\/patreon\n\thandle \{\n\t\trequest_header -X-Blackbranch-Door\n\t\timport upstream stream-api:3001\n\t\}\n\}\n/);
   } finally { rmSync(h, { recursive: true, force: true }); }
 });
 
@@ -158,7 +159,9 @@ test("the site's reconciler feed gets the bridge's accounts copied unchanged fro
   try {
     const reg = JSON.parse(file(h, BRIDGE));
     const raw = JSON.parse(file(h, ACCOUNTS));
-    assert.deepEqual(raw, { v: 1, bot: "@_ooye_bot:example.test", userPatterns: [reg.namespaces.users[0].regex] }, "the registration's own regex, unchanged");
+    assert.deepEqual(raw, { v: 1, bot: "@_ooye_bot:example.test", userPatterns: [reg.namespaces.users[0].regex], usersExclusive: true }, "the registration's own regex, unchanged");
+    // usersExclusive is the rendered registration's own word: the site serves Discord pictures signed out only on it.
+    assert.equal(raw.usersExclusive, reg.namespaces.users.every((u) => u.exclusive === true));
     assert.equal(statSync(path.join(h, ACCOUNTS)).mode & 0o777, 0o644, "the site reads it");
     // The site's feed passes them on as they are (web desiredServer.test.ts holds that side).
     const bridge = { bot: raw.bot, userPatterns: raw.userPatterns };
@@ -185,6 +188,38 @@ test("the site's reconciler feed gets the bridge's accounts copied unchanged fro
     desired.bridgeBots = desired.bridgeBots.filter((x) => x !== bridge.bot);
     const without = planAll(desired, actual, { mode: "apply" }).ops.find((o) => o.op === "setPowerLevels" && o.roomId === id("general"))?.content;
     assert.ok(without && without.users[u("_ooye_bot")] === undefined, "the bot's 100 is kept only because the feed lists it");
+  } finally { rmSync(h, { recursive: true, force: true }); }
+});
+
+test("the media janitor's folder: the bridge's accounts as the registration names them, WITHOUT any of its tokens, its uid's alone; unchanged on a re-render, gone when the bridge is off", async () => {
+  const JAN = "rendered/ooye-janitor/accounts.json";
+  const { h, out } = home();
+  try {
+    const reg = JSON.parse(file(h, BRIDGE));
+    const raw = file(h, JAN);
+    const acc = JSON.parse(raw);
+    assert.deepEqual(acc, { sender_localpart: reg.sender_localpart, namespaces: { users: reg.namespaces.users }, ooye: { server_name: reg.ooye.server_name } });
+    for (const secret of [reg.as_token, reg.hs_token, BOT_TOKEN, CLIENT_SECRET]) assert.ok(secret && !raw.includes(secret), "no token of the bridge's");
+    assert.doesNotMatch(raw, /token|secret/i);
+    // The janitor's own reading and the door's agree on who the bridge's accounts are.
+    const { createRequire } = await import("node:module");
+    const door = createRequire(import.meta.url)("./ooye/door.js");
+    const jan = createRequire(import.meta.url)("./ooye/janitor.js");
+    assert.deepEqual(door.accounts(jan.readAccounts(path.join(h, "rendered/ooye-janitor"))), door.accounts(reg));
+    assert.equal(door.usersExclusive(jan.readAccounts(path.join(h, "rendered/ooye-janitor"))), true);
+    assert.equal(statSync(path.join(h, JAN)).mode & 0o777, 0o600);
+    assert.equal(statSync(path.join(h, "rendered/ooye-janitor")).mode & 0o777, 0o700);
+    assert.match(out, /rendered\/ooye-janitor\/accounts\.json: written/);
+    // Restart: a second render changes nothing.
+    assert.match(runRender(h).stdout, /rendered\/ooye-janitor\/accounts\.json: unchanged/);
+    // Off: it goes; a token someone put beside it is not the render's to remove.
+    writeFileSync(path.join(h, "rendered/ooye-janitor/media-admin.token"), "t".repeat(40), { mode: 0o600 });
+    writeFileSync(path.join(h, ".env"), file(h, ".env").replace(/^COMPOSE_PROFILES=.*$/m, "COMPOSE_PROFILES=tunnel"));
+    const r = runRender(h);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /rendered\/ooye-janitor\/accounts\.json: removed/);
+    assert.ok(!existsSync(path.join(h, JAN)));
+    assert.ok(existsSync(path.join(h, "rendered/ooye-janitor/media-admin.token")));
   } finally { rmSync(h, { recursive: true, force: true }); }
 });
 
@@ -248,7 +283,7 @@ test("the doctor says 'waiting for the settings file' or 'running' from the brid
   assert.equal(row(on({ registration: "missing", state: "starting" })).detail, "switched on, but waiting for its settings file", "no file on the host says it too");
   assert.equal(row(on({ registration: "differs" })).detail, "switched on, but its settings file differs from a fresh render");
   const storage = row(on({ answer: "waiting-storage" }));
-  assert.equal(storage.status, "fail"); assert.match(storage.detail, /cannot keep its database/); assert.match(storage.fix, /uid 1000/);
+  assert.equal(storage.status, "fail"); assert.match(storage.detail, /cannot keep its database/); assert.match(storage.fix, /the uid BB_BRIDGE_UID in \.env names; sudo blackbranch up gives it to that uid/);
   const running = row(on({ state: "healthy", answer: "running" }));
   assert.equal(running.status, "ok"); assert.equal(running.detail, "on and running: Discord and the homeserver let it in");
   assert.match(row(on({ answer: "retrying" })).detail, /has not let it in yet \(it keeps trying\)/);
@@ -290,9 +325,10 @@ test("the entrypoint says its word: waiting-settings, then setup, running, and r
   mkdirSync(data); mkdirSync(config);
   writeFileSync(path.join(dir, "init.js"), "");
   writeFileSync(path.join(dir, "start.js"), `const fs=require("fs");if(!fs.existsSync("${dir}/ran")){fs.writeFileSync("${dir}/ran","");process.exit(2)}setInterval(()=>{},1000)`);
-  const p = spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: data, stdio: "ignore",
+  // Its own process group: a stop on a failing path takes the stand-in OOYE it started too.
+  const p = standIn(spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: data, stdio: "ignore", detached: true,
     env: { ...process.env, BB_OOYE_CONFIG: config, BB_OOYE_INIT: path.join(dir, "init.js"), BB_OOYE_START: path.join(dir, "start.js"),
-      BB_OOYE_STATE_FILE: stateFile, BB_OOYE_POLL_MS: "50", BB_OOYE_FIRST_DELAY_MS: "400" } });
+      BB_OOYE_STATE_FILE: stateFile, BB_OOYE_POLL_MS: "50", BB_OOYE_FIRST_DELAY_MS: "400" } }));
   const word = () => { try { return readFileSync(stateFile, "utf8"); } catch { return ""; } };
   const until = async (w) => { const end = Date.now() + 8000; while (word() !== `${w}\n`) { if (Date.now() > end) assert.fail(`never said ${w} (said ${JSON.stringify(word())})`); await new Promise((r) => setTimeout(r, 10)); } };
   try {
@@ -301,8 +337,8 @@ test("the entrypoint says its word: waiting-settings, then setup, running, and r
     await until("retrying"); // the stand-in OOYE stopped once
     await until("running"); // and was started again
     p.kill("SIGTERM");
-    assert.equal(await new Promise((r) => p.on("exit", r)), 0);
-  } finally { p.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }); }
+    assert.equal(await ended(p, "the entrypoint's stop", 15_000, "exit"), 0);
+  } finally { killTree(p); rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ── the two tokens: made once ─────────────────────────────────────────────────────────────────
@@ -342,8 +378,9 @@ test("a missing OOYE token is made once by the installer or migration 007 (64 he
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the release's .env example is at the newest migration, 007", () => {
-  assert.match(read(".env.example"), /^BB_ENV_VERSION=7$/m);
+test("the release's .env example is at the newest migration, 009", () => {
+  assert.match(read(".env.example"), /^BB_ENV_VERSION=9$/m);
+  assert.ok((statSync(path.join(here, "migrations/009-bridge-uid.sh")).mode & 0o111) !== 0, "009 executable like the others");
   assert.ok(existsSync(path.join(root, "install/migrations/007-discord-bridge-registration.sh")));
   assert.ok((statSync(path.join(here, "migrations/007-discord-bridge-registration.sh")).mode & 0o111) !== 0, "executable like the others");
 });

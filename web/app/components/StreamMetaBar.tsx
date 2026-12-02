@@ -93,9 +93,6 @@ type StreamMetaBarProps = {
 // line (truncates) · the currency / Donate / Gift actions. A second row would be
 // dead space, and would keep the two panels' bottom bars from lining up.
 //
-// The support meter is not on this bar: `stream-api/meter.js` broadcasts
-// `meterState` for OBS `meter.html`; this bar does not consume the frame.
-//
 // Width behaviour: the money actions are three 30px circles in a
 // normal in-flow flex row (gap-1.5, shrink-0) — there is no fixed box and no
 // absolute positioning. The title block gets every other pixel in the row
@@ -134,7 +131,7 @@ export function StreamMetaBar({
     fallback ? fallback.title
     : tab === "replay" ? (selectedVod?.title ?? homeTitle)
     : featured ? (featured.stream_title || featured.display_name)
-    : playlist ? "Community playlist"
+    : playlist ? "Featured playlist"
     : live && streamTitle ? streamTitle
     : homeTitle;
 
@@ -186,7 +183,7 @@ export function StreamMetaBar({
               {featured ? (
                 <span className="font-semibold text-body mr-1.5">{featured.display_name}</span>
               ) : playlist ? (
-                <span className="font-semibold text-body mr-1.5">Community</span>
+                <span className="mr-1.5">While the stream is offline</span>
               ) : (
                 <>
                   <span className="font-semibold text-body mr-1.5">{streamerName || siteName()}</span>

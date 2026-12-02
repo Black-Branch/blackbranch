@@ -21,8 +21,13 @@ test("the newest run and the newest finished one, counted from the stored entrie
   await db.connect();
   try {
     await db.query("BEGIN");
+    // This test reads the WHOLE run log. outsideChangesServer.test.ts commits a run row (its restart proof needs
+    // a second pool to see it), and under READ COMMITTED that row showed up here mid-test (red once in the
+    // public cut on 2026-11-21 and on 2026-11-24). Both hold this lock while they use the table.
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('test:site.community_runs', 0))");
     await db.query("DELETE FROM site.community_runs");
-    assert.deepEqual(await communityRunFacts(db, { timeZone: null }), { latest: null, lastFinished: null });
+    await db.query(`DELETE FROM site.mod_log WHERE action LIKE 'community\\_%'`);
+    assert.deepEqual(await communityRunFacts(db, { timeZone: null }), { latest: null, lastFinished: null, outside: { banAccounts: 0, banRooms: 0, rooms: 0 } });
     // An apply that put two things back (and made one), with a note; then a check that found one
     // thing and noted another; then a run still going.
     const ins = `INSERT INTO site.community_runs (mode, started_at, finished_at, ok, drift, applied, error) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`;
@@ -45,6 +50,22 @@ test("the newest run and the newest finished one, counted from the stored entrie
     assert.equal(f?.lastFinished?.putBack, 2);
     assert.equal(f?.lastFinished?.left, 0);
     assert.deepEqual(f?.lastFinished?.warns, { bridge_accounts_unknown: 1 }, "warns counted by code");
+    // Made outside the site (task 85): a check with two hand-made bans of one account and a room not
+    // in the panel. The bans are counted under `outside`, never in `left`; a Keep makes them quiet.
+    await db.query(ins, ["report", "2026-10-10T01:00:00Z", "2026-10-10T01:01:00Z", true, JSON.stringify([
+      { kind: "ban", roomId: "!a:example.test", userId: "@g:example.test", label: "#a", eventId: "$1" },
+      { kind: "ban", roomId: "!b:example.test", userId: "@g:example.test", label: "#b", eventId: "$2" },
+      { op: "warn", code: "not_in_panel", roomId: "!c:example.test", label: "!c:example.test" },
+      { op: "setTopic", putBack: true, said: "a" }]), "[]", null]);
+    f = await communityRunFacts(db, { timeZone: null });
+    assert.equal(f?.lastFinished?.left, 1, "the put-back left as it is; never the bans");
+    assert.deepEqual(f?.outside, { banAccounts: 1, banRooms: 2, rooms: 1 });
+    await db.query(`INSERT INTO site.mod_log (action, target_id, performed_by, reason) VALUES
+      ('community_ban_kept', '@g:example.test', '@o:example.test', 'kept · !a:example.test · $1'),
+      ('community_ban_kept', '@g:example.test', '@o:example.test', 'kept · !b:example.test · $2'),
+      ('community_room_left_out', '!c:example.test', '@o:example.test', 'left out')`);
+    f = await communityRunFacts(db, { timeZone: null });
+    assert.deepEqual(f?.outside, { banAccounts: 0, banRooms: 0, rooms: 0 }, "decided: nothing waits");
   } finally {
     await db.query("ROLLBACK");
     await db.end();

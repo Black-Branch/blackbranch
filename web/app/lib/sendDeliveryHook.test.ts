@@ -93,7 +93,7 @@ test("ACCEPTANCE: 20 sends to a followers-only Kick produce exactly one note and
     if (v.current.note) notes.add(v.current.note.id);
   }
   assert.equal(notes.size, 1, "exactly one note in 20 sends");
-  assert.equal(v.current.note?.text, "Kick is followers-only. Follow on Kick to post there, or change Send to.");
+  assert.equal(v.current.note?.text, "Kick only lets followers chat here — Follow on Kick, then send again.");
   assert.equal(v.current.marks.filter((m) => m != null).length, 0, "no line gets an extra row (or any mark)");
   assert.deepEqual(kickAsked, [1], "Kick is asked once; the other 19 sends never make a refused call");
   assert.equal(sent.length, 20, "every line still posts on the site");
@@ -227,7 +227,7 @@ test("ACCEPTANCE (c): Kick followers-only is still explained, in the same fan-ou
   quotaOutYouTube(["twitch", "kick", "youtube"], 781, true);
   const v = await view([781, 782]);
   await v.act(async () => { await useSend()("hi", null, "all"); });
-  assert.equal(v.current.note?.text, "Kick is followers-only. Follow on Kick to post there, or change Send to.");
+  assert.equal(v.current.note?.text, "Kick only lets followers chat here — Follow on Kick, then send again.");
   await v.act(async () => { await useSend()("hi", null, "all"); });
   assert.deepEqual(sent[1]?.skip_platforms, ["kick"], "Kick skipped from then on, YouTube not");
   assert.deepEqual(v.current.marks, [null, null]);
@@ -345,13 +345,15 @@ test("the route honours skip_platforms on all three outbound paths — and only 
   const route = stripComments(readFileSync(new URL("../api/chat/send/route.ts", import.meta.url), "utf8"));
   assert.match(route, /const skipPlatforms = skipPlatformsFrom\(body\);/, "parsed by the one validated helper");
   // Fan-out: the linked set minus the skips; an all-skipped fan-out posts the site line alone.
-  assert.match(route, /const targets = linkedTargets\.filter\(\(p\) => !skipPlatforms\.has\(p\)\);/);
+  // ...and minus a platform that cannot take a line now, by the install's own states (task 89, review B1).
+  assert.match(route, /const targets = linkedTargets\.filter\(\(p\) => !skipPlatforms\.has\(p\) && !fanSkips\.has\(p\)\);/);
   assert.match(route, /if \(linkedTargets\.length === 0\) \{\s*return Response\.json\(\{ error: "not_linked", platform: "all" \}, \{ status: 403 \}\);\s*\}/);
   assert.match(route, /if \(targets\.length > 0\) \{/);
   // A reply to a skipped platform stays on the site, like a reply to an unlinked one.
   assert.match(route, /\(isReplyRoutable && replyLinked && !skipPlatforms\.has\(reply_to_platform!?\) \? reply_to_platform : null\)/);
   // A skipped forced destination is the site line alone, never a 409 per message.
-  assert.match(route, /const forcedSingle = forced_destination && forced_destination !== "all" && !skipPlatforms\.has\(forced_destination\) \? forced_destination : null;/);
+  // (A platform that cannot take a line, judged for the channel the send will use, is the same — task 89.)
+  assert.match(route, /const forcedSingle = forced_destination && forced_destination !== "all" && !skipPlatforms\.has\(forced_destination\) && !singleSkipped \? forced_destination : null;/);
   // END anchor.
   assert.match(route.trimEnd(), /  return new Response\("OK"\);\n\}$/);
 });

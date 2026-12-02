@@ -103,7 +103,8 @@ test("messages rows render the text through renderText with the message's own em
   assert.match(src, /getJson<Rank \| null>\(`\/api\/home\/rank\?face=\$\{face\}&window=\$\{win\}`\)/);
   assert.match(src, /usernameStyleCSS\(r\.style, r\.color, r\.name\)/);
   assert.match(src, /windowsFor\(face\)\.includes\(wanted\) \? wanted : windowsFor\(face\)\[0\]/, "a Stream pick on the Streams face falls to its first offered window (Week)");
-  assert.match(src, /rank\.rank <= 10/, "in the ten → highlight, no eleventh row");
-  assert.match(src, /rank\.rank > 10/, "beyond the ten → the You row");
+  assert.match(src, /count = 10,/, "ten rows unless the card is sized otherwise");
+  assert.match(src, /rank && rank\.rank <= count \? rank\.key : null/, "in the rows shown → highlight, no extra row");
+  assert.match(src, /rank && rank\.rank > count && \(/, "below the rows shown → the You row");
   assert.match(src, /\}\s*$/);
 });

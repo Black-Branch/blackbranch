@@ -503,7 +503,7 @@ function FloatingWindow<K extends string>({
       aria-modal="false"
       aria-label={name}
       tabIndex={-1}
-      className="chrome-window chrome-window-floating glass rounded-xl"
+      className="chrome-window chrome-window-floating glass"
       style={{
         left: disp.x,
         top: box.y,
@@ -1053,7 +1053,7 @@ function PanelWindow<K extends string>(props: WindowProps<K>) {
         if (closing) deliverClose();
         else releaseEntryFreezeRef.current?.();
       }}
-      className={`chrome-window chrome-window-panel ${fromTop ? "rounded-b-xl" : "rounded-t-xl"}`}>
+      className="chrome-window chrome-window-panel">
       {/* The handle: grabber pill + band, ONE drag surface. The
           body below is never part of it — scrolling a list stays scrolling.
           Pointer handlers, not touch handlers: one code path for mouse, pen
@@ -1145,7 +1145,7 @@ function DialogWindow<K extends string>({
         aria-modal="true"
         aria-label={name}
         tabIndex={-1}
-        className="chrome-window chrome-window-dialog glass rounded-xl"
+        className="chrome-window chrome-window-dialog glass"
         style={width ? { maxWidth: width } : undefined}
         onClick={(e) => e.stopPropagation()}
       >

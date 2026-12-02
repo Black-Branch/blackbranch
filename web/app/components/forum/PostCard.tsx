@@ -3,7 +3,7 @@
 import { Avatar } from "@/app/components/Avatar";
 import { ForumVoteControl } from "@/app/components/ForumVoteControl";
 import { useOgData } from "@/app/components/LinkPreview";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
 import { renderText } from "@/app/lib/renderText";
 import { extractUrls, shortWhen } from "@/app/lib/textFormat";
 import { senderLabel } from "@/app/lib/discordSender";
@@ -103,7 +103,7 @@ export function PostCard({
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
-      className={`group/post relative w-full text-left flex gap-3 rounded-xl p-3 cursor-pointer transition-colors border ${
+      className={`bb-card group/post relative w-full text-left flex gap-3 rounded-xl p-3 cursor-pointer transition-colors border ${
         post.pinned
           ? "bg-accent/[0.06] border-accent/25 hover:bg-accent/[0.09]"
           : "bg-surface-1 border-edge hover:bg-surface-1 hover:border-edge"
@@ -111,16 +111,17 @@ export function PostCard({
     >
       <div className="min-w-0 flex-1">
         {post.pinned && (
-          <div className="flex items-center gap-1 mb-1 text-accent" style={{ fontSize: "var(--text-chat-xs)" }}>
+          <div className="flex items-center gap-1 mb-1 text-accent" style={{ fontSize: "var(--text-row-label)" }}>
             <PinIcon size={11} />
             <span className="font-semibold uppercase tracking-wider">Pinned</span>
           </div>
         )}
 
-        {/* Author header: pfp + colored name + post age (top-left) */}
+        {/* Author header: pfp + colored name + post age (top-left). Sizes come from the row scale
+            (globals.css; DESIGN-STANDARD "Rows"): the author line at the label step. */}
         <div
           className="flex items-center gap-1.5 min-w-0"
-          style={{ fontSize: "var(--text-chat-sm)" }}
+          style={{ fontSize: "var(--text-row-label)" }}
         >
           <Avatar mxcUrl={post.senderAvatar} name={name} size="sm" />
           <span
@@ -129,7 +130,7 @@ export function PostCard({
           >
             {name}
             {fromDiscord && (
-              <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
+              <NameMark platform="discord" className="ml-1" />
             )}
           </span>
           <span className="text-muted shrink-0">· {shortWhen(post.postedTs)}</span>
@@ -138,8 +139,8 @@ export function PostCard({
 
         {/* Title */}
         <h3
-          className="font-semibold text-heading leading-snug line-clamp-2 [overflow-wrap:anywhere] pr-6 mt-1"
-          style={{ fontSize: "var(--text-chat-lg)", fontFamily: "var(--chat-font-family, inherit)" }}
+          className="font-semibold text-heading line-clamp-2 [overflow-wrap:anywhere] pr-6 mt-1"
+          style={{ fontSize: "var(--text-row-body)", lineHeight: 1.25, fontFamily: "var(--chat-font-family, inherit)" }}
         >
           {displayTitle}
         </h3>
@@ -147,8 +148,8 @@ export function PostCard({
         {/* Body preview */}
         {preview && (
           <p
-            className="text-secondary line-clamp-2 mt-1 [overflow-wrap:anywhere]"
-            style={{ fontSize: "var(--text-chat-md)", fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"] }}
+            className="text-secondary leading-snug line-clamp-2 mt-1 [overflow-wrap:anywhere]"
+            style={{ fontSize: "var(--text-row-name)", fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"] }}
             // Clicking a link opens it (new tab) without also opening the post.
             onClick={(e) => { if ((e.target as HTMLElement).closest("a")) e.stopPropagation(); }}
           >
@@ -162,7 +163,7 @@ export function PostCard({
               <span
                 key={t}
                 className="px-1.5 py-0.5 rounded-md bg-accent/15 text-accent font-medium"
-                style={{ fontSize: "var(--text-chat-xs)" }}
+                style={{ fontSize: "var(--text-row-label)" }}
               >
                 #{t}
               </span>
@@ -172,13 +173,13 @@ export function PostCard({
 
         <div
           className="flex items-center gap-2 mt-2 text-muted"
-          style={{ fontSize: "var(--text-chat-sm)" }}
+          style={{ fontSize: "var(--text-row-label)" }}
         >
           {/* Reddit-new layout: vote group leads the action row */}
           <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <ForumVoteControl score={post.score} myVote={post.myVote} onVote={onVote} disabled={isOwn} size="sm" loaded={votesLoaded} />
           </div>
-          <span className="flex items-center gap-1 rounded-full bg-surface-1 px-2 py-1">
+          <span className="flex items-center gap-1 rounded-full bg-surface-1 px-2 min-h-6">
             <Chats size={13} weight="bold" />
             {post.replyCount}
           </span>

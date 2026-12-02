@@ -112,3 +112,16 @@ test("a media event sent bare (its body is the file name) gets no card", async (
   assert.equal(m.el.querySelector(CARD), null, "a file's name is not a caption, so it is never unfurled");
   await m.unmount();
 });
+
+// A caption edited with the site's own edit (buildEditContent with the original): the row still shows
+// the picture, now with the new caption — before, the edit was plain text and the picture vanished.
+test("an edited picture caption: the picture stays and the new caption shows (the edit keeps the file)", async () => {
+  const { buildEditContent } = await import("../lib/buildMatrixMessage.ts");
+  const original = media("m.image", { body: "old words", filename: "a.png" });
+  const edit = buildEditContent("new words", {}, "$m", [], original);
+  // What the SDK hands the row after an edit: getContent() is m.new_content.
+  const m = await mount(edit["m.new_content"] as Record<string, unknown>);
+  assert.ok(m.el.querySelector("img.img-shadow-chat"), "the picture is still there");
+  assert.equal(m.el.querySelector("[data-caption]")?.textContent, "new words");
+  await m.unmount();
+});

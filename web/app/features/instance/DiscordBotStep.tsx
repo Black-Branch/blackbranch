@@ -5,6 +5,7 @@
 // into its settings file; the site keeps no copy), then adds the bot to the Discord server with the
 // link built from the application. Every route behind this checks is_admin itself.
 
+import { SECRET_BOX, StateLabel } from "@/app/components/SettingRows";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import type { BotView } from "@/app/lib/community/discordImportAdmin";
@@ -59,27 +60,27 @@ export default function DiscordBotStep({ note, onBot, guide }: { note: (m: strin
         </ol>
       ) : <p role="status" className="text-xs text-muted">Loading the steps…</p>}
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void send("token"); }}>
-        <input className={input} type="password" autoComplete="off" spellCheck={false} aria-label="Discord bot token" placeholder="Bot token"
+        <input className={input} {...SECRET_BOX} name="discord-bot-token" aria-label="Discord bot token" placeholder="Bot token"
           value={token} onChange={(e) => setToken(e.target.value)} disabled={!!busy || !view?.canCall} />
-        <button type="submit" className={btn} disabled={!!busy || !token.trim() || !view?.canCall}>{busy === "token" ? "Saving… (up to a minute)" : "Save the token"}</button>
+        <button type="submit" className={btn} disabled={!!busy || !token.trim() || !view?.canCall}>{busy === "token" ? "Saving…" : "Save the token"}</button>
       </form>
-      {view && !view.canCall && <p className="text-xs text-amber-300">This install cannot ask its server to keep a bot token (it is not the bundle).</p>}
+      {/* Only the bundle's server keeps a bot token: elsewhere the box is off and says so in a word (task 103). */}
+      {view && !view.canCall && <StateLabel>Bundle install only</StateLabel>}
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto min-w-0 text-xs text-body" role="status">
-          {!bot ? "No bot read yet."
+          {!bot ? "No bot yet"
             : bot.ok ? <>Discord lets the bot in{bot.name ? <>: <span className="font-medium break-all">{bot.name}</span></> : null}. It is in {bot.guilds.length} Discord server{bot.guilds.length === 1 ? "" : "s"}.</>
             : <span className="text-red-300">Discord did not let the bot in: {bot.error}{bot.status ? ` (${bot.status})` : ""}.</span>}
         </p>
         <button type="button" className={btn} disabled={!!busy || !view?.canCall} onClick={() => void send("check")}>{busy === "check" ? "Checking…" : "Check again"}</button>
       </div>
       {missing.length > 0 && (
-        <p className="text-xs text-amber-300">Switch on {missing.join(" and ")} Intent on the application&apos;s Bot page: without it the bridge cannot see {missing.includes("Message Content") ? "what people write" : "who is in the server"}.</p>
+        <p className="text-xs text-amber-300" data-intents-missing>Switch on {missing.join(" and ")} Intent on the application&apos;s Bot page.</p>
       )}
       {bot?.ok && (
         bot.invite ? (
-          <p className="text-xs text-secondary">
-            Add the bot to your Discord server: <a className="text-body underline hover:text-strong" href={bot.invite} target="_blank" rel="noopener noreferrer">open Discord&apos;s add-the-bot page</a>, pick the server, Authorize. Then press Check again.
-          </p>
+          // The step is the link itself (task 103): Discord's page says what to pick.
+          <p><a className={`${btn} inline-flex items-center`} href={bot.invite} target="_blank" rel="noopener noreferrer" data-bot-invite>Add the bot ↗</a></p>
         ) : <p className="text-xs text-amber-300">The bridge did not give its add-the-bot link. Run sudo blackbranch logs ooye on the server.</p>
       )}
       {bot?.ok && bot.guilds.length > 0 && (

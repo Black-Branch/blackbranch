@@ -2,7 +2,7 @@
 
 # Ko-fi, Patreon and Streamlabs
 
-Tips and memberships through outside services, shown as alerts and counted on the support bar. They make nobody a supporter here: the site's supporter perks come from a Stripe subscription or a gift sub.
+Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets Supporter perks only for a Patreon tier you map to them (none by default).
 
 Choose it during setup on the **Modules** page; its setup page then appears with the steps below. The same steps are in the Admin Panel later.
 
@@ -30,7 +30,7 @@ You can skip this step and come back to it from the Admin Panel.
 
 ## 2. Patreon (optional)
 
-Patreon → the developer portal → My Webhooks: add the address below for member events, then copy the webhook secret into this page.
+Patreon → the developer portal → My Webhooks: add the address below with every members trigger ticked (members:create, members:update, members:delete, members:pledge:create, members:pledge:update, members:pledge:delete), then copy the webhook secret into this page.
 
 Links:
 
@@ -48,7 +48,29 @@ This step fills:
 
 You can skip this step and come back to it from the Admin Panel.
 
-## 3. Streamlabs (optional)
+## 3. Patreon: let patrons link their account (optional)
+
+Patreon → the developer portal → My Clients → Create Client. Give it this site's name, and paste the redirect URI below into its Redirect URIs. Then copy the client's Client ID, Client Secret and Creator's Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is the Patreon perks card under Payments; nothing until you pick it.
+
+Links:
+
+- [Patreon: my clients](https://www.patreon.com/portal/registration/register-clients)
+
+Copy into the provider's page:
+
+| What | Value |
+|---|---|
+| Redirect URI | `https://example.com/api/billing/patreon/callback` |
+
+This step fills:
+
+- **Patreon client id**. Your Patreon client (Patreon → the developer portal → My Clients). Lets a patron link their Patreon account.
+- **Patreon client secret** (kept encrypted). Pairs with the Patreon client id.
+- **Patreon creator refresh token** (kept encrypted). From the same client's page. The site reads your campaign's members with it (never writes), and keeps the renewed token itself; paste a new one only if Patreon stops taking it.
+
+You can skip this step and come back to it from the Admin Panel.
+
+## 4. Streamlabs (optional)
 
 Streamlabs → Settings → API Settings → API Tokens: copy the Socket API token into this page. It applies when the chat service restarts.
 

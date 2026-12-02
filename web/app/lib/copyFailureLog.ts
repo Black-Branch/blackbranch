@@ -24,7 +24,7 @@ import { deliveryFailureKind } from "./sendDelivery.ts";
 export const COPY_LOG_WINDOW_MS = 10 * 60_000;
 
 /** `dropCode` comes from sendDelivery.ts `twitchDropCode`: a documented Twitch code, or "unknown". */
-type CopyFailure = { error: string; reason?: string; code?: string; dropCode?: string };
+type CopyFailure = { error: string; reason?: string; code?: string; dropCode?: string; httpStatus?: number };
 
 /**
  * A logger over its own sink and clock — the route uses `logCopyFailure` below.
@@ -34,7 +34,9 @@ export function copyFailureLogger(sink: (line: string) => void, clock: () => num
   const windows = new Map<string, { at: number; suppressed: number }>();
   return (platform: string, f: CopyFailure, siteMsgId?: number): void => {
     const cls = deliveryFailureKind({ platform, error: f.error, ...(f.reason ? { reason: f.reason } : {}) });
-    const code = f.code ?? f.error;
+    // A transient refusal's cause without its sentence: the platform and its HTTP status
+    // (`kick.refused_http_400`) — never `kick.http_…`, which the post-stream read keeps for Kick's bare 403s.
+    const code = f.code ?? (cls === "transient" && f.error === "refused" && Number.isInteger(f.httpStatus) ? `${platform}.refused_http_${f.httpStatus}` : f.error);
     const key = `${platform}|${cls}|${code}|${f.dropCode ?? ""}`;
     const now = clock();
     const prev = windows.get(key);

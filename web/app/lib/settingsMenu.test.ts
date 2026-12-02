@@ -58,7 +58,8 @@ test("the census parses at all — a silent zero would pass every test below", (
   assert.ok(listings.size > 60, `parsed only ${listings.size} listed keys`);
 });
 
-const NOT_A_ROW = new Set(["lowPowerPrev"]); // Low power's memory, written by the switch, never edited by hand
+// Low power's memory, written by the switch; Home's layout, written by Home's Edit layout.
+const NOT_A_ROW = new Set(["lowPowerPrev", "homeGrid", "homeLayout"]);
 
 test("every registry setting is reachable in the menu — no orphans", () => {
   const orphans = registryKeys.filter((k) => !listings.has(k) && !NOT_A_ROW.has(k));
@@ -99,7 +100,7 @@ test("cross-listings are the deliberate ones", () => {
 
 test("the seven rail sections are the specs', in order (Behavior added by ⑤, Community by ⑥)", () => {
   const tabs = [...MENU.matchAll(/\{ key: "(\w+)",\s+label: "([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`);
-  assert.deepEqual(tabs, ["text:Text", "rows:Chat rows", "colours:Colours", "site:Site & bars", "effects:Effects", "behavior:Behavior", "community:Community"]);
+  assert.deepEqual(tabs, ["text:Text", "rows:Chat rows", "colours:Colors", "site:Site & bars", "effects:Effects", "behavior:Behavior", "community:Community"]);
 });
 
 test("each key sits in its assigned section", () => {

@@ -33,7 +33,7 @@ test("card checkout (D24): a Supporter elsewhere gets 409 subscribed_elsewhere u
   const raw = readFileSync(new URL("../../checkout/route.ts", import.meta.url), "utf8");
   const s = stripComments(raw);
   const at = (x: string) => s.indexOf(x);
-  const order = [at("isCheckoutLimited(matrixId)"), at('if (body?.alsoElsewhere !== true) {'), at('entitledElsewhere(pool, matrixId, "stripe", subscriptionSources())'),
+  const order = [at("isCheckoutLimited(matrixId)"), at('if (body?.alsoElsewhere !== true) {'), at('subscribedElsewhere(pool, matrixId, "stripe", subscriptionSources())'),
     at('{ error: "subscribed_elsewhere", provider: other.provider, periodEnd: other.periodEnd }, { status: 409 }'), at("ensureStripeCustomerOrBusy(matrixId)")];
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "in that order: nothing reaches Stripe for a refused checkout");

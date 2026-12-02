@@ -11,6 +11,7 @@ import { sameOriginRequest } from "@/app/lib/instanceAdminView";
 import { isNativePlatform } from "@/app/lib/nativePlatform";
 import { appendModLog } from "@/app/lib/modlog";
 import { heldReleasedEntry } from "@/app/lib/modlogActions";
+import { armHeldCopy } from "@/app/lib/heldCopyArm";
 
 const SCOPE_AUTOMOD = "moderator:manage:automod";
 
@@ -233,6 +234,12 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "broadcaster_link_missing_scope" }, { status: 503 });
   }
 
+  // An Allow of a site line's Twitch copy: Twitch posts the copy the moment it accepts, under an id
+  // nobody handed us — stream-api is told first, so the copy is recorded as this line's and never
+  // shown on the site a second time (heldCopyArm.ts). Never on a Deny: nothing will be posted.
+  const armed = action === "allow" && row.site_msg_id != null ? await armHeldCopy(row) : false;
+  const disarm = () => (armed ? armHeldCopy(row, true).then(() => undefined) : Promise.resolve());
+
   let status: number;
   let detail = "";
   try {
@@ -253,8 +260,12 @@ export async function POST(req: NextRequest) {
     status = res.status;
     if (!res.ok) detail = (await res.text().catch(() => "")).slice(0, 300);
   } catch (e) {
+    // No answer (a timeout can come after Twitch acted): the arm stays and lapses on its own in 30 s.
     return Response.json({ error: "twitch_unreachable", detail: (e as Error).message }, { status: 502 });
   }
+  // Twitch answered and did not accept the Allow (404 expired, a refusal): it posts nothing, so the
+  // arm is taken back — it must not take the sender's own identical line for the copy.
+  if (status < 200 || status >= 300) await disarm();
 
   // The held Twitch message can be the COPY of a cross-posted native send —
   // the site original (and any YouTube/Kick copies) already published before

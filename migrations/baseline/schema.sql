@@ -1,12 +1,12 @@
 -- Fresh-install BASELINE — the schema a full replay of migrations/schema.sql + every
--- migration up to v176 leaves, with NO data.
+-- migration up to v198 leaves, with NO data.
 --
 -- 🔴 GENERATED. Never edit by hand: run `node tools/check-baseline.mjs --generate`.
 -- CI fails until this file matches the chain,
 -- so every new migration lands together with a regenerated baseline.
 --
 -- Applied ONCE, to an EMPTY database, followed by baseline/seed.sql and then every migration
--- newer than v176. It is not re-runnable on purpose: a database that already holds a
+-- newer than v198. It is not re-runnable on purpose: a database that already holds a
 -- schema must take migrations, never a second baseline. See migrations/baseline/README.md.
 
 --
@@ -61,6 +61,14 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 COMMENT ON EXTENSION vector IS 'vector data type and ivfflat and hnsw access methods';
 
+--
+-- Name: name_fold(text); Type: FUNCTION; Schema: stream; Owner: -
+--
+
+CREATE FUNCTION stream.name_fold(name text) RETURNS text
+    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    RETURN translate(lower((translate(regexp_replace(NORMALIZE(name, NFKD), '[\u0001-\u001F\u007F-\u009F\u00AD\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u05BF\u05C1-\u05C2\u05C4-\u05C5\u05C7\u0610-\u061A\u061C\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED\u0711\u0730-\u074A\u07A6-\u07B0\u07EB-\u07F3\u07FD\u0816-\u0819\u081B-\u0823\u0825-\u0827\u0829-\u082D\u0859-\u085B\u0897-\u089F\u08CA-\u08E1\u08E3-\u0902\u093A\u093C\u0941-\u0948\u094D\u0951-\u0957\u0962-\u0963\u0981\u09BC\u09C1-\u09C4\u09CD\u09E2-\u09E3\u09FE\u0A01-\u0A02\u0A3C\u0A41-\u0A42\u0A47-\u0A48\u0A4B-\u0A4D\u0A51\u0A70-\u0A71\u0A75\u0A81-\u0A82\u0ABC\u0AC1-\u0AC5\u0AC7-\u0AC8\u0ACD\u0AE2-\u0AE3\u0AFA-\u0AFF\u0B01\u0B3C\u0B3F\u0B41-\u0B44\u0B4D\u0B55-\u0B56\u0B62-\u0B63\u0B82\u0BC0\u0BCD\u0C00\u0C04\u0C3C\u0C3E-\u0C40\u0C46-\u0C48\u0C4A-\u0C4D\u0C55-\u0C56\u0C62-\u0C63\u0C81\u0CBC\u0CBF\u0CC6\u0CCC-\u0CCD\u0CE2-\u0CE3\u0D00-\u0D01\u0D3B-\u0D3C\u0D41-\u0D44\u0D4D\u0D62-\u0D63\u0D81\u0DCA\u0DD2-\u0DD4\u0DD6\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\u0EB1\u0EB4-\u0EBC\u0EC8-\u0ECE\u0F18-\u0F19\u0F35\u0F37\u0F39\u0F71-\u0F7E\u0F80-\u0F84\u0F86-\u0F87\u0F8D-\u0F97\u0F99-\u0FBC\u0FC6\u102D-\u1030\u1032-\u1037\u1039-\u103A\u103D-\u103E\u1058-\u1059\u105E-\u1060\u1071-\u1074\u1082\u1085-\u1086\u108D\u109D\u115F-\u1160\u135D-\u135F\u1712-\u1714\u1732-\u1733\u1752-\u1753\u1772-\u1773\u17B4-\u17B5\u17B7-\u17BD\u17C6\u17C9-\u17D3\u17DD\u180B-\u180F\u1885-\u1886\u18A9\u1920-\u1922\u1927-\u1928\u1932\u1939-\u193B\u1A17-\u1A18\u1A1B\u1A56\u1A58-\u1A5E\u1A60\u1A62\u1A65-\u1A6C\u1A73-\u1A7C\u1A7F\u1AB0-\u1ADD\u1AE0-\u1AEB\u1B00-\u1B03\u1B34\u1B36-\u1B3A\u1B3C\u1B42\u1B6B-\u1B73\u1B80-\u1B81\u1BA2-\u1BA5\u1BA8-\u1BA9\u1BAB-\u1BAD\u1BE6\u1BE8-\u1BE9\u1BED\u1BEF-\u1BF1\u1C2C-\u1C33\u1C36-\u1C37\u1CD0-\u1CD2\u1CD4-\u1CE0\u1CE2-\u1CE8\u1CED\u1CF4\u1CF8-\u1CF9\u1DC0-\u1DFF\u200B-\u200F\u202A-\u202E\u2060-\u206F\u20D0-\u20F0\u2800\u2CEF-\u2CF1\u2D7F\u2DE0-\u2DFF\u302A-\u302D\u3099-\u309A\u3164\uA66F-\uA672\uA674-\uA67D\uA69E-\uA69F\uA6F0-\uA6F1\uA802\uA806\uA80B\uA825-\uA826\uA82C\uA8C4-\uA8C5\uA8E0-\uA8F1\uA8FF\uA926-\uA92D\uA947-\uA951\uA980-\uA982\uA9B3\uA9B6-\uA9B9\uA9BC-\uA9BD\uA9E5\uAA29-\uAA2E\uAA31-\uAA32\uAA35-\uAA36\uAA43\uAA4C\uAA7C\uAAB0\uAAB2-\uAAB4\uAAB7-\uAAB8\uAABE-\uAABF\uAAC1\uAAEC-\uAAED\uAAF6\uABE5\uABE8\uABED\uFB1E\uFE00-\uFE0F\uFE20-\uFE2F\uFEFF\uFFA0\uFFF0-\uFFF8\U000101FD\U000102E0\U00010376-\U0001037A\U00010A01-\U00010A03\U00010A05-\U00010A06\U00010A0C-\U00010A0F\U00010A38-\U00010A3A\U00010A3F\U00010AE5-\U00010AE6\U00010D24-\U00010D27\U00010D69-\U00010D6D\U00010EAB-\U00010EAC\U00010EFA-\U00010EFF\U00010F46-\U00010F50\U00010F82-\U00010F85\U00011001\U00011038-\U00011046\U00011070\U00011073-\U00011074\U0001107F-\U00011081\U000110B3-\U000110B6\U000110B9-\U000110BA\U000110C2\U00011100-\U00011102\U00011127-\U0001112B\U0001112D-\U00011134\U00011173\U00011180-\U00011181\U000111B6-\U000111BE\U000111C9-\U000111CC\U000111CF\U0001122F-\U00011231\U00011234\U00011236-\U00011237\U0001123E\U00011241\U000112DF\U000112E3-\U000112EA\U00011300-\U00011301\U0001133B-\U0001133C\U00011340\U00011366-\U0001136C\U00011370-\U00011374\U000113BB-\U000113C0\U000113CE\U000113D0\U000113D2\U000113E1-\U000113E2\U00011438-\U0001143F\U00011442-\U00011444\U00011446\U0001145E\U000114B3-\U000114B8\U000114BA\U000114BF-\U000114C0\U000114C2-\U000114C3\U000115B2-\U000115B5\U000115BC-\U000115BD\U000115BF-\U000115C0\U000115DC-\U000115DD\U00011633-\U0001163A\U0001163D\U0001163F-\U00011640\U000116AB\U000116AD\U000116B0-\U000116B5\U000116B7\U0001171D\U0001171F\U00011722-\U00011725\U00011727-\U0001172B\U0001182F-\U00011837\U00011839-\U0001183A\U0001193B-\U0001193C\U0001193E\U00011943\U000119D4-\U000119D7\U000119DA-\U000119DB\U000119E0\U00011A01-\U00011A0A\U00011A33-\U00011A38\U00011A3B-\U00011A3E\U00011A47\U00011A51-\U00011A56\U00011A59-\U00011A5B\U00011A8A-\U00011A96\U00011A98-\U00011A99\U00011B60\U00011B62-\U00011B64\U00011B66\U00011C30-\U00011C36\U00011C38-\U00011C3D\U00011C3F\U00011C92-\U00011CA7\U00011CAA-\U00011CB0\U00011CB2-\U00011CB3\U00011CB5-\U00011CB6\U00011D31-\U00011D36\U00011D3A\U00011D3C-\U00011D3D\U00011D3F-\U00011D45\U00011D47\U00011D90-\U00011D91\U00011D95\U00011D97\U00011EF3-\U00011EF4\U00011F00-\U00011F01\U00011F36-\U00011F3A\U00011F40\U00011F42\U00011F5A\U00013440\U00013447-\U00013455\U0001611E-\U00016129\U0001612D-\U0001612F\U00016AF0-\U00016AF4\U00016B30-\U00016B36\U00016F4F\U00016F8F-\U00016F92\U00016FE4\U0001BC9D-\U0001BC9E\U0001BCA0-\U0001BCA3\U0001CF00-\U0001CF2D\U0001CF30-\U0001CF46\U0001D167-\U0001D169\U0001D173-\U0001D182\U0001D185-\U0001D18B\U0001D1AA-\U0001D1AD\U0001D242-\U0001D244\U0001DA00-\U0001DA36\U0001DA3B-\U0001DA6C\U0001DA75\U0001DA84\U0001DA9B-\U0001DA9F\U0001DAA1-\U0001DAAF\U0001E000-\U0001E006\U0001E008-\U0001E018\U0001E01B-\U0001E021\U0001E023-\U0001E024\U0001E026-\U0001E02A\U0001E08F\U0001E130-\U0001E136\U0001E2AE\U0001E2EC-\U0001E2EF\U0001E4EC-\U0001E4EF\U0001E5EE-\U0001E5EF\U0001E6E3\U0001E6E6\U0001E6EE-\U0001E6EF\U0001E6F5\U0001E8D0-\U0001E8D6\U0001E944-\U0001E94A\U000E0000-\U000E0FFF]'::text, ''::text, 'g'::text), 'АВЕЅІЈКМНОРСТХУԜԚΑΒΕΖΗΙΚΜΝΟΡΤΥΧ'::text, 'ABESIJKMHOPCTXYWQABEZHIKMNOPTYX'::text) COLLATE pg_c_utf8)), 'аеорсухѕіјԁһӏԛԝкοικνρυχς'::text, 'aeopcyxsijdhlqwkoikvpuxσ'::text);
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -91,7 +99,12 @@ CREATE TABLE site.account_deletions (
     site_erased_at timestamp with time zone,
     memory_erased_at timestamp with time zone,
     matrix_erased_at timestamp with time zone,
-    matrix_error text
+    matrix_error text,
+    attempt_started_at timestamp with time zone,
+    attempt_ended_at timestamp with time zone,
+    attempt_outcome text,
+    stall_notified_at timestamp with time zone,
+    attempt_id text
 );
 
 --
@@ -119,6 +132,40 @@ CREATE TABLE site.accounts (
 --
 
 COMMENT ON COLUMN site.accounts.refresh_failed_at IS 'When the platform refused this link''s refresh token (HTTP 400/401). NULL = the link works. Cleared by linking again or by a successful refresh.';
+
+--
+-- Name: admin_nicknames; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.admin_nicknames (
+    id bigint NOT NULL,
+    matrix_id text,
+    canonical_id text,
+    nickname text NOT NULL,
+    set_by text NOT NULL,
+    set_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT admin_nicknames_canonical_shape CHECK (((canonical_id IS NULL) OR (canonical_id ~ '^[0-9a-f]{12}$'::text))),
+    CONSTRAINT admin_nicknames_length CHECK (((char_length(nickname) >= 1) AND (char_length(nickname) <= 24))),
+    CONSTRAINT admin_nicknames_matrix_shape CHECK (((matrix_id IS NULL) OR (matrix_id ~~ '@%:%'::text))),
+    CONSTRAINT admin_nicknames_one_key CHECK (((matrix_id IS NULL) <> (canonical_id IS NULL)))
+);
+
+--
+-- Name: admin_nicknames_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.admin_nicknames_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: admin_nicknames_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.admin_nicknames_id_seq OWNED BY site.admin_nicknames.id;
 
 --
 -- Name: ai_slots; Type: TABLE; Schema: site; Owner: -
@@ -151,6 +198,56 @@ CREATE TABLE site.ai_usage (
     tokens_in bigint DEFAULT 0 NOT NULL,
     tokens_out bigint DEFAULT 0 NOT NULL
 );
+
+--
+-- Name: announcements; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.announcements (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    stream_id text,
+    request_key text,
+    room_id text,
+    body text,
+    ping boolean DEFAULT false NOT NULL,
+    status text NOT NULL,
+    tries smallint DEFAULT 0 NOT NULL,
+    last_error text,
+    event_id text,
+    next_at timestamp with time zone,
+    created_by text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    done_at timestamp with time zone,
+    CONSTRAINT announcements_body_check CHECK (((body IS NULL) OR (char_length(body) <= 4000))),
+    CONSTRAINT announcements_check CHECK (((kind = 'golive'::text) = (stream_id IS NOT NULL))),
+    CONSTRAINT announcements_kind_check CHECK ((kind = ANY (ARRAY['golive'::text, 'manual'::text, 'test'::text]))),
+    CONSTRAINT announcements_request_key_check CHECK (((request_key IS NULL) OR ((char_length(request_key) >= 8) AND (char_length(request_key) <= 64)))),
+    CONSTRAINT announcements_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text, 'skipped'::text, 'dropped'::text])))
+);
+
+--
+-- Name: TABLE announcements; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.announcements IS 'Posts in the announcements room (v181, web announce/): go-live (one per event), admin announcements (one per request_key), tests. Pending rows are the queue.';
+
+--
+-- Name: announcements_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.announcements_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: announcements_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.announcements_id_seq OWNED BY site.announcements.id;
 
 --
 -- Name: atproto_oauth_state; Type: TABLE; Schema: site; Owner: -
@@ -813,6 +910,24 @@ CREATE TABLE site.device_health (
 COMMENT ON COLUMN site.device_health.socket_opens IS 'chat socket connections that really opened this page session; NULL = the page did not report it (older build)';
 
 --
+-- Name: discord_puppets; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.discord_puppets (
+    discord_id text NOT NULL,
+    puppet_mxid text NOT NULL,
+    seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT discord_puppets_discord_id_check CHECK ((discord_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT discord_puppets_puppet_mxid_check CHECK ((puppet_mxid ~ '^@[^:[:space:]]{1,255}:[^[:space:]]{1,255}$'::text))
+);
+
+--
+-- Name: TABLE discord_puppets; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.discord_puppets IS 'The Discord bridge''s Matrix account for a Discord user (OOYE sim, via the door). Who it IS comes only from site.accounts provider discord (or a deleted account''s stream.erased_restrictions row). v189, task 70.';
+
+--
 -- Name: donations; Type: TABLE; Schema: site; Owner: -
 --
 
@@ -831,7 +946,8 @@ CREATE TABLE site.donations (
     refunded_at timestamp with time zone,
     provider text DEFAULT 'stripe'::text NOT NULL,
     external_id text,
-    provider_ref text
+    provider_ref text,
+    hide_styling boolean DEFAULT false NOT NULL
 );
 
 --
@@ -857,6 +973,251 @@ CREATE TABLE site.federated_pending (
     expires_at timestamp with time zone DEFAULT (now() + '00:02:00'::interval) NOT NULL,
     session_id uuid
 );
+
+--
+-- Name: forum_mirror; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror (
+    id smallint DEFAULT 1 NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    discord_guild_id text,
+    discord_channel_id text,
+    room_row_id integer,
+    tag_map jsonb DEFAULT '[]'::jsonb NOT NULL,
+    out_cursor text,
+    in_cursor bigint DEFAULT 0 NOT NULL,
+    paired_at timestamp with time zone,
+    paused_at timestamp with time zone,
+    paused_by text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by text,
+    carry_discord_files boolean DEFAULT true NOT NULL,
+    discord_bytes_hour bigint DEFAULT 524288000 NOT NULL,
+    discord_bytes_author_hour bigint DEFAULT 52428800 NOT NULL,
+    CONSTRAINT forum_mirror_discord_bytes_author_hour_check CHECK ((discord_bytes_author_hour >= 0)),
+    CONSTRAINT forum_mirror_discord_bytes_hour_check CHECK ((discord_bytes_hour >= 0)),
+    CONSTRAINT forum_mirror_discord_channel_id_check CHECK ((discord_channel_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_discord_guild_id_check CHECK ((discord_guild_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_id_check CHECK ((id = 1)),
+    CONSTRAINT forum_mirror_in_cursor_check CHECK ((in_cursor >= 0)),
+    CONSTRAINT forum_mirror_tag_map_check CHECK ((jsonb_typeof(tag_map) = 'array'::text))
+);
+
+--
+-- Name: TABLE forum_mirror; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.forum_mirror IS 'v188: the forum mirror''s one pairing (a site forum ↔ a Discord forum channel), its switch (off by default) and read positions.';
+
+--
+-- Name: forum_mirror_faces; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_faces (
+    matrix_id text NOT NULL,
+    face_key text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT forum_mirror_faces_face_key_check CHECK ((face_key ~ '^[A-Za-z0-9_-]{32}$'::text))
+);
+
+--
+-- Name: TABLE forum_mirror_faces; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.forum_mirror_faces IS 'v188: the random key Discord fetches a mirrored site author''s picture by.';
+
+--
+-- Name: forum_mirror_items; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_items (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    origin text NOT NULL,
+    post_id bigint,
+    matrix_room_id text NOT NULL,
+    matrix_event_id text NOT NULL,
+    discord_thread_id text NOT NULL,
+    discord_message_id text NOT NULL,
+    discord_webhook_id text,
+    content jsonb,
+    removed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT forum_mirror_items_check CHECK (((kind = 'post'::text) = (post_id IS NULL))),
+    CONSTRAINT forum_mirror_items_check1 CHECK (((kind = 'comment'::text) OR (discord_message_id = discord_thread_id))),
+    CONSTRAINT forum_mirror_items_discord_message_id_check CHECK ((discord_message_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_items_discord_thread_id_check CHECK ((discord_thread_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_items_discord_webhook_id_check CHECK ((discord_webhook_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_items_kind_check CHECK ((kind = ANY (ARRAY['post'::text, 'comment'::text]))),
+    CONSTRAINT forum_mirror_items_origin_check CHECK ((origin = ANY (ARRAY['site'::text, 'discord'::text])))
+);
+
+--
+-- Name: TABLE forum_mirror_items; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.forum_mirror_items IS 'v188: one row per mirrored post or comment (site event ↔ Discord message) with the side it came from; an echo is never sent back.';
+
+--
+-- Name: forum_mirror_items_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.forum_mirror_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: forum_mirror_items_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.forum_mirror_items_id_seq OWNED BY site.forum_mirror_items.id;
+
+--
+-- Name: forum_mirror_jobs; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_jobs (
+    id bigint NOT NULL,
+    direction text NOT NULL,
+    op text NOT NULL,
+    source_key text NOT NULL,
+    payload jsonb NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    reason text,
+    tries integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    done_at timestamp with time zone,
+    CONSTRAINT forum_mirror_jobs_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT forum_mirror_jobs_op_check CHECK ((op = ANY (ARRAY['post'::text, 'comment'::text, 'edit'::text, 'delete'::text, 'retitle'::text, 'react'::text, 'unreact'::text]))),
+    CONSTRAINT forum_mirror_jobs_reason_check CHECK ((char_length(reason) <= 300)),
+    CONSTRAINT forum_mirror_jobs_source_key_check CHECK (((char_length(source_key) >= 1) AND (char_length(source_key) <= 300))),
+    CONSTRAINT forum_mirror_jobs_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'done'::text, 'skipped'::text, 'filtered'::text, 'banned'::text, 'limited'::text, 'refused'::text, 'failed'::text, 'unsure'::text]))),
+    CONSTRAINT forum_mirror_jobs_tries_check CHECK ((tries >= 0))
+);
+
+--
+-- Name: TABLE forum_mirror_jobs; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.forum_mirror_jobs IS 'v188: one row per source event to mirror, its state and the fixed reason it was not mirrored; kept 30 days.';
+
+--
+-- Name: forum_mirror_jobs_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.forum_mirror_jobs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: forum_mirror_jobs_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.forum_mirror_jobs_id_seq OWNED BY site.forum_mirror_jobs.id;
+
+--
+-- Name: forum_mirror_media; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_media (
+    mxc text NOT NULL,
+    item_id bigint,
+    matrix_event_id text,
+    source_key text NOT NULL,
+    discord_user_id text,
+    bytes bigint DEFAULT 0 NOT NULL,
+    state text DEFAULT 'kept'::text NOT NULL,
+    reason text,
+    tries integer DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    purged_at timestamp with time zone,
+    CONSTRAINT forum_mirror_media_bytes_check CHECK ((bytes >= 0)),
+    CONSTRAINT forum_mirror_media_discord_user_id_check CHECK ((discord_user_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_media_mxc_check CHECK ((mxc ~ '^mxc://[^/[:space:]]+/[A-Za-z0-9_-]+$'::text)),
+    CONSTRAINT forum_mirror_media_reason_check CHECK ((char_length(reason) <= 300)),
+    CONSTRAINT forum_mirror_media_source_key_check CHECK (((length(source_key) >= 1) AND (length(source_key) <= 300))),
+    CONSTRAINT forum_mirror_media_state_check CHECK ((state = ANY (ARRAY['kept'::text, 'purge'::text, 'purged'::text, 'byhand'::text]))),
+    CONSTRAINT forum_mirror_media_tries_check CHECK ((tries >= 0))
+);
+
+--
+-- Name: forum_mirror_parts; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_parts (
+    id bigint NOT NULL,
+    item_id bigint NOT NULL,
+    ordinal integer NOT NULL,
+    matrix_event_id text NOT NULL,
+    removed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT forum_mirror_parts_ordinal_check CHECK ((ordinal >= 1))
+);
+
+--
+-- Name: forum_mirror_parts_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.forum_mirror_parts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: forum_mirror_parts_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.forum_mirror_parts_id_seq OWNED BY site.forum_mirror_parts.id;
+
+--
+-- Name: forum_mirror_reactions; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.forum_mirror_reactions (
+    id bigint NOT NULL,
+    item_id bigint NOT NULL,
+    direction text NOT NULL,
+    emoji_key text NOT NULL,
+    site_event_id text,
+    sender_matrix_id text,
+    written_as text,
+    discord_user_id text,
+    removed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT forum_mirror_reactions_check CHECK (((direction = 'in'::text) OR (discord_user_id IS NULL))),
+    CONSTRAINT forum_mirror_reactions_check1 CHECK (((direction = 'out'::text) OR (discord_user_id IS NOT NULL))),
+    CONSTRAINT forum_mirror_reactions_direction_check CHECK ((direction = ANY (ARRAY['out'::text, 'in'::text]))),
+    CONSTRAINT forum_mirror_reactions_discord_user_id_check CHECK ((discord_user_id ~ '^[0-9]{17,20}$'::text)),
+    CONSTRAINT forum_mirror_reactions_emoji_key_check CHECK (((length(emoji_key) >= 1) AND (length(emoji_key) <= 300)))
+);
+
+--
+-- Name: forum_mirror_reactions_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.forum_mirror_reactions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: forum_mirror_reactions_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.forum_mirror_reactions_id_seq OWNED BY site.forum_mirror_reactions.id;
 
 --
 -- Name: forum_pins; Type: TABLE; Schema: site; Owner: -
@@ -1086,6 +1447,49 @@ CREATE TABLE site.instance_secrets (
 );
 
 --
+-- Name: ledger_credits; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.ledger_credits (
+    spend_id text NOT NULL,
+    kind text NOT NULL,
+    payload jsonb,
+    amount_cents integer NOT NULL,
+    currency text NOT NULL,
+    paid_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_outcome text,
+    delivered_at timestamp with time zone,
+    refused_at timestamp with time zone,
+    settled_at timestamp with time zone,
+    settled_by text,
+    CONSTRAINT ledger_credits_kind_check CHECK ((kind = ANY (ARRAY['donation'::text, 'gift'::text, 'sub'::text]))),
+    CONSTRAINT ledger_credits_payload_check CHECK (((payload IS NOT NULL) OR (delivered_at IS NOT NULL) OR (settled_at IS NOT NULL))),
+    CONSTRAINT ledger_credits_settled_check CHECK (((settled_at IS NULL) OR ((refused_at IS NOT NULL) AND (settled_by IS NOT NULL)))),
+    CONSTRAINT ledger_credits_spend_id_check CHECK (((length(spend_id) >= 1) AND (length(spend_id) <= 200)))
+);
+
+--
+-- Name: TABLE ledger_credits; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.ledger_credits IS 'v193: one row per recorded payment''s support-ledger credit (the /chat/event spendId). Owed until delivered_at; web ledgerCredits.ts writes and sweeps it. Rows from before v193 do not exist (treated as delivered).';
+
+--
+-- Name: COLUMN ledger_credits.settled_at; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.ledger_credits.settled_at IS 'v194: an admin marked this refused credit settled by hand (dealt with outside the site). Not a delivery; never sent again. delivered_at beside it: a send already in flight landed after.';
+
+--
+-- Name: COLUMN ledger_credits.settled_by; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.ledger_credits.settled_by IS 'v194: the account id of the admin who marked it settled by hand.';
+
+--
 -- Name: lockdown; Type: TABLE; Schema: site; Owner: -
 --
 
@@ -1309,8 +1713,16 @@ CREATE TABLE site.pinned_messages (
     pinned_by text,
     active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    unpinned_at timestamp with time zone
+    unpinned_at timestamp with time zone,
+    ended_by text,
+    CONSTRAINT pinned_messages_ended_by_check CHECK (((ended_by IS NULL) OR ((ended_by = ANY (ARRAY['replaced'::text, 'expired'::text, 'takedown'::text])) AND (NOT active))))
 );
+
+--
+-- Name: COLUMN pinned_messages.ended_by; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.pinned_messages.ended_by IS 'How the pin ended: replaced | expired | takedown; NULL while active (and on pins that ended before v186). Home''s Highlights shows only active, replaced and expired pins.';
 
 --
 -- Name: pinned_messages_id_seq; Type: SEQUENCE; Schema: site; Owner: -
@@ -1398,6 +1810,97 @@ CREATE SEQUENCE site.platform_mod_actions_id_seq
 ALTER SEQUENCE site.platform_mod_actions_id_seq OWNED BY site.platform_mod_actions.id;
 
 --
+-- Name: platform_mod_events; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.platform_mod_events (
+    id bigint NOT NULL,
+    platform text NOT NULL,
+    kind text NOT NULL,
+    platform_user_id text,
+    canonical_id text NOT NULL,
+    username text,
+    duration_seconds integer,
+    expires_at timestamp with time zone,
+    by_platform_user_id text,
+    by_name text,
+    platform_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    mod_log_id bigint NOT NULL,
+    dismissed_by text,
+    dismissed_at timestamp with time zone,
+    answered_at timestamp with time zone,
+    CONSTRAINT platform_mod_events_check CHECK (((dismissed_by IS NULL) = (dismissed_at IS NULL))),
+    CONSTRAINT platform_mod_events_duration_seconds_check CHECK (((duration_seconds IS NULL) OR (duration_seconds > 0))),
+    CONSTRAINT platform_mod_events_kind_check CHECK ((kind = ANY (ARRAY['ban'::text, 'timeout'::text, 'unban'::text, 'removed'::text]))),
+    CONSTRAINT platform_mod_events_platform_check CHECK ((platform = ANY (ARRAY['twitch'::text, 'kick'::text, 'youtube'::text])))
+);
+
+--
+-- Name: platform_mod_events_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.platform_mod_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: platform_mod_events_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.platform_mod_events_id_seq OWNED BY site.platform_mod_events.id;
+
+--
+-- Name: platform_purge_calls; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.platform_purge_calls (
+    id bigint NOT NULL,
+    platform text NOT NULL,
+    batch_id uuid NOT NULL,
+    message_id text NOT NULL,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_purge_calls_platform_check CHECK ((platform = ANY (ARRAY['kick'::text, 'youtube'::text])))
+);
+
+--
+-- Name: platform_purge_calls_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.platform_purge_calls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: platform_purge_calls_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.platform_purge_calls_id_seq OWNED BY site.platform_purge_calls.id;
+
+--
+-- Name: platform_purge_items; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.platform_purge_items (
+    batch_id uuid NOT NULL,
+    platform text NOT NULL,
+    message_id text NOT NULL,
+    target_id text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    tries smallint DEFAULT 0 NOT NULL,
+    attempted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_purge_items_platform_check CHECK ((platform = ANY (ARRAY['kick'::text, 'youtube'::text]))),
+    CONSTRAINT platform_purge_items_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sending'::text, 'deleted'::text, 'gone'::text, 'failed'::text, 'stuck'::text])))
+);
+
+--
 -- Name: player_source_snapshots; Type: TABLE; Schema: site; Owner: -
 --
 
@@ -1411,6 +1914,18 @@ CREATE TABLE site.player_source_snapshots (
     folded integer DEFAULT 0 NOT NULL,
     native integer DEFAULT 0 NOT NULL,
     kick integer DEFAULT 0 NOT NULL
+);
+
+--
+-- Name: prelink_marks; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.prelink_marks (
+    matrix_id text NOT NULL,
+    platform text NOT NULL,
+    platform_id text NOT NULL,
+    kind text NOT NULL,
+    marked_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 --
@@ -1428,6 +1943,271 @@ CREATE TABLE site.presence (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT presence_status_chk CHECK ((status = ANY (ARRAY['online'::text, 'idle'::text, 'dnd'::text, 'invisible'::text])))
 );
+
+--
+-- Name: provider_tokens; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.provider_tokens (
+    provider text NOT NULL,
+    access_token text,
+    refresh_token text,
+    expires_at timestamp with time zone,
+    seed_hash text,
+    refreshed_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    renewing_until timestamp with time zone,
+    CONSTRAINT provider_tokens_provider_check CHECK ((provider = 'patreon'::text))
+);
+
+--
+-- Name: TABLE provider_tokens; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.provider_tokens IS 'v192: a service''s creator/owner token pair the site keeps renewed (Patreon: the campaign''s members are read with it). Encrypted (web tokenCrypto.ts). web/app/lib/patreonApi.ts is the only writer.';
+
+--
+-- Name: push_address_deliveries; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_address_deliveries (
+    event_id bigint NOT NULL,
+    address_id bigint NOT NULL,
+    status text NOT NULL,
+    tries smallint DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone,
+    last_error text,
+    done_at timestamp with time zone,
+    held_until timestamp with time zone,
+    CONSTRAINT push_address_deliveries_check CHECK (((status = 'held'::text) = (held_until IS NOT NULL))),
+    CONSTRAINT push_address_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text, 'expired'::text, 'held'::text])))
+);
+
+--
+-- Name: TABLE push_address_deliveries; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_address_deliveries IS 'v184: the send queue for people''s own push addresses (same lease as site.push_deliveries).';
+
+--
+-- Name: push_addresses; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_addresses (
+    id bigint NOT NULL,
+    matrix_id text NOT NULL,
+    url text NOT NULL,
+    token text,
+    state text DEFAULT 'unconfirmed'::text NOT NULL,
+    code_hash text,
+    code_expires_at timestamp with time zone,
+    code_tries smallint DEFAULT 0 NOT NULL,
+    kinds text[] DEFAULT '{}'::text[] NOT NULL,
+    matrix_pushkey text,
+    matrix_pushkey_hash text,
+    pusher_device text,
+    pusher_session uuid,
+    fails smallint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    confirmed_at timestamp with time zone,
+    last_test_at timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_failure_at timestamp with time zone,
+    last_error text,
+    CONSTRAINT push_addresses_code_hash_check CHECK (((code_hash IS NULL) OR (char_length(code_hash) = 43))),
+    CONSTRAINT push_addresses_kinds_check CHECK ((kinds <@ ARRAY['golive'::text, 'announcement'::text, 'dm'::text, 'mention'::text, 'report'::text])),
+    CONSTRAINT push_addresses_pushkey_check CHECK ((((matrix_pushkey IS NULL) = (matrix_pushkey_hash IS NULL)) AND ((matrix_pushkey_hash IS NULL) OR (char_length(matrix_pushkey_hash) = 43)))),
+    CONSTRAINT push_addresses_state_check CHECK ((state = ANY (ARRAY['unconfirmed'::text, 'on'::text, 'stopped'::text]))),
+    CONSTRAINT push_addresses_url_check CHECK (((char_length(url) >= 12) AND (char_length(url) <= 300)))
+);
+
+--
+-- Name: TABLE push_addresses; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_addresses IS 'v184: a person''s own push address (an ntfy topic), used only after the code from a test was typed back; token encrypted, never sent out.';
+
+--
+-- Name: push_addresses_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.push_addresses_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: push_addresses_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.push_addresses_id_seq OWNED BY site.push_addresses.id;
+
+--
+-- Name: push_deliveries; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_deliveries (
+    event_id bigint NOT NULL,
+    subscription_id bigint NOT NULL,
+    status text NOT NULL,
+    tries smallint DEFAULT 0 NOT NULL,
+    next_at timestamp with time zone,
+    last_error text,
+    done_at timestamp with time zone,
+    held_until timestamp with time zone,
+    CONSTRAINT push_deliveries_held_check CHECK (((status = 'held'::text) = (held_until IS NOT NULL))),
+    CONSTRAINT push_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text, 'expired'::text, 'held'::text])))
+);
+
+--
+-- Name: TABLE push_deliveries; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_deliveries IS 'The notification send queue (v182): one row per event and device; pending rows are claimed under a lease.';
+
+--
+-- Name: COLUMN push_deliveries.held_until; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.push_deliveries.held_until IS 'v184: a delivery held for quiet hours (status held) waits for the summary at this instant.';
+
+--
+-- Name: push_events; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_events (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    stream_id text,
+    announcement_id bigint,
+    payload jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    report_id bigint,
+    source_key text,
+    room_id text,
+    CONSTRAINT push_events_kind_check CHECK ((kind = ANY (ARRAY['golive'::text, 'announcement'::text, 'dm'::text, 'mention'::text, 'report'::text, 'summary'::text]))),
+    CONSTRAINT push_events_source_check CHECK ((((kind = 'golive'::text) = (stream_id IS NOT NULL)) AND ((kind = 'announcement'::text) = (announcement_id IS NOT NULL)) AND ((kind = 'report'::text) = (report_id IS NOT NULL)) AND ((kind = ANY (ARRAY['dm'::text, 'mention'::text, 'summary'::text])) = (source_key IS NOT NULL)) AND ((kind = ANY (ARRAY['dm'::text, 'mention'::text])) = (room_id IS NOT NULL)) AND ((source_key IS NULL) OR (char_length(source_key) <= 300)) AND ((room_id IS NULL) OR (char_length(room_id) <= 255))))
+);
+
+--
+-- Name: TABLE push_events; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_events IS 'What is sent as a notification (v182): one per go-live event, one per admin announcement; the payload is fixed when it is taken.';
+
+--
+-- Name: push_events_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.push_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: push_events_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.push_events_id_seq OWNED BY site.push_events.id;
+
+--
+-- Name: push_person; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_person (
+    matrix_id text NOT NULL,
+    quiet_zone text,
+    quiet_start smallint,
+    quiet_end smallint,
+    tests_day date,
+    tests_n smallint DEFAULT 0 NOT NULL,
+    viewing_rooms text[],
+    viewing_until timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT push_person_quiet_check CHECK ((((quiet_zone IS NULL) = (quiet_start IS NULL)) AND ((quiet_start IS NULL) = (quiet_end IS NULL)) AND ((quiet_start IS NULL) OR (quiet_start <> quiet_end)))),
+    CONSTRAINT push_person_quiet_end_check CHECK (((quiet_end IS NULL) OR ((quiet_end >= 0) AND (quiet_end <= 1439)))),
+    CONSTRAINT push_person_quiet_start_check CHECK (((quiet_start IS NULL) OR ((quiet_start >= 0) AND (quiet_start <= 1439)))),
+    CONSTRAINT push_person_quiet_zone_check CHECK (((quiet_zone IS NULL) OR ((char_length(quiet_zone) >= 1) AND (char_length(quiet_zone) <= 64)))),
+    CONSTRAINT push_person_viewing_rooms_check CHECK (((viewing_rooms IS NULL) OR (cardinality(viewing_rooms) <= 8)))
+);
+
+--
+-- Name: TABLE push_person; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_person IS 'v184: a person''s own notification settings (quiet hours, their zone), the day''s test sends to their own addresses, the rooms on screen.';
+
+--
+-- Name: push_subscriptions; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.push_subscriptions (
+    id bigint NOT NULL,
+    matrix_id text NOT NULL,
+    session_id uuid NOT NULL,
+    endpoint text NOT NULL,
+    p256dh text NOT NULL,
+    auth text NOT NULL,
+    server_key text NOT NULL,
+    kinds text[] DEFAULT '{golive,announcement}'::text[] NOT NULL,
+    label text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_success_at timestamp with time zone,
+    last_failure_at timestamp with time zone,
+    last_error text,
+    matrix_pushkey text,
+    matrix_pushkey_hash text,
+    pusher_device text,
+    viewing_rooms text[],
+    viewing_until timestamp with time zone,
+    CONSTRAINT push_subscriptions_auth_check CHECK (((char_length(auth) >= 16) AND (char_length(auth) <= 32))),
+    CONSTRAINT push_subscriptions_endpoint_check CHECK (((char_length(endpoint) >= 12) AND (char_length(endpoint) <= 1000))),
+    CONSTRAINT push_subscriptions_kinds_check CHECK ((kinds <@ ARRAY['golive'::text, 'announcement'::text, 'dm'::text, 'mention'::text, 'report'::text])),
+    CONSTRAINT push_subscriptions_label_check CHECK (((label IS NULL) OR (char_length(label) <= 80))),
+    CONSTRAINT push_subscriptions_p256dh_check CHECK (((char_length(p256dh) >= 80) AND (char_length(p256dh) <= 100))),
+    CONSTRAINT push_subscriptions_pushkey_check CHECK ((((matrix_pushkey IS NULL) = (matrix_pushkey_hash IS NULL)) AND ((matrix_pushkey_hash IS NULL) OR (char_length(matrix_pushkey_hash) = 43)) AND ((viewing_rooms IS NULL) OR (cardinality(viewing_rooms) <= 8)))),
+    CONSTRAINT push_subscriptions_server_key_check CHECK (((char_length(server_key) >= 80) AND (char_length(server_key) <= 100)))
+);
+
+--
+-- Name: TABLE push_subscriptions; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.push_subscriptions IS 'Devices a signed-in person turned notifications on for (v182, web push/). Ends with the sign-in it was made in (session_id cascade).';
+
+--
+-- Name: COLUMN push_subscriptions.matrix_pushkey; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.push_subscriptions.matrix_pushkey IS 'v183: the Matrix pusher''s pushkey, encrypted like the Matrix tokens; NULL = no pusher (no dm/mention kind).';
+
+--
+-- Name: COLUMN push_subscriptions.matrix_pushkey_hash; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.push_subscriptions.matrix_pushkey_hash IS 'v183: sha256 (base64url) of the pushkey — how the push gateway finds the device; unknown = rejected.';
+
+--
+-- Name: push_subscriptions_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.push_subscriptions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: push_subscriptions_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.push_subscriptions_id_seq OWNED BY site.push_subscriptions.id;
 
 --
 -- Name: radio_likes; Type: TABLE; Schema: site; Owner: -
@@ -1620,6 +2400,43 @@ CREATE TABLE site.store_prices (
 );
 
 --
+-- Name: stream_title_sets; Type: TABLE; Schema: site; Owner: -
+--
+
+CREATE TABLE site.stream_title_sets (
+    id bigint NOT NULL,
+    platform text NOT NULL,
+    title text NOT NULL,
+    matrix_id text NOT NULL,
+    set_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT stream_title_sets_platform_check CHECK ((platform = ANY (ARRAY['twitch'::text, 'youtube'::text, 'kick'::text, 'streamplace'::text]))),
+    CONSTRAINT stream_title_sets_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 1000)))
+);
+
+--
+-- Name: TABLE stream_title_sets; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON TABLE site.stream_title_sets IS 'v185: a title the site sent to a platform (Stream info) and the admin it was sent for; an own-account go-live post carries a title only when its newest row is that admin''s.';
+
+--
+-- Name: stream_title_sets_id_seq; Type: SEQUENCE; Schema: site; Owner: -
+--
+
+CREATE SEQUENCE site.stream_title_sets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: stream_title_sets_id_seq; Type: SEQUENCE OWNED BY; Schema: site; Owner: -
+--
+
+ALTER SEQUENCE site.stream_title_sets_id_seq OWNED BY site.stream_title_sets.id;
+
+--
 -- Name: stripe_customers; Type: TABLE; Schema: site; Owner: -
 --
 
@@ -1650,6 +2467,7 @@ CREATE TABLE site.subscription_accounts (
     matrix_id text NOT NULL,
     linked_at timestamp with time zone DEFAULT now() NOT NULL,
     linked_via text NOT NULL,
+    unlinking_at timestamp with time zone,
     CONSTRAINT subscription_accounts_linked_via_check CHECK ((linked_via = ANY (ARRAY['oauth'::text, 'code'::text, 'owner-approved'::text]))),
     CONSTRAINT subscription_accounts_provider_check CHECK ((provider = ANY (ARRAY['stripe'::text, 'paypal'::text, 'patreon'::text, 'kofi'::text, 'twitch'::text, 'kick'::text])))
 );
@@ -1700,6 +2518,8 @@ CREATE TABLE site.subscription_events (
     body jsonb,
     applied_at timestamp with time zone,
     outcome text,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone,
     CONSTRAINT subscription_events_outcome_check CHECK (((outcome IS NULL) OR (outcome = ANY (ARRAY['applied'::text, 'stale'::text, 'unclaimed'::text, 'ignored'::text])) OR (outcome ~~ 'failed:%'::text))),
     CONSTRAINT subscription_events_provider_check CHECK ((provider = ANY (ARRAY['stripe'::text, 'paypal'::text, 'patreon'::text, 'kofi'::text, 'twitch'::text, 'kick'::text])))
 );
@@ -2076,7 +2896,8 @@ CREATE TABLE site.users (
     bio text,
     deleted_at timestamp with time zone,
     show_links boolean DEFAULT false NOT NULL,
-    is_staff boolean DEFAULT false NOT NULL
+    is_staff boolean DEFAULT false NOT NULL,
+    tip_hide_styling boolean DEFAULT false NOT NULL
 );
 
 --
@@ -2321,6 +3142,21 @@ CREATE TABLE stream.erased_restrictions (
 );
 
 --
+-- Name: go_live_events; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.go_live_events (
+    stream_id text NOT NULL,
+    at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: TABLE go_live_events; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON TABLE stream.go_live_events IS 'One row per stream that went live (v181, stream-api go-live.js); a session opening within an hour of the last one''s end has none.';
+
+--
 -- Name: links; Type: TABLE; Schema: stream; Owner: -
 --
 
@@ -2380,6 +3216,30 @@ CREATE TABLE stream.nameidx (
     name_lower text NOT NULL,
     canonical text NOT NULL
 );
+
+--
+-- Name: patreon_pledges; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.patreon_pledges (
+    member_id text NOT NULL,
+    pledge_start timestamp with time zone NOT NULL,
+    first_event text NOT NULL,
+    first_charge_status text,
+    seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    credited_at timestamp with time zone,
+    credited_charge_date timestamp with time zone,
+    reversed_at timestamp with time zone,
+    credited_cents integer,
+    credited_event_id text,
+    CONSTRAINT patreon_pledges_credit_complete CHECK ((((credited_at IS NULL) = (credited_charge_date IS NULL)) AND ((credited_at IS NULL) = (credited_cents IS NULL)) AND ((credited_at IS NULL) = (credited_event_id IS NULL)) AND ((credited_cents IS NULL) OR (credited_cents > 0))))
+);
+
+--
+-- Name: TABLE patreon_pledges; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON TABLE stream.patreon_pledges IS 'Patreon pledge chains seen starting (member id + pledge_relationship_start): the evidence a later Paid charge is a new pledge, and which charge was credited. stream-api patreon-pledges.js is the only writer.';
 
 --
 -- Name: poll_votes; Type: TABLE; Schema: stream; Owner: -
@@ -2561,7 +3421,10 @@ CREATE TABLE stream.timer_state (
     night_blocks jsonb,
     night_overflow_cents integer DEFAULT 0 NOT NULL,
     night_started_at timestamp with time zone,
-    CONSTRAINT timer_state_id_check CHECK ((id = 1))
+    paused_by text,
+    running_since timestamp with time zone,
+    CONSTRAINT timer_state_id_check CHECK ((id = 1)),
+    CONSTRAINT timer_state_paused_by_check CHECK (((paused_by IS NULL) OR (paused_by = ANY (ARRAY['hand'::text, 'liveness'::text, 'scene'::text]))))
 );
 
 --
@@ -2569,6 +3432,18 @@ CREATE TABLE stream.timer_state (
 --
 
 COMMENT ON COLUMN stream.timer_state.lock_at_zero IS 'LEGACY (v111): retired by Fund the Night — kept for pre-v111 rollback only.';
+
+--
+-- Name: COLUMN timer_state.paused_by; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON COLUMN stream.timer_state.paused_by IS 'v195: who holds the clock paused (hand | liveness | scene); NULL while it runs.';
+
+--
+-- Name: COLUMN timer_state.running_since; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON COLUMN stream.timer_state.running_since IS 'v195: when the current running stretch began; NULL while paused. Bounds the liveness refund.';
 
 --
 -- Name: unpriced_support; Type: TABLE; Schema: stream; Owner: -
@@ -2621,7 +3496,6 @@ CREATE TABLE stream.user_stats (
     name text DEFAULT ''::text NOT NULL,
     activity bigint DEFAULT 0 NOT NULL,
     streams bigint DEFAULT 0 NOT NULL,
-    support numeric(10,2) DEFAULT 0 NOT NULL,
     karma double precision DEFAULT 0.5 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     is_member boolean DEFAULT false NOT NULL,
@@ -2634,7 +3508,6 @@ CREATE TABLE stream.user_stats (
     karma_pct integer,
     intelligence_tier text,
     regularity_tier text,
-    support_tier text,
     temperament_label text,
     word_count_tier text
 );
@@ -2688,6 +3561,87 @@ CREATE SEQUENCE stream.viewer_snapshots_id_seq
 --
 
 ALTER SEQUENCE stream.viewer_snapshots_id_seq OWNED BY stream.viewer_snapshots.id;
+
+--
+-- Name: webhook_deliveries; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.webhook_deliveries (
+    id uuid NOT NULL,
+    endpoint_id bigint NOT NULL,
+    event text NOT NULL,
+    body text NOT NULL,
+    status text NOT NULL,
+    tries smallint DEFAULT 0 NOT NULL,
+    last_code smallint,
+    last_error text,
+    next_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    done_at timestamp with time zone,
+    CONSTRAINT webhook_deliveries_body_check CHECK ((octet_length(body) <= 16384)),
+    CONSTRAINT webhook_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'failed'::text, 'dropped'::text])))
+);
+
+--
+-- Name: TABLE webhook_deliveries; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON TABLE stream.webhook_deliveries IS 'Webhook deliveries (v177): pending rows are the queue (a restart resumes them), finished rows the log (newest 50 per endpoint kept).';
+
+--
+-- Name: webhook_endpoints; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.webhook_endpoints (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    url text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    events text[] DEFAULT '{}'::text[] NOT NULL,
+    secret_ct text NOT NULL,
+    failing_since timestamp with time zone,
+    created_by text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT webhook_endpoints_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 40))),
+    CONSTRAINT webhook_endpoints_secret_ct_check CHECK ((secret_ct ~~ 'v1:%'::text)),
+    CONSTRAINT webhook_endpoints_url_check CHECK (((char_length(url) <= 500) AND (url ~~ 'https://%'::text)))
+);
+
+--
+-- Name: TABLE webhook_endpoints; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON TABLE stream.webhook_endpoints IS 'Webhook output endpoints (v177, ADR 0147). secret_ct: the random signing secret, encrypted under INSTANCE_MASTER_KEY (AAD webhook-endpoint:<id>).';
+
+--
+-- Name: webhook_endpoints_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.webhook_endpoints_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: webhook_endpoints_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.webhook_endpoints_id_seq OWNED BY stream.webhook_endpoints.id;
+
+--
+-- Name: admin_nicknames id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.admin_nicknames ALTER COLUMN id SET DEFAULT nextval('site.admin_nicknames_id_seq'::regclass);
+
+--
+-- Name: announcements id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.announcements ALTER COLUMN id SET DEFAULT nextval('site.announcements_id_seq'::regclass);
 
 --
 -- Name: automod_held id; Type: DEFAULT; Schema: site; Owner: -
@@ -2744,6 +3698,30 @@ ALTER TABLE ONLY site.community_runs ALTER COLUMN id SET DEFAULT nextval('site.c
 ALTER TABLE ONLY site.community_spaces ALTER COLUMN id SET DEFAULT nextval('site.community_spaces_id_seq'::regclass);
 
 --
+-- Name: forum_mirror_items id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_items ALTER COLUMN id SET DEFAULT nextval('site.forum_mirror_items_id_seq'::regclass);
+
+--
+-- Name: forum_mirror_jobs id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_jobs ALTER COLUMN id SET DEFAULT nextval('site.forum_mirror_jobs_id_seq'::regclass);
+
+--
+-- Name: forum_mirror_parts id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_parts ALTER COLUMN id SET DEFAULT nextval('site.forum_mirror_parts_id_seq'::regclass);
+
+--
+-- Name: forum_mirror_reactions id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_reactions ALTER COLUMN id SET DEFAULT nextval('site.forum_mirror_reactions_id_seq'::regclass);
+
+--
 -- Name: instance_history id; Type: DEFAULT; Schema: site; Owner: -
 --
 
@@ -2768,6 +3746,36 @@ ALTER TABLE ONLY site.pinned_messages ALTER COLUMN id SET DEFAULT nextval('site.
 ALTER TABLE ONLY site.platform_mod_actions ALTER COLUMN id SET DEFAULT nextval('site.platform_mod_actions_id_seq'::regclass);
 
 --
+-- Name: platform_mod_events id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.platform_mod_events ALTER COLUMN id SET DEFAULT nextval('site.platform_mod_events_id_seq'::regclass);
+
+--
+-- Name: platform_purge_calls id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.platform_purge_calls ALTER COLUMN id SET DEFAULT nextval('site.platform_purge_calls_id_seq'::regclass);
+
+--
+-- Name: push_addresses id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_addresses ALTER COLUMN id SET DEFAULT nextval('site.push_addresses_id_seq'::regclass);
+
+--
+-- Name: push_events id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events ALTER COLUMN id SET DEFAULT nextval('site.push_events_id_seq'::regclass);
+
+--
+-- Name: push_subscriptions id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_subscriptions ALTER COLUMN id SET DEFAULT nextval('site.push_subscriptions_id_seq'::regclass);
+
+--
 -- Name: reports id; Type: DEFAULT; Schema: site; Owner: -
 --
 
@@ -2790,6 +3798,12 @@ ALTER TABLE ONLY site.rss_items ALTER COLUMN id SET DEFAULT nextval('site.rss_it
 --
 
 ALTER TABLE ONLY site.sticker_boosts ALTER COLUMN id SET DEFAULT nextval('site.sticker_boosts_id_seq'::regclass);
+
+--
+-- Name: stream_title_sets id; Type: DEFAULT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.stream_title_sets ALTER COLUMN id SET DEFAULT nextval('site.stream_title_sets_id_seq'::regclass);
 
 --
 -- Name: support_tickets id; Type: DEFAULT; Schema: site; Owner: -
@@ -2864,6 +3878,12 @@ ALTER TABLE ONLY stream.unpriced_support ALTER COLUMN id SET DEFAULT nextval('st
 ALTER TABLE ONLY stream.viewer_snapshots ALTER COLUMN id SET DEFAULT nextval('stream.viewer_snapshots_id_seq'::regclass);
 
 --
+-- Name: webhook_endpoints id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.webhook_endpoints ALTER COLUMN id SET DEFAULT nextval('stream.webhook_endpoints_id_seq'::regclass);
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2892,6 +3912,13 @@ ALTER TABLE ONLY site.accounts
     ADD CONSTRAINT accounts_provider_provider_account_id_key UNIQUE (provider, provider_account_id);
 
 --
+-- Name: admin_nicknames admin_nicknames_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.admin_nicknames
+    ADD CONSTRAINT admin_nicknames_pkey PRIMARY KEY (id);
+
+--
 -- Name: ai_slots ai_slots_pkey; Type: CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -2904,6 +3931,27 @@ ALTER TABLE ONLY site.ai_slots
 
 ALTER TABLE ONLY site.ai_usage
     ADD CONSTRAINT ai_usage_pkey PRIMARY KEY (day, slot_id, connection_id, model);
+
+--
+-- Name: announcements announcements_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.announcements
+    ADD CONSTRAINT announcements_pkey PRIMARY KEY (id);
+
+--
+-- Name: announcements announcements_request_key_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.announcements
+    ADD CONSTRAINT announcements_request_key_key UNIQUE (request_key);
+
+--
+-- Name: announcements announcements_stream_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.announcements
+    ADD CONSTRAINT announcements_stream_id_key UNIQUE (stream_id);
 
 --
 -- Name: atproto_oauth_state atproto_oauth_state_pkey; Type: CONSTRAINT; Schema: site; Owner: -
@@ -3123,6 +4171,20 @@ ALTER TABLE ONLY site.device_health
     ADD CONSTRAINT device_health_pkey PRIMARY KEY (session_id);
 
 --
+-- Name: discord_puppets discord_puppets_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.discord_puppets
+    ADD CONSTRAINT discord_puppets_pkey PRIMARY KEY (discord_id);
+
+--
+-- Name: discord_puppets discord_puppets_puppet_mxid_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.discord_puppets
+    ADD CONSTRAINT discord_puppets_puppet_mxid_key UNIQUE (puppet_mxid);
+
+--
 -- Name: donations donations_pkey; Type: CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -3149,6 +4211,104 @@ ALTER TABLE ONLY site.donations
 
 ALTER TABLE ONLY site.federated_pending
     ADD CONSTRAINT federated_pending_pkey PRIMARY KEY (token);
+
+--
+-- Name: forum_mirror_faces forum_mirror_faces_face_key_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_faces
+    ADD CONSTRAINT forum_mirror_faces_face_key_key UNIQUE (face_key);
+
+--
+-- Name: forum_mirror_faces forum_mirror_faces_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_faces
+    ADD CONSTRAINT forum_mirror_faces_pkey PRIMARY KEY (matrix_id);
+
+--
+-- Name: forum_mirror_items forum_mirror_items_discord_message_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_items
+    ADD CONSTRAINT forum_mirror_items_discord_message_id_key UNIQUE (discord_message_id);
+
+--
+-- Name: forum_mirror_items forum_mirror_items_matrix_event_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_items
+    ADD CONSTRAINT forum_mirror_items_matrix_event_id_key UNIQUE (matrix_event_id);
+
+--
+-- Name: forum_mirror_items forum_mirror_items_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_items
+    ADD CONSTRAINT forum_mirror_items_pkey PRIMARY KEY (id);
+
+--
+-- Name: forum_mirror_jobs forum_mirror_jobs_direction_source_key_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_jobs
+    ADD CONSTRAINT forum_mirror_jobs_direction_source_key_key UNIQUE (direction, source_key);
+
+--
+-- Name: forum_mirror_jobs forum_mirror_jobs_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_jobs
+    ADD CONSTRAINT forum_mirror_jobs_pkey PRIMARY KEY (id);
+
+--
+-- Name: forum_mirror_media forum_mirror_media_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_media
+    ADD CONSTRAINT forum_mirror_media_pkey PRIMARY KEY (mxc);
+
+--
+-- Name: forum_mirror_parts forum_mirror_parts_item_id_ordinal_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_parts
+    ADD CONSTRAINT forum_mirror_parts_item_id_ordinal_key UNIQUE (item_id, ordinal);
+
+--
+-- Name: forum_mirror_parts forum_mirror_parts_matrix_event_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_parts
+    ADD CONSTRAINT forum_mirror_parts_matrix_event_id_key UNIQUE (matrix_event_id);
+
+--
+-- Name: forum_mirror_parts forum_mirror_parts_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_parts
+    ADD CONSTRAINT forum_mirror_parts_pkey PRIMARY KEY (id);
+
+--
+-- Name: forum_mirror forum_mirror_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror
+    ADD CONSTRAINT forum_mirror_pkey PRIMARY KEY (id);
+
+--
+-- Name: forum_mirror_reactions forum_mirror_reactions_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_reactions
+    ADD CONSTRAINT forum_mirror_reactions_pkey PRIMARY KEY (id);
+
+--
+-- Name: forum_mirror_reactions forum_mirror_reactions_site_event_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_reactions
+    ADD CONSTRAINT forum_mirror_reactions_site_event_id_key UNIQUE (site_event_id);
 
 --
 -- Name: forum_pins forum_pins_pkey; Type: CONSTRAINT; Schema: site; Owner: -
@@ -3233,6 +4393,13 @@ ALTER TABLE ONLY site.instance_secret_tests
 
 ALTER TABLE ONLY site.instance_secrets
     ADD CONSTRAINT instance_secrets_pkey PRIMARY KEY (key);
+
+--
+-- Name: ledger_credits ledger_credits_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.ledger_credits
+    ADD CONSTRAINT ledger_credits_pkey PRIMARY KEY (spend_id);
 
 --
 -- Name: lockdown lockdown_pkey; Type: CONSTRAINT; Schema: site; Owner: -
@@ -3333,11 +4500,116 @@ ALTER TABLE ONLY site.platform_mod_actions
     ADD CONSTRAINT platform_mod_actions_pkey PRIMARY KEY (id);
 
 --
+-- Name: platform_mod_events platform_mod_events_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.platform_mod_events
+    ADD CONSTRAINT platform_mod_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: platform_purge_calls platform_purge_calls_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.platform_purge_calls
+    ADD CONSTRAINT platform_purge_calls_pkey PRIMARY KEY (id);
+
+--
+-- Name: platform_purge_items platform_purge_items_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.platform_purge_items
+    ADD CONSTRAINT platform_purge_items_pkey PRIMARY KEY (batch_id, platform, message_id);
+
+--
+-- Name: prelink_marks prelink_marks_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.prelink_marks
+    ADD CONSTRAINT prelink_marks_pkey PRIMARY KEY (matrix_id, platform, platform_id);
+
+--
 -- Name: presence presence_pkey; Type: CONSTRAINT; Schema: site; Owner: -
 --
 
 ALTER TABLE ONLY site.presence
     ADD CONSTRAINT presence_pkey PRIMARY KEY (matrix_id);
+
+--
+-- Name: provider_tokens provider_tokens_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.provider_tokens
+    ADD CONSTRAINT provider_tokens_pkey PRIMARY KEY (provider);
+
+--
+-- Name: push_address_deliveries push_address_deliveries_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_address_deliveries
+    ADD CONSTRAINT push_address_deliveries_pkey PRIMARY KEY (event_id, address_id);
+
+--
+-- Name: push_addresses push_addresses_matrix_id_url_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_addresses
+    ADD CONSTRAINT push_addresses_matrix_id_url_key UNIQUE (matrix_id, url);
+
+--
+-- Name: push_addresses push_addresses_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_addresses
+    ADD CONSTRAINT push_addresses_pkey PRIMARY KEY (id);
+
+--
+-- Name: push_deliveries push_deliveries_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_deliveries
+    ADD CONSTRAINT push_deliveries_pkey PRIMARY KEY (event_id, subscription_id);
+
+--
+-- Name: push_events push_events_announcement_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_announcement_id_key UNIQUE (announcement_id);
+
+--
+-- Name: push_events push_events_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_pkey PRIMARY KEY (id);
+
+--
+-- Name: push_events push_events_stream_id_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_stream_id_key UNIQUE (stream_id);
+
+--
+-- Name: push_person push_person_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_person
+    ADD CONSTRAINT push_person_pkey PRIMARY KEY (matrix_id);
+
+--
+-- Name: push_subscriptions push_subscriptions_endpoint_key; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_subscriptions
+    ADD CONSTRAINT push_subscriptions_endpoint_key UNIQUE (endpoint);
+
+--
+-- Name: push_subscriptions push_subscriptions_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_subscriptions
+    ADD CONSTRAINT push_subscriptions_pkey PRIMARY KEY (id);
 
 --
 -- Name: radio_likes radio_likes_pkey; Type: CONSTRAINT; Schema: site; Owner: -
@@ -3415,6 +4687,13 @@ ALTER TABLE ONLY site.store_price_state
 
 ALTER TABLE ONLY site.store_prices
     ADD CONSTRAINT store_prices_pkey PRIMARY KEY (item_key);
+
+--
+-- Name: stream_title_sets stream_title_sets_pkey; Type: CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.stream_title_sets
+    ADD CONSTRAINT stream_title_sets_pkey PRIMARY KEY (id);
 
 --
 -- Name: stripe_customers stripe_customers_pkey; Type: CONSTRAINT; Schema: site; Owner: -
@@ -3641,6 +4920,13 @@ ALTER TABLE ONLY stream.erased_restrictions
     ADD CONSTRAINT erased_restrictions_pkey PRIMARY KEY (platform, platform_id);
 
 --
+-- Name: go_live_events go_live_events_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.go_live_events
+    ADD CONSTRAINT go_live_events_pkey PRIMARY KEY (stream_id);
+
+--
 -- Name: links links_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
 --
 
@@ -3674,6 +4960,20 @@ ALTER TABLE ONLY stream.message_embeddings
 
 ALTER TABLE ONLY stream.nameidx
     ADD CONSTRAINT nameidx_pkey PRIMARY KEY (name_lower);
+
+--
+-- Name: patreon_pledges patreon_pledges_one_credit_per_charge; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.patreon_pledges
+    ADD CONSTRAINT patreon_pledges_one_credit_per_charge UNIQUE (member_id, credited_charge_date);
+
+--
+-- Name: patreon_pledges patreon_pledges_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.patreon_pledges
+    ADD CONSTRAINT patreon_pledges_pkey PRIMARY KEY (member_id, pledge_start);
 
 --
 -- Name: poll_votes poll_votes_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
@@ -3753,10 +5053,48 @@ ALTER TABLE ONLY stream.viewer_snapshots
     ADD CONSTRAINT viewer_snapshots_pkey PRIMARY KEY (id);
 
 --
+-- Name: webhook_deliveries webhook_deliveries_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.webhook_deliveries
+    ADD CONSTRAINT webhook_deliveries_pkey PRIMARY KEY (id);
+
+--
+-- Name: webhook_endpoints webhook_endpoints_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.webhook_endpoints
+    ADD CONSTRAINT webhook_endpoints_pkey PRIMARY KEY (id);
+
+--
 -- Name: accounts_matrix_id_idx; Type: INDEX; Schema: site; Owner: -
 --
 
 CREATE INDEX accounts_matrix_id_idx ON site.accounts USING btree (matrix_id);
+
+--
+-- Name: admin_nicknames_canonical_key; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX admin_nicknames_canonical_key ON site.admin_nicknames USING btree (canonical_id) WHERE (canonical_id IS NOT NULL);
+
+--
+-- Name: admin_nicknames_matrix_key; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX admin_nicknames_matrix_key ON site.admin_nicknames USING btree (matrix_id) WHERE (matrix_id IS NOT NULL);
+
+--
+-- Name: announcements_created_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX announcements_created_idx ON site.announcements USING btree (created_at DESC);
+
+--
+-- Name: announcements_due_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX announcements_due_idx ON site.announcements USING btree (next_at) WHERE (status = 'pending'::text);
 
 --
 -- Name: automod_held_actionable_idx; Type: INDEX; Schema: site; Owner: -
@@ -3879,6 +5217,78 @@ CREATE INDEX donations_provider_status_idx ON site.donations USING btree (provid
 CREATE INDEX federated_pending_expires ON site.federated_pending USING btree (expires_at);
 
 --
+-- Name: forum_mirror_items_on_discord_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_items_on_discord_idx ON site.forum_mirror_items USING btree (id) WHERE ((origin = 'site'::text) AND ((removed_at IS NULL) OR (content ? 'left'::text)));
+
+--
+-- Name: forum_mirror_items_post_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_items_post_idx ON site.forum_mirror_items USING btree (post_id);
+
+--
+-- Name: forum_mirror_jobs_created_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_jobs_created_idx ON site.forum_mirror_jobs USING btree (created_at);
+
+--
+-- Name: forum_mirror_jobs_may_have_landed_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_jobs_may_have_landed_idx ON site.forum_mirror_jobs USING btree (id) WHERE ((direction = 'out'::text) AND (op = ANY (ARRAY['post'::text, 'comment'::text, 'delete'::text])) AND (state <> 'done'::text) AND (state <> 'refused'::text) AND ((state = ANY (ARRAY['unsure'::text, 'failed'::text])) OR (tries > 0)));
+
+--
+-- Name: forum_mirror_jobs_waiting_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_jobs_waiting_idx ON site.forum_mirror_jobs USING btree (next_at, id) WHERE (state = 'waiting'::text);
+
+--
+-- Name: forum_mirror_media_hour_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_media_hour_idx ON site.forum_mirror_media USING btree (created_at);
+
+--
+-- Name: forum_mirror_media_item_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_media_item_idx ON site.forum_mirror_media USING btree (item_id) WHERE (item_id IS NOT NULL);
+
+--
+-- Name: forum_mirror_media_key_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_media_key_idx ON site.forum_mirror_media USING btree (source_key);
+
+--
+-- Name: forum_mirror_media_purge_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_media_purge_idx ON site.forum_mirror_media USING btree (next_at) WHERE (state = 'purge'::text);
+
+--
+-- Name: forum_mirror_reactions_in_once; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX forum_mirror_reactions_in_once ON site.forum_mirror_reactions USING btree (item_id, discord_user_id, emoji_key) WHERE ((direction = 'in'::text) AND (removed_at IS NULL));
+
+--
+-- Name: forum_mirror_reactions_item_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_reactions_item_idx ON site.forum_mirror_reactions USING btree (item_id, direction, emoji_key) WHERE (removed_at IS NULL);
+
+--
+-- Name: forum_mirror_reactions_sender_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX forum_mirror_reactions_sender_idx ON site.forum_mirror_reactions USING btree (sender_matrix_id) WHERE (sender_matrix_id IS NOT NULL);
+
+--
 -- Name: forum_pins_room_idx; Type: INDEX; Schema: site; Owner: -
 --
 
@@ -3949,6 +5359,12 @@ CREATE INDEX idx_rss_items_title_trgm ON site.rss_items USING gin (title public.
 --
 
 CREATE INDEX instance_history_key_time ON site.instance_history USING btree (key, updated_at DESC);
+
+--
+-- Name: ledger_credits_owed; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX ledger_credits_owed ON site.ledger_credits USING btree (next_attempt_at) WHERE ((delivered_at IS NULL) AND (refused_at IS NULL));
 
 --
 -- Name: message_votes_msg_idx; Type: INDEX; Schema: site; Owner: -
@@ -4035,6 +5451,36 @@ CREATE INDEX platform_mod_actions_created_idx ON site.platform_mod_actions USING
 CREATE INDEX platform_mod_actions_target_idx ON site.platform_mod_actions USING btree (target_id, created_at DESC);
 
 --
+-- Name: platform_mod_events_account_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX platform_mod_events_account_idx ON site.platform_mod_events USING btree (platform, platform_user_id, id DESC);
+
+--
+-- Name: platform_mod_events_canonical_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX platform_mod_events_canonical_idx ON site.platform_mod_events USING btree (canonical_id, id DESC);
+
+--
+-- Name: platform_mod_events_open_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX platform_mod_events_open_idx ON site.platform_mod_events USING btree (id DESC) WHERE ((dismissed_at IS NULL) AND (answered_at IS NULL) AND (kind = ANY (ARRAY['ban'::text, 'removed'::text])));
+
+--
+-- Name: platform_purge_calls_at_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX platform_purge_calls_at_idx ON site.platform_purge_calls USING btree (platform, at);
+
+--
+-- Name: platform_purge_items_created_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX platform_purge_items_created_idx ON site.platform_purge_items USING btree (created_at);
+
+--
 -- Name: player_source_snapshots_recorded_at_idx; Type: INDEX; Schema: site; Owner: -
 --
 
@@ -4045,6 +5491,84 @@ CREATE INDEX player_source_snapshots_recorded_at_idx ON site.player_source_snaps
 --
 
 CREATE INDEX presence_last_beat_idx ON site.presence USING btree (last_beat DESC);
+
+--
+-- Name: push_address_deliveries_address_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_address_deliveries_address_idx ON site.push_address_deliveries USING btree (address_id);
+
+--
+-- Name: push_address_deliveries_due_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_address_deliveries_due_idx ON site.push_address_deliveries USING btree (next_at) WHERE (status = 'pending'::text);
+
+--
+-- Name: push_address_deliveries_held_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_address_deliveries_held_idx ON site.push_address_deliveries USING btree (held_until) WHERE (status = 'held'::text);
+
+--
+-- Name: push_addresses_pushkey_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX push_addresses_pushkey_idx ON site.push_addresses USING btree (matrix_pushkey_hash) WHERE (matrix_pushkey_hash IS NOT NULL);
+
+--
+-- Name: push_deliveries_due_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_deliveries_due_idx ON site.push_deliveries USING btree (next_at) WHERE (status = 'pending'::text);
+
+--
+-- Name: push_deliveries_held_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_deliveries_held_idx ON site.push_deliveries USING btree (held_until) WHERE (status = 'held'::text);
+
+--
+-- Name: push_deliveries_subscription_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_deliveries_subscription_idx ON site.push_deliveries USING btree (subscription_id);
+
+--
+-- Name: push_events_created_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_events_created_idx ON site.push_events USING btree (created_at);
+
+--
+-- Name: push_events_report_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX push_events_report_idx ON site.push_events USING btree (report_id);
+
+--
+-- Name: push_events_source_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX push_events_source_idx ON site.push_events USING btree (source_key);
+
+--
+-- Name: push_subscriptions_matrix_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_subscriptions_matrix_idx ON site.push_subscriptions USING btree (matrix_id);
+
+--
+-- Name: push_subscriptions_pushkey_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE UNIQUE INDEX push_subscriptions_pushkey_idx ON site.push_subscriptions USING btree (matrix_pushkey_hash) WHERE (matrix_pushkey_hash IS NOT NULL);
+
+--
+-- Name: push_subscriptions_session_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX push_subscriptions_session_idx ON site.push_subscriptions USING btree (session_id);
 
 --
 -- Name: radio_likes_track_idx; Type: INDEX; Schema: site; Owner: -
@@ -4069,6 +5593,18 @@ CREATE INDEX rss_items_published_idx ON site.rss_items USING btree (published_at
 --
 
 CREATE INDEX sticker_boosts_message_idx ON site.sticker_boosts USING btree (original_message_id);
+
+--
+-- Name: stream_title_sets_matrix_id_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX stream_title_sets_matrix_id_idx ON site.stream_title_sets USING btree (matrix_id);
+
+--
+-- Name: stream_title_sets_platform_idx; Type: INDEX; Schema: site; Owner: -
+--
+
+CREATE INDEX stream_title_sets_platform_idx ON site.stream_title_sets USING btree (platform, set_at DESC, id DESC);
 
 --
 -- Name: stripe_customers_viewer; Type: INDEX; Schema: site; Owner: -
@@ -4197,6 +5733,12 @@ CREATE INDEX idx_chat_log_handle_platform ON stream.chat_log USING btree (lower(
 CREATE INDEX idx_chat_log_message_trgm ON stream.chat_log USING gin (message public.gin_trgm_ops);
 
 --
+-- Name: idx_chat_log_name_fold; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_chat_log_name_fold ON stream.chat_log USING btree (stream.name_fold(username), created_at DESC);
+
+--
 -- Name: idx_chat_log_platform_msg; Type: INDEX; Schema: stream; Owner: -
 --
 
@@ -4293,11 +5835,30 @@ CREATE INDEX viewer_snapshots_recorded_at_idx ON stream.viewer_snapshots USING b
 CREATE INDEX viewer_snapshots_stream_id_idx ON stream.viewer_snapshots USING btree (stream_id);
 
 --
+-- Name: webhook_deliveries_due_idx; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX webhook_deliveries_due_idx ON stream.webhook_deliveries USING btree (next_at) WHERE (status = 'pending'::text);
+
+--
+-- Name: webhook_deliveries_endpoint_idx; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX webhook_deliveries_endpoint_idx ON stream.webhook_deliveries USING btree (endpoint_id, created_at DESC);
+
+--
 -- Name: accounts accounts_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
 --
 
 ALTER TABLE ONLY site.accounts
     ADD CONSTRAINT accounts_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: announcements announcements_stream_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.announcements
+    ADD CONSTRAINT announcements_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.go_live_events(stream_id) ON DELETE CASCADE;
 
 --
 -- Name: automod_held automod_held_site_msg_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
@@ -4391,6 +5952,48 @@ ALTER TABLE ONLY site.donations
     ADD CONSTRAINT donations_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE SET NULL;
 
 --
+-- Name: forum_mirror_faces forum_mirror_faces_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_faces
+    ADD CONSTRAINT forum_mirror_faces_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: forum_mirror_items forum_mirror_items_post_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_items
+    ADD CONSTRAINT forum_mirror_items_post_id_fkey FOREIGN KEY (post_id) REFERENCES site.forum_mirror_items(id) ON DELETE CASCADE;
+
+--
+-- Name: forum_mirror_media forum_mirror_media_item_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_media
+    ADD CONSTRAINT forum_mirror_media_item_id_fkey FOREIGN KEY (item_id) REFERENCES site.forum_mirror_items(id) ON DELETE SET NULL;
+
+--
+-- Name: forum_mirror_parts forum_mirror_parts_item_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_parts
+    ADD CONSTRAINT forum_mirror_parts_item_id_fkey FOREIGN KEY (item_id) REFERENCES site.forum_mirror_items(id) ON DELETE CASCADE;
+
+--
+-- Name: forum_mirror_reactions forum_mirror_reactions_item_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror_reactions
+    ADD CONSTRAINT forum_mirror_reactions_item_id_fkey FOREIGN KEY (item_id) REFERENCES site.forum_mirror_items(id) ON DELETE CASCADE;
+
+--
+-- Name: forum_mirror forum_mirror_room_row_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.forum_mirror
+    ADD CONSTRAINT forum_mirror_room_row_id_fkey FOREIGN KEY (room_row_id) REFERENCES site.community_rooms(id) ON DELETE SET NULL;
+
+--
 -- Name: forum_pins forum_pins_pinned_by_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -4461,11 +6064,102 @@ ALTER TABLE ONLY site.platform_links
     ADD CONSTRAINT platform_links_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
 
 --
+-- Name: prelink_marks prelink_marks_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.prelink_marks
+    ADD CONSTRAINT prelink_marks_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
 -- Name: presence presence_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
 --
 
 ALTER TABLE ONLY site.presence
     ADD CONSTRAINT presence_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: push_address_deliveries push_address_deliveries_address_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_address_deliveries
+    ADD CONSTRAINT push_address_deliveries_address_id_fkey FOREIGN KEY (address_id) REFERENCES site.push_addresses(id) ON DELETE CASCADE;
+
+--
+-- Name: push_address_deliveries push_address_deliveries_event_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_address_deliveries
+    ADD CONSTRAINT push_address_deliveries_event_id_fkey FOREIGN KEY (event_id) REFERENCES site.push_events(id) ON DELETE CASCADE;
+
+--
+-- Name: push_addresses push_addresses_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_addresses
+    ADD CONSTRAINT push_addresses_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: push_addresses push_addresses_pusher_session_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_addresses
+    ADD CONSTRAINT push_addresses_pusher_session_fkey FOREIGN KEY (pusher_session) REFERENCES site.user_sessions(session_id) ON UPDATE CASCADE ON DELETE SET NULL;
+
+--
+-- Name: push_deliveries push_deliveries_event_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_deliveries
+    ADD CONSTRAINT push_deliveries_event_id_fkey FOREIGN KEY (event_id) REFERENCES site.push_events(id) ON DELETE CASCADE;
+
+--
+-- Name: push_deliveries push_deliveries_subscription_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_deliveries
+    ADD CONSTRAINT push_deliveries_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES site.push_subscriptions(id) ON DELETE CASCADE;
+
+--
+-- Name: push_events push_events_announcement_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_announcement_id_fkey FOREIGN KEY (announcement_id) REFERENCES site.announcements(id) ON DELETE CASCADE;
+
+--
+-- Name: push_events push_events_report_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_report_id_fkey FOREIGN KEY (report_id) REFERENCES site.reports(id) ON DELETE CASCADE;
+
+--
+-- Name: push_events push_events_stream_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_events
+    ADD CONSTRAINT push_events_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.go_live_events(stream_id) ON DELETE CASCADE;
+
+--
+-- Name: push_person push_person_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_person
+    ADD CONSTRAINT push_person_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: push_subscriptions push_subscriptions_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_subscriptions
+    ADD CONSTRAINT push_subscriptions_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
+
+--
+-- Name: push_subscriptions push_subscriptions_session_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.push_subscriptions
+    ADD CONSTRAINT push_subscriptions_session_id_fkey FOREIGN KEY (session_id) REFERENCES site.user_sessions(session_id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 --
 -- Name: radio_likes radio_likes_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
@@ -4515,6 +6209,13 @@ ALTER TABLE ONLY site.sticker_boosts
 
 ALTER TABLE ONLY site.sticker_boosts
     ADD CONSTRAINT sticker_boosts_original_message_id_fkey FOREIGN KEY (original_message_id) REFERENCES site.chat_messages(id) ON DELETE CASCADE;
+
+--
+-- Name: stream_title_sets stream_title_sets_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
+--
+
+ALTER TABLE ONLY site.stream_title_sets
+    ADD CONSTRAINT stream_title_sets_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
 
 --
 -- Name: subscription_accounts subscription_accounts_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
@@ -4622,6 +6323,13 @@ ALTER TABLE ONLY stream.chat_log
     ADD CONSTRAINT chat_log_user_id_fkey FOREIGN KEY (user_id) REFERENCES stream.users(id);
 
 --
+-- Name: go_live_events go_live_events_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.go_live_events
+    ADD CONSTRAINT go_live_events_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
+
+--
 -- Name: links links_canonical_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
 --
 
@@ -4683,6 +6391,13 @@ ALTER TABLE ONLY stream.user_stats
 
 ALTER TABLE ONLY stream.viewer_snapshots
     ADD CONSTRAINT viewer_snapshots_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id);
+
+--
+-- Name: webhook_deliveries webhook_deliveries_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.webhook_deliveries
+    ADD CONSTRAINT webhook_deliveries_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES stream.webhook_endpoints(id) ON DELETE CASCADE;
 
 --
 -- PostgreSQL database dump complete
@@ -4868,6 +6583,28 @@ INSERT INTO public.schema_migrations (version, note) VALUES
   (173, 'baseline'),
   (174, 'baseline'),
   (175, 'baseline'),
-  (176, 'baseline')
+  (176, 'baseline'),
+  (177, 'baseline'),
+  (178, 'baseline'),
+  (179, 'baseline'),
+  (180, 'baseline'),
+  (181, 'baseline'),
+  (182, 'baseline'),
+  (183, 'baseline'),
+  (184, 'baseline'),
+  (185, 'baseline'),
+  (186, 'baseline'),
+  (187, 'baseline'),
+  (188, 'baseline'),
+  (189, 'baseline'),
+  (190, 'baseline'),
+  (191, 'baseline'),
+  (192, 'baseline'),
+  (193, 'baseline'),
+  (194, 'baseline'),
+  (195, 'baseline'),
+  (196, 'baseline'),
+  (197, 'baseline'),
+  (198, 'baseline')
 ON CONFLICT (version) DO NOTHING;
 -- baseline:end

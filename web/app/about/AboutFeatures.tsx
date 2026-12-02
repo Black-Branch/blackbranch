@@ -1,5 +1,5 @@
-// The About page's feature list — each item only when this install runs what it names: the radio
-// and YouTube chat by the module rule (config/modules.mjs "ONE RULE"), the other chat platforms
+// The About page's feature list — each item only when this install runs what it names: YouTube
+// chat by the module rule (config/modules.mjs "ONE RULE"), the other chat platforms
 // when they are set up (streamPlatformsServer.ts chatPlatformsSetUp), payments by the providers
 // configured and subscriptions by either provider selling the tier (a Stripe price or a PayPal plan). aboutFeatures.render.test.ts and
 // lib/moduleMentions.render.test.ts render it.
@@ -36,10 +36,8 @@ export function AboutFeatures({ siteName, facts }: { siteName: string; facts: Ab
   return (
     <ul className="my-3 ml-5 list-disc space-y-1.5 text-base leading-relaxed text-secondary marker:text-muted">
       <li>
-        <strong className="text-body-dim">Live stream &amp; VODs</strong> — watch live
-        {facts.shown.radio
-          ? ", catch replays of past broadcasts, or tune into the 24/7 community radio station."
-          : " or catch replays of past broadcasts."}
+        <strong className="text-body-dim">Live stream &amp; VODs</strong> — watch live or catch
+        replays of past broadcasts.
       </li>
       {platforms.length > 0 ? (
         <li>

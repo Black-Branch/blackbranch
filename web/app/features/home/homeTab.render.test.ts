@@ -47,7 +47,7 @@ test("with the server's body the SSR frame IS the page — zero Loading, the hea
 
 test("the server body travels page → StreamView → both hosts → HomeTab, waited on briefly", () => {
   const page = readSrc("app/(main)/page.tsx");
-  assert.match(page, /const homeP = getHomePayloadWithin\(1500\);/);
+  assert.match(page, /const homeP = cookies\(\)\.then\(\(c\) => getHomePayloadWithin\(1500, homeChoicesFor\(/);
   assert.match(page, /homeInitial=\{home\}/);
   const sv = readSrc("app/components/StreamView.tsx");
   assert.equal((sv.match(/homeInitial=\{homeInitial\}/g) ?? []).length, 2, "dock AND sidebar");

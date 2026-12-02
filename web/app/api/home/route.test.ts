@@ -10,7 +10,9 @@ const src = stripComments(readFileSync(join(import.meta.dirname, "route.ts"), "u
 
 test("the route answers from the shared Home cache and builds nothing itself", () => {
   assert.match(src, /import \{ getHomePayload \} from "@\/app\/lib\/homeCache"/);
-  assert.match(src, /export async function GET\(\) \{\s*return Response\.json\(await getHomePayload\(\)\);\s*\}/);
+  // Task 102: the person's choices ride the query, read by the one validating reader.
+  assert.match(src, /export async function GET\(req: Request\) \{\s*return Response\.json\(await getHomePayload\(choicesFromQuery\(new URL\(req\.url\)\.searchParams\)\)\);\s*\}/);
+  assert.match(src, /import \{ choicesFromQuery \} from "@\/app\/lib\/homeChoices"/);
   assert.doesNotMatch(src, /createTtlCache|buildHomePayload|bot\/top|support/);
   assert.match(src, /\}\s*$/); // END anchor
 });

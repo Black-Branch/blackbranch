@@ -217,7 +217,7 @@ test("watchArrivals: a new DM invite and a message from the other person arrive;
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(got, [
     { partner: CASEY, roomId: "!inv", invite: true },
-    { partner: CASEY, roomId: "!dm", invite: false },
+    { partner: CASEY, roomId: "!dm", invite: false, ts: 2 }, // the line's time (a DM tab closed after it stays closed)
   ]);
 });
 
@@ -242,7 +242,7 @@ test("watchArrivals: a message still encrypted when the timeline fires arrives o
   c.emit("Room.timeline", ev("m.room.member", CASEY, 4), dm, false, false, { liveEvent: true });
   await new Promise((r) => setTimeout(r, 10));
   off();
-  assert.deepEqual(got, [{ partner: CASEY, roomId: "!dm", invite: false }]);
+  assert.deepEqual(got, [{ partner: CASEY, roomId: "!dm", invite: false, ts: 2 }]);
 });
 
 test("recentArrivals: after a nudge — pending DM invites and unread recent DMs from others; not my own last line, not old ones", () => {
@@ -255,7 +255,7 @@ test("recentArrivals: after a nudge — pending DM invites and unread recent DMs
   ];
   const c = fakeClient(rooms, { "@sam:site.test": ["!fresh"], "@me2:site.test": ["!mine"], "@old:site.test": ["!old"] });
   assert.deepEqual(recentArrivals(c as unknown as C, now), [
-    { partner: "@sam:site.test", roomId: "!fresh", invite: false },
+    { partner: "@sam:site.test", roomId: "!fresh", invite: false, ts: now - 5_000 },
     { partner: CASEY, roomId: "!inv", invite: true },
   ]);
 });

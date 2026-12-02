@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOCTOR } from "../config/doctor.mjs";
-import { fakeHome, runRender } from "./scratch-home.mjs";
+import { fakeHome, runRender, standIn, ended, killTree } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(path.join(here, rel), "utf8");
@@ -47,11 +47,11 @@ test("the image: OOYE's tag v3.7 AND its commit 2430d608, checked while it build
   assert.doesNotMatch(d, /rm -rf[^\n]*\btest\b/, "test/ stays: OOYE's src/stdin.js requires test/data at start");
 });
 
-test("the image runs as node, owns /data (its working directory and volume), and starts the bundle's entrypoint", () => {
+test("the image runs as the bridge's own account (60793), which owns /data (its working directory and volume), and starts the bundle's entrypoint", () => {
   const d = read("ooye/Dockerfile");
   const final = d.slice(d.lastIndexOf("\nFROM "));
-  assert.match(final, /\nRUN mkdir -p \/data && chown node:node \/data\nUSER node\nWORKDIR \/data\nVOLUME \/data\n/);
-  assert.match(final, /COPY entrypoint\.js init\.js links\.js link\.js discord-read\.js \/opt\/blackbranch-ooye\//);
+  assert.match(final, /\nRUN mkdir -p \/data && chown bridge:bridge \/data\nUSER 60793:60793\nWORKDIR \/data\nVOLUME \/data\n/);
+  assert.match(final, /COPY entrypoint\.js init\.js links\.js link\.js discord-read\.js door\.js forum\.js forum-media\.js janitor\.js janitor-check\.js NOTICE\.md \/opt\/blackbranch-ooye\//);
   assert.match(final, /LABEL [^\n]*\n[\s\S]*org\.opencontainers\.image\.licenses="AGPL-3\.0-or-later"/, "the licence is on the image");
   assert.doesNotMatch(final, /\nUSER root/);
 });
@@ -66,7 +66,7 @@ test("compose: ooye replaces mautrix-discord, under the profile discord, with in
   assert.match(b, /\n {4}init: true\n/, "Docker's init: node as PID 1 would ignore SIGTERM and be killed after 10 s");
   assert.match(b, /\n {6}- bridge-data:\/data\n/);
   assert.match(b, /\n {6}- \.\/rendered\/ooye:\/config:ro\n/, "the registration is the renderer's, read-only");
-  assert.doesNotMatch(b, /\n {4}user:/, "it runs as the image's node, the owner of a new bridge-data volume");
+  assert.match(b, /\n {4}user: "\$\{BB_BRIDGE_UID:\?[^}]*\}:\$\{BB_BRIDGE_UID:\?[^}]*\}"\n/, "it runs as .env's BB_BRIDGE_UID (task 107)");
   assert.doesNotMatch(b, /\n {4}(ports|environment|env_file):/, "no port leaves the network; no secret in its environment (OOYE reads only its registration)");
   assert.match(b, /\n {4}image: blackbranch\/ooye:\$\{BB_RELEASE:-local\}\n {4}build: \{ context: "\$\{BB_RELEASE_DIR:-\.\/release\}\/install\/ooye" \}\n/);
   if (!dockerCompose) return CI ? assert.fail("docker compose is required in CI") : t.skip("docker compose not installed");
@@ -78,10 +78,18 @@ test("compose: ooye replaces mautrix-discord, under the profile discord, with in
     assert.equal(cfg(["tunnel"]).services.ooye, undefined, "off unless the profile is named");
     const s = cfg(["tunnel", "discord"]).services.ooye;
     assert.equal(s.init, true);
-    assert.equal(s.user, undefined);
+    assert.equal(s.user, "60793:60793");
     assert.equal(s.ports, undefined);
-    assert.deepEqual(s.volumes.map((v) => `${v.type}:${v.source.replace(/^.*\/rendered\//, "./rendered/")}:${v.target}${v.read_only ? ":ro" : ""}`).sort(),
-      ["bind:./rendered/ooye:/config:ro", "volume:bridge-data:/data"]);
+    const vols = (svc) => svc.volumes.map((v) => `${v.type}:${v.source.replace(/^.*\/(rendered|secrets)\//, "./$1/")}:${v.target}${v.read_only ? ":ro" : ""}`).sort();
+    assert.deepEqual(vols(s), ["bind:./rendered/ooye:/config:ro", "volume:bridge-data:/data", "volume:janitor-socket:/run/janitor"]);
+    // The media janitor (task 78), as Compose itself reads it: its own user, its own folder (the token's
+    // place) mounted into it alone (read-only), the socket folder shared; the bridge never mounts it.
+    const j = cfg(["tunnel", "discord"]).services["ooye-janitor"];
+    assert.equal(j.user, "1001:1001");
+    assert.deepEqual(j.command, ["node", "/opt/blackbranch-ooye/janitor.js"]);
+    assert.deepEqual(vols(j), ["bind:./rendered/ooye-janitor:/config:ro", "volume:janitor-socket:/run/janitor"]);
+    assert.ok(!vols(s).some((v) => v.includes("ooye-janitor")), "the bridge's service never mounts the janitor's folder");
+    assert.ok(!vols(j).some((v) => v.includes("rendered/ooye:")), "the janitor never mounts the bridge's registration (its tokens)");
     assert.match(s.build.context, /\/install\/ooye$/);
     assert.ok(s.healthcheck?.test?.join(" ").includes("127.0.0.1:6693"), "healthy = OOYE answers on its port");
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -126,11 +134,13 @@ test("the box knows the profile: status lists ooye only when it is on, and `up` 
   } finally { for (const h of [off, on]) rmSync(h.home, { recursive: true, force: true }); }
 });
 
-test("the box builds the bridge's image only where it runs, at `up` and in an update", () => {
+test("the box brings the bridge's image only where it runs, at `up` and in an update", () => {
   const bb = read("blackbranch");
-  assert.match(bb, /\n {2}if discord_on; then targets\+=\(ooye\); fi\n {2}docker_step "the images of release \$\(release_tag\) did not build" compose --profile backup build "\$\{targets\[@\]\}"\n/);
-  assert.match(bb, /\n {2}if discord_on "\$ENVN"; then targets\+=\(ooye\); fi\n {2}if ! compose_next --profile backup build "\$\{targets\[@\]\}"/, "an update reads the NEXT .env's profile");
-  assert.match(bb, /\n {2}if discord_on; then docker image inspect "blackbranch\/ooye:\$\(release_tag\)" >\/dev\/null 2>&1 \|\| return 1; fi\n/);
+  // `up`: the images of ours this install runs — the bridge's only where it is on (images.test.mjs runs it).
+  assert.match(bb, /\napp_services\(\) \{[^\n]*\n[^\n]*\n {2}if discord_on "\$\{1:-\}"; then echo ooye; fi\n\}/);
+  // An update reads the NEXT .env's profile, for the pull and for a build alike.
+  assert.match(bb, /awk -v bridge="\$\(discord_on "\$ENVN" && echo 1\)"/);
+  assert.match(bb, /\n {2}if discord_on "\$ENVN" && built_here ooye "\$1\/install\/compose\.yaml"; then targets\+=\(ooye\); fi\n/);
 });
 
 // ── the doctor ───────────────────────────────────────────────────────────────────────────────
@@ -190,16 +200,16 @@ fs.writeFileSync("${dir}/start-pid",String(process.pid));
 let c=null;try{c=fs.readFileSync("${dir}/start-exit","utf8");fs.rmSync("${dir}/start-exit")}catch{}
 if(c!==null)process.exit(+c);setInterval(()=>{},1000)`);
   let out = "";
-  const p = spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: data, stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, BB_OOYE_CONFIG: config, BB_OOYE_INIT: init, BB_OOYE_START: start, BB_OOYE_POLL_MS: "50", BB_OOYE_FIRST_DELAY_MS: "100" } });
+  // Its own process group: OOYE's stand-in, which it starts, inherits its pipes; a stop on a failing path kills both.
+  const p = standIn(spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: data, stdio: ["ignore", "pipe", "pipe"], detached: true,
+    env: { ...process.env, BB_OOYE_CONFIG: config, BB_OOYE_INIT: init, BB_OOYE_START: start, BB_OOYE_POLL_MS: "50", BB_OOYE_FIRST_DELAY_MS: "100" } }));
   p.stdout.on("data", (b) => { out += b; }); p.stderr.on("data", (b) => { out += b; });
-  const exited = new Promise((resolve) => p.on("exit", (code) => resolve(code)));
   const runs = () => { try { return readFileSync(path.join(dir, "runs"), "utf8").trim().split("\n"); } catch { return []; } };
   const until = async (cond, what, ms = 8000) => {
     const end = Date.now() + ms;
     while (!cond()) { if (Date.now() > end) assert.fail(`${what} (runs: ${runs().join(",")}; output: ${out})`); await new Promise((r) => setTimeout(r, 25)); }
   };
-  return { dir, data, config, p, exited, runs, until, out: () => out, writeReg: (reg = REG) => writeFileSync(path.join(config, "registration.yaml"), JSON.stringify(reg)) };
+  return { dir, data, config, p, get exited() { return ended(p, "the entrypoint's stop", 15_000, "exit"); }, runs, until, out: () => out, writeReg: (reg = REG) => writeFileSync(path.join(config, "registration.yaml"), JSON.stringify(reg)) };
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -216,7 +226,7 @@ test("entrypoint: without a registration it waits (no exit, no crash loop), says
     assert.equal(b.out().match(/is not there yet/g).length, 1, "each reason said once, not once per poll");
     b.p.kill("SIGTERM");
     assert.equal(await b.exited, 0);
-  } finally { b.p.kill("SIGKILL"); rmSync(b.dir, { recursive: true, force: true }); }
+  } finally { killTree(b.p); rmSync(b.dir, { recursive: true, force: true }); }
 });
 
 test("entrypoint retry: a setup that fails (Discord down) is tried again after a growing wait; a bridge that stops is started again", async () => {
@@ -231,7 +241,7 @@ test("entrypoint retry: a setup that fails (Discord down) is tried again after a
     assert.equal(b.p.exitCode, null, "the container's process never exited");
     b.p.kill("SIGTERM");
     assert.equal(await b.exited, 0);
-  } finally { b.p.kill("SIGKILL"); rmSync(b.dir, { recursive: true, force: true }); }
+  } finally { killTree(b.p); rmSync(b.dir, { recursive: true, force: true }); }
 });
 
 test("entrypoint: the growing wait doubles to 5 minutes, and a run of 10 minutes starts it over (constants read from the file)", () => {
@@ -253,13 +263,13 @@ test("entrypoint restart: a second start keeps the link; a copy left in /data is
     assert.equal(readFileSync(link, "utf8"), JSON.stringify(REG), "the renderer's text, unchanged");
     b.p.kill("SIGTERM"); assert.equal(await b.exited, 0);
     // The second start (a restart): the same link, OOYE started again.
-    const p2 = spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: b.data, stdio: "ignore",
-      env: { ...process.env, BB_OOYE_CONFIG: b.config, BB_OOYE_INIT: path.join(b.dir, "init.js"), BB_OOYE_START: path.join(b.dir, "start.js"), BB_OOYE_POLL_MS: "50" } });
+    const p2 = standIn(spawn(process.execPath, [path.join(here, "ooye/entrypoint.js")], { cwd: b.data, stdio: "ignore", detached: true,
+      env: { ...process.env, BB_OOYE_CONFIG: b.config, BB_OOYE_INIT: path.join(b.dir, "init.js"), BB_OOYE_START: path.join(b.dir, "start.js"), BB_OOYE_POLL_MS: "50" } }));
     try {
       await b.until(() => b.runs().filter((x) => x === "start").length === 2, "started again after the restart");
       assert.equal(readlinkSync(link), path.join(b.config, "registration.yaml"));
     } finally { p2.kill("SIGTERM"); }
-  } finally { b.p.kill("SIGKILL"); rmSync(b.dir, { recursive: true, force: true }); }
+  } finally { killTree(b.p); rmSync(b.dir, { recursive: true, force: true }); }
 });
 
 test("entrypoint: a stop while OOYE runs stops OOYE with it and exits 0 at once", async () => {
@@ -274,7 +284,7 @@ test("entrypoint: a stop while OOYE runs stops OOYE with it and exits 0 at once"
     assert.equal(await b.exited, 0);
     assert.ok(Date.now() - t0 < 2000, `stopped at once (${Date.now() - t0} ms)`);
     await b.until(() => !alive(pid), "OOYE stopped too", 2000);
-  } finally { b.p.kill("SIGKILL"); rmSync(b.dir, { recursive: true, force: true }); }
+  } finally { killTree(b.p); rmSync(b.dir, { recursive: true, force: true }); }
 });
 
 test("entrypoint: a data folder it cannot write is said and waited on, never a crash loop", { skip: process.getuid?.() === 0 && "run as root: every folder is writable" }, async () => {
@@ -291,5 +301,5 @@ test("entrypoint: a data folder it cannot write is said and waited on, never a c
     await b.until(() => b.runs().includes("start"), "started once the folder was writable");
     b.p.kill("SIGTERM");
     assert.equal(await b.exited, 0);
-  } finally { chmodSync(b.data, 0o755); b.p.kill("SIGKILL"); rmSync(b.dir, { recursive: true, force: true }); }
+  } finally { chmodSync(b.data, 0o755); killTree(b.p); rmSync(b.dir, { recursive: true, force: true }); }
 });

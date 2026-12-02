@@ -43,10 +43,12 @@ test("the usercard button is admin-gated and asks first", () => {
   assert.match(card, /postJson\("\/api\/mod\/memory\/forget", forgetTarget\)/);
 });
 
-test("the Privacy page carries the setting and its help text", () => {
+test("the Privacy page carries the setting and its one consequence (task 104: the rest is the privacy policy's)", () => {
   const page = read("app/components/PrivacySettings.tsx", /\n\}$/);
   assert.match(page, /Let the bot remember my messages/);
-  assert.match(page, /recent chat/, "the help text must say the bot still sees recent chat");
+  assert.match(page, /Off deletes what it remembers about you\./, "switching off deletes: said before the switch is pressed");
+  assert.doesNotMatch(page, /recent chat/, "the policy (LegalDocument) says the bot still sees recent chat; the page does not");
+  assert.match(read("app/legal/LegalDocument.tsx", /\n\}$/), /recent chat/, "the privacy policy keeps the recent-chat sentence");
   assert.match(page, /fetch\("\/api\/me\/memory"/);
 });
 

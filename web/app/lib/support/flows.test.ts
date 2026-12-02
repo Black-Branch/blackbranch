@@ -106,7 +106,7 @@ test("the dismissal chips carry no action — ChatSidebar intercepts their keys"
 
 test("before the page says, nothing install-specific is offered — no free text, no Supporter, no buying", () => {
   assert.ok(BEFORE.keys.includes("faq-linking"), "vacuity: the tree loaded");
-  for (const k of ["other", "faq-supporter", "faq-encrypted", "faq-radio"]) assert.ok(!BEFORE.keys.includes(k), k);
+  for (const k of ["other", "faq-supporter", "faq-encrypted"]) assert.ok(!BEFORE.keys.includes(k), k);
   assert.equal(FREE_BEFORE, false);
   assert.doesNotMatch(BEFORE.text, /\bbuy\b|read out|Supporter/);
 });

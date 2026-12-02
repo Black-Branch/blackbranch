@@ -157,7 +157,7 @@ function effectsHarness() {
     broadcast: (f) => frames.push(f),
     bufferPush: () => {},
     supportBar: { add: (amt) => { credited.push(amt); return { deltaSeconds: 1 }; }, getTotal: () => 0 },
-    obs: null, lights: null, tts: null,
+    obs: null, outputs: null, tts: null,
     logSupport: async (row) => { credited.push(`ledger:${row.amountUsd}`); return 1; },
     persistCard: async () => 1,
     maskBlacklist: (s) => s,

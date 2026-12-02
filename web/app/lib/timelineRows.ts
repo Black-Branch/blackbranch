@@ -1,6 +1,7 @@
 import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { isIgnoredSender } from "./ignoredBots.ts";
 import { isPollStartType } from "./pollStart.ts";
+import { isDiscordGhost } from "./discordSender.ts";
 
 // Ids this page has seen as an EDIT or a THREAD REPLY. A redaction strips the
 // relation out of an event's content (and the SDK moves a redacted thread reply
@@ -31,6 +32,18 @@ export function isVerificationEvent(e: MatrixEvent): boolean {
   return typeof msgtype === "string" && msgtype.startsWith(VERIFICATION);
 }
 
+/** The Discord bridge's own error notice (Out Of Your Element 3.7, m2d/event-dispatcher.js sendError):
+ *  posted into the room by the bridge's bot when it could not deliver a Discord message — above all
+ *  when the person's bridged account is banned or timed out in that room — and carrying that message
+ *  whole ("Original payload", which the sanitizer unwraps into plain text). Shown, it hands a banned
+ *  person's words to the room anyway (7 such notices on the owner's site between 11-08 and 11-11). Not a row;
+ *  recognised by OOYE's own content key from an account the site itself calls a bridge account, so
+ *  nobody else can hide a line of theirs by adding the key. */
+function isBridgeErrorNotice(e: MatrixEvent): boolean {
+  const c = e.getContent() as Record<string, unknown>;
+  return !!c && typeof c === "object" && "moe.cadence.ooye.error" in c && isDiscordGhost(e.getSender() ?? "");
+}
+
 /** Whether a row's event is deleted, as a list hands it to MatrixMessageRow (its `redacted` prop).
  *  The SDK redacts the same event object in place, so the memoised row repaints only on a changed
  *  prop; the lists read it here, beside the rule that decides whether a deleted row shows at all. */
@@ -53,6 +66,7 @@ export function isTimelineRow(room: Room, e: MatrixEvent, opts: { deleted?: bool
   const id = e.getId() ?? "";
   if (e.isRedacted()) return t !== ENCRYPTED && !!opts.deleted && !RELATION_IDS.has(id);
   if (isVerificationEvent(e)) return false;
+  if (isBridgeErrorNotice(e)) return false;
   // Not decrypted (still pending, or failed): only the wire content says what it relates to.
   const wire = (e.getWireContent() as Record<string, unknown>)["m.relates_to"] as { rel_type?: string } | undefined;
   if (wire?.rel_type && NOT_A_ROW_REL.has(wire.rel_type)) {

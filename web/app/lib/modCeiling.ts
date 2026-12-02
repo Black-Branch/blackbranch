@@ -46,6 +46,9 @@ export type CeilingOptions = {
   /** The action closes a case ABOUT the target (a report, a suspicious mark): a non-admin mod may
    *  not close one about themselves. Ordinary self-actions (deleting your own line) stay allowed. */
   selfCase?: boolean;
+  /** The action may not touch the actor's own identity at all — an admin included (an identity
+   *  merge: it would hand the actor another person's history). */
+  noSelf?: boolean;
 };
 
 export async function checkModerationCeiling(
@@ -59,6 +62,7 @@ export async function checkModerationCeiling(
     const all = await linkedMatrixIds(target, query);
     self = all.includes(actorId);
     targets = all.filter((id) => id !== actorId);
+    if (opts.noSelf && self) return new Response("Forbidden — not your own identity", { status: 403 });
     if (targets.length === 0 && !(opts.selfCase && self)) return null; // platform-only, or self
     ({ rows } = await query(
       `SELECT matrix_id, is_admin, is_mod, is_staff FROM site.users WHERE matrix_id = ANY($1)`,

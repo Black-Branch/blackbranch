@@ -11,6 +11,7 @@ import path from 'node:path';
 import { buildHelpdeskPrompt, buildMessages, promptVars, startHelpdesk, helpdeskWanted, siteFacts } from './index.js';
 import { createSupervisor } from '../supervisor.js';
 import { AI_ADAPTER } from '../aiAdapter.generated.js';
+import { MODULES } from '../instanceSchema.generated.js';
 import { loadConfig, countLiterals } from '../../../tools/check-owner-literals.mjs';
 
 // The literal gate's patterns: the neutral ones, plus an owner's own when the tree has them.
@@ -341,34 +342,50 @@ test('voting is always in the facts, with where the buttons are on a laptop and 
   assert.match(f, /press and hold a message/i, 'phone: long press');
 });
 
-test('an owner module with no plugin is never claimed, and is not announced as missing either', () => {
-  const f = siteFacts(fakeCfg({ 'modules.radio': false }));
-  assert.doesNotMatch(f, /radio/i);
-  assert.match(siteFacts(fakeCfg({ 'modules.radio': true })), /Radio tab/);
+// A made-up owner module stream-api serves, with a help-desk line — the shape the radio had before
+// it was removed (ADR 0146). The product's manifest has no such module now; these tests hand it in.
+const JUKEBOX = { id: 'jukebox', label: 'Jukebox', kind: 'owner', defaultOn: false, packages: ['web', 'stream-api'],
+  helpdesk: { on: 'Jukebox: when nobody is live, the player has a Jukebox tab that plays music.' } };
+const WITH_JUKEBOX = [...MODULES, JUKEBOX];
+
+test('the removed radio is never in the facts, whatever a stored switch says', () => {
+  for (const v of [true, false]) {
+    const f = siteFacts(fakeCfg({ 'modules.radio': v }, {}, { self: { 'modules.radio': { display: v } }, reports: {} }));
+    assert.doesNotMatch(f, /radio/i, `modules.radio = ${v}`);
+    assert.match(f, /Voting on chat messages/, 'the anchor: the text was built at all');
+  }
+  assert.equal(MODULES.some((m) => m.id === 'radio'), false);
+});
+
+test('an owner module switched off is never claimed, and is not announced as missing either', () => {
+  const f = siteFacts(fakeCfg({ 'modules.jukebox': false }), WITH_JUKEBOX);
+  assert.doesNotMatch(f, /jukebox/i);
+  assert.match(siteFacts(fakeCfg({ 'modules.jukebox': true }), WITH_JUKEBOX), /Jukebox tab/);
 });
 
 // A module stream-api serves is on when stream-api RUNS it (config/modules.mjs, ONE RULE): a saved
 // switch reaches the site at stream-api's restart, and the help desk must say what is there now.
-test('radio saved on, stream-api running it off → the facts do not offer a Radio tab', () => {
-  const running = (on) => ({ self: { 'modules.radio': { display: on } }, reports: {} });
-  assert.doesNotMatch(siteFacts(fakeCfg({ 'modules.radio': true }, {}, running(false))), /Radio tab/);
-  assert.match(siteFacts(fakeCfg({ 'modules.radio': false }, {}, running(true))), /Radio tab/, 'saved off, still running: it still plays');
+test('a stream-api module saved on, stream-api running it off → the facts do not offer its tab', () => {
+  const running = (on) => ({ self: { 'modules.jukebox': { display: on } }, reports: {} });
+  const facts = (saved, serving) => siteFacts(fakeCfg({ 'modules.jukebox': saved }, {}, serving), WITH_JUKEBOX);
+  assert.doesNotMatch(facts(true, running(false)), /Jukebox tab/);
+  assert.match(facts(false, running(true)), /Jukebox tab/, 'saved off, still running: it still plays');
   // Restart: once stream-api runs the saved switch, the two agree.
-  assert.match(siteFacts(fakeCfg({ 'modules.radio': true }, {}, running(true))), /Radio tab/);
+  assert.match(facts(true, running(true)), /Jukebox tab/);
   // Retry: stream-api has not reported yet (no snapshot, or no entry) → the saved switch.
-  assert.match(siteFacts(fakeCfg({ 'modules.radio': true }, {}, null)), /Radio tab/);
-  assert.match(siteFacts(fakeCfg({ 'modules.radio': true }, {}, { self: {}, reports: {} })), /Radio tab/);
+  assert.match(facts(true, null), /Jukebox tab/);
+  assert.match(facts(true, { self: {}, reports: {} }), /Jukebox tab/);
   // A module only web serves (stripe) applies at once: the saved switch.
   assert.match(siteFacts(fakeCfg({ 'modules.stripe': true }, {}, { self: { 'modules.stripe': { display: false } }, reports: {} })), /paid by card/);
 });
 
 test('the settings reader keeps stream-api\'s own report and the other processes\' from GET /config', async () => {
   const { createInstanceConfig } = await import('../instanceConfig.js');
-  const self = { 'modules.radio': { source: 'db', display: false } };
+  const self = { 'modules.jukebox': { source: 'db', display: false } };
   const reports = { web: { keys: {} } };
   const fetchImpl = async (url) => new Response(JSON.stringify(
     String(url).includes('/config/secrets') ? { values: {} }
-      : String(url).endsWith('/config') ? { values: { 'modules.radio': true }, self, reports } : { content: {} }),
+      : String(url).endsWith('/config') ? { values: { 'modules.jukebox': true }, self, reports } : { content: {} }),
   { status: 200, headers: { 'content-type': 'application/json' } });
   const cfg = createInstanceConfig({ fetchImpl, log: quiet, env: {} });
   assert.equal(cfg.serving(), null, 'nothing is known before the first load');
@@ -378,7 +395,7 @@ test('the settings reader keeps stream-api\'s own report and the other processes
     if (was === undefined) delete process.env.STREAM_API_URL; else process.env.STREAM_API_URL = was;
   }
   assert.deepEqual(cfg.serving(), { self, reports });
-  assert.doesNotMatch(siteFacts(cfg), /Radio tab/, 'saved on, running off');
+  assert.doesNotMatch(siteFacts(cfg, WITH_JUKEBOX), /Jukebox tab/, 'saved on, running off');
 });
 
 test('the prompt carries the site facts ahead of the install\'s reference, and says they win', () => {

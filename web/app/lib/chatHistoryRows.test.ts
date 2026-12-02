@@ -1,6 +1,8 @@
 // Run: node --test app/lib/chatHistoryRows.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { chatOrder, weave, modLine, frameToHist, passesFilters, personFilter, type ModLogRow } from "./chatHistoryRows.ts";
 import type { HistMsg } from "./modHistory.ts";
 
@@ -41,7 +43,14 @@ test("a message loaded twice (followed, then refreshed) appears once", () => {
 test("a mod line reads as a sentence", () => {
   assert.equal(modLine(mod(1, 0, { action: "timeout", durationMinutes: 60, reason: "spam" })), "Mod timed out casey for 1h — spam");
   assert.equal(modLine(mod(1, 0, { action: "sub_only_enabled", targetId: "site", modName: null })), "mod turned sub-only chat on");
-  assert.equal(modLine(mod(1, 0, { action: "odd_thing", targetId: "site", modName: null })), "mod odd thing");
+  // An action VERB does not name gets fixed words, never its code (task 113c: a code cannot be spelling-checked).
+  assert.equal(modLine(mod(1, 0, { action: "odd_thing", targetId: "site", modName: null })), "mod took a moderation action");
+  assert.equal(modLine(mod(1, 0, { action: "colour_cancelled", reason: "spam" })), "Mod took a moderation action on casey — spam");
+  // Every action the stream shows has its own words (the source's INLINE_ACTIONS, each in VERB).
+  const src = readFileSync(join(process.cwd(), "app", "lib", "chatHistoryRows.ts"), "utf8");
+  const inline = [...(/INLINE_ACTIONS[^=]*= new Set\(\[([^\]]+)\]/.exec(src)?.[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1] ?? "");
+  assert.ok(inline.length >= 15, `INLINE_ACTIONS read (${inline.length})`);
+  for (const action of inline) assert.doesNotMatch(modLine(mod(1, 0, { action })), /took a moderation action/, `${action} has no words of its own`);
 });
 
 test("a live frame becomes a row; a card or sticker does not", () => {

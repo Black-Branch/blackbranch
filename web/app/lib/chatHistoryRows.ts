@@ -74,7 +74,8 @@ export function modLine(e: ModLogRow): string {
   const msgRef = /^([a-z]+):(\d+)$/.exec(e.targetId);
   if (e.action === "delete" && msgRef) return `${who} deleted a message (#${msgRef[2]} on ${msgRef[1]})${e.reason ? ` — ${e.reason}` : ""}`;
   const target = e.targetId === "site" ? "" : ` ${e.targetName ?? e.targetId.replace(/^@([^:]+):.*$/, "$1")}`;
-  const verb = VERB[e.action] ?? e.action.replace(/_/g, " ");
+  // An action VERB does not name (none of INLINE_ACTIONS today) gets fixed words, never its code.
+  const verb = VERB[e.action] ?? (target ? "took a moderation action on" : "took a moderation action");
   const length = e.action === "timeout" && e.durationMinutes ? ` for ${e.durationMinutes >= 60 && e.durationMinutes % 60 === 0 ? `${e.durationMinutes / 60}h` : `${e.durationMinutes}m`}` : "";
   return `${who} ${verb}${target}${length}${e.reason ? ` — ${e.reason}` : ""}`;
 }

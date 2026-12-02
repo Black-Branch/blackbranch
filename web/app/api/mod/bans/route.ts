@@ -1,6 +1,7 @@
 import pool from "@/lib/db";
 import { requireMod } from "@/app/lib/admin";
 import { failedByBatch } from "@/app/lib/modPropagation";
+import { outsideNow } from "@/app/lib/community/outsideChangesServer";
 
 // GET — every currently-active ban/timeout, newest first, with display names
 // joined for the mod panel's Active bans section. (site.bans holds one row per
@@ -33,7 +34,15 @@ export async function GET() {
   const failed = await failedByBatch((sql, p) => pool.query(sql, p), [...batchOf.values()])
     .catch(() => new Map<string, string[]>());
 
+  // Room bans made in the community by hand that an admin KEPT on the Community page (task 85): the
+  // site's own now, so they are listed with its bans — while the newest run still finds them.
+  const roomBans = await outsideNow(pool).then((o) => o.view.decided.kept, (e: unknown) => {
+    console.error("[mod] kept room bans not read:", e instanceof Error ? e.message : e);
+    return [];
+  });
+
   return Response.json({
+    roomBans,
     bans: rows.map((r) => ({
       matrixId: r.matrix_id,
       targetName: r.target_name,

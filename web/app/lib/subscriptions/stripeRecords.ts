@@ -8,9 +8,10 @@ import { tierByPriceId } from "../tiers.ts";
 import type { NormalStatus, Observation } from "./types.ts";
 import { withGrace } from "./grace.ts";
 
-/** Stripe's status in the spec's normalised words. Keeps today's entitled set exactly: `active`,
- *  `trialing` and `past_due` are the three that entitle (tiers.ts isActiveStatus). migrate-v161.sql's
- *  back-fill carries the same mapping as SQL; backfill.test.ts holds the two equal.
+/** Stripe's status in the spec's normalised words: `active` and `trialing` read `active` (a live
+ *  subscription), `past_due` stays. Whether a record ENTITLES is the fragment's question
+ *  (entitlement.ts entitledRecordsSql), and a `trialing` one does not. migrate-v161.sql's back-fill
+ *  carries the same mapping as SQL; backfill.test.ts holds the two equal.
  *  @test-only exported so backfill.test.ts can compare it with the migration's SQL; stripeObservation
  *  (this file) is its caller. */
 export function normaliseStripeStatus(status: string | null | undefined): NormalStatus {

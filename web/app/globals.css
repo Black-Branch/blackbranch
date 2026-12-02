@@ -36,7 +36,7 @@
    holding a number measured before the bar moved. */
 @property --pane-chrome-above { syntax: "<length>"; inherits: true; initial-value: 0px; }
 /* The ceiling itself — the window layer's one derived length,
-   max(0, K − rise − chrome-above): declared by `.chrome-window-layer`
+   max(0, K − rise − chrome-above) + the sliding window padding: declared by `.chrome-window-layer`
    (chrome.css) from the three tokens above and READ by the panel inside it,
    which subtracts it from its own max-height/height. Never the layer's `top`,
    and never transitioned: a change to it is ONE layout jump of the panel,
@@ -134,7 +134,7 @@
   --anim-fast:    150ms;
   --anim-default: 200ms;
   --anim-slow:    300ms;
-  --anim-slower:  500ms; /* deliberate slow fill — progress bars only (poll, support) */
+  --anim-slower:  500ms; /* deliberate slow: progress fills (poll) and a resolved held line fading out (LEAVE_MS in useAutomodQueue.ts, ticket #262) */
   --anim-ease:    ease-out;
 
   /* Z-index scale — the app's floating-chrome stacking order, in one place.
@@ -409,6 +409,11 @@
                                                           toggle fill, resting border */
   --color-control-strong: oklch(70.5% 0.015 286.067);  /* was zinc-400 (+500) — hover/
                                                           active border, toggle-on fill */
+  --color-on-control:     #fff;                          /* the OFF switch's knob, on its
+                                                          control track. Fixed like control:
+                                                          no ink scope re-points it, so a light
+                                                          page cannot turn it dark on the dark
+                                                          track (task 89) */
 
   /* Chat-relative type. A SEPARATE AXIS from the shell's fixed-rem text-xs/sm:
      these track the user's chat font-size slider. Because the calc() references
@@ -419,32 +424,461 @@
   --text-chat-sm: calc(var(--chat-font-size, 0.875rem) * 0.80);
   --text-chat-md: calc(var(--chat-font-size, 0.875rem) * 0.88);
   --text-chat-lg: calc(var(--chat-font-size, 0.875rem) * 1.10);
+
+  /* The density scale (ROADMAP 24a; yardstick: Discord's phone layout measured side by side at
+     390px). ONE small set for a person's line of text and the gaps around it:
+     the Community row and the channel list read it now; the DM list and the live chat pick it up
+     in later slices instead of being tuned one page at a time.
+     • Text, as steps of the reading size: the body IS the size, the name a step under it (15 at
+       16), the time three quarters (12 at 16) × Timestamps › Size (--chat-ts-scale, so that
+       slider keeps working), never under 10px (the design standard's floor).
+     • Gaps ride the reading size too, so the rhythm holds at any Text size — the desktop's default
+       21.6px gets a phone's proportions, not a separate tuning. Derived from Discord's phone in
+       ABSOLUTE px at the same 16px text (the baseline's measure; task 84, k: "pretty large compared
+       to discord"): Discord's next line sits 2.6px past its line pitch → 0.1625 (2.6 at 16), and its
+       next person's name 36.0px below the last line's top where ours was 41.4 with a 20px gap →
+       0.9125 (14.6 at 16). The first cut (task 41) matched Discord in LINE PITCHES, and our 1.4 line
+       is taller than Discord's, so every gap came out ~15% wider than Discord's on screen.
+     • --text-row-label: a list's section label (a channel category), three quarters of the text
+       (12 at 16) with no Timestamps multiplier.
+     • --gap-row: between two rows of a list (Discord's channel rows: a 32.5px pitch round a 20px
+       line). Fixed: the gap stays Discord's 12px while the row's text follows the reading size.
+     Declared again in the community's phone scope below, identically (communityRhythm.render.test.ts
+     holds the two lists equal): a custom property resolves where it is DECLARED. */
+  --text-row-body: var(--chat-font-size, 0.875rem);
+  --text-row-name: calc(var(--chat-font-size, 0.875rem) * 0.9375);
+  --text-row-meta: max(0.625rem, calc(var(--chat-font-size, 0.875rem) * 0.75 * var(--chat-ts-scale, 1)));
+  --text-row-label: calc(var(--chat-font-size, 0.875rem) * 0.75);
+  --gap-message: calc(var(--chat-font-size, 0.875rem) * 0.1625);
+  --gap-person: calc(var(--chat-font-size, 0.875rem) * 0.9125);
+  --gap-row: 0.75rem;
+}
+
+/* ─── Text scales (#256) ─────────────────────────────────────────────────────
+   Every text surface is on one scale: the message text (the live chat, and the chat-sized rows
+   elsewhere), the Community's (Site & bars › On a phone › Community text), the pages' (Text › Pages:
+   Home, Forums, News, VODs, the Stream tab — each root carries .page-text-scope — and the Community's
+   own lists and panels, .mx-scope, whose messages keep the chat's scale) and the windows' and menus'
+   (Text › Windows & menus: every chrome Window, every [role="menu"], and the cards and popovers drawn
+   outside a window, .window-text-scope).
+   Inside a page, window or menu every Tailwind text step is its base × the scope's factor --ui-k, so
+   any `text-xs`… under it follows (textScales.test.ts derives the bases from Tailwind's theme and the
+   @theme above). Unset, each factor is 1: today's sizes. A window or menu inside a page is its own
+   scope (the inner declaration wins). The chat-sized text on a page (posts, stories, VOD rows) takes
+   the page factor on top of the message text: :root captures the chat size so the scope can multiply
+   it without naming itself. */
+:root { --site-chat-size: var(--chat-font-size); --site-chat-font: var(--chat-font-family);
+  --site-name-font: var(--chat-username-font); --site-ts-font: var(--chat-ts-font); }
+.page-text-scope {
+  --page-k: var(--page-scale, 1);
+  --ui-k: var(--page-k);
+  --chat-font-size: calc(var(--site-chat-size) * var(--page-k));
+}
+/* The Forums tab is a page AND the Community (ForumsTab's root carries both classes): its posts and
+   replies are Community messages, so their chat-sized text is the Community's — the chat size on a
+   computer, Community text on a phone (below) — never × the page factor. Its own controls, tabs and
+   labels still follow Text › Pages (--ui-k). Task 84, k: "the forum font size seems to be larger in
+   comparison to the rest of the site text" — at Pages 110 % a post read 26.4px beside 24px rooms. */
+.mx-scope.page-text-scope { --chat-font-size: var(--site-chat-size); }
+.mx-scope { --ui-k: var(--page-scale, 1); }
+.chrome-window, [role="menu"], .window-text-scope { --ui-k: var(--window-scale, 1); }
+.mx-scope, .page-text-scope, .chrome-window, [role="menu"], .window-text-scope {
+  --text-3xs: calc(10px * var(--ui-k));
+  --text-2xs: calc(11px * var(--ui-k));
+  --text-xs: calc(0.75rem * var(--ui-k));
+  --text-sm: calc(0.875rem * var(--ui-k));
+  --text-base: calc(1rem * var(--ui-k));
+  --text-lg: calc(1.125rem * var(--ui-k));
+  --text-xl: calc(1.25rem * var(--ui-k));
+  --text-2xl: calc(1.5rem * var(--ui-k));
+  --text-3xl: calc(1.875rem * var(--ui-k));
+}
+/* A font only while one is picked (the registry marks <html>): Default names no family, so each page
+   keeps the fonts it had. A page's font reaches its posts and stories too. The Community's messages
+   and a window's keep the message font: a message row reads var(--chat-font-family, inherit), and
+   with Message text › Font at Default that var is unset and the row would inherit the scope's font,
+   so these scopes name the message font outright — the viewer's own (:root's, captured above), or
+   with none the body's own stack — and the name and time fonts the same way (Default = the message
+   font, as in the live chat). */
+html.page-font-on .page-text-scope { font-family: var(--page-font); --chat-font-family: var(--page-font); }
+html.page-font-on .mx-scope:not(.page-text-scope) { font-family: var(--page-font); --chat-font-family: var(--site-chat-font, var(--font-geist-sans), Arial, Helvetica, sans-serif); --chat-username-font: var(--site-name-font, var(--chat-font-family)); --chat-ts-font: var(--site-ts-font, var(--chat-font-family)); }
+html.window-font-on .chrome-window, html.window-font-on [role="menu"], html.window-font-on .window-text-scope { font-family: var(--window-font); --chat-font-family: var(--site-chat-font, var(--font-geist-sans), Arial, Helvetica, sans-serif); --chat-username-font: var(--site-name-font, var(--chat-font-family)); --chat-ts-font: var(--site-ts-font, var(--chat-font-family)); }
+
+/* Where the chat size is re-pointed — the Community on a phone, a page at its own factor — the chat
+   scale is declared again, ONCE for both: a custom property resolves where it is DECLARED, so the
+   theme's steps would keep the chat's size inside the scope. The same lines as the theme's
+   (textScales.test.ts holds them equal), and the timestamp size from the Timestamps › Size multiplier
+   (--chat-ts-scale, written beside --chat-ts-size). No fallback on purpose: Size never set → the
+   declaration is invalid → --chat-ts-size stays unset and each reader keeps its own fallback. Where the
+   size did not move (the Community on a computer) these resolve to the theme's own values. */
+.mx-scope, .page-text-scope {
+  --text-chat-xs: calc(var(--chat-font-size, 0.875rem) * 0.72);
+  --text-chat-sm: calc(var(--chat-font-size, 0.875rem) * 0.80);
+  --text-chat-md: calc(var(--chat-font-size, 0.875rem) * 0.88);
+  --text-chat-lg: calc(var(--chat-font-size, 0.875rem) * 1.10);
+  --chat-ts-size: calc(var(--chat-font-size, 0.875rem) * var(--chat-ts-scale));
+  --text-row-body: var(--chat-font-size, 0.875rem);
+  --text-row-name: calc(var(--chat-font-size, 0.875rem) * 0.9375);
+  --text-row-meta: max(0.625rem, calc(var(--chat-font-size, 0.875rem) * 0.75 * var(--chat-ts-scale, 1)));
+  --text-row-label: calc(var(--chat-font-size, 0.875rem) * 0.75);
+  --gap-message: calc(var(--chat-font-size, 0.875rem) * 0.1625);
+  --gap-person: calc(var(--chat-font-size, 0.875rem) * 0.9125);
 }
 
 /* The phone switches (settings › Site & bars › On a phone; both off by default).
    Community text: the setting writes --mx-font-size on <html>; untouched, it IS the chat size,
-   so the scope below changes nothing. The community root (MatrixView) carries `.mx-scope`.
-   A custom property resolves where it is DECLARED, so the chat scale above would keep the
-   chat's size inside the scope: the four steps are declared again there, identically
-   (settingsRegistry.test.ts holds the two lists equal), and so is the timestamp size, from
-   the Timestamps › Size multiplier (--chat-ts-scale, written beside --chat-ts-size). No
-   fallback on purpose: Size never set → the declaration is invalid → --chat-ts-size stays
-   unset and each reader keeps its own fallback. */
+   so the scope below changes nothing. The community root (MatrixView) carries `.mx-scope`, and so
+   does the Forums tab, which is also a page: it takes Community text as the rooms do, never × the
+   page factor (task 84; the rule after this block holds it on the Forums root, where the computer's
+   .mx-scope.page-text-scope rule would otherwise win on specificity). */
 :root { --mx-font-size: var(--chat-font-size); }
 @media (max-width: 607px) {
   .mx-scope {
     --chat-font-size: var(--mx-font-size);
-    --text-chat-xs: calc(var(--chat-font-size, 0.875rem) * 0.72);
-    --text-chat-sm: calc(var(--chat-font-size, 0.875rem) * 0.80);
-    --text-chat-md: calc(var(--chat-font-size, 0.875rem) * 0.88);
-    --text-chat-lg: calc(var(--chat-font-size, 0.875rem) * 1.10);
-    --chat-ts-size: calc(var(--chat-font-size, 0.875rem) * var(--chat-ts-scale));
+    /* The community composer on a phone (ROADMAP 24a). Its controls are the 44px tap target
+       itself — or the text's own line when that is taller — and its bar is those controls plus
+       2px a side, so the space under the controls is Discord's (its pill sits on the screen's
+       bottom strip; ours had 5.5px of bar under 37px controls). The field's padding centres one
+       line in the control: line + 2 × pad + its 1px border each side = the control. The root's
+       terms are untouched, so the live chat's composer and every desktop bar keep theirs (and
+       the two panels' bottom edges still line up off a phone). Static: nothing here moves with
+       the keyboard. */
+    --composer-line: calc(var(--chat-font-size, 0.875rem) * 1.25);
+    --composer-ctl: max(2.75rem, calc(var(--composer-line) + 0.5rem + 2px));
+    /* The field centres ITS line (the chat size, never under the phone's 16px floor — task 89). */
+    --composer-field-font: max(var(--field-text-min, 0px), var(--chat-font-size, 0.875rem));
+    --composer-field-line: calc(var(--composer-field-font) * 1.25);
+    --composer-field-pad: max(0px, calc((var(--composer-ctl) - var(--composer-field-line) - 2px) / 2));
+    --chrome-bottom-h: calc(var(--composer-ctl) + 4px);
   }
 }
+@media (max-width: 607px) {
+  .mx-scope.page-text-scope { --chat-font-size: var(--mx-font-size); }
+}
+/* ─── Readable text (textInk.ts) ──────────────────────────────────────────────
+   The text ladder, the accent, the label on a filled accent and the translucent fills and edges are
+   re-derived for each surface a viewer can colour: the page, the panel bars, the chat body, the
+   pop-up glass and a picked card colour; the site's own opaque fills ("fixed": canvas, panel,
+   and the phone page and sheet windows that paint canvas; "raised": the raised chip) hold the same
+   floors over their fixed colour. textInk.ts inkProps computes every --ink-<scope>-<role> (registry applyInk, and the
+   pre-paint runs the same function), so nothing here is a percentage: each role is the design's
+   colour moved toward the ink only as far as its floor needs (4.5:1; faint 3:1). Each scope also
+   re-points the platform marks (--pc-*: the palette's colour where it holds 3:1, else the ink) and
+   the status shades (Tailwind's red/rose/amber/yellow/green/emerald/sky 100–500, each moved toward
+   the ink only where it does not hold — words 4.5:1, a 500 dot 3:1; otherwise Tailwind's own).
+   html.ink-on is set with the properties — never on the /chat window or the OBS overlay, whose
+   backdrop is a stream the site cannot see, and whose canvas stays see-through. A surface is marked
+   where it is painted: Bar sets data-ink from its background token, ChatSidebar's message area and
+   Community pane carry data-ink="panel". The fills and edges are the ink at the site's own alphas,
+   so on a dark surface (white ink) they are exactly the @theme values. */
+html.ink-on {
+  --color-strong: var(--ink-page-strong);
+  --color-heading: var(--ink-page-heading);
+  --color-body: var(--ink-page-body);
+  --color-body-dim: var(--ink-page-body-dim);
+  --color-secondary: var(--ink-page-secondary);
+  --color-muted: var(--ink-page-muted);
+  --color-faint: var(--ink-page-faint);
+  --color-accent: var(--ink-page-accent);
+  --color-on-accent: var(--ink-page-on-accent);
+  --color-foreground: var(--ink-page-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-page) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-page) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-page) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-page) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-page) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-page) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-page) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-page) 40%, transparent);
+  --pc-twitch: var(--ink-page-pc-twitch); --pc-youtube: var(--ink-page-pc-youtube); --pc-tiktok: var(--ink-page-pc-tiktok); --pc-discord: var(--ink-page-pc-discord); --pc-kick: var(--ink-page-pc-kick); --pc-native: var(--ink-page-pc-native); --pc-kofi: var(--ink-page-pc-kofi); --pc-patreon: var(--ink-page-pc-patreon); --pc-streamlabs: var(--ink-page-pc-streamlabs);
+  --color-red-100: var(--ink-page-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-page-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-page-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-page-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-page-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-page-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-page-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-page-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-page-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-page-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-page-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-page-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-page-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-page-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-page-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-page-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-page-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-page-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-page-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-page-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-page-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-page-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-page-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-page-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-page-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-page-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-page-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-page-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-page-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-page-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-page-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-page-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-page-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-page-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-page-sky-500, oklch(68.5% 0.169 237.323));
+}
+html.ink-on [data-ink="bar"] {
+  --color-strong: var(--ink-bar-strong);
+  --color-heading: var(--ink-bar-heading);
+  --color-body: var(--ink-bar-body);
+  --color-body-dim: var(--ink-bar-body-dim);
+  --color-secondary: var(--ink-bar-secondary);
+  --color-muted: var(--ink-bar-muted);
+  --color-faint: var(--ink-bar-faint);
+  --color-accent: var(--ink-bar-accent);
+  --color-on-accent: var(--ink-bar-on-accent);
+  --color-foreground: var(--ink-bar-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-bar) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-bar) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-bar) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-bar) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-bar) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-bar) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-bar) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-bar) 40%, transparent);
+  --pc-twitch: var(--ink-bar-pc-twitch); --pc-youtube: var(--ink-bar-pc-youtube); --pc-tiktok: var(--ink-bar-pc-tiktok); --pc-discord: var(--ink-bar-pc-discord); --pc-kick: var(--ink-bar-pc-kick); --pc-native: var(--ink-bar-pc-native); --pc-kofi: var(--ink-bar-pc-kofi); --pc-patreon: var(--ink-bar-pc-patreon); --pc-streamlabs: var(--ink-bar-pc-streamlabs);
+  --color-red-100: var(--ink-bar-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-bar-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-bar-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-bar-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-bar-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-bar-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-bar-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-bar-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-bar-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-bar-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-bar-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-bar-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-bar-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-bar-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-bar-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-bar-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-bar-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-bar-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-bar-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-bar-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-bar-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-bar-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-bar-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-bar-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-bar-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-bar-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-bar-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-bar-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-bar-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-bar-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-bar-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-bar-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-bar-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-bar-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-bar-sky-500, oklch(68.5% 0.169 237.323));
+}
+html.ink-on [data-ink="panel"] {
+  --color-strong: var(--ink-panel-strong);
+  --color-heading: var(--ink-panel-heading);
+  --color-body: var(--ink-panel-body);
+  --color-body-dim: var(--ink-panel-body-dim);
+  --color-secondary: var(--ink-panel-secondary);
+  --color-muted: var(--ink-panel-muted);
+  --color-faint: var(--ink-panel-faint);
+  --color-accent: var(--ink-panel-accent);
+  --color-on-accent: var(--ink-panel-on-accent);
+  --color-foreground: var(--ink-panel-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-panel) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-panel) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-panel) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-panel) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-panel) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-panel) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-panel) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-panel) 40%, transparent);
+  --pc-twitch: var(--ink-panel-pc-twitch); --pc-youtube: var(--ink-panel-pc-youtube); --pc-tiktok: var(--ink-panel-pc-tiktok); --pc-discord: var(--ink-panel-pc-discord); --pc-kick: var(--ink-panel-pc-kick); --pc-native: var(--ink-panel-pc-native); --pc-kofi: var(--ink-panel-pc-kofi); --pc-patreon: var(--ink-panel-pc-patreon); --pc-streamlabs: var(--ink-panel-pc-streamlabs);
+  --color-red-100: var(--ink-panel-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-panel-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-panel-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-panel-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-panel-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-panel-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-panel-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-panel-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-panel-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-panel-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-panel-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-panel-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-panel-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-panel-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-panel-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-panel-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-panel-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-panel-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-panel-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-panel-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-panel-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-panel-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-panel-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-panel-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-panel-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-panel-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-panel-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-panel-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-panel-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-panel-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-panel-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-panel-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-panel-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-panel-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-panel-sky-500, oklch(68.5% 0.169 237.323));
+}
+html.ink-on :is(.glass, .chrome-window-panel, [data-ink="glass"]) {
+  --color-strong: var(--ink-glass-strong);
+  --color-heading: var(--ink-glass-heading);
+  --color-body: var(--ink-glass-body);
+  --color-body-dim: var(--ink-glass-body-dim);
+  --color-secondary: var(--ink-glass-secondary);
+  --color-muted: var(--ink-glass-muted);
+  --color-faint: var(--ink-glass-faint);
+  --color-accent: var(--ink-glass-accent);
+  --color-on-accent: var(--ink-glass-on-accent);
+  --color-foreground: var(--ink-glass-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-glass) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-glass) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-glass) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-glass) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-glass) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-glass) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-glass) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-glass) 40%, transparent);
+  --pc-twitch: var(--ink-glass-pc-twitch); --pc-youtube: var(--ink-glass-pc-youtube); --pc-tiktok: var(--ink-glass-pc-tiktok); --pc-discord: var(--ink-glass-pc-discord); --pc-kick: var(--ink-glass-pc-kick); --pc-native: var(--ink-glass-pc-native); --pc-kofi: var(--ink-glass-pc-kofi); --pc-patreon: var(--ink-glass-pc-patreon); --pc-streamlabs: var(--ink-glass-pc-streamlabs);
+  --color-red-100: var(--ink-glass-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-glass-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-glass-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-glass-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-glass-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-glass-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-glass-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-glass-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-glass-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-glass-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-glass-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-glass-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-glass-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-glass-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-glass-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-glass-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-glass-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-glass-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-glass-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-glass-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-glass-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-glass-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-glass-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-glass-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-glass-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-glass-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-glass-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-glass-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-glass-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-glass-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-glass-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-glass-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-glass-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-glass-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-glass-sky-500, oklch(68.5% 0.169 237.323));
+}
+html.ink-on :is(.bg-canvas, .bg-panel, .chrome-window-page, .chrome-window-sheet) {
+  --color-strong: var(--ink-fixed-strong);
+  --color-heading: var(--ink-fixed-heading);
+  --color-body: var(--ink-fixed-body);
+  --color-body-dim: var(--ink-fixed-body-dim);
+  --color-secondary: var(--ink-fixed-secondary);
+  --color-muted: var(--ink-fixed-muted);
+  --color-faint: var(--ink-fixed-faint);
+  --color-accent: var(--ink-fixed-accent);
+  --color-on-accent: var(--ink-fixed-on-accent);
+  --color-foreground: var(--ink-fixed-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-fixed) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-fixed) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-fixed) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-fixed) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-fixed) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-fixed) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-fixed) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-fixed) 40%, transparent);
+  --pc-twitch: var(--ink-fixed-pc-twitch); --pc-youtube: var(--ink-fixed-pc-youtube); --pc-tiktok: var(--ink-fixed-pc-tiktok); --pc-discord: var(--ink-fixed-pc-discord); --pc-kick: var(--ink-fixed-pc-kick); --pc-native: var(--ink-fixed-pc-native); --pc-kofi: var(--ink-fixed-pc-kofi); --pc-patreon: var(--ink-fixed-pc-patreon); --pc-streamlabs: var(--ink-fixed-pc-streamlabs);
+  --color-red-100: var(--ink-fixed-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-fixed-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-fixed-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-fixed-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-fixed-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-fixed-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-fixed-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-fixed-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-fixed-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-fixed-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-fixed-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-fixed-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-fixed-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-fixed-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-fixed-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-fixed-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-fixed-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-fixed-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-fixed-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-fixed-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-fixed-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-fixed-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-fixed-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-fixed-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-fixed-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-fixed-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-fixed-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-fixed-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-fixed-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-fixed-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-fixed-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-fixed-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-fixed-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-fixed-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-fixed-sky-500, oklch(68.5% 0.169 237.323));
+}
+html.ink-on .bg-raised {
+  --color-strong: var(--ink-raised-strong);
+  --color-heading: var(--ink-raised-heading);
+  --color-body: var(--ink-raised-body);
+  --color-body-dim: var(--ink-raised-body-dim);
+  --color-secondary: var(--ink-raised-secondary);
+  --color-muted: var(--ink-raised-muted);
+  --color-faint: var(--ink-raised-faint);
+  --color-accent: var(--ink-raised-accent);
+  --color-on-accent: var(--ink-raised-on-accent);
+  --color-foreground: var(--ink-raised-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-raised) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-raised) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-raised) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-raised) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-raised) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-raised) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-raised) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-raised) 40%, transparent);
+  --pc-twitch: var(--ink-raised-pc-twitch); --pc-youtube: var(--ink-raised-pc-youtube); --pc-tiktok: var(--ink-raised-pc-tiktok); --pc-discord: var(--ink-raised-pc-discord); --pc-kick: var(--ink-raised-pc-kick); --pc-native: var(--ink-raised-pc-native); --pc-kofi: var(--ink-raised-pc-kofi); --pc-patreon: var(--ink-raised-pc-patreon); --pc-streamlabs: var(--ink-raised-pc-streamlabs);
+  --color-red-100: var(--ink-raised-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-raised-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-raised-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-raised-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-raised-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-raised-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-raised-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-raised-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-raised-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-raised-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-raised-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-raised-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-raised-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-raised-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-raised-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-raised-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-raised-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-raised-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-raised-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-raised-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-raised-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-raised-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-raised-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-raised-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-raised-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-raised-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-raised-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-raised-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-raised-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-raised-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-raised-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-raised-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-raised-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-raised-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-raised-sky-500, oklch(68.5% 0.169 237.323));
+}
+/* ─── Home grid (task 102) ───────────────────────────────────────────────────
+   Home's cards sit in ONE grid of equal cells. Columns: as many 17rem tracks with 0.75rem gaps as
+   fit Home's OWN width (its scroller is the size container; n columns need n × 17rem + (n − 1) ×
+   0.75rem: 34.75rem for 2, 52.5rem for 3, 70.25rem for 4), never the window's. Rows: --home-row, one
+   card frame (p-3 top and bottom, 1.5rem, + its 1px border twice) and one title line (text-sm's line,
+   1.25rem at the page's text size): a folded card is one row (cardRows.ts holds the same terms).
+   Every card carries its place for each column count (--p1 … --p4, written by the server from
+   gridPlace.ts); this block picks one, so the first paint is exact and nothing measures. The editor
+   reads --home-cols, never a width of its own (HomeView colsNow). In Edit layout the cells are drawn
+   faintly behind the cards (one layer, no element per cell); [data-home-target] is the cells a card
+   carried or resized will take. --me-row is the own card's shape at each step (block, or flex
+   where it covers the whole line). */
+[data-home-grid] {
+  --home-cols: 1;
+  --home-row: calc(1.5rem + 2px + var(--text-sm) * 1.25 / 0.875);
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--home-cols), minmax(0, 1fr));
+  grid-auto-rows: var(--home-row);
+  gap: 0.75rem;
+}
+[data-home-grid] > [data-widget], [data-home-grid] > [data-home-target] { grid-area: var(--p1); --me-row: block; }
+@container (min-width: 34.75rem) {
+  [data-home-grid] { --home-cols: 2; }
+  [data-home-grid] > [data-widget], [data-home-grid] > [data-home-target] { grid-area: var(--p2); --me-row: block; }
+  [data-home-grid] > [data-whole~="2"] { --me-row: flex; }
+}
+@container (min-width: 52.5rem) {
+  [data-home-grid] { --home-cols: 3; }
+  [data-home-grid] > [data-widget], [data-home-grid] > [data-home-target] { grid-area: var(--p3); --me-row: block; }
+  [data-home-grid] > [data-whole~="3"] { --me-row: flex; }
+}
+@container (min-width: 70.25rem) {
+  [data-home-grid] { --home-cols: 4; }
+  [data-home-grid] > [data-widget], [data-home-grid] > [data-home-target] { grid-area: var(--p4); --me-row: block; }
+  [data-home-grid] > [data-whole~="4"] { --me-row: flex; }
+}
+/* A card with its title switched off has no title line to hold its fold arrow (and its choices
+   button): its first line keeps their room, the title line's own reserve (Widget.tsx CARET_ROOM
+   pr-7, TOOLS_ROOM pr-14), so nothing of that line sits under them (second review). */
+[data-widget][data-head-room="caret"] > [data-card-body] > :first-child:not(.home-lines),
+[data-widget][data-head-room="caret"] > [data-card-body] > .home-lines > :first-child { padding-right: 1.75rem; }
+[data-widget][data-head-room="tools"] > [data-card-body] > :first-child:not(.home-lines),
+[data-widget][data-head-room="tools"] > [data-card-body] > .home-lines > :first-child { padding-right: 3.5rem; }
+/* The own card spanning the whole line (2+ columns; data-whole, written by the server from the
+   same places): its stats and status sit side by side under the banner (cardRows.ts meRows wide). */
+[data-me-row] { display: var(--me-row, block); align-items: flex-start; }
+[data-me-row] > * { flex: 1 1 0; }
+[data-home-grid][data-editing]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 0.5rem;
+  background: var(--color-surface-2);
+  mask-image: linear-gradient(to right, #000 calc(100% - 0.75rem), transparent 0), linear-gradient(#000 var(--home-row), transparent 0);
+  mask-size: calc((100% + 0.75rem) / var(--home-cols)) 100%, 100% calc(var(--home-row) + 0.75rem);
+  mask-composite: intersect;
+  /* Faint: a grid to arrange by, never louder than the cards. */
+  opacity: 0.5;
+}
+[data-home-grid] > [data-home-target] {
+  pointer-events: none;
+  border-radius: 0.5rem;
+  outline: 2px solid var(--color-edge-bright);
+  outline-offset: -2px;
+  z-index: 25;
+  background: none;
+}
+/* In Edit layout a card is as opaque as outside it: its own fill laid over the canvas (the card
+   surfaces are see-through, and the cells drawn behind them showed through as bands across the
+   text — the pair's look, 2026-11-21). The cells show only in the gaps and in empty cells. */
+[data-home-grid][data-editing] > [data-widget] { background: linear-gradient(var(--color-surface-2), var(--color-surface-2)), var(--color-canvas); }
+html.card-custom [data-home-grid][data-editing] > .bb-card { background: linear-gradient(var(--card-bg), var(--card-bg)), var(--color-canvas); }
+/* A list shows whole lines only: its lines wrap into a second column that is clipped off (clip, not
+   hidden: a clipped box cannot be scrolled, so focus never brings a hidden line into view). Exact
+   counts come from cardRows.ts; this only guarantees no line is ever cut at another text size. */
+.home-lines { flex: 1 1 0; min-height: 0; flex-wrap: wrap; align-content: flex-start; overflow: clip; }
+.home-lines > * { width: 100%; }
+
+/* ─── Cards (Colours › Cards, #256) ──────────────────────────────────────────
+   Home's cards and the forum's posts carry .bb-card. Untouched, each keeps its own translucent fill
+   (the utilities on it). With a colour picked (html.card-custom), the card is that colour, its text is
+   the card scope of the rule above, and canvas (the Leaderboard's chip is bg-strong + text-canvas; a
+   status dot's cutout is border-canvas) is the card's own fill. */
+html.card-custom .bb-card { background-color: var(--card-bg); }
+html.ink-on.card-custom .bb-card {
+  --color-canvas: var(--card-bg);
+  --color-strong: var(--ink-card-strong);
+  --color-heading: var(--ink-card-heading);
+  --color-body: var(--ink-card-body);
+  --color-body-dim: var(--ink-card-body-dim);
+  --color-secondary: var(--ink-card-secondary);
+  --color-muted: var(--ink-card-muted);
+  --color-faint: var(--ink-card-faint);
+  --color-accent: var(--ink-card-accent);
+  --color-on-accent: var(--ink-card-on-accent);
+  --color-foreground: var(--ink-card-foreground);
+  --color-surface-1: color-mix(in srgb, var(--ink-card) 4%, transparent);
+  --color-surface-2: color-mix(in srgb, var(--ink-card) 7%, transparent);
+  --color-surface-3: color-mix(in srgb, var(--ink-card) 12%, transparent);
+  --color-surface-4: color-mix(in srgb, var(--ink-card) 18%, transparent);
+  --color-surface-5: color-mix(in srgb, var(--ink-card) 30%, transparent);
+  --color-edge: color-mix(in srgb, var(--ink-card) 8%, transparent);
+  --color-edge-strong: color-mix(in srgb, var(--ink-card) 22%, transparent);
+  --color-edge-bright: color-mix(in srgb, var(--ink-card) 40%, transparent);
+  --pc-twitch: var(--ink-card-pc-twitch); --pc-youtube: var(--ink-card-pc-youtube); --pc-tiktok: var(--ink-card-pc-tiktok); --pc-discord: var(--ink-card-pc-discord); --pc-kick: var(--ink-card-pc-kick); --pc-native: var(--ink-card-pc-native); --pc-kofi: var(--ink-card-pc-kofi); --pc-patreon: var(--ink-card-pc-patreon); --pc-streamlabs: var(--ink-card-pc-streamlabs);
+  --color-red-100: var(--ink-card-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-card-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-card-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-card-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-card-red-500, oklch(63.7% 0.237 25.331));
+  --color-rose-100: var(--ink-card-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-card-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-card-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-card-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-card-rose-500, oklch(64.5% 0.246 16.439));
+  --color-amber-100: var(--ink-card-amber-100, oklch(96.2% 0.059 95.617)); --color-amber-200: var(--ink-card-amber-200, oklch(92.4% 0.12 95.746)); --color-amber-300: var(--ink-card-amber-300, oklch(87.9% 0.169 91.605)); --color-amber-400: var(--ink-card-amber-400, oklch(82.8% 0.189 84.429)); --color-amber-500: var(--ink-card-amber-500, oklch(76.9% 0.188 70.08));
+  --color-yellow-100: var(--ink-card-yellow-100, oklch(97.3% 0.071 103.193)); --color-yellow-200: var(--ink-card-yellow-200, oklch(94.5% 0.129 101.54)); --color-yellow-300: var(--ink-card-yellow-300, oklch(90.5% 0.182 98.111)); --color-yellow-400: var(--ink-card-yellow-400, oklch(85.2% 0.199 91.936)); --color-yellow-500: var(--ink-card-yellow-500, oklch(79.5% 0.184 86.047));
+  --color-green-100: var(--ink-card-green-100, oklch(96.2% 0.044 156.743)); --color-green-200: var(--ink-card-green-200, oklch(92.5% 0.084 155.995)); --color-green-300: var(--ink-card-green-300, oklch(87.1% 0.15 154.449)); --color-green-400: var(--ink-card-green-400, oklch(79.2% 0.209 151.711)); --color-green-500: var(--ink-card-green-500, oklch(72.3% 0.219 149.579));
+  --color-emerald-100: var(--ink-card-emerald-100, oklch(95% 0.052 163.051)); --color-emerald-200: var(--ink-card-emerald-200, oklch(90.5% 0.093 164.15)); --color-emerald-300: var(--ink-card-emerald-300, oklch(84.5% 0.143 164.978)); --color-emerald-400: var(--ink-card-emerald-400, oklch(76.5% 0.177 163.223)); --color-emerald-500: var(--ink-card-emerald-500, oklch(69.6% 0.17 162.48));
+  --color-sky-100: var(--ink-card-sky-100, oklch(95.1% 0.026 236.824)); --color-sky-200: var(--ink-card-sky-200, oklch(90.1% 0.058 230.902)); --color-sky-300: var(--ink-card-sky-300, oklch(82.8% 0.111 230.318)); --color-sky-400: var(--ink-card-sky-400, oklch(74.6% 0.16 232.661)); --color-sky-500: var(--ink-card-sky-500, oklch(68.5% 0.169 237.323));
+}
+
+/* A scope's root re-states the inherited text colour from its own foreground, so a mark or a line
+   with no text class inside a window, a bar or the chat body takes THAT surface's ink, not the
+   page's. In the base layer, so a text utility on the same element still wins. */
+@layer base {
+  html.ink-on :is([data-ink], .glass, .chrome-window-panel, .bg-canvas, .bg-panel, .bg-raised, .chrome-window-page, .chrome-window-sheet),
+  html.ink-on.card-custom .bb-card { color: var(--color-foreground); }
+}
+
 /* Edge to edge: no gap and no frame. !important because a viewer's own gap or frame width
    is an inline style on <html>, which a plain rule loses to. */
 @media (max-width: 607px) {
   html.phone-edge { --panel-gap: 0px !important; --frame-width: 0px !important; }
+}
+/* The installed app: when the phone lays the page under its status or gesture bar, the stream
+   shell's padding (StreamView) grows to clear the clock and the pill. Only here — in a browser tab
+   the bottom inset moves with the toolbar, and padding on it would reflow the page as it slides. */
+@media (display-mode: standalone) {
+  :root { --inset-top: env(safe-area-inset-top); --inset-bottom: env(safe-area-inset-bottom); }
+}
+/* The installed app, edge to edge: the panels meet the phone's own bars, so a rounded corner would
+   leave a wedge of the page's colour under the clock. Square whatever Rounded corners says; a browser
+   tab keeps the viewer's corners (its toolbar, not the panel, is the edge there). */
+@media (display-mode: standalone) and (max-width: 607px) {
+  html.phone-edge .bb-panel { border-radius: 0 !important; }
 }
 
 /* Explicit dark canvas — during mobile keyboard viewport resizes the browser
@@ -459,7 +893,10 @@ html {
 
 body {
   background: var(--background);
-  color: var(--foreground);
+  /* The page's own text colour: --color-foreground is --foreground untouched, and the readable-text
+     rule's foreground role on a surface a viewer coloured (a line with no text class, and every
+     icon drawn in currentColor, inherits it). */
+  color: var(--color-foreground);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
@@ -562,8 +999,9 @@ html:not(.chat-event-hl-off) .chat-msg-row.chat-row-event { background-color: va
    <html> so a switch never re-renders a row:
    • Shadow — the same --chat-shadow* forms the live chat reads, so Shadow,
      Hard shadow, strength, blur, direction and distance all apply here.
-   • Message gap — added on top of the base spacing: the slider's default (1px)
-     adds nothing, so an untouched Community keeps the base spacing.
+   • Message gap — added before each new person (a head row), on top of the base
+     spacing: the slider's default (1px) adds nothing. Never between one person's
+     lines (ROADMAP 24a).
    • Avatars / Times (Community's own switches; live chat's default them OFF).
    • Layout: cozy = Discord's row (below); compact = today's inline look with
      tighter heads; bubbles = one tinted block per message group, in the
@@ -585,11 +1023,36 @@ html:not(.chat-event-hl-off) .chat-msg-row.chat-row-event { background-color: va
    A narrow pane also drops the head's day part ("Today at"): the day divider says
    it, and name + full stamp does not fit one line there. */
 .mx-row {
-  margin-top: max(0px, calc(var(--chat-msg-gap, 1px) - 1px));
   --mx-row-inset: calc(var(--spacing, 0.25rem) * 4);
   padding-inline: var(--mx-row-inset);
   --mx-gutter: calc(var(--mx-gutter-avatar) + var(--mx-row-inset));
+  /* Compact and Bubbles: 2px under each line, 2px a side of a grouped one (Cozy sets its own). */
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
   --mx-head-pad: 0.75rem;
+}
+/* Text › Message gap spaces PEOPLE apart, never one person's lines (ROADMAP 24a, Discord's shape:
+   a person's lines pack under the name). Added on top of the base spacing: the slider's default
+   (1px) adds nothing. */
+.mx-row[data-head] { margin-top: max(0px, calc(var(--chat-msg-gap, 1px) - 1px)); }
+/* Cozy, the default: the density scale. Half a line gap above and below every row, so two of a
+   person's lines sit one --gap-message apart; a head row's pad makes up the rest of one
+   --gap-person after the previous row's half. */
+html:not(.mx-compact):not(.mx-bubbles) .mx-row {
+  padding-bottom: calc(var(--gap-message) / 2);
+  --mx-head-pad: calc(var(--gap-person) - var(--gap-message) / 2);
+}
+html:not(.mx-compact):not(.mx-bubbles) .mx-row:not([data-head]) { padding-top: calc(var(--gap-message) / 2); }
+
+/* The channel list on the density scale (ROADMAP 24a slice 2). A row is one line of the reading
+   size (line 1.25: Discord's 20px at 16) plus --gap-row, Discord's 32px pitch at 16, on touch
+   too: rows share their edges, so the pitch is the tap target, and a 44px floor made the phone
+   list looser than Discord's own (~32px). The filter box keeps its 44px on touch. */
+.mx-channel-row { font-size: var(--text-row-body); line-height: 1.25; padding-block: calc(var(--gap-row) / 2); }
+.mx-channel-cat { font-size: var(--text-row-label); line-height: 1.25; }
+.mx-channel-filter { height: 2rem; }
+@media (pointer: coarse) {
+  .mx-channel-filter { height: 2.75rem; }
 }
 /* The gutter picture: a step of the avatar scale × the Avatar-size slider (a chat row's
    picture), snapped as `.avatar` snaps it so the gutter and the picture agree to the pixel.
@@ -854,6 +1317,30 @@ html:not(.mx-compact):not(.mx-bubbles) .mx-row:has(:focus-visible) .mx-gutter-ti
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
 }
 
+/* ── Window look (Colours › Windows: registry winBorder*, winRadius, win*Shadow, winSlidePad) ─
+   Floating windows and dialogs are .glass; their border, corner and shadow are the viewer's here.
+   The floating shadow is .glass's own at a strength k: the alpha × k (to 1), the blur × k above 1 —
+   k = 1 is exactly the shadow it always had, 0 is none.
+   Sliding windows (chrome.css .chrome-window-panel) read the same border and the far-side corners,
+   take --win-slide-pad on every side but the one they slide from (chrome.css), and have no shadow:
+   the chat behind them darkens instead (chrome.css .chrome-window-layer::before), black at
+   0.3 × k (the same slider, theme_winSlideShadow; 0 = none, 200 % = 0.6). */
+:root {
+  --win-border-color: var(--glass-border);
+  --win-border-width: 1px;
+  --win-radius: 0.75rem;
+  --win-float-shadow-k: 1;
+  --win-slide-dim-k: 1;
+  --win-slide-pad: 0px;
+  --win-float-shadow: 0 8px calc(32px * max(1, var(--win-float-shadow-k))) rgb(0 0 0 / min(1, calc(0.75 * var(--win-float-shadow-k)))), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  --win-slide-dim: rgb(0 0 0 / min(1, calc(0.3 * var(--win-slide-dim-k))));
+}
+.glass:is(.chrome-window-floating, .chrome-window-dialog) {
+  border: var(--win-border-width) solid var(--win-border-color);
+  border-radius: var(--win-radius);
+  box-shadow: var(--win-float-shadow);
+}
+
 /* ── Row action bar — the hover toolbar that is NOT a pop-up ────────────────
    Chat rows and Matrix rows each float a small bar of per-message actions over
    their own top-right corner. Two cost rules shape it:
@@ -1014,6 +1501,21 @@ html:not(.mx-compact):not(.mx-bubbles) .mx-row:has(:focus-visible) .mx-gutter-ti
      the button's own hit test without costing a pixel of layout. Coarse-only:
      on a fine pointer the invisible overhang would swallow clicks a mouse can
      actually aim between. */
+  /* The chat box's controls (task 89 item 3b): DRAWN at --composer-ctl as always, with an invisible
+     tap area 44px tall and as wide as 44px allows — but never past half the gap to a neighbour
+     (data-hit-l / data-hit-r = "gap", or "gap-mr1" beside the avatar's 0.25rem margin), so two tap
+     areas never overlap and none reaches the text box; a side with no neighbour (the bar's edge)
+     takes the full reach. (An open folding control stops clipping it: the rule after the fold's own.)
+     The control itself carries `relative` (a utility, so this unlayered rule sets no position). */
+  .composer-hit { --hit-x: max(0px, calc((44px - var(--composer-ctl)) / 2)); --hit-l: var(--hit-x); --hit-r: var(--hit-x); }
+  /* Insets are measured from the PADDING box: a bordered control (the outlined ones) adds its 1px
+     border back, so its tap area is measured from the edge a person sees. */
+  .composer-hit::after { content: ""; position: absolute; left: calc(-1 * var(--hit-l) - var(--hit-border, 0px)); right: calc(-1 * var(--hit-r) - var(--hit-border, 0px)); top: calc(-1 * var(--hit-x) - var(--hit-border, 0px)); bottom: calc(-1 * var(--hit-x) - var(--hit-border, 0px)); }
+  .composer-hit[class~="border"] { --hit-border: 1px; }
+  .composer-hit[data-hit-l="gap"] { --hit-l: min(var(--hit-x), calc(var(--composer-gap) / 2)); }
+  .composer-hit[data-hit-r="gap"] { --hit-r: min(var(--hit-x), calc(var(--composer-gap) / 2)); }
+  .composer-hit[data-hit-l="gap-mr1"] { --hit-l: min(var(--hit-x), calc((var(--composer-gap) + 0.25rem) / 2)); }
+  .composer-hit[data-hit-r="gap-mr1"] { --hit-r: min(var(--hit-x), calc((var(--composer-gap) + 0.25rem) / 2)); }
   .tap-hit-44 { position: relative; }
   .tap-hit-44::after {
     content: "";
@@ -1328,11 +1830,6 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
    region's height passes straight through its 1fr row to `.player-area`. */
 .player-area { position: relative; }
 .player-box  { position: relative; width: 100%; aspect-ratio: 16 / 9; }
-/* Radio fits its content on EVERY viewport — a 16:9 box under a one-row
-   transport bar is dead black space on a phone. The desktop block below adds
-   the column-height clamp + the avail probe; this is the base both share. */
-.player-radio .player-box { aspect-ratio: auto; height: auto; }
-.player-radio .player-box > div { position: static; }
 /* Folded: the frame is exactly its top bar. */
 .bb-panel.player-folded { flex: none; }
 @media (min-width: 768px) {
@@ -1342,12 +1839,11 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
        the frame's two borders. A SUM, not a measurement — the bars are exactly
        their tokens tall, so a ResizeObserver reading offsetHeight would only
        measure a value the stylesheet already knows.
-       TWO readers: attached mode, and radio (the .player-radio max-height and
-       the .radio-avail-probe below). Fill mode (theatre) reads none of it.
+       ONE reader: attached mode. Fill mode (theatre) reads none of it.
        Desktop compact keeps the video ATTACHED with the bars parked as
        overlays: `.bars-parked` below shrinks the sum
-       to the frame borders alone for both readers, so the video and the radio
-       card grow by the two bar heights while the dock keeps its space. */
+       to the frame borders alone, so the video grows by the two bar heights
+       while the dock keeps its space. */
     --video-chrome: calc(var(--chrome-top-h) + var(--chrome-bottom-h) + 2 * var(--frame-width, 2px));
   }
   /* Desktop compact with the dock kept: the bars are
@@ -1391,47 +1887,6 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
     width:  min(100cqw, calc(100cqh * 16 / 9));
     height: min(100cqh, calc(100cqw * 9 / 16));
   }
-
-  /* Radio: NOT locked to 16:9 — full width, and the box FITS the panel (never
-     taller than the player itself; collapsed fits the row). height:auto + the
-     static override below let the CONTENT size the box — the expanded panel
-     and the collapsed bar each bring their own fixed height, and everything
-     left over goes to the dock.
-
-     The max-height calc is the space the column actually has (drag up →
-     --feed-height grows → less room); RadioPlayer measures it via
-     .radio-avail-probe and SNAPS to the collapsed view when the expanded
-     panel no longer fits — the drag forms the collapsed view rather than
-     squishing the panel. The max(…,14px) keeps a thin always-grabbable
-     handle strip even with the dock faded. */
-  .player-radio .player-fold-region { flex: none; }
-  .player-radio .player-area {
-    display: flex;
-    justify-content: center;
-  }
-  .player-radio .player-box {
-    aspect-ratio: auto;
-    width: 100%;
-    height: auto;
-    max-height: calc(100cqh - var(--video-chrome) - max(var(--feed-height, 0px), 14px));
-    overflow: hidden;
-  }
-  /* The player slot's inset-0 wrapper — static here so radio content can
-     drive the box height (every other tab keeps the absolute fill). */
-  .player-radio .player-box > div {
-    position: static;
-  }
-  /* Invisible sizer: its height IS the calc above, measured by RadioPlayer
-     (a content-sized box cannot be asked how much room it COULD have had). */
-  .radio-avail-probe {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: calc(100cqh - var(--video-chrome) - max(var(--feed-height, 0px), 14px));
-    visibility: hidden;
-    pointer-events: none;
-  }
 }
 
 /* Under-video feed ticker (FeedPanel mode="ticker"): a seamless horizontal
@@ -1454,21 +1909,6 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 .feed-ticker-track.feed-ticker-paused {
   animation-play-state: paused;
 }
-/* Radio DJ-state level meter (NowPlaying). Bars scale from --radio-level
-   (0–1, written by a visibility-fenced rAF loop). Static under
-   prefers-reduced-motion — the component skips the loop entirely. */
-.radio-level span {
-  width: 3px;
-  border-radius: 1px;
-  background: var(--radio-accent, var(--accent));
-  height: 100%;
-  transform-origin: bottom;
-  transform: scaleY(calc(0.15 + var(--radio-level, 0) * 0.85));
-}
-.radio-level span:nth-child(2) { transform: scaleY(calc(0.1 + var(--radio-level, 0) * 0.6)); }
-.radio-level span:nth-child(4) { transform: scaleY(calc(0.1 + var(--radio-level, 0) * 0.7)); }
-.radio-level span:nth-child(5) { transform: scaleY(calc(0.05 + var(--radio-level, 0) * 0.45)); }
-
 @keyframes feed-marquee {
   from { transform: translateX(0); }
   to   { transform: translateX(-50%); }
@@ -1711,15 +2151,20 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 /* Platform ring on the avatar — when on (with avatars), the colored ring IS
    the platform cue, so the separate bar/dot/icon indicator is hidden. The color
    (--ring-c) is set per message inline in ChatMessage.
-   Drawn INSIDE the picture's own (whole-pixel) box — an outline inset by exactly
-   its width — so it shares the picture's centre at every size and takes no room.
-   An outer box-shadow here came out lopsided in Firefox: it snaps to device
-   pixels while the picture sits at its fractional place. The width is the
-   setting × the same Avatar-size slider as the picture, in whole pixels. */
+   ONE outline on the picture's own (whole-pixel) box, so it shares the picture's
+   centre at every size and takes no room. An outer box-shadow here came out
+   lopsided in Firefox (#233): it snaps to device pixels while the picture sits at
+   its fractional place — and so does any inner box (a border, padding, an inset
+   picture), measured up to 1.1px off-centre at 125%/150% scaling (task 33).
+   The outer edge sits 1px PAST the picture (task 33): edge on edge, the two
+   anti-aliased edges share pixels and the picture showed through the ring's soft
+   outer edge — a sliver of picture outside the ring. One pixel out, the picture's
+   soft edge lies under the ring. The width is the setting × the same Avatar-size
+   slider as the picture, in whole pixels. */
 .chat-pfp-ring-on .chat-pfp-ring-el {
   --avatar-ring-w: max(1px, round(calc(var(--chat-pfp-ring-w, 2px) * var(--chat-pfp-scale, 1)), 1px));
   outline: var(--avatar-ring-w) solid var(--ring-c);
-  outline-offset: calc(-1 * var(--avatar-ring-w));
+  outline-offset: calc(1px - var(--avatar-ring-w));
 }
 .chat-pfp-on.chat-pfp-ring-on .chat-pi-bar-el,
 .chat-pfp-on.chat-pfp-ring-on .chat-pi-dot-el,
@@ -1881,6 +2326,25 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
      Consumed by the composer row inside the bottom Bar. */
   --composer-line: calc(var(--chat-font-size, 0.875rem) * 1.25);
   --composer-ctl:  calc(var(--composer-line) + 0.5rem + 2px); /* py-1: a tad smaller, so the bar has breathing room */
+  /* The FIELD's text is the chat size but never under --field-text-min (16px on a phone, 0
+     elsewhere — the phone field rule below): its padding centres its own line in the control,
+     which keeps the drawn size above (task 89). 1.25·(c − 16) + 8 ≥ 0 for every c ≥ 9.6px, so
+     the smallest text size's 20px line still fits its 23px control. A computer: exactly as before. */
+  --composer-field-font: max(var(--field-text-min, 0px), var(--chat-font-size, 0.875rem));
+  --composer-field-line: calc(var(--composer-field-font) * 1.25);
+  --composer-field-pad: max(0px, calc((var(--composer-ctl) - var(--composer-field-line) - 2px) / 2));
+}
+
+/* ─── A phone's text fields and taps (task 89: tickets #263/#264, a viewer with limited hand use) ──
+   iOS zooms the page into a focused field whose text is under 16px and does not zoom back, so on a
+   phone every text field is at least 16px: a field sized by a class (text-xs, text-sm…) takes the
+   floor from the rule below — unlayered ON PURPOSE, it must beat that utility; a field sized inline
+   by the chat text size takes it through FIELD_CHAT_FONT / fieldFont() (chatFont.ts). 0 off a phone,
+   so a computer looks exactly as before. Pinch zoom stays on (no maximum-scale, no user-scalable). */
+:root { --field-text-min: 0px; }
+@media (pointer: coarse) and (max-width: 1024px) {
+  :root { --field-text-min: 16px; }
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), textarea, select { font-size: var(--field-text-min); }
 }
 
 /* Composing collapse — while the field has text, the controls
@@ -1913,6 +2377,11 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-collapsible { transition: none; }
+}
+/* On a touch screen an OPEN folding control stops clipping, or its tap area (.composer-hit, task 89)
+   would end at its own box; a folded one still clips, and takes no taps. */
+@media (pointer: coarse) {
+  .composer-collapsible[data-collapsed="false"] { overflow: visible; }
 }
 
 /* The typing field's own shape.
@@ -1998,6 +2467,11 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 .chat-tabbar-hidden .pin-row {
   padding-right: calc(var(--folded-ctl-w, 0px) + 0.5rem);
 }
+
+/* The DM tabs and the pinned line share the live chat's top edge, side by side (k, 2026-11-17): the
+   line starts past the tabs (PinnedBanner reads --dm-tabs-w), and while a line is pinned the tabs
+   take at most half the column and scroll sideways past that, so the line keeps the other half. */
+[data-live-col]:has(.pin-card) [data-dm-tabs] { max-width: 50%; }
 
 /* The community's banner (ChannelColumn): the name sits on the picture, as on a Discord server
    banner, so the header's hairline would cut the picture in two. The seam shade is off by prop. */
@@ -2133,10 +2607,16 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
    final size so this transition is what animates the actual growth). */
 .sticker-grow {
   /* Slower + a slight overshoot ("back out" easing) so the boost growth reads as
-     a deliberate pop, not a quiet resize. Animates height (the sticker now sizes
-     via an explicit height, not max-height — see ChatMessage.tsx); the final size
-     is still stickerBoostScale() so cap math is unchanged. */
-  transition: height var(--anim-slow) cubic-bezier(0.34, 1.56, 0.64, 1);
+     a deliberate pop, not a quiet resize. Animates the height, and the width once
+     the picture has loaded (the width then carries the size: stickerFit.ts); the
+     target is the bounded size, so the growth ends inside the chat. */
+  transition: height var(--anim-slow) cubic-bezier(0.34, 1.56, 0.64, 1),
+    width var(--anim-slow) cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+/* A chat's first measurement swaps a sticker's stand-in size for its real one at once (stickerFit.ts
+   setChatBoxHeight): not a boost, so not animated. */
+[data-chat-box-first] .sticker-grow {
+  transition: none;
 }
 
 /* Matches the side panels' 200ms width slide — the timeline is the flex-1
@@ -2678,82 +3158,6 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 .ui-color::-webkit-color-swatch { border: 0; border-radius: 5px; }
 .ui-color::-moz-color-swatch { border: 0; border-radius: 5px; }
 /* end ui-range */
-
-/* Terminal colour schemes.
-   The terminal's own palettes: the raw values live here because this is the
-   one file allowed them (check-tokens); terminal.css only reads the vars. */
-/* Reverse video is the scheme's text and background swapped — unless
-   the scheme says otherwise (site, below: its background is transparent). Read by segView.tsx
-   and the cursor cell / lit Ctrl key / Tab menu pick in terminal.css.
-   BEFORE every named scheme on purpose: `[data-term-theme]` and `[data-term-theme="site"]`
-   have the same specificity, so the later rule wins — declared after them, this swap would
-   silently override the site pair (terminalReverse.test.ts pins the order). */
-[data-term-theme] { --term-rev-bg: var(--term-fg); --term-rev-fg: var(--term-bg); }
-[data-term-theme="zsh"] {
-  --term-bg: rgba(12, 14, 20, 0.96); --term-fg: #d7dae0; --term-dim: #7d8590;
-  --term-user: #7ee787; --term-path: #79c0ff; --term-dir: #58a6ff; --term-exec: #7ee787;
-  --term-err: #ff7b72; --term-ok: #56d364; --term-warn: #e3b341; --term-accent: #d2a8ff;
-  --term-cursor: #d7dae0; --term-select: rgba(121, 192, 255, 0.3);
-}
-[data-term-theme="green"] {
-  --term-bg: rgba(2, 10, 3, 0.97); --term-fg: #33ff66; --term-dim: #1f9a40;
-  --term-user: #7dffa0; --term-path: #33ff66; --term-dir: #7dffa0; --term-exec: #b6ffc8;
-  --term-err: #ff5f56; --term-ok: #7dffa0; --term-warn: #e8ff5a; --term-accent: #b6ffc8;
-  --term-cursor: #33ff66; --term-select: rgba(51, 255, 102, 0.25);
-}
-[data-term-theme="amber"] {
-  --term-bg: rgba(14, 9, 0, 0.97); --term-fg: #ffb000; --term-dim: #9a6a00;
-  --term-user: #ffcc4d; --term-path: #ffb000; --term-dir: #ffd580; --term-exec: #ffe0a0;
-  --term-err: #ff6a3d; --term-ok: #ffd580; --term-warn: #fff0b3; --term-accent: #ffe0a0;
-  --term-cursor: #ffb000; --term-select: rgba(255, 176, 0, 0.25);
-}
-[data-term-theme="light"] {
-  --term-bg: rgba(250, 250, 250, 0.98); --term-fg: #24292f; --term-dim: #6e7781;
-  --term-user: #1a7f37; --term-path: #0969da; --term-dir: #0969da; --term-exec: #1a7f37;
-  --term-err: #cf222e; --term-ok: #1a7f37; --term-warn: #9a6700; --term-accent: #8250df;
-  --term-cursor: #24292f; --term-select: rgba(9, 105, 218, 0.2);
-}
-[data-term-theme="site"] {
-  --term-bg: transparent; --term-fg: var(--color-body); --term-dim: var(--color-muted);
-  --term-user: var(--accent); --term-path: var(--color-strong); --term-dir: var(--accent); --term-exec: var(--accent);
-  --term-err: #ff7b72; --term-ok: #56d364; --term-warn: #e3b341; --term-accent: var(--accent);
-  --term-cursor: var(--color-strong); --term-select: color-mix(in srgb, var(--accent) 30%, transparent);
-  /* Reverse video: the swap below would paint TRANSPARENT text on a body-coloured strip, so the
-     TUI's bars, nano's title row and the ^G cells would be hard to read. The site's strongest
-     text colour as the strip, the panel colour as the text on it. */
-  --term-rev-bg: var(--color-strong); --term-rev-fg: var(--color-panel);
-}
-/* The 16 ANSI colours a program can ask for:
-   black red green yellow blue magenta cyan white, then their bright forms.
-   Dark schemes share one set; light swaps to darker inks; the phosphor
-   schemes stay one hue, the way a green or amber screen did. */
-[data-term-theme] {
-  --term-c0: #484f58; --term-c1: #ff7b72; --term-c2: #3fb950; --term-c3: #d29922;
-  --term-c4: #58a6ff; --term-c5: #bc8cff; --term-c6: #39c5cf; --term-c7: #b1bac4;
-  --term-c8: #6e7681; --term-c9: #ffa198; --term-c10: #56d364; --term-c11: #e3b341;
-  --term-c12: #79c0ff; --term-c13: #d2a8ff; --term-c14: #56d4dd; --term-c15: #f0f6fc;
-}
-[data-term-theme="light"] {
-  --term-c0: #24292f; --term-c1: #cf222e; --term-c2: #116329; --term-c3: #4d2d00;
-  --term-c4: #0969da; --term-c5: #8250df; --term-c6: #1b7c83; --term-c7: #6e7781;
-  --term-c8: #57606a; --term-c9: #a40e26; --term-c10: #1a7f37; --term-c11: #633c01;
-  --term-c12: #218bff; --term-c13: #a475f9; --term-c14: #3192aa; --term-c15: #8c959f;
-}
-[data-term-theme="green"] {
-  --term-c0: #0b3d18; --term-c1: #1f9a40; --term-c2: #33ff66; --term-c3: #7dffa0;
-  --term-c4: #1f9a40; --term-c5: #5fdc85; --term-c6: #7dffa0; --term-c7: #33ff66;
-  --term-c8: #1f9a40; --term-c9: #5fdc85; --term-c10: #7dffa0; --term-c11: #b6ffc8;
-  --term-c12: #5fdc85; --term-c13: #b6ffc8; --term-c14: #b6ffc8; --term-c15: #e0ffe8;
-}
-[data-term-theme="amber"] {
-  --term-c0: #3d2a00; --term-c1: #9a6a00; --term-c2: #ffb000; --term-c3: #ffcc4d;
-  --term-c4: #9a6a00; --term-c5: #e09a00; --term-c6: #ffd580; --term-c7: #ffb000;
-  --term-c8: #9a6a00; --term-c9: #e09a00; --term-c10: #ffcc4d; --term-c11: #ffe0a0;
-  --term-c12: #e09a00; --term-c13: #ffe0a0; --term-c14: #ffe0a0; --term-c15: #fff0b3;
-}
-/* The installable schemes (dracula, nord …) are theme FILES: their colours live
-   only in app/lib/terminal/termThemes.ts and are painted on the terminal as these same vars. */
-
 
 @media (prefers-reduced-motion: reduce) {
   /* Keep the information, drop the travel — it still fades so it clears itself. */

@@ -226,7 +226,12 @@ test('a failed rebuild does not advance the watermark — the next poll retries'
   assert.equal(rebuilds.length, 4, 'the failed pass was recorded as done — its data is lost until the next message');
 });
 
-test('the user_stats rebuild excludes the currency-spend event types from lifetime support', async () => {
+// ── No lifetime support (task 81, k 2026-11-11) ─────────────────────────────────
+// The rebuild no longer sums a person's whole ledger or ranks it into a support tier: the site
+// neither shows nor uses a person's all-time total. stream.support_events is the only money memory.
+
+/** Every statement one full pass runs, through a pool that answers like an empty database. */
+async function onePassStatements() {
   const seen = [];
   const pool = {
     query: async (sql, params) => {
@@ -235,74 +240,47 @@ test('the user_stats rebuild excludes the currency-spend event types from lifeti
       return { rows: [] };
     },
   };
-  const agg = createAggregates({ pool, schedule: () => {}, excludeEventTypes: ['cheer', 'sticker', 'sticker_boost', 'tts_msg', 'sound'] });
-  await agg.pollAggregateRefresh();
-  const q = seen.find((s) => /INSERT INTO stream\.user_stats/.test(s.sql));
-  assert.ok(q, 'the rebuild ran');
-  // COALESCE, not a bare `event_type <> ALL(...)` — see the dedicated NULL
-  // test below for why the bare form is a silent-money-drop bug. Also
-  // platform-scoped: the site-platform test must gate the exclusion, or an
-  // external platform's row sharing a coin-kind event_type string would be
-  // wrongly dropped from lifetime support — see the platform-scoping test
-  // below, and sponsors.test.js's behavioural version of the same property
-  // (the predicate is syntactically identical in both modules).
-  assert.match(q.sql, /FROM stream\.support_events[\s\S]*?WHERE NOT \(platform IN \('native'[^)]*\) AND COALESCE\(event_type, ''\) = ANY\(\$1::text\[\]\)\)\s+GROUP BY user_id/,
-    'the lifetime-support fold must exclude spend kinds IN SQL, NULL-tolerantly and platform-scoped to the site');
-  assert.deepEqual(q.params, [['cheer', 'sticker', 'sticker_boost', 'tts_msg', 'sound']]);
+  await createAggregates({ pool, schedule: () => {} }).pollAggregateRefresh();
+  return seen;
+}
+
+test('the user_stats rebuild reads no money: no ledger, no lifetime support, no support tier', async () => {
+  const seen = await onePassStatements();
+  // The scan covered the whole pass: the INSERT and the product's last statement (step 5) ran.
+  assert.ok(seen.some((q) => /INSERT INTO stream\.user_stats/.test(q.sql)), 'the rebuild ran');
+  assert.ok(seen.some((q) => /intelligence_tier = CASE/.test(q.sql)), 'the pass reached its last step');
+  for (const { sql } of seen) {
+    assert.doesNotMatch(sql, /support_events/, 'a statement of the rebuild still reads the ledger');
+    assert.doesNotMatch(sql, /\bsupport(_tier)?\b/, 'a statement of the rebuild still writes a lifetime total or its tier');
+    assert.doesNotMatch(sql, /Blessing|Patron|Contributor|Supporter/, 'the support-tier vocabulary is still derived');
+  }
 });
 
-test('the user_stats rebuild must not silently drop a NULL event_type from lifetime support', async () => {
-  // event_type is nullable (schema.sql) and money.js stores a blank kind as
-  // NULL. In Postgres, `NULL <> ALL(ARRAY[...])` evaluates to NULL, and WHERE
-  // drops a NULL row — silently, with no error. A fake pool cannot catch
-  // this: this test's own fixture only inspects the SQL TEXT and never
-  // simulates three-valued logic, because a fixture that DID model it as
-  // `!excluded.includes(row.event_type)` would treat `undefined` as simply
-  // never being in the excluded list and pass either way. The rule lives in
-  // the SQL, so it must be pinned as SQL text.
-  const seen = [];
+test('the watermark is chat alone: a new payment does not re-run the rebuild', async () => {
+  const state = { c: '5', s: '1' };
+  let rebuilds = 0;
   const pool = {
-    query: async (sql, params) => {
-      seen.push({ sql: String(sql), params });
-      if (/MAX\(id\)/.test(String(sql))) return { rows: [{ c: '1', s: '1' }] };
+    query: async (sql) => {
+      const s = String(sql);
+      if (/MAX\(id\)/.test(s)) {
+        assert.doesNotMatch(s, /support_events/, 'the watermark still reads the ledger');
+        return { rows: [{ ...state }] };
+      }
+      if (/INSERT INTO stream\.user_stats/.test(s)) rebuilds++;
       return { rows: [] };
     },
   };
-  const agg = createAggregates({ pool, schedule: () => {}, excludeEventTypes: ['cheer'] });
+  const agg = createAggregates({ pool, schedule: () => {} });
+  await agg.pollAggregateRefresh();          // first pass
+  await agg.pollAggregateRefresh();          // settle pass
+  await agg.pollAggregateRefresh();          // quiet
+  assert.equal(rebuilds, 2);
+  state.s = '2';                             // a payment lands, no chat
   await agg.pollAggregateRefresh();
-  const q = seen.find((s) => /INSERT INTO stream\.user_stats/.test(s.sql));
-  assert.match(q.sql, /WHERE NOT \(platform IN \('native'[^)]*\) AND COALESCE\(event_type, ''\) = ANY\(\$1::text\[\]\)\)/,
-    'a bare `event_type <> ALL(...)` silently drops every NULL-typed row — the SQL must be NULL-tolerant');
-});
-
-test("the lifetime-support fold is platform-scoped: a platform='twitch' row sharing a coin-kind event_type is NOT excluded", async () => {
-  // Currency spends only ever arrive under the site's own platform id (money.js). The
-  // predicate must say so explicitly — `platform IN (…) AND` — or an
-  // external platform's real donation that happens to carry
-  // event_type='cheer' (stream-ingest/lib/alerts.js already emits
-  // `eventType: 'bits'`/'cheered' for Twitch) would be silently dropped from
-  // every user's lifetime support on the next rebuild. Pinned here as SQL
-  // text for the same reason the NULL test above is: this fake pool answers
-  // every support_events query with a fixed `{ rows: [] }` regardless of the
-  // WHERE clause, so it cannot itself distinguish "excluded" from "kept" —
-  // see sponsors.test.js's behavioural version of this exact predicate
-  // (syntactically identical) for a fixture that DOES apply the filter to
-  // real rows and prove the twitch row is kept.
-  const seen = [];
-  const pool = {
-    query: async (sql, params) => {
-      seen.push({ sql: String(sql), params });
-      if (/MAX\(id\)/.test(String(sql))) return { rows: [{ c: '1', s: '1' }] };
-      return { rows: [] };
-    },
-  };
-  const agg = createAggregates({ pool, schedule: () => {}, excludeEventTypes: ['cheer'] });
+  assert.equal(rebuilds, 2, 'a payment re-ran a rebuild that no longer reads payments');
+  state.c = '6';                             // new chat re-arms it as before
   await agg.pollAggregateRefresh();
-  const q = seen.find((s) => /INSERT INTO stream\.user_stats/.test(s.sql));
-  assert.match(q.sql, /platform IN \('native'[^)]*\) AND COALESCE\(event_type, ''\) = ANY/,
-    "the exclusion must gate on the site's own platform — a bare event_type match would also exclude a real donation from another platform");
-  assert.doesNotMatch(q.sql, /WHERE COALESCE\(event_type, ''\) <> ALL\(\$1::text\[\]\)\s+GROUP BY user_id/,
-    'the old platform-blind form must be gone, not merely joined by the new one');
+  assert.equal(rebuilds, 3);
 });
 
 // ── [Threshold] Low karma: once per CHANGE, not once per pass ─────────────────

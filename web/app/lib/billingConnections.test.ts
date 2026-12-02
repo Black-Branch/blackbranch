@@ -173,14 +173,22 @@ test("two budgets: checkout's and the webhook's reserved one, each path on its o
 });
 
 test("the webhook route answers 500 on a reconciler throw — a refused event is redelivered, never acknowledged", () => {
-  const src = stripComments(readFileSync(join(import.meta.dirname, "../api/billing/webhook/route.ts"), "utf8"));
-  const tryAt = src.indexOf("try {");
-  const catchAt = src.indexOf("} catch (e) {", tryAt);
+  // The route runs the switch (stripeWebhookApply.ts, task 79) inside the try whose catch answers 500,
+  // and the switch catches nothing itself.
+  const route = stripComments(readFileSync(join(import.meta.dirname, "../api/billing/webhook/route.ts"), "utf8"));
+  const callAt = route.indexOf("await applyStripeEvent(event);");
+  const tryAt = route.lastIndexOf("try {", callAt);
+  const catchAt = route.indexOf("} catch (e) {", callAt);
+  assert.ok(callAt > 0 && tryAt >= 0 && catchAt > callAt, "the switch runs inside the route's try");
+  assert.match(route.slice(catchAt, route.indexOf("}", catchAt + 15) + 1), /status: 500/);
+  const src = stripComments(readFileSync(join(import.meta.dirname, "./stripeWebhookApply.ts"), "utf8"));
+  const fnAt = src.indexOf("export async function applyStripeEvent(");
+  const fnEnd = src.indexOf("\n}\n", fnAt);
   for (const c of ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "checkout.session.completed"]) {
     const at = src.indexOf(`case "${c}":`);
-    assert.ok(at > tryAt && at < catchAt, `${c} is handled inside the try`);
+    assert.ok(at > fnAt && at < fnEnd, `${c} is handled inside applyStripeEvent`);
   }
-  assert.match(src.slice(catchAt, src.indexOf("}", catchAt + 15) + 1), /status: 500/);
+  assert.doesNotMatch(src.slice(fnAt, fnEnd), /catch/, "the switch swallows no throw");
   const wrapper = src.slice(src.indexOf("async function syncSubscription("));
   assert.match(wrapper, /const wrote = await syncSubscriptionState\(ref, eventAt\);/, "awaited, not caught");
   assert.doesNotMatch(wrapper.slice(0, wrapper.indexOf("if (!wrote) return;")), /\.catch\(/);

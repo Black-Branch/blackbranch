@@ -162,8 +162,9 @@ export function readClosed(client: MatrixClient): ClosedMap {
 }
 
 /** Close (Discord's X): hide the person from the list until their next line. Read at the moment of
- *  the one write, like mergeDirect, so a close made elsewhere in between is kept. */
-async function closeConversation(client: MatrixClient, partner: string): Promise<void> {
+ *  the one write, like mergeDirect, so a close made elsewhere in between is kept. A DM tab's ✕ calls
+ *  it by person (no members needed — features/dm/DmHost). */
+export async function closeConversation(client: MatrixClient, partner: string): Promise<void> {
   await client.setAccountData(DM_CLOSED.write as never, { ...readClosed(client), [partner]: Date.now() } as never);
 }
 

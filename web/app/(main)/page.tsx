@@ -1,9 +1,12 @@
+import { cookies, headers } from "next/headers";
 import StreamView from "@/app/components/StreamView";
+import { HomeLayoutSeed, homeChoicesFor } from "@/app/features/home";
+import { homeLayoutFromCookies, homeCardFactsFromCookies } from "@/app/lib/homeLayoutCookie";
 import { auth } from "@/auth";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { getChannelAvatar } from "@/app/lib/communityLive";
 import { getVods } from "@/app/lib/vods";
-import { getHomePayloadWithin } from "@/app/lib/homeCache";
+import { getHomePayloadWithin, homeSignInPlatforms } from "@/app/lib/homeCache";
 import { twitchAppToken, twitchClientId } from "@/app/lib/twitch";
 import { latestChatHistory } from "@/app/api/chat/history/route";
 import { CHAT_LIVE_CAP } from "@/app/lib/chatCaps";
@@ -24,6 +27,13 @@ import { stripeConfigured } from "@/app/lib/stripe";
 import { paypalConfigured } from "@/app/lib/paypalClient";
 import { platformRows } from "@/app/lib/streamPlatformsServer";
 import { followerTotal, watchTitle } from "@/app/lib/watchHeader";
+import { narrowHint, NARROW_COOKIE } from "@/app/lib/viewportHint";
+import { NarrowHintProvider } from "@/app/lib/useNarrowViewport";
+import { getStreamStatus as getPlayerStatus } from "@/app/lib/streamStatus";
+import { getBadgeSnapshot } from "@/app/lib/badgeCache";
+import { buildBadgesBody, badgesSeed } from "@/app/lib/badgesBody";
+import { staffMatrixIds } from "@/app/lib/staff";
+import { BadgesSeed } from "@/app/lib/BadgesContext";
 
 async function getStreamStatus() {
   try {
@@ -138,10 +148,21 @@ export default async function StreamPage() {
   const vodsP = getVods();
   // The Home body, so the tab's first frame is the page — waited
   // on briefly: a cold cache (a Matrix read) must not hold the page.
-  const homeP = getHomePayloadWithin(1500);
+  // With the person's Active threads order and forum and News source (task 102), from the same
+  // layout cookie the page draws Home with.
+  const homeP = cookies().then((c) => getHomePayloadWithin(1500, homeChoicesFor(instanceString("home.layout"), homeLayoutFromCookies((n) => c.get(n)?.value))));
   const offP = modulesOff();
+  // The sign-in card's marks, known at first paint (the same two cached reads as offP).
+  // A failed read is "not given" (undefined): the body's own list then gives the marks.
+  const platformsP = homeSignInPlatforms().catch(() => undefined);
   // What the help desk may promise here: bounded reads, never throws.
   const supportP = supportFacts();
+  // What the player shows offline (a featured streamer, the playlist): the same cached answer the
+  // status poll reads, so the first paint is the poll's first answer.
+  const playerP = getPlayerStatus().catch(() => null);
+  // The phone shape or the computer shape, decided here so the first paint is the right one.
+  const narrowP = Promise.all([cookies(), headers()]).then(([c, h]) =>
+    narrowHint({ cookie: c.get(NARROW_COOKIE)?.value ?? null, chMobile: h.get("sec-ch-ua-mobile"), userAgent: h.get("user-agent") }));
 
   const infoP = statusP.then((status) => {
     const live = !!status?.live;
@@ -166,17 +187,26 @@ export default async function StreamPage() {
   // carries struck-out deletions, and `myVote` needs the viewer. A failure
   // here costs the seed, never the page.
   const historyP = Promise.all([sessionP, userP]).then(([session, ctx]) =>
-    latestChatHistory({ me: session?.user?.id ?? null, isMod: ctx.is_mod || ctx.is_admin }, CHAT_LIVE_CAP)
+    latestChatHistory({ me: session?.user?.id ?? null, isMod: ctx.isModerator }, CHAT_LIVE_CAP)
   ).catch(() => []);
   // The emotes those rows use, so they render as <img>s in the HTML and the
   // browser fetches them before any script runs (emoteSubset.ts). The manifest
   // is the route's own cached copy (30-min stale-while-revalidate), waited on
   // only briefly — a cold rebuild must not hold the page.
+  // The badges those rows (and the viewer) wear, so they are in the HTML at their own size: a
+  // badge arriving after load pushed its row's text onto a second line (task 65 follow-up).
+  // A failed read costs the seed, never the page: the provider's own read still fills them in.
+  const badgesP = Promise.all([sessionP, historyP, getBadgeSnapshot()])
+    .then(([session, rows, snap]) => {
+      const me = session?.user?.id ?? null;
+      return badgesSeed(buildBadgesBody(snap, { me, staff: staffMatrixIds() }), [me, ...rows.map((m) => m.matrixId)]);
+    })
+    .catch(() => null);
   const emotesP = Promise.all([historyP, manifestWithin().catch(() => ({}))])
     .then(([rows, manifest]) => emotesUsedBy(rows.map((m) => m.message), manifest));
 
-  const [session, status, vods, [twitchInfo, liveRows, ytSubscribers, ytAvatar], userCtx, messages, initialEmotes, home, off, support] =
-    await Promise.all([sessionP, statusP, vodsP, infoP, userP, historyP, emotesP, homeP, offP, supportP]);
+  const [session, status, vods, [twitchInfo, liveRows, ytSubscribers, ytAvatar], userCtx, messages, initialEmotes, home, off, support, cookieStore, player, narrow, badges, signInPlatforms] =
+    await Promise.all([sessionP, statusP, vodsP, infoP, userP, historyP, emotesP, homeP, offP, supportP, cookies(), playerP, narrowP, badgesP, platformsP]);
 
   const isLive = !!status?.live;
   const streamTitle = watchTitle({ live: isLive, twitchLive: twitchInfo.title, rows: liveRows, fallback: process.env.STREAM_TITLE ?? "" });
@@ -187,7 +217,7 @@ export default async function StreamPage() {
   const followerCount = followerTotal([twitchInfo.followerCount, ytSubscribers]);
 
   const canonicalId = userCtx.canonicalId;
-  const isMod = userCtx.is_mod || userCtx.is_admin;
+  const isMod = userCtx.isModerator;
 
   return (
     <div className="h-full">
@@ -195,8 +225,14 @@ export default async function StreamPage() {
           the document outline needs a root. */}
       <h1 className="sr-only">{siteName()} — live stream and community chat</h1>
       <SupportModulesOff off={off} facts={support} />
+      {/* Home's layout as the server draws it: the site's and this browser's own (the cookie
+          homeLayoutCookie.ts keeps), so the first frame is the viewer's arrangement. */}
+      <HomeLayoutSeed site={instanceString("home.layout")} mine={homeLayoutFromCookies((n) => cookieStore.get(n)?.value)} isAdmin={userCtx.is_admin} isMod={userCtx.isModerator} platforms={signInPlatforms} ownFacts={homeCardFactsFromCookies((n) => cookieStore.get(n)?.value, session?.user?.id ?? null)}>
+      <NarrowHintProvider narrow={narrow}>
+      <BadgesSeed initial={badges}>
       <StreamView
         isLive={isLive}
+        initialPlayer={isLive || !player ? null : { community: player.community, communities: player.communities, loopVideos: player.loopVideos ?? [] }}
         vods={vods}
         homeInitial={home}
         streamTitle={streamTitle}
@@ -231,6 +267,9 @@ export default async function StreamPage() {
         })}
         kickChannel={instanceString("platform.kick.slug") ?? ""}
       />
+      </BadgesSeed>
+      </NarrowHintProvider>
+      </HomeLayoutSeed>
     </div>
   );
 }

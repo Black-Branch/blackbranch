@@ -123,6 +123,22 @@ export type AdminPanelEntry = {
 };
 
 /**
+ * A MOD PANEL PLACE a plugin adds: one more item at the end of the Mod Panel's rail, shown to
+ * everyone who can open the panel (mods and above) — the panel's own gate, not an admin one. A
+ * key or label the product's places already use is dropped (modLayout.ts modPlaces). The same
+ * Panel may also be an Admin Panel place: one component, two mounts.
+ */
+export type ModPanelEntry = {
+  /** Its key — the place's id (`/mod?place=<key>`). Unique among the panel's places. */
+  key: string;
+  /** The rail's word for it. */
+  label: string;
+  /** More words the panel's search finds it by. */
+  words?: string;
+  Panel: ComponentType<AdminPanelProps>;
+};
+
+/**
  * A SCORE a plugin computes for each chat message: the Chat history's message details show it,
  * and nothing shows a score a plugin does not declare — the public build has none. `key` names
  * the product's own per-message column it is stored in.

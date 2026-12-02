@@ -19,14 +19,16 @@ export type SignupDecision =
   | { allowed: false; reason: "signups_disabled" | "unavailable" };
 
 /**
- * May this matrix id proceed to have a `site.users` row created?
+ * May this matrix id proceed to have a `site.users` row created? `null` asks for a person not yet
+ * known — the sign-in page asking whether a NEW account would be let in, through this same
+ * statement (EXISTS over NULL is false), so the page and the callbacks share one predicate.
  *
  * ONE query, so existence and the lockdown flag are read at the same instant —
  * two round trips would leave a window where a raider's account is created
  * against a flag that had already flipped, which is precisely the moment the
  * switch is being thrown.
  */
-export async function checkSignupAllowed(matrixId: string): Promise<SignupDecision> {
+export async function checkSignupAllowed(matrixId: string | null): Promise<SignupDecision> {
   try {
     const { rows } = await pool.query<{ existing: boolean; locked: boolean | null }>(
       `SELECT EXISTS(SELECT 1 FROM site.users WHERE matrix_id = $1) AS existing,

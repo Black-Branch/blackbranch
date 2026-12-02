@@ -74,9 +74,8 @@ test("the 780px layout and its measured terms are gone, not orphaned", () => {
 //    fixed-circle mechanism ──────────────────────────────────────────────────────
 
 test("the meter is gone from the site bar: no SupportMeterPill import, no --meter-w", () => {
-  // The support meter is not on the SITE bar — OBS has it
-  // (`stream-api/meter.js` broadcasts `meterState`, OBS `meter.html`
-  // renders it). END-anchored above (RAW proven whole, not truncated) and
+  // The support meter left the site bar, and later the install (ADR 0152).
+  // END-anchored above (RAW proven whole, not truncated) and
   // comment-stripped (src), so a surviving mention in prose cannot save either.
   assert.doesNotMatch(src, /SupportMeterPill/, "the deleted pill is still imported or rendered");
   assert.doesNotMatch(src, /--meter-w/, "the meter's narrow/wide custom property is still set");

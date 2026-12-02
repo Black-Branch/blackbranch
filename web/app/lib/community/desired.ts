@@ -201,8 +201,10 @@ const isNullableNumberish = (v: unknown, re: RegExp): v is string | null => v ==
 
 /**
  * A room as the panel submits it, checked before it is saved. Names are 1–100 characters with no
- * control characters; retention is null or whole days from 1 to the install's cap; a channel
- * everyone can see is never encrypted, and only such a channel can be published.
+ * control characters; retention is null or whole days from 1 to the install's cap; only a channel
+ * everyone can see can be published. Encryption is offered for ANY audience (spec §4.4; ADR 0155 —
+ * the 10-24 build had refused it for "Everyone", which is the community's members, not the public;
+ * the reference install's three encrypted member rooms are exactly that shape).
  * @parked consumed by the panel's channel editor and the import (community plan tasks 3.x, 4.x)
  */
 export function validateRoomInput(
@@ -232,7 +234,6 @@ export function validateRoomInput(
   }
   if (!isNullableNumberish(r.matrixRoomId, /^!\S+$/)) return { error: "Invalid Matrix room id." };
   if (!isNullableNumberish(r.discordChannelId, /^\d{1,32}$/)) return { error: "Invalid Discord channel id." };
-  if (r.encrypted && r.see === "everyone") return { error: "A channel everyone can see cannot be encrypted." };
   if (r.published && r.see !== "everyone") return { error: "Only a channel everyone can see can be published." };
   return {
     id: r.id,

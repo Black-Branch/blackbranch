@@ -2,10 +2,10 @@
 
 import { useMatrixSettings } from "@/app/lib/useMatrixSettings";
 import { useStartMatrixClient } from "@/app/lib/MatrixClientContext";
-import MatrixOnboarding from "@/app/components/MatrixOnboarding";
 import { EncryptionSection } from "./MatrixSettings/EncryptionSection";
 import { VerificationSection } from "./MatrixSettings/VerificationSection";
 import { DeviceSection } from "./MatrixSettings/DeviceSection";
+import { SignInWaysSection } from "./MatrixSettings/SignInWaysSection";
 
 export default function MatrixSettings({
   onEncryptionChange,
@@ -21,7 +21,7 @@ export default function MatrixSettings({
 
   return (
     <div className="text-strong w-full">
-      <MatrixOnboarding />
+      <SignInWaysSection />
       <EncryptionSection {...state} />
       {state.verifyPhase !== "idle" && <VerificationSection {...state} />}
       <DeviceSection {...state} />

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SITE_NAME, OPERATOR, CONTACT_EMAIL, CONTACT_UNSET } from "@/app/lib/legal";
+import { LINKING_IS_PRIVATE, POSTING_IS_SEPARATE } from "@/app/lib/crossPostCopy";
 import { installValue } from "@/app/lib/installValues";
 import { modulesShown } from "@/app/lib/moduleRunningServer";
 import { stripeConfigured } from "@/app/lib/stripe";
@@ -84,11 +85,8 @@ export default async function AboutPage() {
             choose to link your own YouTube account, {SITE_NAME} uses that connection to
             connect it to your account here (your own stats and badges follow you; moderators
             can see the link) and to <em className="not-italic text-body-dim">send your chat
-            messages to the YouTube live chat on your behalf</em>. Linking an account is
-            private: the link itself is shown only where you choose to show it. Posting is
-            separate: while an account is linked, your messages here are also posted to that
-            platform unless you pick a different destination in the chat box, and a message
-            posted there carries your name there. The destination is the Send-to button in the
+            messages to the YouTube live chat on your behalf</em>. {LINKING_IS_PRIVATE}{" "}
+            {POSTING_IS_SEPARATE} The destination is the Send-to button in the
             chat box. We request only the YouTube scopes account linking needs.
           </li>
         } />

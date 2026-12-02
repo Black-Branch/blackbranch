@@ -20,6 +20,8 @@ g.cancelAnimationFrame = (h) => clearTimeout(h as ReturnType<typeof setTimeout>)
 Object.defineProperty(dom.window.document, "visibilityState", { value: "visible", configurable: true });
 (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
 const { default: DmHost } = await import("./DmHost.tsx");
+const { DmTabSlot } = await import("./DmTabSlot.tsx");
+const { releaseComposer } = await import("../../lib/composerBinding.ts");
 const { setMatrixHandle } = await import("../../lib/matrixHandle.ts");
 const { requestDm, takeOpenRoom } = await import("../../lib/dm/bus.ts");
 const { currentBinding, watchBoundText, _resetComposerBindingForTests } = await import("../../lib/composerBinding.ts");
@@ -147,6 +149,12 @@ function world() {
       rooms.push(r);
       clientEm.emit("Room.myMembership", r, "invite", "leave");
     },
+    /** casey writes a new line, as sync delivers it (a live timeline event in her room). */
+    caseyWrites: (id: string, ts = T0 + 60_000) => {
+      const e = ev(id, CASEY, ts);
+      (dm.getLiveTimeline().getEvents() as Fake[]).push(e);
+      clientEm.emit("Room.timeline", e, dm, false, false, { liveEvent: true });
+    },
     done: () => setMatrixHandle({ client: null, status: "idle", startClient: async () => {} }),
   };
 }
@@ -163,8 +171,10 @@ function servePresence() {
 
 const settle = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
-async function openHost(props: { onOpenCard?: (who: { matrixId: string; username: string }) => void } = {}) {
-  resetStorage();
+async function openHost(props: { onOpenCard?: (who: { matrixId: string; username: string }) => void; tabs?: boolean; open?: boolean; keepStorage?: boolean } = {}) {
+  if (!props.keepStorage) resetStorage();
+  // Settings › Behavior › Direct messages › Show DM tabs (on by default).
+  if (props.tabs === false) dom.window.localStorage.setItem("chatStyle_dmTabs", "0");
   servePresence();
   _resetComposerBindingForTests();
   dom.window.document.body.replaceChildren();
@@ -176,8 +186,13 @@ async function openHost(props: { onOpenCard?: (who: { matrixId: string; username
   const host = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => { root.render(React.createElement(DmHost, { onOpenCard: props.onOpenCard ?? (() => {}) })); });
-  await act(async () => { requestDm({ kind: "open", to: casey }); });
+  // The chat column: the tab slot at the top of the live column, and the host.
+  await act(async () => {
+    root.render(React.createElement(React.Fragment, null,
+      React.createElement(DmTabSlot),
+      React.createElement(DmHost, { onOpenCard: props.onOpenCard ?? (() => {}) })));
+  });
+  if (props.open !== false) await act(async () => { requestDm({ kind: "open", to: casey }); });
   for (let i = 0; i < 4; i++) await settle();
   const q = (s: string) => dom.window.document.querySelector(s) as HTMLElement | null;
   return { q, unmount: async () => { await act(async () => { root.unmount(); }); layer.remove(); host.remove(); } };
@@ -263,9 +278,11 @@ test("our typing goes out from the bound chat box's text, and stops when the box
   }
 });
 
-test("queue of one shows '+1 · name'; tap switches", async () => {
+// With DM tabs off (Settings › Behavior › Direct messages), the band's chip is the waiting signal,
+// exactly as before the tabs. With tabs on, the waiting conversation's tab is (tests below).
+test("tabs off: queue of one shows '+1 · name'; tap switches", async () => {
   const w = world();
-  const m = await openHost();
+  const m = await openHost({ tabs: false });
   try {
     assert.equal(m.q("[data-dm-waiting]"), null, "nobody waiting: no chip");
     await act(async () => { w.inviteFromSam(); });
@@ -288,9 +305,9 @@ test("queue of one shows '+1 · name'; tap switches", async () => {
   }
 });
 
-test("retry: a line typed for casey goes with her conversation when switching away (never to Live) and comes back to the box", async () => {
+test("tabs off — retry: a line typed for casey goes with her conversation when switching away (never to Live) and comes back to the box", async () => {
   const w = world();
-  const m = await openHost();
+  const m = await openHost({ tabs: false });
   let box = "";
   const unwatch = watchBoundText(() => box, (t) => { box = t; });
   try {
@@ -378,6 +395,203 @@ test("the band's Leave asks first, then leaves the conversation and the window g
     for (let i = 0; i < 20; i++) await settle();
     assert.deepEqual(w.actions, [`leave ${ROOM}`]);
     assert.equal(m.q('[role="dialog"]'), null);
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+// ── DM tabs (ticket #235) ───────────────────────────────────────────────────────────────────
+const tabOf = (who: string) => dom.window.document.querySelector(`[data-dm-tab="${who}"]`) as HTMLElement | null;
+const tabState = () => [...dom.window.document.querySelectorAll("[data-dm-tab]")].map((t) => ({
+  who: t.getAttribute("data-dm-tab"), open: t.getAttribute("data-active") === "true", dot: !!t.querySelector("[data-dm-tab-dot]"),
+}));
+const closeOf = (who: string) => tabOf(who)!.closest("[data-dm-tab-wrap]")!.querySelector("[data-dm-tab-close]") as HTMLElement;
+
+test("the defect: the send-to control puts the window away and casey's TAB STAYS (it used to remove the page)", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    assert.ok(m.q("[data-dm-tab-slot] [data-dm-tabs]"), "the strip hangs in the live column's slot");
+    assert.deepEqual(tabState(), [{ who: CASEY, open: true, dot: false }], "casey's tab, open");
+    const b = currentBinding();
+    assert.ok(b && b.kind === "sendTo");
+    // What the send-to button does (SendToButton: binding.release → releaseComposer).
+    await act(async () => { releaseComposer(b!.windowId); });
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(currentBinding(), null, "the box is live chat again");
+    assert.equal(m.q('[role="dialog"]'), null, "the window went away");
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: false }], "the conversation is still one tap away");
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("a tap on the tab opens casey again (the box binds); a tap on the open tab puts it away, the tab staying", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await act(async () => { releaseComposer(currentBinding()!.windowId); });
+    for (let i = 0; i < 20; i++) await settle();
+    await click(tabOf(CASEY)!);
+    for (let i = 0; i < 4; i++) await settle();
+    assert.ok(m.q("[data-dm-window] [data-event-id='$1']"), "her conversation shows");
+    assert.equal(currentBinding()?.kind, "sendTo", "the box answers casey");
+    assert.equal(tabState()[0]!.open, true);
+    await click(tabOf(CASEY)!);
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(m.q('[role="dialog"]'), null, "back to live chat");
+    assert.equal(currentBinding(), null);
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: false }]);
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("a request makes a tab with a dot (no '+1' chip); a tap shows the request, the dot goes, casey waits as her tab", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await act(async () => { w.inviteFromSam(); });
+    await settle();
+    assert.deepEqual(tabState(), [{ who: CASEY, open: true, dot: false }, { who: SAM, open: false, dot: true }]);
+    assert.equal(m.q("[data-dm-waiting]"), null, "the tab is the waiting signal");
+    await click(tabOf(SAM)!);
+    await settle();
+    assert.match(m.q('[role="dialog"]')!.textContent ?? "", /sam wants to send you messages/, "Accept happens in the window");
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: false }, { who: SAM, open: true, dot: false }]);
+    await click(tabOf(CASEY)!);
+    for (let i = 0; i < 4; i++) await settle();
+    assert.ok(m.q("[data-dm-window] [data-event-id='$1']"), "back to casey");
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("✕ on a tab is Close (never Leave): the person is closed for the account, the tab and the window go", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await click(closeOf(CASEY));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(w.actions, [`setAccountData app.blackbranch.dm_closed ${CASEY}`]);
+    assert.deepEqual(tabState(), []);
+    assert.equal(m.q('[role="dialog"]'), null);
+    assert.equal(m.q("[data-dm-tabs]"), null, "no tab: no strip");
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("restart: a reload rebuilds the tabs from the device list (before anything opens), and a tab for someone with no DM is dropped", async () => {
+  const w = world();
+  const m = await openHost();
+  await act(async () => { releaseComposer(currentBinding()!.windowId); });
+  for (let i = 0; i < 20; i++) await settle();
+  await m.unmount();
+  // A tab nobody has a DM with (an edited or stale list) beside casey's.
+  const key = `bb_dmTabs:${ME}`;
+  const stored = JSON.parse(dom.window.localStorage.getItem(key) ?? "[]") as unknown[];
+  assert.equal(stored.length, 1, "the device kept casey's tab");
+  dom.window.localStorage.setItem(key, JSON.stringify([...stored, { partner: "@ghost:site.test", username: "ghost", at: 1 }]));
+  const again = await openHost({ open: false, keepStorage: true });
+  try {
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: false }], "casey is back; ghost (no room, no request) is not");
+    assert.equal(again.q('[role="dialog"]'), null, "nothing opened by itself");
+  } finally {
+    await again.unmount();
+    w.done();
+  }
+});
+
+test("tabs off: no strip, and the send-to control closes the window as before", async () => {
+  const w = world();
+  const m = await openHost({ tabs: false });
+  try {
+    assert.equal(m.q("[data-dm-tabs]"), null);
+    await act(async () => { releaseComposer(currentBinding()!.windowId); });
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(m.q('[role="dialog"]'), null);
+    assert.equal(m.q("[data-dm-tabs]"), null);
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("the chat column places the slot at the top of the live column, outside the window layer", () => {
+  const side = stripComments(readFileSync(new URL("../chat/ChatSidebar.tsx", import.meta.url), "utf8"));
+  const slotAt = side.indexOf("<DmTabSlot />");
+  const area = side.indexOf("chat-msg-area relative");
+  const layer = side.indexOf('<WindowLayerTarget pane="live" />');
+  assert.ok(slotAt > 0 && area > 0 && layer > 0, "all three found");
+  assert.ok(slotAt < area && area < layer, "slot, then the message area holding the window layer");
+  assert.match(side, /import \{ AnnounceHost, DmHost, DmTabSlot \} from "@\/app\/features\/dm";/);
+  assert.match(side, /\}\s*$/, "vacuity anchor: ChatSidebar.tsx read to the end");
+});
+
+test("with tabs, a new line from someone whose window is put away pops no window: their tab gets the dot — and a reload keeps it", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await act(async () => { releaseComposer(currentBinding()!.windowId); });
+    for (let i = 0; i < 20; i++) await settle();
+    await act(async () => { w.caseyWrites("$2"); });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(m.q('[role="dialog"]'), null, "the live chat stays as it is");
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: true }]);
+  } finally {
+    await m.unmount();
+  }
+  const again = await openHost({ open: false, keepStorage: true });
+  try {
+    for (let i = 0; i < 4; i++) await settle();
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: true }], "the dot is still there after a reload");
+    await click(tabOf(CASEY)!);
+    for (let i = 0; i < 4; i++) await settle();
+    assert.deepEqual(tabState(), [{ who: CASEY, open: true, dot: false }], "seen: the dot goes");
+  } finally {
+    await again.unmount();
+    w.done();
+  }
+});
+
+test("✕ on a tab whose window is still opening closes it for good (the open finishing never brings the tab back)", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await act(async () => { releaseComposer(currentBinding()!.windowId); });
+    for (let i = 0; i < 20; i++) await settle();
+    await click(tabOf(CASEY)!);
+    await click(closeOf(CASEY));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(tabState(), []);
+    assert.equal(m.q('[role="dialog"]'), null);
+  } finally {
+    await m.unmount();
+    w.done();
+  }
+});
+
+test("retry: after ✕, a line the client replays from before the close brings no tab back; a newer line does, with its dot", async () => {
+  const w = world();
+  const m = await openHost();
+  try {
+    await click(closeOf(CASEY));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(tabState(), []);
+    await act(async () => { w.caseyWrites("$old"); });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.deepEqual(tabState(), [], "an older line (the client catching up) leaves it closed");
+    await act(async () => { w.caseyWrites("$new", Date.now() + 60_000); });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.deepEqual(tabState(), [{ who: CASEY, open: false, dot: true }], "she wrote again: back, with a dot");
+    assert.equal(m.q('[role="dialog"]'), null, "and no window over the live chat");
   } finally {
     await m.unmount();
     w.done();

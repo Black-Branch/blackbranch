@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { deletionCheck, deleteAccount } from "@/app/lib/accountDeletion";
 import { sameOriginRequest } from "@/app/lib/instanceAdminView";
+import { dropHomeHighlights } from "@/app/lib/homeHighlightsServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,5 +33,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
   const r = await deleteAccount(who.matrixId, who.sessionId, body?.name);
   if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
+  // Their pinned lines were taken down and blanked: off Home's Highlights on the next read.
+  dropHomeHighlights();
   return Response.json({ ok: true, matrix: r.matrix }, { headers: { "Cache-Control": "no-store" } });
 }

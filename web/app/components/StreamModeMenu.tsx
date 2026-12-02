@@ -17,11 +17,14 @@ import { useOutsideClick } from "@/app/lib/useOutsideClick";
 import PlatformIcon from "./PlatformIcon";
 import type { ModeOption } from "@/app/lib/playerMode";
 
-export function StreamModeMenu({ options, onPick, onClose, anchorRef }: {
+export function StreamModeMenu({ options, onPick, onClose, anchorRef, hint }: {
   options: ModeOption[];
   onPick: (key: string) => void;
   onClose: () => void;
   anchorRef: RefObject<HTMLElement | null>;
+  /** One plain line under the rows (Live on an embed: where background play is,
+   *  playerBackground.backgroundPlayHint). A tap picks `pick` exactly as its row would. */
+  hint?: { text: string; pick: string };
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useOutsideClick([ref, anchorRef], onClose, { escape: true });
@@ -43,6 +46,17 @@ export function StreamModeMenu({ options, onPick, onClose, anchorRef }: {
           {o.checked && <span aria-hidden="true" className="text-[#7dd9a8]">✓</span>}
         </button>
       ))}
+      {hint && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => { onPick(hint.pick); onClose(); }}
+          // w-0 + min-w-full: the line wraps inside the rows' width instead of widening the menu.
+          className="mt-1 w-0 min-w-full border-t border-edge px-2 pt-1.5 pb-1 text-2xs text-left text-body-dim hover:text-strong transition-colors"
+        >
+          {hint.text}
+        </button>
+      )}
     </div>
   );
 }

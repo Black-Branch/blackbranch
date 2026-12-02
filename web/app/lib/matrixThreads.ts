@@ -124,3 +124,15 @@ export function threadRelation(rootId: string, latestId: string): Record<string,
     "m.in_reply_to": { event_id: latestId },
   };
 }
+
+/** The relation block for a thread reply that answers ONE message in the thread: a real reply
+ *  (is_falling_back false) — the shape Element writes, and what the forum mirror carries to Discord
+ *  as a reply. */
+export function threadReplyTo(rootId: string, targetId: string): Record<string, unknown> {
+  return {
+    rel_type: "m.thread",
+    event_id: rootId,
+    is_falling_back: false,
+    "m.in_reply_to": { event_id: targetId },
+  };
+}

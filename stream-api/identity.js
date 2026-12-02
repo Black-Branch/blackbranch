@@ -16,6 +16,12 @@ const { capMap } = require('./chat-dedup');
 const { NATIVE_PLATFORM, NATIVE_SQL, isNativePlatform } = require('./native-platform');
 const { ERASED_CANONICAL } = require('./account-erase');
 const { CANONICAL_STANDING } = require('./canonicalStanding.generated');
+const { DELETION_IN_PROGRESS } = require('./deletionInProgress.generated');
+const { withMembershipLock } = require('./membership-lock');
+
+// Payer accounts a person links as a MEMBERSHIP, not a sign-in (site.subscription_accounts, web's
+// "Link Patreon"): their payments resolve to that person like a linked platform account's do.
+const MEMBERSHIP_LINKED = ['patreon'];
 
 function createIdentity({ pool, requestAggregateRefresh }) {
   // platform:userId → { canonical, name }. A hit with an unchanged name skips both
@@ -120,6 +126,7 @@ function createIdentity({ pool, requestAggregateRefresh }) {
     const victims = ranked.rows.slice(1).map((r) => r.id);
 
     const client = await pool.connect();
+    let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
     try {
       await client.query('BEGIN');
       for (const v of victims) {
@@ -133,6 +140,10 @@ function createIdentity({ pool, requestAggregateRefresh }) {
         await client.query('UPDATE stream.nameidx SET canonical = $1 WHERE canonical = $2', [survivor, v]);
         await client.query('UPDATE site.platform_links SET canonical_id = $1 WHERE canonical_id = $2', [survivor, v])
           .catch(() => {});
+        // A ban a platform reported, and a purge's list of what is left to remove there, belong to the
+        // person (task 112): an open offer follows them, so Ban everywhere bans the survivor.
+        await client.query('UPDATE site.platform_mod_events SET canonical_id = $1 WHERE canonical_id = $2', [survivor, v]);
+        await client.query('UPDATE site.platform_purge_items SET target_id = $1 WHERE target_id = $2', [survivor, v]);
         // Our own held lines name their sender's canonical (blocklist-review.js, automod.js); a mod's
         // Allow posts as it (chat.js). They follow the person into the survivor, or Allow would find
         // nobody. A Twitch AutoMod row's user_id is a Twitch id, not a canonical — never touched.
@@ -224,10 +235,10 @@ function createIdentity({ pool, requestAggregateRefresh }) {
       await client.query('DELETE FROM stream.users WHERE id = ANY($1)', [victims]);
       await client.query('COMMIT');
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
+      await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
       throw err;
     } finally {
-      client.release();
+      client.release(rollbackErr || undefined);
     }
     clearIdentityCache();                 // victim canonicals were repointed — drop stale resolves
     requestAggregateRefresh();            // coalesced — a backfill of N merges costs <= 2 rebuilds, not N
@@ -300,9 +311,19 @@ function createIdentity({ pool, requestAggregateRefresh }) {
   //   null                     — this platform user isn't a linked account.
   async function resolveViaLinkedAccount(platform, userId) {
     if (!userId) return null;
+    // A payer account linked as a membership (site.subscription_accounts — "Link Patreon") is the
+    // same proof for its payments: never a sign-in, never a chat identity, so only for these.
     const acct = await pool.query(
-      'SELECT matrix_id FROM site.accounts WHERE provider = $1 AND provider_account_id = $2 LIMIT 1',
-      [platform, userId]
+      `SELECT matrix_id FROM site.accounts WHERE provider = $1 AND provider_account_id = $2
+       UNION ALL
+       SELECT sa.matrix_id FROM site.subscription_accounts sa
+        WHERE sa.provider = $1 AND sa.provider_user_id = $2 AND sa.provider = ANY($3::text[])
+          -- never a link being unlinked, nor a person whose deletion is in progress
+          -- (config/deletion-in-progress.mjs)
+          AND sa.unlinking_at IS NULL
+          AND NOT ${DELETION_IN_PROGRESS.predicate('sa.matrix_id')}
+       LIMIT 1`,
+      [platform, userId, MEMBERSHIP_LINKED]
     ).catch((e) => {
       // A failed lookup reads exactly like "not a linked account" downstream, so
       // say here that it was an ERROR — the chatter is treated as unlinked.
@@ -322,6 +343,22 @@ function createIdentity({ pool, requestAggregateRefresh }) {
       survivor = m?.survivor || survivor;
     }
     return { matrixId, canonical: survivor };
+  }
+
+  /** Is `canonical` also another site account's (its native row, or a link of theirs)? The same
+   *  test the account erase uses for an identity that is not one person's alone. */
+  async function sharedWithAnother(canonical, matrixId) {
+    const r = await pool.query(
+      `SELECT EXISTS (SELECT 1 FROM stream.links WHERE platform IN ${NATIVE_SQL} AND canonical = $1 AND platform_id <> $2)
+           OR EXISTS (SELECT 1 FROM site.platform_links WHERE canonical_id = $1 AND matrix_id <> $2) AS shared`,
+      [canonical, matrixId]);
+    return r.rows[0].shared === true;
+  }
+
+  /** Forget cached resolutions of these platform accounts (account-erase.js, for the Patreon
+   *  accounts a deleted person linked: their next payment resolves afresh). */
+  function forgetPlatformIds(platform, ids) {
+    for (const id of ids || []) identityCache.delete(`${platform}:${id}`);
   }
 
   // Bind a (matrix_id, platform, platform_id) → canonical mapping in
@@ -349,19 +386,34 @@ function createIdentity({ pool, requestAggregateRefresh }) {
   }
 
   async function resolveOrCreate(platform, userId, username) {
-    const nameLower = username.toLowerCase().trim();
-    // When a linked account has no canonical yet, remember its matrix_id so the
-    // canonical we create below gets bound to that person.
-    let pendingMatrixId = null;
-
     // Hot path: known platform account — no DB round trip at all.
     // Nothing here renames the person: names.js owns stream.users.name (site
     // name, else most-used chat name): a donation's username is TYPED, so
     // writing it here would rename the person.
+    // A membership account (Patreon) is linked, unlinked and erased by the site under ONE lock per
+    // account, `link:<platform>:<id>` (membership-lock.js has the order): its payment resolves under
+    // the same lock — the cache read included, so a payment never follows a cached identity the
+    // person has just unlinked — and a payment arriving at the instant of a link, an unlink or an
+    // erase sees that change whole or not at all. Inside a webhook that already holds it, this runs
+    // straight through.
+    if (userId && MEMBERSHIP_LINKED.includes(platform)) {
+      return withMembershipLock(pool, platform, userId, () => {
+        const cached = identityCache.get(`${platform}:${userId}`);
+        return cached ? cached.canonical : resolveFresh(platform, userId, username);
+      });
+    }
     if (userId) {
       const cached = identityCache.get(`${platform}:${userId}`);
       if (cached) return cached.canonical;
     }
+    return resolveFresh(platform, userId, username);
+  }
+
+  async function resolveFresh(platform, userId, username) {
+    const nameLower = username.toLowerCase().trim();
+    // When a linked account has no canonical yet, remember its matrix_id so the
+    // canonical we create below gets bound to that person.
+    let pendingMatrixId = null;
 
     if (userId) {
       const r = await pool.query(
@@ -392,7 +444,14 @@ function createIdentity({ pool, requestAggregateRefresh }) {
     // person's canonical (the strongest signal, ahead of the username heuristic)
     // instead of minting an orphan.
     if (userId && !restriction) {
-      const linked = await resolveViaLinkedAccount(platform, userId);
+      let linked = await resolveViaLinkedAccount(platform, userId);
+      // A membership payment proves who PAID, never who another account is: when the person who
+      // linked it has no identity of their own (theirs is also another site account's), the payment
+      // is not put on that shared identity — the Patreon user gets an identity of its own, bound to
+      // the person (below), exactly as for a person with no identity at all.
+      if (linked && linked.canonical && MEMBERSHIP_LINKED.includes(platform) && await sharedWithAnother(linked.canonical, linked.matrixId)) {
+        linked = { matrixId: linked.matrixId, canonical: null };
+      }
       if (linked && linked.canonical) {
         const id = linked.canonical;
         await pool.query(
@@ -427,6 +486,7 @@ function createIdentity({ pool, requestAggregateRefresh }) {
     // A restricted platform id's fresh identity is written in ONE transaction with its mark: an
     // identity without the restriction must never exist, even for a moment.
     const db = restriction ? await pool.connect() : pool;
+    let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
     try {
       if (restriction) await db.query('BEGIN');
       await db.query(
@@ -467,10 +527,10 @@ function createIdentity({ pool, requestAggregateRefresh }) {
         await db.query('COMMIT');
       }
     } catch (e) {
-      if (restriction) await db.query('ROLLBACK').catch(() => {});
+      if (restriction) await db.query('ROLLBACK').catch((re) => { rollbackErr = re; });
       throw e;
     } finally {
-      if (restriction) db.release();
+      if (restriction) db.release(rollbackErr || undefined);
     }
     // Linked account whose person had no canonical yet — bind this fresh one so the
     // site profile + later native chat resolve to the same person (no future orphan).
@@ -548,7 +608,7 @@ function createIdentity({ pool, requestAggregateRefresh }) {
     // 404 when no such platform link exists; 409 when it shares a canonical with other links and
     // that canonical does not belong to this matrixId.
     app.post('/identity/unlink', requireInternal, wrap(async (req, res) => {
-      const { matrixId, platform, platformId } = req.body || {};
+      const { matrixId, platform, platformId, membershipMark } = req.body || {};
       const str = (v) => typeof v === 'string' && v.trim().length > 0;
       if (!str(matrixId) || !str(platform) || !str(platformId) || isNativePlatform(platform)) {
         return res.status(400).json({ error: 'matrixId, platform (not the site itself) and platformId are required' });
@@ -556,9 +616,21 @@ function createIdentity({ pool, requestAggregateRefresh }) {
       const plat = platform.trim().toLowerCase();
       const pid = platformId.trim();
       const client = await pool.connect();
+      let rollbackErr = null; // A failed ROLLBACK leaves the transaction's end unconfirmed: release(err) destroys the connection.
       let out;
       try {
         await client.query('BEGIN');
+        // A membership account's payments resolve under its per-account lock (resolveOrCreate): its
+        // stream-side separation takes the same lock first.
+        if (MEMBERSHIP_LINKED.includes(plat)) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`link:${plat}:${pid}`]);
+        // A membership unlink names its mark (web subscriptions/patreon.ts): it acts only while that
+        // mark is still the link's state — a re-link meanwhile took it off, and nothing is separated.
+        if (MEMBERSHIP_LINKED.includes(plat) && typeof membershipMark === 'string') {
+          const still = (await client.query(
+            `SELECT 1 FROM site.subscription_accounts WHERE provider = $1 AND provider_user_id = $2 AND matrix_id = $3 AND unlinking_at = $4::timestamptz`,
+            [plat, pid, matrixId, membershipMark])).rowCount;
+          if (!still) { await client.query('ROLLBACK'); return res.status(409).json({ reason: 'overtaken', error: 'linked again meanwhile — nothing separated' }); }
+        }
         const link = (await client.query(
           'SELECT canonical FROM stream.links WHERE platform = $1 AND platform_id = $2 FOR UPDATE', [plat, pid])).rows[0];
         if (!link) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'no such platform link' }); }
@@ -630,10 +702,10 @@ function createIdentity({ pool, requestAggregateRefresh }) {
           out = { ok: true, canonicalId: id };
         }
       } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch((re) => { rollbackErr = re; });
         throw e;
       } finally {
-        client.release();
+        client.release(rollbackErr || undefined);
       }
       identityCache.delete(`${plat}:${pid}`);
       res.json(out);
@@ -654,7 +726,7 @@ function createIdentity({ pool, requestAggregateRefresh }) {
   return {
     resolveOrCreate, resolveCanonical, gatherIdentity, mergeCanonicals,
     pronounsFor, timezoneFor, personLocalTime, validTimezone,
-    clearIdentityCache, forgetCanonicals, registerIdentityRoutes,
+    clearIdentityCache, forgetCanonicals, forgetPlatformIds, registerIdentityRoutes,
   };
 }
 

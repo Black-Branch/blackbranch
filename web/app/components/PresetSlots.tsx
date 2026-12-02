@@ -8,11 +8,15 @@ import { postJsonOrThrow } from "../lib/http";
 import { useIsAdmin } from "../lib/useIsAdmin";
 import { resolveSlot, slotTone, type Look } from "../lib/houseLooks";
 import { PRESET_SLOTS, loadPresets, savePreset, clearPreset, loadHouseLooks, type Preset, type PresetMode } from "../lib/presetStore";
+import { lookToSave } from "../lib/lookSides";
+import { DeviceMobile, Monitor } from "@phosphor-icons/react/dist/ssr";
+import { deviceClass } from "../lib/deviceClass";
+import { useClientValue } from "../lib/useClientState";
 
 // Four preset slots. On the signed-in, non-overlay path these roam the
 // account (site.setting_presets) — save on desktop, apply on phone. Each
-// stores a full settings snapshot (the same blob shape synced to the
-// active-config DB row); apply restores it.
+// stores a LOOK (app/lib/lookSides.ts): the look settings, with a computer and a phone value of
+// each size setting — saving on this device fills this device's side and keeps the other's.
 //
 // House looks (site.house_looks): four site-wide looks that fill any slot the
 // viewer has not saved into. The viewer's own look always wins; clearing it
@@ -90,7 +94,8 @@ export function PresetSlots({ onApply, appliedSlot = null, editedFrom = null, on
   const save = async (n: number) => {
     try {
       setSaveError(null);
-      const preset = await savePreset(store(), n, collectLookSettings());
+      // This device's side of the sizes; the other device's side stays from the slot's last save.
+      const preset = await savePreset(store(), n, lookToSave(collectLookSettings(), deviceClass(), presetFor(n)?.settings));
       setPresets(prev => [...prev.filter(p => p.slot !== n), preset]);
       onSaved(n);
     } catch (e) {
@@ -172,6 +177,8 @@ export function PresetSlots({ onApply, appliedSlot = null, editedFrom = null, on
   const openMenu = (n: number) => setMenuSlot(prev => (prev === n ? null : n));
 
   const slotLabel = (n: number) => viewFor(n).name || String(n);
+  // Which device's settings this menu is changing (each device class keeps its own, #245).
+  const onPhone = useClientValue(() => deviceClass() === "mobile", false);
 
   // Long-press (touch) / right-click (desktop) → the slot's action strip. One
   // shared hook instance since only one slot can be mid-press at a time; the
@@ -199,7 +206,13 @@ export function PresetSlots({ onApply, appliedSlot = null, editedFrom = null, on
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1">
-        <span className="w-16 text-3xs text-muted shrink-0">Presets</span>
+        {/* Which device these settings are (each device keeps its own, #245): a mark, not a sentence (task 101). */}
+        <span className="w-16 text-3xs text-muted shrink-0 inline-flex items-center gap-1">
+          <span>Presets</span>
+          <span role="img" aria-label={onPhone ? "This phone's settings" : "This computer's settings"} title={onPhone ? "This phone" : "This computer"} data-device-mark={onPhone ? "phone" : "computer"} className="inline-flex">
+            {onPhone ? <DeviceMobile size={12} weight="bold" aria-hidden="true" /> : <Monitor size={12} weight="bold" aria-hidden="true" />}
+          </span>
+        </span>
         {PRESET_SLOTS.map(n => {
           const view = viewFor(n);
           return (
@@ -221,8 +234,7 @@ export function PresetSlots({ onApply, appliedSlot = null, editedFrom = null, on
                 view.kind === "empty"
                   ? `Preset ${n} (empty)`
                   : `${view.kind === "house" ? "House look" : "Your preset"} ${n}${view.name ? ` (${view.name})` : ""}` +
-                    (editedFrom === n ? " — changed since you picked it" : "") +
-                    (hasActions(n) ? " — long-press/right-click for options" : "")
+                    (editedFrom === n ? " — changed since you picked it" : "")
               }
               // Four looks, and the step between each has to be visible: house
               // (neutral), yours (accent tint), selected (light fill — never the

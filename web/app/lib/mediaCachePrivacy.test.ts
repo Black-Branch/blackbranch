@@ -16,7 +16,13 @@ test("token-authenticated Matrix media is never publicly cacheable", () => {
   // Every success response is a relay built from those one set of headers.
   const relays = [...src.matchAll(/relayMedia\(\w+, \{[^}]*headers: (\w+)\(/g)].map((m) => m[1]);
   assert.ok(relays.length >= 2, "both success paths (first try + token refresh) relay the body");
-  for (const r of relays) assert.equal(r, "mediaHeaders");
+  // The signed-out forum fallback relays through forumMediaHeaders: the same headers, with a shorter
+  // private Cache-Control (a takedown is gone from a browser within a minute).
+  for (const r of relays) assert.ok(r === "mediaHeaders" || r === "forumMediaHeaders", `${r} builds a relay's headers`);
+  assert.match(src, /const forumMediaHeaders = \(upstream: Response\): Record<string, string> => \(\{ \.\.\.mediaHeaders\(upstream\), "Cache-Control": FORUM_MEDIA_CACHE \}\);/);
+  const forumCache = src.match(/const FORUM_MEDIA_CACHE = "([^"]+)";/)?.[1] ?? "";
+  assert.match(forumCache, /^private\b/, "the forum's signed-out media is private too");
+  assert.doesNotMatch(forumCache, /\bpublic\b/);
   for (const h of headers) {
     assert.match(h, /^private\b/, `"${h}" must start with private`);
     assert.doesNotMatch(h, /\bpublic\b/);

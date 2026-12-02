@@ -5,7 +5,7 @@
 //   • playSound()       — retrigger the alert sound (toggle a media source off→on)
 //   • setSpeaking(s)    — queue-drain latch (owned by tts.js) that shows/hides
 //                         the bot avatar source while TTS plays
-//   • getCurrentScene() / onSceneChange() — for timer pause on the pause scene
+//   • getCurrentScene() / onSceneChange() — for the marathon timer's pause scene
 //
 // Resilient by design: if OBS is down — or the module is off — every method returns quietly
 // rather than throwing; a missing OBS must never crash an alert. Scene-item ids are resolved by

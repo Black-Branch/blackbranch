@@ -18,6 +18,7 @@ export function checkoutRequestFor(draft: TipDraft): {
       message: draft.message.trim() || undefined,
       displayName: draft.displayName,
       anonymous: draft.anonymous,
+      hideStyling: draft.hideStyling === true,
     },
   };
 }

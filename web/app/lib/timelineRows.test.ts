@@ -3,6 +3,7 @@
 // would not show (a redacted or thread-relation event, an ignored sender).
 // Run: node --test app/lib/timelineRows.test.ts
 
+import "./testInstallValues.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -41,6 +42,13 @@ function ev(opts: {
     getWireContent: () => (opts.wireRelType ? { algorithm: "m.megolm.v1.aes-sha2", "m.relates_to": { rel_type: opts.wireRelType, event_id: "$x" } } : {}),
   } as unknown as MatrixEvent;
 }
+
+test("bridge_error_notice: the bridge's 'not delivered' notice (it carries a banned person's words) is no row; the same key from anyone else changes nothing", () => {
+  const notice = { msgtype: "m.notice", body: "⚠ Bridged event from Discord not delivered", "moe.cadence.ooye.error": { source: "discord", payload: { content: "their words" } } };
+  assert.equal(isTimelineRow(room, ev({ sender: "@discord_1:site.test", content: notice })), false);
+  assert.equal(isTimelineRow(room, ev({ sender: "@kid:site.test", content: notice })), true, "a person cannot hide their own line from the site by adding the key");
+  assert.equal(isTimelineRow(room, ev({ sender: "@discord_1:site.test", content: { msgtype: "m.text", body: "a normal bridged line" } })), true);
+});
 
 test("a plain message or sticker from an ordinary sender is a row", () => {
   assert.equal(isTimelineRow(room, ev({})), true);

@@ -318,6 +318,30 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
     if (r.status !== 200) throw new Error(`memory.state not written: ${r.body?.error || r.status}`);
   }
 
+  // ── the memory.enabled flag ─────────────────────────────────────────────────────────────
+  // "On" means EVERY service that reads memory.enabled (stream-api and stream-ingest) resolves it
+  // true: each one forced true by its environment, or reading a SAVED true. So Turn on and Start
+  // fresh always make sure the saved flag is true — the lock lets a save of true through where an
+  // environment forces true, and an environment forcing it false is refused up front
+  // (changeRefusal) — and the flag is written before anything is retyped or cleared, so a refusal
+  // can never come after a TRUNCATE (task 101, fourth review).
+  const FLAG = 'memory.enabled';
+  /** Every service that reads the flag resolves it true. */
+  function flagOnEverywhere() {
+    const c = cfg();
+    const { readers, forced } = c.forced(FLAG);
+    const saved = c.stored(FLAG) === true;
+    return readers.length > 0 && readers.every((p) => (Object.prototype.hasOwnProperty.call(forced, p) ? forced[p] === true : saved));
+  }
+  /** Make the SAVED flag true (unless it already is). null, or the refusal to answer with. */
+  async function ensureFlag(by) {
+    const c = cfg();
+    if (c.stored(FLAG) === true) return null;
+    const r = await c.writeInternal(FLAG, true, by);
+    if (r.status === 200) return null;
+    return { status: r.status, body: { error: r.body?.error || `${FLAG} not written`, ...(r.body?.locked ? { locked: true } : {}) } };
+  }
+
   /** memory.enabled + an embedder + no state yet + a store that already holds ONLY that model's
    *  vectors → record what exists (the column's dim, the oldest row) as the state. Never DDL.
    *  An empty store is not adopted: the first embedder is set by the probe flow. */
@@ -399,6 +423,12 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
     if (!ai.ingestReporting()) return { status: 503, body: { error: 'stream-ingest is not reporting — the embedder cannot be changed until it is (a plugin lock would be invisible)' } };
     const lock = ai.lockOf('embeddings');
     if (lock) return { status: 409, body: { error: 'locked', lockedBy: lock } };
+    // Turning on (or starting fresh) ends by saving memory.enabled: refused up front when a
+    // service's environment forces it off, before anything is probed, retyped or cleared, so the
+    // flow never reports "on" over a write the environment ignores.
+    // Forced OFF by an environment: turning on can never take — refused before any probe, retype
+    // or clear. Forced ON: the flow runs (an embedder must still be chosen).
+    if (flagForcedOff(cfg().forced(FLAG))) return { status: 409, body: { error: 'Locked: set on the server.', locked: true } };
     return null;
   }
 
@@ -447,11 +477,9 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
 
   async function writeOn({ connection, model, dim, reduced }, by) {
     const c = cfg();
-    let r = await c.writeInternal('ai.embeddings', { connection, model }, by);
+    const r = await c.writeInternal('ai.embeddings', { connection, model }, by);
     if (r.status !== 200) throw new Error(`ai.embeddings not written: ${r.body?.error || r.status}`);
     await writeState({ model, connection, dim, since: new Date().toISOString(), status: 'on', ...(reduced ? { reduced: true } : {}) }, by);
-    r = await c.writeInternal('memory.enabled', true, by);
-    if (r.status !== 200) throw new Error(`memory.enabled not written: ${r.body?.error || r.status}`);
     columnDim = dim;
   }
 
@@ -467,7 +495,13 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
     if (s && s.status === 'switching') return { status: 409, body: { error: 'memory is switching embedders' } };
     if (s && s.model === model && s.connection === connection) {
       if (s.status === 'paused') return { status: 409, body: { error: 'memory is paused — use Resume (it probes first)' } };
-      if (cfg().get('memory.enabled') === true) return { status: 200, body: { ok: true, already: true, dim: s.dim } };
+      // "Already on" only when every service that reads the flag resolves it true. A half state (the
+      // store is on, the saved flag is not, so a service reads off) is repaired by this press.
+      if (!flagOnEverywhere()) {
+        const f = await ensureFlag(`stream-api:memory-enable (${actor})`);
+        if (f) return f;
+      }
+      return { status: 200, body: { ok: true, already: true, dim: s.dim } };
     }
     if (s && (s.model !== model || s.connection !== connection)) {
       return { status: 409, body: { error: `memory already uses ${s.connection} · ${s.model} — changing it is "Start fresh"`, needsStartFresh: true, ...(await storeShape()) } };
@@ -480,6 +514,9 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
     if (shape.rows > 0 && (foreign || p.dim !== col)) {
       return { status: 409, body: { error: `the store holds ${shape.rows} memories from another embedder — changing it is "Start fresh"`, needsStartFresh: true, ...shape } };
     }
+    // The flag first: nothing is retyped before its write is known to be allowed.
+    const flag = await ensureFlag(`stream-api:memory-enable (${actor})`);
+    if (flag) return flag;
     if (p.dim !== col && !(await retypeEmpty(p.dim))) {
       return { status: 409, body: { error: 'memories arrived while turning on — try again', needsStartFresh: true } };
     }
@@ -500,6 +537,10 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
     const p = await probeCandidate(connection, model);
     if (!p.ok) return p;
     const by = `stream-api:memory-start-fresh (${actor})`;
+    // The flag first: nothing is switched or cleared before its write is known to be allowed (a
+    // stream-ingest report arriving during the drain can no longer refuse it after the TRUNCATE).
+    const flag = await ensureFlag(by);
+    if (flag) return flag;
     const s = state();
     // Stop embedding first: ingest reads the state per call, and the flip is announced.
     await writeState(s ? { ...s, status: 'switching' } : { model, connection, dim: p.dim, since: new Date().toISOString(), status: 'switching' }, by);
@@ -569,7 +610,8 @@ function createMemory({ pool, config = null, notify = () => {}, log = console, a
          FROM stream.message_embeddings`, [days]);
     const r = rows[0];
     return {
-      state: state(), enabled: c.get('memory.enabled') === true, retentionDays: days,
+      // On only when every service that reads the flag resolves it true (not stream-api's alone).
+      state: state(), enabled: flagOnEverywhere(), retentionDays: days,
       rows: Number(r.n), oldest: r.oldest ? new Date(r.oldest).toISOString() : null,
       columnDim: await readColumnDim(), nextPurge: days == null ? 0 : Number(r.expiring),
       // What each retention choice on the panel would remove at its next daily run.
@@ -785,6 +827,14 @@ function rowIsOptedOut(people, row) {
   if (row.source === 'platform') return people.canonicalIds.has(row.user_id);
   if (row.source === 'native') return people.matrixIds.has(row.matrix_id);
   return !!row.target_name && people.names.has(String(row.target_name).toLowerCase());
+}
+
+/**
+ * An environment forces memory.enabled OFF somewhere: turning memory on can never take, so the flows
+ * refuse up front. `forced` is instance-config's forced(key).
+ */
+function flagForcedOff({ forced }) {
+  return Object.values(forced).some((v) => v !== true);
 }
 
 module.exports = { createMemory, rowIsOptedOut, storeRefusesModel };

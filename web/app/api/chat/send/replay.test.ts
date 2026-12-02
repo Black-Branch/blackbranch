@@ -44,6 +44,8 @@ const STUBS: Record<string, string> = {
       }
       if (/FROM site\\.bans/.test(sql)) return { rows: s.banned ? [{ expires_at: null }] : [] };
       if (/FROM site\\.chat_settings/.test(sql)) return { rows: [{ slow_mode_seconds: s.slowSeconds }] };
+      // The one link is a CONNECTED one: the sign-in-only (identity) check finds nothing.
+      if (/FROM site\\.accounts a WHERE[\\s\\S]*access_token IS NULL/.test(sql)) return { rows: [] };
       if (/FROM site\\.accounts/.test(sql)) return { rows: [{ provider: "twitch", provider_account_id: "t1" }] };
       if (/FROM site\\.users/.test(sql)) return { rows: [{ display_name: "Casey", is_mod: false, is_admin: false }] };
       return { rows: [] };

@@ -5,6 +5,7 @@ import pool from "@/lib/db";
 import { dropDiscordToken, hostFile, hostRequestsAvailable, hostResult, requestHost } from "../hostRequests";
 import { instanceBool } from "../instanceConfigServer";
 import { retentionCapDays } from "./communityAdminServer";
+import { askRun } from "./reconcileRun";
 import type { ImportDeps } from "./discordImportAdmin";
 
 export function discordImportDeps(admin?: string): ImportDeps {
@@ -15,7 +16,7 @@ export function discordImportDeps(admin?: string): ImportDeps {
     hostAnswer: (verb) => hostResult(verb),
     hostFile: (name) => hostFile(name),
     dropToken: (token) => dropDiscordToken(token),
-    reconcile: instanceBool("community.reconciler") ? () => requestHost("community-reconcile") : null,
+    reconcile: instanceBool("community.reconciler") ? () => askRun("apply") : null,
     retentionCapDays,
   };
 }

@@ -41,7 +41,7 @@ export async function req(method, path, body, { timeoutMs = 8000 } = {}) {
  * Log a chat message.
  * `emotes` ({name:url}) and `replyTo*` are the NEW optional fields added to
  * stream-api's /chat so the two-POST emote/reply-cache dance isn't needed.
- * @returns {Promise<{id:number, canonicalId:string, karma:number, activity:number, streams:number, support:number}>}
+ * @returns {Promise<{id:number, canonicalId:string, karma:number, activity:number, streams:number}>}
  */
 export function postChat(payload) {
   return req('POST', '/chat', payload);
@@ -157,6 +157,12 @@ export async function postAlert(payload, { retryDelays = [1000, 3000] } = {}) {
  */
 export function postPlatformDelete(payload) {
   return req('POST', '/chat/platform-delete', payload);
+}
+
+// An UNBAN made on a platform (Kick's UserUnbannedEvent) goes to its own route: a stream-api that does
+// not know it answers 404 and can never take it for a ban (which would remove the person's lines).
+export function postPlatformUnban(payload) {
+  return req('POST', '/chat/platform-unban', payload);
 }
 
 // ── Support relay ──────────────────────────────────────────────────────────

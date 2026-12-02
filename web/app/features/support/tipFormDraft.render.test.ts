@@ -67,7 +67,7 @@ test("a submitted draft, remembered and handed back as initialDraft, restores th
 
   act(() => { submitButton(a.host).click(); });
   assert.ok(captured, "onSubmit never fired — there is nothing to remember");
-  assert.deepEqual(captured, { amount: 25, message: "", displayName: "Ada", anonymous: false, announce: true });
+  assert.deepEqual(captured, { amount: 25, message: "", displayName: "Ada", anonymous: false, announce: true, hideStyling: false });
   a.unmount(); // simulates the checkout view swap — TipForm unmounts here on both real surfaces
 
   // The parent's job (pinned separately by tipFormDraft.scan.test.ts): hand
@@ -126,7 +126,7 @@ test("the name box caps at 32 characters — sanitizeDisplayName's own limit (FI
 // ADR 0145: a signed-in tipper sees, under the name box, what each choice shows in chat — their own
 // name (or blank) wears their badges and colours, any other name is plain. Always shown for them,
 // whatever the box holds, so typing never moves the form; a guest has no account and no line.
-const HINT = "Your own name, or a blank box, shows with your badges and colours. Any other name shows plain, not linked to you.";
+const HINT = "Blank or your own name shows as you; any other name shows plain, not linked to you.";
 test("the name line: shown to a signed-in tipper whatever the box holds, never to a guest", () => {
   const guest = mount({ busy: false, signedIn: false, initialName: "", onSubmit: () => {} });
   assert.ok(!guest.host.textContent?.includes(HINT), "a guest has no account for the line to describe");
@@ -146,5 +146,6 @@ test("the name line: shown to a signed-in tipper whatever the box holds, never t
   assert.equal(nameField.disabled, false, "not anonymous — the box should stay editable");
   assert.ok(blank.host.textContent?.includes(HINT));
   assert.ok(!blank.host.textContent?.includes("Leave blank to use your account name"), "the old hint is gone");
+  assert.ok(!blank.host.textContent?.includes("shows with your badges and colors"), "the longer line is gone (task 105)");
   blank.unmount();
 });

@@ -1,8 +1,8 @@
 import { requireAdmin } from "@/app/lib/admin";
 import pool from "@/lib/db";
-import { sanitizeSettingsBlob } from "@/app/lib/settingsKeys";
+import { sanitizeLookBlob } from "@/app/lib/settingsKeys";
 import { migrateSettingsBlob } from "@/app/lib/settingsMigrate";
-import { houseBlob } from "@/app/lib/houseLooks";
+import { lookOnly } from "@/app/lib/lookSides";
 import { NextRequest } from "next/server";
 
 // House looks (site.house_looks, migrate-v129): four site-wide looks that fill a
@@ -10,9 +10,10 @@ import { NextRequest } from "next/server";
 // PUT/DELETE are admin-only; the
 // admin publishes from the preset row ("Make house look").
 //
-// houseBlob() runs on READ as well as write: a seeded row may hold an admin's
+// lookOnly() runs on READ as well as write: a seeded or older row may hold an admin's
 // saved look verbatim (name colour and Low power included), and stripping here
-// means no copy of the key list lives in SQL.
+// means no copy of the key list lives in SQL. A house look keeps both device sides of each size
+// setting: an admin who saves the slot on a phone too gives every phone its own sizes.
 
 const MAX_NAME_LEN = 40;
 const MAX_BLOB_LEN = 16384;
@@ -26,7 +27,7 @@ export async function GET() {
   const looks = rows.map((r) => ({
     slot: Number(r.slot),
     name: r.name ?? null,
-    settings: houseBlob(migrateSettingsBlob(r.settings ?? {})),
+    settings: lookOnly(migrateSettingsBlob(r.settings ?? {})),
   }));
   return Response.json({ looks });
 }
@@ -51,7 +52,7 @@ export async function PUT(req: NextRequest) {
   if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
     return new Response("Bad Request", { status: 400 });
   }
-  const clean = houseBlob(sanitizeSettingsBlob(incoming as Record<string, unknown>));
+  const clean = sanitizeLookBlob(incoming as Record<string, unknown>);
   if (JSON.stringify(clean).length > MAX_BLOB_LEN) {
     return new Response("Bad Request", { status: 400 });
   }

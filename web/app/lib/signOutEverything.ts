@@ -4,6 +4,7 @@ import { clearAllMatrixDatabases } from "@/app/lib/MatrixClientContext";
 import { clearDeviceId } from "@/app/lib/deviceId";
 import { forgetAllVerdicts } from "@/app/lib/encryptionMemory";
 import { runSignOutHooks } from "@/app/lib/plugins/session";
+import { clearHomeCardFacts } from "@/app/lib/homeLayoutCookie";
 
 // Sign-out destroys the whole session unit together: server session (revokes
 // tokens; MAS deletes the Synapse device), local crypto stores, AND the device
@@ -21,5 +22,7 @@ export function signOutEverything(): void {
   forgetAllVerdicts();
   // What the install's plugin keeps for this person (a console's saved session) is theirs too.
   runSignOutHooks();
+  // What Home's own card drew for this person (the layout cookie's facts): theirs, not the browser's.
+  clearHomeCardFacts();
   signOut({ callbackUrl: "/" });
 }

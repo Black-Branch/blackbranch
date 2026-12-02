@@ -17,7 +17,7 @@
 //   • an expiry, so a lockdown nobody remembers to lift lifts itself
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { siteName } from "@/app/lib/siteName";
+import { SettingRow, StateLabel, LockMark } from "@/app/components/SettingRows";
 import { getJson, postJson } from "@/app/lib/http";
 import { INGEST_PLATFORMS, LOCKDOWN_EXPIRY, expiryBody, type ExpiryChoice } from "@/app/lib/lockdownLevers";
 import { platformLabel } from "@/app/lib/platforms";
@@ -39,25 +39,32 @@ type Lockdown = {
   updatedAt: string | null;
   /** Homeserver sign-up: a bundle closes it with the signups lever; elsewhere it is managed outside
    *  Black Branch (null = could not be read). */
-  homeserver?: { managed: "outside" } | { managed: "bundle"; registration: "open" | "closed"; closedByLockdown: boolean; applied?: boolean } | null;
+  homeserver?: { managed: "outside" } | { managed: "server"; registration: "open" | "closed" } | { managed: "bundle"; registration: "open" | "closed"; closedByLockdown: boolean; applied?: boolean } | null;
   /** Per platform, whether an account's age can be checked (stream-api /lockdown/checkable; null =
    *  could not be read). The age lever holds only the checkable ones. */
   checkable?: Checkable | null;
 };
 
-/** What the signups lever says about sign-up on the homeserver — a site ban does not reach a
- *  Matrix account made there, so the lever closes that door too where it can. */
-function homeserverSignupLine(h: Lockdown["homeserver"], signupsOn: boolean): string {
-  if (!h) return "Homeserver sign-up could not be read.";
-  if (h.managed === "outside") {
-    return "Homeserver sign-up is separate and managed outside Black Branch: close it in your homeserver's sign-in service (with MAS: password registration) — an account made there can still join the community's rooms.";
-  }
-  // The lockdown's last change has not reached the homeserver (its render failed; it is retried).
-  const pending = h.applied === false ? " Not applied to the homeserver yet — retrying." : "";
-  if (h.closedByLockdown) return `Homeserver sign-up: closed by this lockdown; it opens again when the lockdown lifts.${pending}`;
-  if (h.registration === "closed") return (signupsOn ? "Homeserver sign-up: already closed (Admin Panel → Site)." : "Homeserver sign-up: closed (Admin Panel → Site).") + pending;
-  // Lever on and sign-up open: the lockdown closes it once; an admin who opened it again keeps it.
-  return (signupsOn ? "Homeserver sign-up: open — set in Admin Panel → Site during this lockdown, and left as set." : "Homeserver sign-up is open: this lever also closes it while on.") + pending;
+/** The signups lever's state label for sign-up on the homeserver — a site ban does not reach a
+ *  Matrix account made there, so the lever closes that door too where it can (task 104: a label,
+ *  not a sentence; the lock mark where the server's environment sets it). */
+function HomeserverSignup({ h, signupsOn }: { h: Lockdown["homeserver"]; signupsOn: boolean }) {
+  const label = (tone: "plain" | "good" | "warn", words: string, locked = false) => (
+    <span className="inline-flex items-center gap-1" data-homeserver-signup={h?.managed ?? "unknown"}>
+      {locked && <LockMark />}
+      <StateLabel tone={tone}>{words}</StateLabel>
+      {/* The lockdown's last change has not reached the homeserver (its render failed; it is retried). */}
+      {h?.managed === "bundle" && h.applied === false && <StateLabel tone="warn">Retrying on the homeserver</StateLabel>}
+    </span>
+  );
+  if (!h) return label("plain", "Homeserver sign-up: not read");
+  if (h.managed === "outside") return label("warn", "Homeserver sign-up not covered");
+  // The server's environment sets it (locked, serverLock.ts): the lever never writes over it.
+  if (h.managed === "server") return label("plain", `Homeserver sign-up: ${h.registration}`, true);
+  if (h.closedByLockdown) return label("good", "Homeserver sign-up closed too");
+  if (h.registration === "closed") return label("plain", "Homeserver sign-up: closed");
+  // Lever on and sign-up open: an admin opened it during the lockdown, and it stays as set.
+  return signupsOn ? label("warn", "Homeserver sign-up: open") : label("plain", "Closes homeserver sign-up too");
 }
 
 type Levers = {
@@ -133,7 +140,7 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
   const ageOn = minAge > 0;
   const paused = state?.ingestPaused ?? [];
   const subOnly = state?.subOnly === true;
-  const age = ageLeverText(minAge, state?.checkable);
+  const age = ageLeverText(state?.checkable);
   const anyOn = signups || crosspost || ageOn || paused.length > 0 || subOnly;
   const allOn = signups && crosspost && ageOn;
 
@@ -153,12 +160,6 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
         </span>
       </div>
 
-      <p className="text-xs text-secondary mb-3">
-        Existing members can always sign in and watch. Lockdown stops <em>new accounts</em>,
-        <em> outbound posts to other platforms</em>, new platform accounts, a platform&apos;s chat
-        coming in, or (sub only) non-subscribers sending on {siteName()}.
-      </p>
-
       {anyOn && state?.updatedAt && (
         <p className="text-xs text-secondary mb-2">
           Since {timeAgo(state.updatedAt)}
@@ -172,7 +173,7 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
       {/* The reason line — only AFTER a lever was thrown. */}
       {askReason && anyOn && (
         <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); void saveReason(); }}>
-          <input className={`${input} w-full`} placeholder="Why? (optional) — e.g. raid from …" value={reason}
+          <input className={`${input} w-full`} placeholder="Reason (optional)" value={reason}
             onChange={(e) => setReason(e.target.value)} disabled={busy} aria-label="Lockdown reason" autoFocus />
           <button type="submit" className={btn} disabled={busy || !reason.trim()}>Save reason</button>
         </form>
@@ -180,8 +181,8 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
 
       {/* Expiry: applied with the next lever thrown, or now to a lockdown already on
           (15 min · 1 hour · until the stream ends · a custom moment). */}
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-secondary">
-        <span>Lifts by itself</span>
+      <div className="mb-3">
+      <SettingRow layout="line" name="Lifts by itself" control={<>
         <select value={expiry} aria-label="Lockdown expiry"
           onChange={(e) => {
             const c = e.target.value as ExpiryChoice;
@@ -211,6 +212,7 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
             )}
           </>
         )}
+      </>} />
       </div>
 
       {/* Master control. Present first and styled loudest: in the moment that matters you want
@@ -255,12 +257,12 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
       </div>
 
       {/* Individual levers, for the considered case rather than the panic one. */}
-      <div className="space-y-1.5 border-t border-edge pt-3">
+      <div className="space-y-1 border-t border-edge pt-3">
         <Lever
           label="New signups"
           on={signups}
           busy={busy || state === null}
-          detail={<>Blocks creation of new accounts.<span className="block" data-homeserver-signup={state?.homeserver?.managed ?? "unknown"}>{homeserverSignupLine(state?.homeserver, signups)}</span></>}
+          state={<HomeserverSignup h={state?.homeserver} signupsOn={signups} />}
           onToggle={() => apply(
             { signupsDisabled: !signups },
             !signups ? "New signups are now BLOCKED." : "New signups re-opened.",
@@ -271,9 +273,6 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
           label="Cross-posting"
           on={crosspost}
           busy={busy || state === null}
-          // Names the actual risk: site chat sent on to the platforms. YouTube is not one of them
-          // (posting into YouTube chat is a later release).
-          detail={`Stops site chat being sent on to Twitch, Kick and Streamplace. Messages still post on ${siteName()}.`}
           onToggle={() => apply(
             { crosspostDisabled: !crosspost },
             !crosspost ? "Cross-posting to platforms is now BLOCKED." : "Cross-posting re-enabled.",
@@ -286,13 +285,11 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
           busy={busy || state === null}
           // Which platforms it holds is stated HERE, at the switch: a platform whose account age
           // cannot be checked (all of Kick; Twitch without the app's keys; YouTube without an API
-          // key) is never held, and each one says so.
-          detail={
-            <>
-              {age.detail}
-              {age.unknown.map((line) => <span key={line} className="block" data-age-unknown>{line}</span>)}
-            </>
-          }
+          // key) is never held, and the label says so.
+          state={<>
+            <span className="inline-flex" data-age-held=""><StateLabel>{age.held}</StateLabel></span>
+            {age.notHeld && <span className="inline-flex" data-age-unknown=""><StateLabel tone="warn">{age.notHeld}</StateLabel></span>}
+          </>}
           onToggle={() => apply(
             { minAccountAgeDays: ageOn ? 0 : DEFAULT_MIN_AGE_DAYS },
             ageOn ? "Account-age filter off." : age.armed(DEFAULT_MIN_AGE_DAYS),
@@ -303,15 +300,14 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
           label="Sub only"
           on={subOnly}
           busy={busy || state === null}
-          detail={`Only subscribers, mods and admins can send on ${siteName()}. Platform chat is each platform's own setting.`}
           onToggle={() => apply(
             { subOnly: !subOnly },
             !subOnly ? "Sub-only chat is ON." : "Sub-only chat off.",
             { thrown: !subOnly },
           )}
         />
-        <div className="flex items-start gap-3">
-          <div className="flex shrink-0 flex-wrap gap-1" role="group" aria-label="Pause a platform's chat">
+        <SettingRow layout="line" name="Platform chat" control={
+          <span className="flex flex-wrap gap-1" role="group" aria-label="Pause a platform's chat">
             {INGEST_PLATFORMS.map((p) => (
               <button key={p} type="button" aria-pressed={paused.includes(p)} disabled={busy || state === null}
                 className={`${btn} ${paused.includes(p) ? "border-amber-500/50 text-amber-300" : ""}`}
@@ -327,40 +323,28 @@ export default function LockdownSection({ note }: { note: (m: string) => void })
               }}>
               All
             </button>
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm text-body leading-tight">Ingest{paused.length ? ` — paused: ${paused.map(platformLabel).join(", ")}` : ""}</div>
-            <div className="text-xs text-muted">A paused platform&apos;s chat does not come in at all — not shown, not stored. {siteName()} chat is never paused.</div>
-          </div>
-        </div>
+          </span>
+        } state={paused.length ? <StateLabel tone="warn">{`Paused: ${paused.map(platformLabel).join(", ")}`}</StateLabel> : undefined} />
       </div>
-
-      {ageOn && (
-        <p className="text-xs text-amber-400/90 mt-3">
-          Held messages appear in the chat review bar. Nothing is deleted — every held message can
-          still be allowed through.
-        </p>
-      )}
     </section>
   );
 }
 
-function Lever({ label, detail, on, busy, onToggle }: {
-  label: string; detail: ReactNode; on: boolean; busy: boolean; onToggle: () => void;
+function Lever({ label, state, on, busy, onToggle }: {
+  label: string; state?: ReactNode; on: boolean; busy: boolean; onToggle: () => void;
 }) {
+  // One row of the guide's shape: the lever's name, its button (it names the state it is in), and
+  // its state labels after it (SettingRow's state slot, so a label never moves the button).
   return (
-    <div className="flex items-start gap-3">
+    <SettingRow layout="line" name={label} state={state} control={
       <button
         className={`${btn} shrink-0 min-w-20 ${on ? "border-amber-500/50 text-amber-300" : ""}`}
         disabled={busy}
         onClick={onToggle}
+        aria-label={`${label}: ${on ? "blocked" : "open"}`}
       >
         {on ? "Blocked" : "Open"}
       </button>
-      <div className="min-w-0">
-        <div className="text-sm text-body leading-tight">{label}</div>
-        <div className="text-xs text-muted">{detail}</div>
-      </div>
-    </div>
+    } />
   );
 }

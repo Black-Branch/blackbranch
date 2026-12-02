@@ -4,6 +4,7 @@
 //   • obs.playSound()     → alert sound
 //   • tts.speak(message)  → reads the message aloud + raises the bot's avatar
 //   • supportBar.add()    → support bar + DB support_events log
+//   • outputs.alert()     → the webhook output (webhook-out.js), last
 //
 // Pure builders (cleanForTTS / buildShowAlert / buildSystemCard) are exported for
 // tests; createAlert wires the side-effects via injected deps so index.js owns the
@@ -314,7 +315,7 @@ function donationPayer(card, body) {
   return typeof payer === 'string' && payer ? payer : null;
 }
 
-function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logSupport, logUnpriced, persistCard, maskBlacklist, timerLocked,
+function createAlert({ broadcast, showAlert = broadcast, bufferPush, supportBar, obs, tts, outputs = null, logSupport, logUnpriced, persistCard, maskBlacklist, timerLocked, holding = () => false,
   ledgerRetryMs = LEDGER_RETRY_MS, ledgerSlowMs = LEDGER_SLOW_MS, ledgerMaxAttempts = LEDGER_MAX_ATTEMPTS, sleep = sleepMs }) {
   // Anything arriving through an external payment platform — Ko-fi, Patreon,
   // Streamlabs, YouTube superchats — reaches the TTS voice, the OBS alert and
@@ -329,6 +330,15 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
   // Stream-side effects shared by external alerts AND native Stripe (everything
   // EXCEPT the chat card — native Stripe builds its own gift/donation card).
   async function fireStreamEffects(input) {
+    // The money hold (money-hold.js): while an update has the front door closed, a ledger row written
+    // now is erased if the update goes back. Every ingress keeps its events before reaching here; a
+    // path that did not is refused at this one choke point — nothing fires, nothing is credited, and
+    // every caller's error path answers non-2xx (/chat/event: 503 ledger_unavailable, which web
+    // retries), so the sender brings it back once the door is open.
+    if (holding()) {
+      throw new LedgerWriteError('the front door is closed for an update: the ledger takes no write a rollback could erase — send it again once the site is open',
+        { permanent: false, recorded: false });
+    }
     // Mask BEFORE anything reads the text: the TTS voice, the OBS alert frame,
     // the WS broadcast and the persisted card all derive from these. Donor-supplied
     // display names are masked too — a slur in the name is as public as one in the
@@ -396,7 +406,7 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
     // A payment that arrived in a currency the rate table cannot price: its
     // take-home is 0, but unlike a milestone or a tip under the fee it IS money.
     // It goes to stream.unpriced_support (via logUnpriced), never the ledger the
-    // bar/timer/sponsors/meter sum — see economics.unpricedNative.
+    // bar/timer/sponsors sum — see economics.unpricedNative.
     const unpriced = takeHome > 0 ? null : economics.unpricedNative(platform, eventType, input);
     const rawAmount = typeof input.amountText === 'string' && input.amountText.trim()
       ? input.amountText.trim()
@@ -463,25 +473,26 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
     }
     // Held refunds took the WHOLE credit back as it landed (money.js, v156): the row and its
     // reversal are written, but money already refunded is not celebrated — no alert, sound,
-    // lights, TTS or card (callers skip the card on `refunded`).
+    // TTS, webhook or card (callers skip the card on `refunded`).
     // The bar and the timer admit the credit's NET of those held refunds:
     // fully refunded → nothing, partly → the kept part. money.js stores that amount
     // on the row (admitted_usd, v159), so the bar's restart rebuild agrees. A refund that arrives
     // AFTER the credit never takes anything back.
     const refunded = !!(rec && rec.refunded);
     const barUsd = rec && rec.admittedUsd != null ? Math.max(0, Number(rec.admittedUsd) || 0) : takeHome;
+    // A late credit (money.js lateCredit): web sent it long after the payment — credited, never
+    // celebrated. The live bar takes it only when the stream it was paid in is the live one.
+    const quiet = input.quiet === true;
     if (refunded) {
       console.log('[alert] %s/%s event=%s: credited and already fully refunded — no celebration', platform, eventType, eventId || '?');
+    } else if (quiet) {
+      console.log('[alert] %s/%s event=%s: a LATE credit — credited to stream %s, no celebration', platform, eventType, eventId || '?', input.streamId || '(none)');
     } else {
-      broadcast(buildShowAlert({ ...input, platform, eventType, username, amount }));
+      // The on-stream alert: held for the alert overlay when none is connected (ws-hub.js broadcastAlert).
+      showAlert(buildShowAlert({ ...input, platform, eventType, username, amount }));
       // There is no money-bearing `alert` frame; the bar moves via updateSupportBar.
 
       if (obs) obs.playSound().catch((e) => console.warn('[alert] sound:', e.message));
-
-      // Room lights. Same contract as the sound above: fired, never awaited, and a no-op when
-      // unconfigured or unreachable. `barUsd` (the net of any held refunds) — the SAME number that moves the bar below, so
-      // the bulb and the bar cannot disagree about the event's size.
-      if (lights) lights.flash(eventType, { usd: barUsd }).catch((e) => console.warn('[alert] lights:', e.message));
 
       // input.speak === false opts OUT of narration for this call only (e.g. the cheer
       // composer's TTS toggle). Donations are read up to the tier for the GROSS amount paid
@@ -494,7 +505,7 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
     }
 
     let addedSeconds = 0;
-    if (barUsd > 0 && supportBar) {
+    if (barUsd > 0 && supportBar && (!quiet || input.liveBar === true)) {
       // Post-ledger, a bar failure must not unwind the caller: the row is the truth and the
       // bar recomputes from it. With no ledger wired (tests, tools) there is no row to wait for.
       try {
@@ -512,6 +523,17 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
     // to move the clock", which is also addedSeconds 0. Only the lock gets the message, and
     // only for a CONTRIBUTION: a currency spend rides this path with takeHome 0.
     const marathonEnded = barUsd > 0 && addedSeconds === 0 && typeof timerLocked === 'function' && timerLocked();
+    // The webhook output (webhook-out.js): last, after the ledger, the bar and the timer, so what it
+    // sends is what they did. Synchronous and never in the way — it only queues. Not for a refunded
+    // credit: nothing celebrated it.
+    if (outputs && !refunded && !quiet) {
+      try {
+        outputs.alert({
+          platform, eventType, username, recipient: input.recipient, label: input.label, message: input.message, amount,
+          takeHome, admittedUsd: barUsd, input, canonicalId: rec ? rec.canonicalId : null, addedSeconds, marathonEnded,
+        });
+      } catch (e) { console.warn('[alert] outputs:', e.message); }
+    }
     return { takeHome, amount, addedSeconds, marathonEnded, ...(refunded ? { refunded: true } : {}) };
   }
 
@@ -610,6 +632,8 @@ function createAlert({ broadcast, bufferPush, supportBar, obs, tts, lights, logS
       const rec = await logSupport({
         platform, userId: input.userId, username, amountUsd: takeHome,
         eventType, tier: input.tier, months: input.months, eventId,
+        // A late credit (money.js lateCredit) counts in the stream it was paid in, not the live one.
+        ...(input.quiet === true ? { streamId: input.streamId ?? null } : {}),
       });
       return { duplicate: !!(rec && rec.duplicate), canonicalId: (rec && rec.canonicalId) || null, ledgerId: (rec && rec.ledgerId) || null,
         refunded: !!(rec && rec.refunded), admittedUsd: rec && rec.admittedUsd != null ? rec.admittedUsd : null };

@@ -1,21 +1,6 @@
-import pool from "@/lib/db";
-import { getChatIdentity } from "@/app/lib/chatIdentity";
 import { getStripe, stripeModuleOn } from "@/app/lib/stripe";
-import { tierByPriceId, isActiveStatus, TIERS } from "@/app/lib/tiers";
-import { invalidateTier } from "@/app/lib/entitlements";
-import { syncSubscriberBadge } from "@/app/lib/billingServer";
-import { paidSubscriptionCard, syncSubscriptionState } from "@/app/lib/subscriptionSync";
-import { recordGift } from "@/app/lib/giftServer";
-import { recordCoinPurchase, moneyCredits } from "@/app/lib/coinsServer";
-import { tipCreditFromSession } from "@/app/lib/tipCredit";
-import { notifyBadgesChanged } from "@/app/lib/streamApi";
-import { handlePaymentFailed, handleRefund, handleDispute, handleInvoicePaymentFailed } from "@/app/lib/paymentEventHandlers";
-import { reverseStripeSupport } from "@/app/lib/paymentReversalsLedger";
-// The retrying, loud-on-loss celebration delivery — NOT the old single-shot
-// streamApiPost swallow. Every payload below carries a
-// Stripe-derived spendId; /chat/event's outcome store dedups on it.
-import { broadcastChatEvent } from "@/app/lib/chatEventDelivery";
-import { tipCardIdentity } from "@/app/lib/tipCardIdentity";
+import { applyStripeEvent } from "@/app/lib/stripeWebhookApply";
+import { keepMoneyEvent, keptProviderEvent } from "@/app/lib/moneyHold";
 import { NextRequest } from "next/server";
 import type Stripe from "stripe";
 import { instanceString } from "@/app/lib/instanceConfigServer";
@@ -48,86 +33,21 @@ export async function POST(req: NextRequest) {
     return new Response("Bad signature", { status: 400 });
   }
 
+  // While an update has the front door closed (moneyHold.ts, task 79): the verified bytes are KEPT on
+  // disk — nothing written, nothing announced — and Stripe is answered ok only once they are; the
+  // replay applies them through applyStripeEvent once the door opens. Kept means not written: a
+  // rollback restores the database, never the journal. A line that cannot be written answers 503
+  // (Stripe retries).
+  let kept;
+  try { kept = keepMoneyEvent("stripe", `stripe:${event.id}`, () => ({ raw: keptProviderEvent(raw) })); }
+  catch (e) {
+    console.error("[money-hold] stripe %s %s could NOT be kept while the front door is closed (%s) — answered 503", event.type, event.id, (e as { code?: string }).code ?? "error");
+    return new Response("Updating — try again later", { status: 503, headers: { "Retry-After": "120" } });
+  }
+  if (kept) return Response.json({ received: true });
+
   try {
-    switch (event.type) {
-      case "customer.subscription.created":
-      case "customer.subscription.updated":
-      case "customer.subscription.deleted":
-        await syncSubscription(event.data.object as Stripe.Subscription, event.created);
-        break;
-      case "invoice.paid":
-        // The ONE source of every "subscribed" / "resubscribed" card: month one
-        // (subscription_create) and each renewal (subscription_cycle). The state
-        // events above are delivered in any order and a stale one is dropped, so
-        // a card hung off them could be lost; a paid invoice is paid once.
-        await recordPaidInvoice(event.data.object as Stripe.Invoice);
-        break;
-      case "checkout.session.completed": {
-        const cs = event.data.object as Stripe.Checkout.Session;
-        if (cs.mode === "subscription" && cs.subscription) {
-          // Never announced here: invoice.paid owns the card.
-          const id = typeof cs.subscription === "string" ? cs.subscription : cs.subscription.id;
-          await syncSubscription({ id }, event.created);
-        } else if (cs.mode === "payment") {
-          await recordPaymentSession(cs);
-        }
-        break;
-      }
-      case "checkout.session.async_payment_succeeded": {
-        // Redirect-based methods (Cash App, Amazon Pay, bank debits) settle AFTER
-        // checkout.session.completed fires with payment_status='unpaid' — the paid
-        // guard skipped them there, so credit on this event instead.
-        // Idempotency (session-id refs + ON CONFLICT) makes any overlap harmless.
-        //
-        // This MUST mirror the .completed dispatch exactly. It previously handled
-        // ONLY coin_purchase, so a gift or donation paid by a delayed method
-        // charged the customer and granted nothing — no error, no alert, no
-        // reconciliation path. Both events now route through one helper so the
-        // two paths cannot drift apart again.
-        const cs = event.data.object as Stripe.Checkout.Session;
-        if (cs.mode === "payment") await recordPaymentSession(cs);
-        break;
-      }
-      case "checkout.session.async_payment_failed": {
-        // Nothing to unwind — every recorder credits only on payment_status
-        // 'paid', so a failed delayed settlement never granted anything. Logged
-        // so it is visible rather than silent.
-        const cs = event.data.object as Stripe.Checkout.Session;
-        console.error(
-          "[billing] async payment FAILED — session=%s kind=%s matrix_id=%s",
-          cs.id,
-          cs.metadata?.kind ?? "donation",
-          cs.metadata?.matrix_id ?? "(none)"
-        );
-        break;
-      }
-      case "payment_intent.payment_failed":
-        await handlePaymentFailed(event);
-        break;
-      case "refund.created":
-      case "refund.updated":
-        await handleRefund(event);
-        // Then the support ledger: a refunded donation/gift/sub stops counting toward lifetime
-        // support, tiers and sponsor weighting (stream-api /support/reverse). A throw → 500 → retry.
-        await reverseStripeSupport(event);
-        break;
-      case "charge.dispute.created":
-      case "charge.dispute.closed":
-        await handleDispute(event);
-        await reverseStripeSupport(event);
-        break;
-      case "invoice.payment_failed": {
-        await handleInvoicePaymentFailed(event);
-        // Stripe's last retry leaves no next attempt: re-read the subscription so the transition
-        // function ends it then (stripeRecords.ts settleFinalRetry), whatever the Dashboard's
-        // last-retry action does to Stripe's own status (A1-08).
-        const failed = event.data.object as Stripe.Invoice;
-        const subRef = failed.parent?.subscription_details?.subscription;
-        const subId = typeof subRef === "string" ? subRef : subRef?.id;
-        if (subId) await syncSubscription({ id: subId }, event.created);
-        break;
-      }
-    }
+    await applyStripeEvent(event);
   } catch (e) {
     // 500 so Stripe retries — never silently drop a billing event.
     console.error("[billing webhook]", event.type, e);
@@ -135,131 +55,4 @@ export async function POST(req: NextRequest) {
   }
 
   return Response.json({ received: true });
-}
-
-// Dispatch a payment-mode Checkout session to the recorder its `kind` names.
-//
-// Shared deliberately by BOTH checkout.session.completed and
-// checkout.session.async_payment_succeeded: a delayed-settlement method must
-// grant exactly what an instant one grants. Every recorder below guards on
-// payment_status === 'paid' and is idempotent on the session id, so calling
-// this twice for the same session is harmless.
-async function recordPaymentSession(cs: Stripe.Checkout.Session) {
-  if (cs.metadata?.kind === "gift") await recordGift(cs);
-  else if (cs.metadata?.kind === "coin_purchase") await recordCoinPurchase(cs);
-  else await recordDonation(cs);
-}
-
-// Record a one-time donation from a completed payment-mode Checkout session.
-// Idempotent on the session id so webhook retries never double-count.
-async function recordDonation(cs: Stripe.Checkout.Session) {
-  if (cs.payment_status !== "paid") return; // only count settled payments
-  const amount = cs.amount_total ?? 0;
-  if (amount <= 0) return;
-
-  const matrixId = cs.metadata?.matrix_id || null;
-  const anonymous = cs.metadata?.anonymous === "1";
-  // Anonymous donors keep their ledger row (matrix_id intact for refunds) but carry
-  // no public label — the highlighted-chat work renders them as "Anonymous".
-  const displayName = anonymous ? null : cs.metadata?.display_name || null;
-  const message = cs.metadata?.message || null;
-  const paymentIntent =
-    typeof cs.payment_intent === "string" ? cs.payment_intent : cs.payment_intent?.id ?? null;
-
-  // Qorm for the tip. BEFORE the donations INSERT and its replay guard, on
-  // purpose: recordTipCredit is idempotent on its own ref (`stripe:<session id>`)
-  // and does not depend on the donations row existing. After it would be
-  // wrong — a transient throw here would 500 the webhook, Stripe would retry,
-  // the INSERT would then hit its ON CONFLICT (rowCount 0), and the
-  // credit-then-early-return would skip broadcastChatEvent below entirely,
-  // which is what announces the tip on stream AND credits the support bar.
-  // Crediting first means whatever failed on a prior attempt, a retry always
-  // still reaches the announce path.
-  const tipCredit = tipCreditFromSession(cs);
-  if (tipCredit) await moneyCredits.recordTipCredit(tipCredit);
-
-  // `external_id` carries the SAME value as stripe_session_id, and writing it is
-  // not optional (v124): the table's new UNIQUE (provider, external_id) is what
-  // stops a second provider double-recording a tip, and Postgres permits
-  // unlimited NULLs in a unique index — so a Stripe path that left it null would
-  // make the constraint true only of back-filled history and silently protect
-  // nothing going forward. `provider` takes its 'stripe' default.
-  // ON CONFLICT stays on (stripe_session_id): that is still what makes THIS
-  // path idempotent under a webhook retry, and it is the older, narrower key.
-  const ins = await pool.query(
-    `INSERT INTO site.donations
-       (stripe_session_id, external_id, stripe_payment_intent, matrix_id, display_name, message, amount_cents, currency, anonymous)
-     VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8)
-     ON CONFLICT (stripe_session_id) DO NOTHING
-     RETURNING id`,
-    [cs.id, paymentIntent, matrixId, displayName, message, amount, cs.currency ?? "usd", anonymous]
-  );
-
-  // Only announce on a fresh insert — a webhook retry (rowCount 0) must not
-  // re-highlight the donation in chat.
-  if ((ins.rowCount ?? 0) === 0) return;
-
-  // #6: highlight the donation as a chat message from the donor. The card wears the donor's
-  // account (badges, colour, style) only under the account's own name — a typed name is a plain
-  // card (tipCardIdentity.ts, ADR 0145). Best-effort: the donation is already recorded above.
-  const identity = !anonymous && matrixId ? await getChatIdentity(matrixId) : null;
-  await broadcastChatEvent({
-    kind: "donation",
-    // Session-derived idempotency key: this celebration is what credits the
-    // support bar + support_events for a native donation, and the retry that
-    // protects it from a restart window is only legal because /chat/event
-    // dedups on this id (mirroring announceGift).
-    spendId: `donation:${cs.id}`,
-    ...tipCardIdentity({ anonymous, matrixId, shownName: displayName, identity }),
-    amount,
-    currency: cs.currency ?? "usd",
-    message,
-  });
-}
-
-// Celebrate + credit a paid subscription month (the first or a renewal). Writes
-// NOTHING to site.subscriptions — syncSubscription stays the only writer of
-// tier/status. This path only sends the card that makes stream-api credit the
-// bar + support_events; its spendId (subscriptionSync.ts paidInvoiceCard) is
-// fixed by the invoice, so every delivery and retry dedups to one credit.
-async function recordPaidInvoice(inv: Stripe.Invoice) {
-  const card = await paidSubscriptionCard(inv);
-  if (!card) return;
-  const identity = await getChatIdentity(card.matrixId);
-  const tier = tierByPriceId(card.priceId);
-  await broadcastChatEvent({
-    kind: "sub",
-    spendId: card.spendId,
-    subscriber: identity.username,
-    subscriberMatrixId: card.matrixId,
-    usernameColor: identity.usernameColor,
-    usernameStyle: identity.usernameStyle,
-    tier: tier?.name ?? "Supporter",
-    months: card.months,
-    amount: card.amount, // cents
-    currency: card.currency,
-  });
-}
-
-// Mirror a subscription into site.subscriptions (subscriptionSync.ts holds the
-// upsert, called from nowhere else), then everything that follows a written
-// state change. Only the subscription's id is read from the event: the state
-// written is Stripe's current one (see subscriptionSync.ts). `eventAt` is the
-// Stripe Event's `created` (unix seconds). Announces nothing — invoice.paid does.
-async function syncSubscription(ref: Pick<Stripe.Subscription, "id">, eventAt: number) {
-  const wrote = await syncSubscriptionState(ref, eventAt);
-  // Nothing written (no viewer for it, or a stale event): do NOT touch the
-  // badge or cache, or we would undo newer state.
-  if (!wrote) return;
-  const { matrixId, effectiveTier } = wrote;
-  const state = wrote.sub; // the state that was WRITTEN, which may be newer than the event's
-
-  // Perk: keep the Subscriber badge in lockstep with entitlement. Active +
-  // tier grants badge → ensure assignment; otherwise revoke it.
-  const entitled = isActiveStatus(state.status) && Boolean(effectiveTier && TIERS[effectiveTier].perks.badge);
-  await syncSubscriberBadge(matrixId, entitled);
-  void notifyBadgesChanged();
-
-  // Drop the cached tier so chat perks reflect the change without TTL lag.
-  invalidateTier(matrixId);
 }

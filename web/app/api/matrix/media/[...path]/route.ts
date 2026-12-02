@@ -6,8 +6,9 @@ import { homeserverFetch } from "@/app/lib/homeserverFetch";
 import { installValue } from "@/app/lib/installValues";
 import { matrixBaseUrl } from "@/app/lib/matrixConfig";
 import { relayMedia } from "@/app/lib/mediaRelay";
-import { createConcurrencyGate } from "@/app/lib/concurrencyGate";
+import { mediaGate, relayAddressKey } from "@/app/lib/relayGates";
 import { federatedPolicyVersion } from "@/app/lib/federatedSignInSwitch";
+import { forumReader } from "@/app/lib/forumReader";
 
 // Bound each upstream hop; the loop tries up to 3 URLs, so without this a hung
 // homeserver could stack multiple unbounded waits per request.
@@ -25,7 +26,8 @@ const MEDIA_MAX_BYTES = 100 * 1024 * 1024;
 // above; this bound is the backstop just past that, so no transfer that the
 // deadline allows is ever cut by it.
 const RELAY_MAX_MS = UPSTREAM_TIMEOUT_MS + 2000;
-const mediaGate = createConcurrencyGate({ maxConcurrent: 24, maxQueued: 200, maxWaitMs: 5000 });
+// The gate is shared fairly by account AND address (relayGates.ts), so one caller — an account on
+// an outside homeserver that trickles its answers, or one address — cannot hold the slots.
 // The type is the allowlist's (mediaHeaders.ts): anything it refuses goes out as a download, with
 // Synapse's own Content-Disposition kept when it already says attachment.
 const mediaHeaders = (upstream: Response): Record<string, string> => {
@@ -46,6 +48,10 @@ const mediaHeaders = (upstream: Response): Record<string, string> => {
 // only valid on its OWN homeserver, so the two must always travel together. Each entry also carries the federated sign-in policy it was
 // made under (federatedSignInSwitch.ts): a hit made under another policy is a miss, so a server
 // the policy has just refused is never served from here.
+/** A signed-out forum picture: the same headers, kept a minute rather than a day (a takedown). */
+const FORUM_MEDIA_CACHE = "private, max-age=60";
+const forumMediaHeaders = (upstream: Response): Record<string, string> => ({ ...mediaHeaders(upstream), "Cache-Control": FORUM_MEDIA_CACHE });
+
 const sessionCache = new Map<string, { token: string; homeserver: string; until: number; policy: string }>();
 const CACHE_TTL_MS = 60_000;
 
@@ -135,10 +141,25 @@ export async function GET(
 
   let tokenRefreshed = false;
 
-  const release = await mediaGate.acquire();
+  const address = relayAddressKey(req);
+  const release = await mediaGate.acquire(matrixId ? [`acct:${matrixId}`, address] : [address]);
   if (!release) return new Response(null, { status: 503, headers: { "Retry-After": "1" } });
   let handedOff = false;
   try {
+    // Signed out: the homeserver serves media to accounts only (the legacy and token-less paths below
+    // can only fail on it), so a forum picture is asked of the forum reader FIRST — under its one rule
+    // (forumReader.ts THE RULE). It is kept a minute at most: a picture taken down stops being served
+    // within one read, and a browser must not keep showing it for a day.
+    if (!token && server && mediaId) {
+      const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+      const forum = await forumReader.media(op, server, mediaId, search, signal).catch(() => null);
+      if (forum) {
+        handedOff = true;
+        return relayMedia(forum, {
+          maxBytes: MEDIA_MAX_BYTES, headers: forumMediaHeaders(forum), release, maxMs: RELAY_MAX_MS, signal,
+        });
+      }
+    }
     for (const url of tryUrls) {
       const isAuthUrl = url.includes("/_matrix/client/v1/media/") && !!token;
       const headers: Record<string, string> = { Accept: "image/*,*/*" };

@@ -3,7 +3,7 @@
 // Run: node --test alert-ledger-first.test.js
 //
 // Every on-stream effect — the overlay frame, the alert sound, the room
-// lights, the TTS voice — and the chat card wait for the ledger to say whether
+// the webhook output, the TTS voice — and the chat card wait for the ledger to say whether
 // this event was already recorded. The durable event_id dedup alone stops only
 // the second bar credit: the same Streamlabs donation re-emitted on reconnect,
 // or any retry bridging a restart (the in-memory guards empty), would ring,
@@ -22,7 +22,7 @@ const { createAlert } = require('./alert');
 
 function rig({ ledger, unpriced, ledgerSlowMs, sleep } = {}) {
   const order = [];
-  const n = { showAlert: 0, sound: 0, lights: 0, tts: 0, card: 0, persist: 0, bar: 0, ledger: 0, unpriced: 0 };
+  const n = { showAlert: 0, sound: 0, outputs: 0, tts: 0, card: 0, persist: 0, bar: 0, ledger: 0, unpriced: 0 };
   const seen = new Set();
   const unpricedRows = [];
   const alert = createAlert({
@@ -32,7 +32,7 @@ function rig({ ledger, unpriced, ledgerSlowMs, sleep } = {}) {
     },
     bufferPush: () => {},
     obs: { playSound: async () => { n.sound++; order.push('sound'); } },
-    lights: { flash: async () => { n.lights++; } },
+    outputs: { alert: () => { n.outputs++; } },
     tts: { speak: () => { n.tts++; } },
     supportBar: { add: () => { n.bar++; order.push('bar'); return { deltaSeconds: 1 }; } },
     persistCard: async () => { n.persist++; return 7; },
@@ -63,8 +63,8 @@ test('the same event delivered twice fires everything ONCE', async () => {
   await alert.dispatch(STREAMLABS);
   const second = await alert.dispatch(STREAMLABS);
   assert.deepEqual(
-    { showAlert: n.showAlert, sound: n.sound, lights: n.lights, tts: n.tts, card: n.card, persist: n.persist, bar: n.bar },
-    { showAlert: 1, sound: 1, lights: 1, tts: 1, card: 1, persist: 1, bar: 1 },
+    { showAlert: n.showAlert, sound: n.sound, outputs: n.outputs, tts: n.tts, card: n.card, persist: n.persist, bar: n.bar },
+    { showAlert: 1, sound: 1, outputs: 1, tts: 1, card: 1, persist: 1, bar: 1 },
     'a duplicate delivery re-fired an on-stream effect or the chat card');
   assert.equal(second.deduped, true, 'dispatch must say it deduped');
 });
@@ -89,14 +89,14 @@ test('a slow ledger HOLDS the celebration: nothing fires until it answers, then 
   try {
     const p = alert.fireStreamEffects({ ...STREAMLABS, eventId: 'sl-3' });
     await new Promise((r) => setTimeout(r, 60));
-    assert.deepEqual({ showAlert: n.showAlert, sound: n.sound, lights: n.lights, tts: n.tts, bar: n.bar },
-      { showAlert: 0, sound: 0, lights: 0, tts: 0, bar: 0 }, 'an effect fired before the ledger said the event is new');
+    assert.deepEqual({ showAlert: n.showAlert, sound: n.sound, outputs: n.outputs, tts: n.tts, bar: n.bar },
+      { showAlert: 0, sound: 0, outputs: 0, tts: 0, bar: 0 }, 'an effect fired before the ledger said the event is new');
     assert.ok(warned.some((w) => /has not answered/.test(w) && w.includes('sl-3')), 'a slow ledger must be logged loudly');
     release();
     out = await p;
   } finally { console.warn = quiet; }
-  assert.deepEqual({ showAlert: n.showAlert, sound: n.sound, lights: n.lights, tts: n.tts, bar: n.bar },
-    { showAlert: 1, sound: 1, lights: 1, tts: 1, bar: 1 }, 'the held celebration must fire once the ledger answers');
+  assert.deepEqual({ showAlert: n.showAlert, sound: n.sound, outputs: n.outputs, tts: n.tts, bar: n.bar },
+    { showAlert: 1, sound: 1, outputs: 1, tts: 1, bar: 1 }, 'the held celebration must fire once the ledger answers');
   assert.notEqual(out.duplicate, true);
 });
 

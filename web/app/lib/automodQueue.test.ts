@@ -82,11 +82,14 @@ test("a failed refresh keeps the last queue instead of blanking it", () => {
 });
 
 test("the inline bar renders nothing when there is nothing held", () => {
-  // It must cost zero attention until it deserves all of it.
+  // It must cost zero attention until it deserves all of it. The one exception
+  // is the ~500 ms a just-resolved line fades in its slot (ticket #262) — the bar
+  // collapsing under the mod's cursor is a click-through; the mounted test in
+  // app/components/automodHoldBar.render.test.ts shows it then goes.
   assert.match(
     bar,
-    /if \(!isMod \|\| !held \|\| pending === 0\) return null;/,
-    "the bar must bail out when empty, unknown, or for non-mods"
+    /if \(!isMod \|\| !held \|\| \(pending === 0 && !fading && offers\.length === 0\)\) return null;/,
+    "the bar must bail out when empty (nothing held, nothing fading, no platform's ban offered), unknown, or for non-mods"
   );
 });
 

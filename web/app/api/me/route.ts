@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 import pool from "@/lib/db";
 import { isActiveStatus } from "@/app/lib/tiers";
 import { isStaff } from "@/app/lib/staff";
+import { isModerator } from "@/app/lib/admin";
 import { getActiveTier } from "@/app/lib/entitlements";
 import { canonicalFromMatrixSql } from "@/app/lib/canonicalFromMatrix";
 import { getBannerMxc } from "@/app/lib/bannerServer";
@@ -15,7 +16,7 @@ export async function GET() {
   if (!session?.user?.id) return Response.json({ signedIn: false, isMod: false });
 
   const { rows } = await pool.query(
-    `SELECT u.is_mod, u.is_admin, u.display_name, u.display_name_changed_at, u.created_at, u.bio,
+    `SELECT u.is_admin, u.display_name, u.display_name_changed_at, u.created_at, u.bio,
             s.tier, s.status, s.current_period_end, s.cancel_at_period_end,
             (SELECT MAX(g.expires_at) FROM site.gift_subscriptions g
              WHERE g.recipient_matrix_id = u.matrix_id AND g.expires_at > now()) AS gift_expires,
@@ -37,7 +38,7 @@ export async function GET() {
      WHERE u.matrix_id = $1`,
     [session.user.id]
   ).catch(() => ({ rows: [] as {
-    is_mod: boolean; is_admin: boolean; display_name: string | null; display_name_changed_at: Date | null;
+    is_admin: boolean; display_name: string | null; display_name_changed_at: Date | null;
     created_at: Date | null; bio: string | null;
     tier: string | null; status: string | null; current_period_end: Date | null; cancel_at_period_end: boolean | null;
     gift_expires: Date | null; gift_from: string | null;
@@ -73,7 +74,8 @@ export async function GET() {
   // can only error. Perks ask `supporter`; billing asks `tier`.
   const supporter = (await getActiveTier(session.user.id)) != null;
 
-  const isMod = rows[0]?.is_mod || rows[0]?.is_admin || false;
+  // The mod gate, so a timed-out mod's own screen shows no mod tools the routes would refuse.
+  const isMod = await isModerator(session.user.id);
   // Staff are comp Supporters by code (no fake DB date); a real subscription, if
   // any, still drives the displayed renewal date.
   const staff = isStaff(session.user.id);

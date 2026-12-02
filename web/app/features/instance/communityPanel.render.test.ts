@@ -83,18 +83,21 @@ test("renders categories with their rooms in orderKey order", async () => {
   await done();
 });
 
-test("a room row shows both sentences", async () => {
+// Re-pinned by task 88 (the row rules' rule 7, nothing said twice): what every channel shares is one
+// line above the list; a row says only what differs from it.
+test("a room row says only what differs from the one line every channel shares", async () => {
   const { el, done } = await mount();
-  assert.equal(text(el.querySelector('li[data-room="11"] [data-sentence]')), "Who can see: Everyone in the community · Who can post: Everyone who can see");
+  assert.equal(text(el.querySelector("[data-channel-defaults]")), "Unless a channel says otherwise: Who can see: Everyone in the community · Who can post: Everyone who can see · Keeps messages: As long as this server allows (365 days)");
+  assert.ok(el.querySelector('li[data-room="11"] [data-sentence]') === null, "room 11 has the shared rules: no sentence of its own");
   assert.equal(text(el.querySelector('li[data-room="12"] [data-sentence]')), "Who can see: Supporters and above · Who can post: Mods and above");
   assert.match(text(el.querySelector('li[data-room="11"]')), /30 days/);
   // No days of its own: the server's limit applies (the reconciler writes the cap), never "Forever" while there is one.
-  assert.match(text(el.querySelector('li[data-room="12"]')), /Keeps messages: As long as this server allows \(365 days\)/);
-  assert.doesNotMatch(text(el.querySelector('li[data-room="12"]')), /Forever/);
+  assert.doesNotMatch(text(el.querySelector('li[data-room="12"]')), /Keeps messages/, "room 12 keeps the shared days: not repeated");
+  assert.doesNotMatch(text(el.querySelector("[data-channel-defaults]")), /Forever/);
   await done();
 });
 
-test("the New channel dialog hides the encryption switch while Who can see is Everyone and shows the six-line cost list when it is on", async () => {
+test("the New channel dialog offers the encryption switch for any audience, Everyone included, and shows the six-line cost list when it is on (ADR 0155)", async () => {
   const { el, done } = await mount();
   const open = [...el.querySelectorAll("button")].find((b) => text(b) === "New channel")!;
   await click(open);
@@ -102,10 +105,8 @@ test("the New channel dialog hides the encryption switch while Who can see is Ev
   assert.ok(dialog, "the dialog opened");
   const see = dialog.querySelector('select[aria-label="Who can see"]') as HTMLSelectElement;
   assert.equal(see.value, "everyone", "Everyone by default");
-  assert.ok(dialog.querySelector('[role="switch"][aria-label="Encrypted"]') === null, "no encryption for a channel everyone can see");
-  await choose(see, "supporters");
   const sw = dialog.querySelector('[role="switch"][aria-label="Encrypted"]')!;
-  assert.ok(sw, "offered once only some can see");
+  assert.ok(sw, "offered at Everyone too: Everyone is the community's members, not the public");
   assert.equal(sw.getAttribute("aria-checked"), "false", "off by default");
   assert.ok(dialog.querySelector("[data-costs]") === null, "no costs before it is on");
   await click(sw);
@@ -118,9 +119,11 @@ test("the New channel dialog hides the encryption switch while Who can see is Ev
     "Newcomers see earlier messages only if key sharing for past messages works.",
     "A lost device without backup loses history.",
   ]);
-  // Back to Everyone: the switch goes, and what is sent is never encrypted.
+  // Narrowing the audience keeps the switch and its state.
+  await choose(see, "supporters");
+  assert.equal(dialog.querySelector('[role="switch"][aria-label="Encrypted"]')!.getAttribute("aria-checked"), "true", "still on");
   await choose(see, "everyone");
-  assert.ok(dialog.querySelector('[role="switch"][aria-label="Encrypted"]') === null, "gone again at Everyone");
+  assert.equal(dialog.querySelector('[role="switch"][aria-label="Encrypted"]')!.getAttribute("aria-checked"), "true", "still on at Everyone");
   const name = dialog.querySelector('input[aria-label="Channel name"]') as HTMLInputElement;
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(name, "events");
@@ -132,7 +135,7 @@ test("the New channel dialog hides the encryption switch while Who can see is Ev
   const post = sent.find((s) => s.url === "/api/admin/community/rooms");
   assert.ok(post, JSON.stringify(sent));
   assert.equal(post.method, "POST");
-  assert.deepEqual(post.body, { spaceId: 1, kind: "text", name: "events", topic: null, see: "everyone", post: "everyone", retentionDays: 30, encrypted: false });
+  assert.deepEqual(post.body, { spaceId: 1, kind: "text", name: "events", topic: null, see: "everyone", post: "everyone", retentionDays: 30, encrypted: true });
   await done();
 });
 
@@ -173,7 +176,8 @@ test("archive and delete ask first, in the panel's words; delete waits for the t
   await click([...el.querySelectorAll('[role="dialog"] button')].find((b) => text(b) === "Cancel")!);
   await click([...el.querySelector('li[data-room="13"]')!.querySelectorAll("button")].find((b) => text(b) === "Delete")!);
   const d = el.querySelector('[role="dialog"][aria-label="Delete #news"]')!;
-  assert.match(text(d), /Delete #news and its messages for everyone\? Type the channel name to confirm\.\s*This channel was never created on the server, so nothing else is removed\./);
+  assert.match(text(d), /Delete #news and its messages for everyone\? Type the channel name to confirm\./);
+  assert.doesNotMatch(text(d), /never created on the server/, "the consequence only, no reassurance line (task 103)");
   const go = [...d.querySelectorAll("button")].find((b) => text(b) === "Delete")! as HTMLButtonElement;
   assert.equal(go.disabled, true, "nothing typed yet");
   const input = d.querySelector("input") as HTMLInputElement;
@@ -204,11 +208,13 @@ test("a save on an install whose reconciler is off says the change waits for it"
   served.requestedAt = null;
   const { el, done } = await mount();
   try {
-    assert.match(text(el), /Changes here are saved, and applied by the reconciler when it is turned on\./);
+    assert.doesNotMatch(text(el), /applied by the reconciler/, "no paragraph about the runs (task 103)");
+    const runsOff = el.querySelector('section[aria-label="Last applied"] [data-state-label]');
+    assert.equal(text(runsOff), "Runs off", "the runs' state is a label on their card");
     notes = [];
     await click([...el.querySelector('li[data-room="13"]')!.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Move news up")!);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    assert.deepEqual(notes, ["Saved. Changes are applied by the reconciler when it is turned on."]);
+    assert.deepEqual(notes, ["Saved (runs off)."]);
     assert.equal([...el.querySelectorAll("button")].filter((b) => /Check now|Apply now/.test(text(b))).length, 0, "nothing to ask without a host");
   } finally { served.view = {}; await done(); }
 });
@@ -238,7 +244,8 @@ test("with no cap (0) a channel without days of its own keeps messages forever, 
   served.view = { retentionCapDays: 0 };
   const { el, done } = await mount();
   try {
-    assert.match(text(el.querySelector('li[data-room="12"]')), /Keeps messages: Forever/);
+    // Re-pinned by task 88: the shared line says it, once.
+    assert.match(text(el.querySelector("[data-channel-defaults]")), /Keeps messages: Forever/);
     const dialog = await openNew(el);
     assert.deepEqual(keepChoices(dialog), ["Forever", "For a set time"]);
   } finally { served.view = {}; await done(); }
@@ -310,12 +317,28 @@ const typeInto = async (input: HTMLInputElement, value: string) => {
   });
 };
 
+test("Roles: each built-in role's label says what it may do, in a few words; nothing under it (task 101 review B)", async () => {
+  const { el, done } = await mount();
+  try {
+    const powers = (k: string) => el.querySelector(`li[data-role="${k}"] [data-role-powers]`)?.textContent?.trim() ?? null;
+    assert.equal(powers("creator"), "· everything, never listed");
+    assert.equal(powers("admin"), "· everything");
+    assert.equal(powers("member"), "· posts, reacts, uploads");
+    for (const k of ["creator", "admin", "member"]) {
+      const li = el.querySelector(`li[data-role="${k}"]`)!;
+      assert.ok(li.querySelector("[data-row-label] [data-role-powers]"), `${k}: part of the label, not a line under it`);
+      assert.equal(li.querySelectorAll("p").length, 0, `${k}: no paragraph`);
+    }
+  } finally { await done(); }
+});
+
 test("Roles: a role's name, colour and own group are edited in place; its level and key are not", async () => {
   served.requestedAt = "2026-10-23T15:00:00Z";
   const { el, done } = await mount();
   try {
     const row = () => el.querySelector('section[aria-label="Roles"] li[data-role="admin"]')!;
-    assert.equal(el.querySelector('li[data-role="creator"] button'), null, "the Creator is never edited");
+    // Re-pinned by task 88: the Creator's row has its "?" now; it has no Edit (and === keeps a miss cheap).
+    assert.ok(el.querySelector('li[data-role="creator"] button[aria-label^="Edit"]') === null, "the Creator is never edited");
     await click(row().querySelector('button[aria-label="Edit Admin"]')!);
     const form = row().querySelector('form[aria-label="Edit Admin"]')!;
     assert.ok(form, "the row opens its editor");
@@ -335,7 +358,7 @@ test("Roles: a role's name, colour and own group are edited in place; its level 
     assert.equal(reason(), "A name is 40 characters at most.");
     await typeInto(name, "Owner");
     assert.equal(reason(), null, "nothing to fix: no reason, and Save is on");
-    await click(form.querySelector('[role="switch"][aria-label="Use a colour"]')!);
+    await click(form.querySelector('[role="switch"][aria-label="Use a color"]')!);
     assert.equal(form.querySelectorAll("input").length, 3, "the colour's picker and its text beside the name");
     const colourText = form.querySelector('input[type="text"]:not([aria-label="Name"])') as HTMLInputElement;
     // A half-typed colour never reaches the role (the picker passes on whole colours only): Save stays on.
@@ -343,7 +366,7 @@ test("Roles: a role's name, colour and own group are edited in place; its level 
     assert.equal(saveBtn().disabled, false);
     assert.equal(reason(), null);
     await typeInto(colourText, "#33AA55");
-    const hoist = form.querySelector('[role="switch"][aria-label="Show as its own group in the member list"]')!;
+    const hoist = form.querySelector('[role="switch"][aria-label="Own group in member list"]')!;
     assert.equal(hoist.getAttribute("aria-checked"), "true", "Admin starts listed apart");
     await click(hoist);
     sent = []; notes = [];
@@ -353,16 +376,145 @@ test("Roles: a role's name, colour and own group are edited in place; its level 
       ["/api/admin/community/roles/admin", { label: "Owner", colour: "#33aa55", hoist: false }],
     ]);
     assert.deepEqual(notes, ["Saved."], "the same save as every Community change: database first, then the host");
-    assert.equal(row().querySelector("form"), null, "the editor closes on a save");
+    assert.ok((row().querySelector("form")) === null, "the editor closes on a save");
 
     // No colour: the switch off sends null.
     await click(el.querySelector('section[aria-label="Roles"] li[data-role="member"] button[aria-label="Edit Member"]')!);
     const memberForm = el.querySelector('form[aria-label="Edit Member"]')!;
-    assert.equal(memberForm.querySelector('[role="switch"][aria-label="Use a colour"]')!.getAttribute("aria-checked"), "false");
+    assert.equal(memberForm.querySelector('[role="switch"][aria-label="Use a color"]')!.getAttribute("aria-checked"), "false");
     sent = [];
     await click([...memberForm.querySelectorAll("button")].find((b) => text(b) === "Save")!);
     assert.deepEqual(sent.filter((s) => s.method === "PATCH").map((s) => s.body), [{ label: "Member", colour: null, hoist: false }]);
   } finally { served.requestedAt = null; await done(); }
+});
+
+// ── Made outside the site (task 85) ───────────────────────────────────────────────────────────
+// The prod shape (ids made up): a check that found a room with no name not in the panel and two
+// accounts banned by hand across rooms. Before, all of it was one undifferentiated list of lines with
+// no scroll box and nothing to do; now each kind is a titled group with its actions, bans per account.
+const G = "@ghost_fix:example.tv", P = "@puppet_7:example.tv";
+const handBan = (userId: string, rid: string, label: string) => ({ kind: "ban", roomId: rid, userId, label, eventId: `$${rid.slice(1, 4)}`, said: `${userId} is banned from ${label}, but not by the site: left as it is` });
+const OUTSIDE_DRIFT = [
+  { op: "warn", code: "not_in_panel", roomId: "!strayA:example.tv", label: "!strayA:example.tv", message: "!strayA:example.tv is in the community but not in the panel; adopt imports it" },
+  handBan(G, "!hub:example.tv", "the community"), handBan(P, "!hub:example.tv", "the community"), handBan(P, "!gen:example.tv", "#General"), handBan(P, "!tec:example.tv", "#Tech"),
+];
+const outsideView = (decided: Record<string, unknown> = {}) => ({
+  open: { bans: [{ userId: G, rooms: [{ roomId: "!hub:example.tv", label: "the community" }], liftable: true },
+    { userId: P, rooms: [{ roomId: "!hub:example.tv", label: "the community" }, { roomId: "!gen:example.tv", label: "#General" }, { roomId: "!tec:example.tv", label: "#Tech" }], liftable: true }],
+    rooms: [{ roomId: "!strayA:example.tv", label: "!strayA:example.tv" }] },
+  decided: { kept: [], unbanning: [], adopting: [], leftOut: [], ...decided },
+  counts: { banAccounts: 2, banRooms: 4, rooms: 1 },
+});
+const nowIso = () => new Date().toISOString();
+
+test("Made outside the site: a titled group per kind, bans per account with the rooms inside, each with its actions, in a box that scrolls", async () => {
+  served.view = { lastReport: { id: 9, mode: "report", startedAt: nowIso(), finishedAt: nowIso(), ok: true, error: null, drift: OUTSIDE_DRIFT, applied: [] },
+    outside: outsideView() };
+  const { el, done } = await mount();
+  const card = el.querySelector("[data-outside]")!;
+  assert.ok(card, "the card");
+  const bans = card.querySelector('[data-outside-group="bans"]')!, rooms = card.querySelector('[data-outside-group="rooms"]')!;
+  assert.match(bans.querySelector("h3")!.textContent!, /^Bans made outside the site · 2 accounts$/);
+  assert.match(rooms.querySelector("h3")!.textContent!, /^Rooms not in the panel · 1 room$/);
+  // No paragraph on what Keep, Unban, Adopt and Leave out do (task 103: the wiki's).
+  assert.doesNotMatch(card.textContent!, /records the ban as its own|the next run adds the room|The site did not make them/);
+  // One entry per account, its rooms inside.
+  const p = card.querySelector(`[data-outside-ban="${P}"]`)!;
+  assert.match(p.textContent!, /Banned in 3 rooms: the community, #General, #Tech/);
+  assert.equal(card.querySelectorAll("[data-outside-ban]").length, 2);
+  assert.match(card.querySelector("[data-outside-room]")!.textContent!, /a room with no name \(!strayA:example\.tv\)/);
+  // The box scrolls; the page does not grow with it.
+  const box = card.querySelector("[data-outside-scroll]")!;
+  assert.match(box.className, /max-h-\[min\(24rem,60dvh\)\]/);
+  assert.match(box.className, /overflow-y-auto/);
+  // The runs card no longer lists them line by line; it points here.
+  const runs = el.querySelector('[aria-label="Last applied"]')!;
+  assert.doesNotMatch(runs.textContent!, /but not by the site|not in the panel; adopt imports it/);
+  assert.ok(runs.querySelector("[data-outside-pointer]") === null, "no pointer line: the card is right below (task 103)");
+  assert.match(runs.textContent!, /Everything else matches\./);
+  await done();
+  served.view = {};
+});
+
+test("Keep posts at once; Unban asks first and then waits for the run like a save; Adopt and Leave out post their decision", async () => {
+  served.view = { outside: outsideView() };
+  served.requestedAt = new Date(Date.now() + 60_000).toISOString();
+  sent = []; notes = [];
+  const { el, done } = await mount();
+  const click = (b: Element) => act(async () => { (b as HTMLElement).click(); await new Promise((r) => setTimeout(r, 0)); });
+  const row = (who: string) => el.querySelector(`[data-outside-ban="${who}"]`)!;
+  await click(row(G).querySelector('[data-decide="keep"]')!);
+  const posts = () => sent.filter((x) => x.url === "/api/admin/community/outside");
+  assert.deepEqual(posts()[0]!.body, { kind: "ban", userId: G, decision: "keep" });
+  const unban = row(P).querySelector('[data-decide="unban"]')!;
+  await click(unban);
+  assert.equal(posts().length, 1, "Unban asks first");
+  assert.match(unban.textContent!, /^Unban in 3 rooms\?$/);
+  await click(unban);
+  assert.deepEqual(posts()[1]!.body, { kind: "ban", userId: P, decision: "unban" });
+  assert.ok(notes.includes("Unban saved."), notes.join(" | "));
+  await click(el.querySelector('[data-outside-room] [data-decide="leave_out"]')!);
+  await click(el.querySelector('[data-outside-room] [data-decide="adopt"]')!);
+  assert.deepEqual(posts().slice(2).map((x) => x.body), [{ kind: "room", roomId: "!strayA:example.tv", decision: "leave_out" }, { kind: "room", roomId: "!strayA:example.tv", decision: "adopt" }]);
+  await done();
+  // Runs from a reconciler older than the ban event ids: no Unban offered (the core could not tell the bans apart).
+  const old = outsideView();
+  old.open.bans[1]!.liftable = false;
+  served.view = { outside: old };
+  const m2 = await mount();
+  const r2 = m2.el.querySelector(`[data-outside-ban="${P}"]`)!;
+  assert.ok((r2.querySelector('[data-decide="unban"]')) === null);
+  assert.equal(r2.querySelector("[data-no-unban]")!.textContent, "Needs an update", "a state label, not a sentence (task 103)");
+  assert.ok(r2.querySelector('[data-decide="keep"]'), "Keep still works");
+  await m2.done();
+  served.view = {}; served.requestedAt = null;
+});
+
+test("decided ones fold away under Decided with Undo; nothing outside the site, no card at all", async () => {
+  served.view = { outside: { ...outsideView({ kept: [{ userId: G, rooms: [{ roomId: "!hub:example.tv", label: "the community" }] }], leftOut: [{ roomId: "!strayB:example.tv", label: "#old" }] }),
+    open: { bans: [], rooms: [] }, counts: { banAccounts: 0, banRooms: 0, rooms: 0 } } };
+  let m = await mount();
+  const card = m.el.querySelector("[data-outside]")!;
+  assert.doesNotMatch(card.textContent!, /has been decided/, "nothing open: only the Decided fold (task 103)");
+  assert.match(card.querySelector('[data-decided="keep"]')!.textContent!, /kept as the site's own, in the community\.Undo/);
+  assert.match(card.querySelector('[data-decided="leave_out"]')!.textContent!, /#old: left out\./);
+  assert.equal(card.querySelector("details")?.open, false, "folded");
+  await m.done();
+  served.view = { outside: { ...outsideView(), open: { bans: [], rooms: [] }, counts: { banAccounts: 0, banRooms: 0, rooms: 0 } } };
+  m = await mount();
+  assert.ok((m.el.querySelector("[data-outside]")) === null);
+  await m.done();
+  served.view = {};
+});
+
+test("the run's lines are a log: behind one control that opens it, closed at first, its summary counting them (task 103)", async () => {
+  const { el, done } = await mount();
+  const card = el.querySelector('section[aria-label="Last applied"]')!;
+  const fold = card.querySelector("details");
+  assert.ok(fold, "the lines sit in a fold");
+  assert.equal(fold!.open, false, "closed at first: the page shows where the run stands, not its whole log");
+  assert.equal(text(fold!.querySelector("summary")), "Changes (2)");
+  const lines = fold!.querySelector("[data-run-lines]");
+  assert.ok(lines, "the lines are inside the fold");
+  assert.match(lines!.className, /max-h-\[min\(16rem,50dvh\)\] overflow-y-auto/);
+  assert.ok(card.querySelector("[data-run-status]")!.closest("details") === null, "the status stays in the open");
+  await done();
+});
+
+test("the move arrows are whole (task 85): one horizontal padding on the button, not the shared 10px AND none — the 10px won and left the arrow 2px wide — and the arrow is the row's own icon size, each named", async () => {
+  const { el, done } = await mount();
+  const arrows = [...el.querySelectorAll<HTMLButtonElement>('button[aria-label^="Move "]')].filter((b) => / (up|down)$/.test(b.getAttribute("aria-label")!));
+  assert.ok(arrows.length >= 6, "vacuity: the category and channel arrows");
+  assert.ok(arrows.some((b) => b.getAttribute("aria-label") === "Move general up"), "named for the channel");
+  assert.ok(arrows.some((b) => b.getAttribute("aria-label") === "Move Talk down"), "named for the category");
+  const rowIcon = el.querySelector('li[data-room="13"] svg[aria-label]')!;
+  for (const b of arrows) {
+    const pads = b.className.split(/\s+/).filter((c) => /^p[xlr]?-/.test(c));
+    assert.deepEqual(pads, ["px-0"], `${b.getAttribute("aria-label")}: ${b.className}`);
+    const svg = b.querySelector("svg")!;
+    assert.equal(svg.getAttribute("width"), rowIcon.getAttribute("width"), "the same size as the row's own icon");
+  }
+  await done();
 });
 
 test("no Matrix words where a streamer reads", () => {
@@ -373,6 +525,7 @@ test("no Matrix words where a streamer reads", () => {
     "ChannelDialog.tsx": /\n {6}<\/form>\n {4}<\/div>\n {2}\);\n\}\n$/,
     "RolesPage.tsx": /\n {4}<\/section>\n {2}\);\n\}\n$/,
     "RunsCard.tsx": /\n {4}<\/section>\n {2}\);\n\}\n$/,
+    "OutsideCard.tsx": /\n {6}<\/div>\n {4}<\/section>\n {2}\);\n\}\n$/,
     "../../lib/community/communityWords.ts": /return kind === "text" \? Math\.min\(30, keepMaxDays\(cap\)\) : null;\n\}\n$/,
   };
   for (const [f, end] of Object.entries(END)) {

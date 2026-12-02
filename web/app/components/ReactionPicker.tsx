@@ -96,19 +96,28 @@ export function ReactionKey({ k, emotes, size, mxc }: { k: string; emotes?: Emot
     );
   }
   const src = mxc ? mxcToDownload(mxc) : null;
-  if (src) {
-    return (
-      <img
-        src={src}
-        alt={k}
-        title={k}
-        draggable={false}
-        className="inline-block object-contain align-middle"
-        style={{ height: size ?? "1.1em", width: "auto" }}
-      />
-    );
-  }
+  if (src) return <MxcReactionKey src={src} k={k} size={size} />;
   return <Twemoji emoji={k} size={size ?? "1.1em"} />;
+}
+
+/** A custom emoji's picture; when it cannot load (signed out, the site may not serve it — forumReader.ts
+ *  THE RULE), its `:shortcode:` as text instead of a broken picture. */
+function MxcReactionKey({ src, k, size }: { src: string; k: string; size?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span data-reaction-text="" className="align-middle">{k.startsWith("mxc://") ? ":emoji:" : k}</span>;
+  }
+  return (
+    <img
+      src={src}
+      alt={k}
+      title={k}
+      draggable={false}
+      onError={() => setFailed(true)}
+      className="inline-block object-contain align-middle"
+      style={{ height: size ?? "1.1em", width: "auto" }}
+    />
+  );
 }
 
 const KIND_ITEMS = [

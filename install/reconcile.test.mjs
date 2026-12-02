@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeClient } from "./matrix/homeserver.mjs";
+import { ended } from "./scratch-home.mjs";
 import { readRoom } from "./matrix/reconcile.mjs";
 import { bundleShaped, ownerShaped } from "./fixtures/community/shapes.mjs";
 
@@ -206,21 +207,18 @@ async function withFakes({ feed = load("feed.json"), actual = load("actual.json"
 }
 
 /** The command, as the host runs it: the token on stdin, everything else in the environment. */
-function reconcile(args, { hsBase, webBase, env = {}, token = TOKEN }) {
-  return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, "matrix/reconcile.mjs"), ...args], {
-      env: { PATH: process.env.PATH, MX_BASE: hsBase, COMMUNITY_WEB_BASE: webBase, STREAM_API_SECRET: SECRET, MX_SERVER_NAME: S, ...env },
-    });
-    let out = "", err = "";
-    p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
-    p.on("close", (code) => {
-      const lines = out.trim().split("\n").filter(Boolean);
-      let result = null;
-      try { result = JSON.parse(lines.at(-1)); } catch { /* the test says what it got */ }
-      resolve({ code, out, err, lines, result });
-    });
-    p.stdin.end(token === null ? "" : `${token}\n`);
+async function reconcile(args, { hsBase, webBase, env = {}, token = TOKEN }) {
+  const p = spawn(process.execPath, [path.join(here, "matrix/reconcile.mjs"), ...args], {
+    env: { PATH: process.env.PATH, MX_BASE: hsBase, COMMUNITY_WEB_BASE: webBase, STREAM_API_SECRET: SECRET, MX_SERVER_NAME: S, ...env },
   });
+  let out = "", err = "";
+  p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
+  p.stdin.end(token === null ? "" : `${token}\n`);
+  const code = await ended(p, `the reconciler ${args.join(" ")}`);
+  const lines = out.trim().split("\n").filter(Boolean);
+  let result = null;
+  try { result = JSON.parse(lines.at(-1)); } catch { /* the test says what it got */ }
+  return { code, out, err, lines, result };
 }
 
 /** A new channel in the Talk category that the homeserver does not have yet. */
@@ -257,6 +255,38 @@ test("report prints the drift and exits 1 when a room is missing; still nothing 
     assert.match(r.err, /^create #events$/m, "one plain line per op on stderr");
     assert.match(r.err, /^put #events in the category Talk$/m);
     assert.deepEqual(hs.writes(), []);
+  });
+});
+
+// ── Read-only (the operator's "what would apply do?") ─────────────────────────────────────────
+test("read_only_plans_without_a_trace: --read-only posts no run row and joins nothing, and still lists what apply would do", async () => {
+  const { feed, actual } = bundleShaped();
+  for (const r of Object.values(actual.rooms)) { r.members[SERVICE] = "invite"; r.inviters = { [SERVICE]: u("streamer") }; }
+  await withFakes({ feed, actual }, async ({ hs, site, hsBase, webBase }) => {
+    const r = await reconcile(["--mode", "report", "--read-only"], { hsBase, webBase });
+    assert.equal(r.result?.mode, "report", r.err);
+    assert.deepEqual(hs.writes(), [], "not even the account's own joins");
+    assert.deepEqual(site.calls.filter((c) => c.method !== "GET").map((c) => c.path), [], "no run row, no adopt, no made");
+    assert.ok(site.calls.some((c) => c.method === "GET" && c.path === "/api/internal/community/desired"), "vacuity: the feed was read");
+    assert.ok(r.result.drift.some((d) => d.code === "no_hub_access"), `a hub it may not read yet is said, not joined: ${JSON.stringify(r.result.drift)}`);
+    assert.match(r.err, /read-only: nothing was joined or written/);
+    // Retry: the same read again is the same answer, and still writes nothing.
+    const again = await reconcile(["--mode", "report", "--read-only"], { hsBase, webBase });
+    assert.deepEqual(again.result.drift.map((d) => d.code ?? d.op), r.result.drift.map((d) => d.code ?? d.op));
+    assert.deepEqual(hs.writes(), []);
+    assert.deepEqual(site.calls.filter((c) => c.method !== "GET"), []);
+  });
+});
+
+test("read_only_is_report_only: apply or adopt with --read-only is refused before anything is read", async () => {
+  await withFakes({}, async ({ hs, site, hsBase, webBase }) => {
+    for (const mode of ["apply", "adopt"]) {
+      const r = await reconcile(["--mode", mode, "--read-only"], { hsBase, webBase });
+      assert.equal(r.code, 2, mode);
+      assert.match(r.result.error, /--read-only is for --mode report/);
+    }
+    assert.deepEqual(site.calls, []);
+    assert.deepEqual(hs.calls, []);
   });
 });
 
@@ -477,6 +507,21 @@ test("an unreadable room is handed to the core with an empty creators list, neve
     assert.deepEqual(await readRoom(hs, id("vip"), SERVICE), { unreadable: true, creators: [] }, "not joined");
     assert.deepEqual((await readRoom(hs, id("general"), SERVICE)).creators, [SERVICE], "vacuity: a readable room has its creators");
   });
+});
+
+test("readRoom keeps each ban's event id beside its reason (task 85: a Keep or an Unban is for THAT ban)", async () => {
+  const state = [
+    { type: "m.room.create", state_key: "", sender: SERVICE, content: {}, event_id: "$create" },
+    { type: "m.room.member", state_key: SERVICE, sender: SERVICE, content: { membership: "join" }, event_id: "$j" },
+    { type: "m.room.member", state_key: "@a:example.test", sender: "@mod:example.test", content: { membership: "ban", reason: "spam" }, event_id: "$ban-a" },
+    { type: "m.room.member", state_key: "@b:example.test", sender: "@mod:example.test", content: { membership: "ban" }, event_id: "$ban-b" },
+    { type: "m.room.member", state_key: "@c:example.test", sender: "@mod:example.test", content: { membership: "ban" } },
+    { type: "m.room.member", state_key: "@d:example.test", sender: "@d:example.test", content: { membership: "join" }, event_id: "$join-d" },
+  ];
+  const hs = { request: async (_m, p) => (p.startsWith("/directory/") ? { status: 200, json: { visibility: "private" }, text: "" } : { status: 200, json: state, text: "" }) };
+  const r = await readRoom(hs, id("general"), SERVICE);
+  assert.deepEqual([...r.banEvents], [["@a:example.test", "$ban-a"], ["@b:example.test", "$ban-b"]], "a ban without a reason keeps its id too; none without one; never a join's");
+  assert.deepEqual([...r.banReasons], [["@a:example.test", "spam"]]);
 });
 
 test("a_room_without_a_retention_event_gets_one_even_when_the_cap_is_off", async () => {

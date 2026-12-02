@@ -1,6 +1,6 @@
 // The About page's feature list and the support panel's answers name a module only while this
-// install shows it — one test per module. Both named the radio unconditionally (and the support
-// panel ships in the public cut, where there is no radio at all).
+// install shows it — one test per module. Both once named the radio unconditionally (and the support
+// panel ships in the public cut, where there was no radio at all); the radio is removed (ADR 0146).
 // Run: node --test app/lib/moduleMentions.render.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,9 +25,9 @@ const INITIAL = flows.SUPPORT_ROOT;
 const NAMES: Record<string, RegExp> = {
   // A popout chat used as an OBS browser source needs no module; the module is OBS CONTROL.
   obs: /OBS control|rig page|scene/i,
-  lights: /\blights\b/i,
-  meter: /\bmeter\b/i,
-  radio: /\bradio\b|\bstation\b/i,
+  webhooks: /\bwebhooks?\b/i,
+  announce: /go-live announcement/i,
+  push: /notifications? (on|to) (your|this|people.s) (phones?|devices?|computers?)|turn on notifications|web push/i,
   youtube: /YouTube/,
   stripe: /\bStripe\b|subscri|gift sub/i,
   paypal: /PayPal|Venmo/,
@@ -55,7 +55,7 @@ function aboutText(shown: Record<string, boolean>): string {
 }
 
 test("every module has a naming pattern", () => {
-  assert.ok(ids.length >= 7, "the module list did not load");
+  assert.ok(ids.length >= 5, "the module list did not load");
   assert.deepEqual(ids.filter((id) => !NAMES[id]), []);
 });
 
@@ -69,22 +69,28 @@ for (const id of ids) {
   });
 }
 
-test("with the modules on, the radio, YouTube, card and PayPal payments are named again", () => {
+test("with the modules on, YouTube, card and PayPal payments are named again", () => {
   const faq = faqText(supportRootFor([]));
   const about = aboutText(allOn);
-  assert.match(faq, NAMES.radio!);
   assert.match(faq, NAMES.stripe!);
-  for (const id of ["radio", "youtube", "stripe", "paypal"]) assert.match(about, NAMES[id]!, `About lost ${id}`);
+  for (const id of ["youtube", "stripe", "paypal"]) assert.match(about, NAMES[id]!, `About lost ${id}`);
+});
+
+test("the removed radio (ADR 0146) is named nowhere: not in the answers, not on About, whatever is on", () => {
+  const radio = /\bradio\b|\bstation\b/i;
+  for (const off of [[], ids]) assert.doesNotMatch(faqText(supportRootFor(off)), radio);
+  assert.doesNotMatch(aboutText({ ...allOn, radio: true }), radio);
+  assert.ok(aboutText(allOn).length > 300, "vacuity: the list rendered");
 });
 
 test("until the page says which modules it shows, the support panel offers no module's answer", () => {
   const keys = (nodes: FlowNode[]): string[] => nodes.flatMap((n) => [n.key, ...(n.children ? keys(n.children) : [])]);
   const before = keys(INITIAL);
   assert.ok(before.includes("faq-linking") && before.length > 8, "vacuity: the tree loaded");
-  assert.ok(!before.includes("faq-radio") && !before.includes("howto-music") && !before.includes("faq-supporter"));
+  assert.ok(!before.includes("faq-supporter") && !before.includes("faq-encrypted"));
   setSupportModulesOff([]);
-  assert.ok(keys(flows.SUPPORT_ROOT).includes("faq-radio"), "the live binding did not update");
-  setSupportModulesOff(["radio"]);
-  assert.ok(!keys(flows.SUPPORT_ROOT).includes("faq-radio"));
-  assert.ok(keys(flows.SUPPORT_ROOT).includes("faq-supporter"));
+  assert.ok(keys(flows.SUPPORT_ROOT).includes("faq-supporter"), "the live binding did not update");
+  setSupportModulesOff(["stripe"]);
+  assert.ok(!keys(flows.SUPPORT_ROOT).includes("faq-supporter"));
+  assert.ok(keys(flows.SUPPORT_ROOT).includes("faq-linking"));
 });

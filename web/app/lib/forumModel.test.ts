@@ -5,7 +5,7 @@ import { sortPostViews, pinnedFirst, topThreads, type ForumPostView } from "./fo
 const p = (id: string, o: Partial<ForumPostView>): ForumPostView => ({
   roomId: "!r", roomName: "Content", id, sender: "@a:x", senderName: "a", senderAvatar: null,
   title: id, preview: "", body: "", formatted: null, tags: [], thumbnail: null,
-  replyCount: 0, lastTs: 1, postedTs: 1, score: 0, myVote: null, pinned: false, ...o,
+  replyCount: 0, lastTs: 1, postedTs: 1, score: 0, myVote: null, pinned: false, removed: false, ...o,
 });
 
 test("sortPostViews: new by postedTs, top by score then activity, active by lastTs", () => {
@@ -55,4 +55,15 @@ test("topThreads retry: building twice from the same posts (the 60 s cache refil
   assert.deepEqual(topThreads(posts, 4), once);
   assert.deepEqual(posts.map((q) => q.id), ids, "the input is not sorted in place");
   assert.deepEqual(once.map((t) => t.eventId), ["z", "x", "y"]);
+});
+
+test("topThreads sorts three ways for Home's Active threads (task 102): latest activity, newest, most replies (ties: latest activity)", () => {
+  const a = p("a", { postedTs: 1, lastTs: 90, replyCount: 2 });
+  const b = p("b", { postedTs: 50, lastTs: 50, replyCount: 0 });
+  const c = p("c", { postedTs: 20, lastTs: 70, replyCount: 5 });
+  const d = p("d", { postedTs: 30, lastTs: 80, replyCount: 2 });
+  assert.deepEqual(topThreads([a, b, c, d], 4, "a").map((t) => t.eventId), ["a", "d", "c", "b"]);
+  assert.deepEqual(topThreads([a, b, c, d], 4, "n").map((t) => t.eventId), ["b", "d", "c", "a"]);
+  assert.deepEqual(topThreads([a, b, c, d], 4, "r").map((t) => t.eventId), ["c", "a", "d", "b"], "a and d both have 2: a's activity is later");
+  assert.deepEqual(topThreads([a, b, c, d], 2, "r").map((t) => t.eventId), ["c", "a"], "the limit after the order");
 });

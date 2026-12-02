@@ -11,6 +11,7 @@ import { matrixServerName } from "./matrixConfig.ts";
 import { siteName } from "./siteName.ts";
 import { ROOM_TYPE, readFirst } from "./matrixNamespace.ts";
 import { isOwnDmRoom } from "./matrixDm.ts";
+import { compareOrderKeys } from "./orderKeys.ts";
 
 // Aliases on THIS install's server (matrix.serverName — an install value, so these are constant
 // for the life of the process; the server name never changes anyway). Display/lookup only: the stable handle for a room is its id.
@@ -108,9 +109,7 @@ export function findRoomByAlias(rooms: Room[], alias: string): Room | null {
   );
 }
 
-export function isEncryptedRoom(room: Room): boolean {
-  return (room.currentState.getStateEvents("m.room.encryption") ?? []).length > 0;
-}
+export { isEncryptedRoom } from "./roomEncrypted.ts";
 
 export function roomUnreads(room: Room) {
   return {
@@ -143,12 +142,19 @@ function childOrder(space: Room, childId: string): string | null {
   return typeof order === "string" && order.length <= 50 && /^[\x20-\x7E]*$/.test(order) ? order : null;
 }
 
-/** The space's own order: children with an `order` first, by that string (code-unit order, as the
- *  spec says), then the rest by name; the room id breaks a tie so a reload never reshuffles. */
-function sortChildren(space: Room, children: Room[]): Room[] {
-  const keyed = children.map((r) => ({ r, order: childOrder(space, r.roomId), name: r.name || r.roomId }));
+/** A room id → the Admin Panel's order key for it (communityAnswer.ts useCommunityOrder). */
+export type PanelOrder = Readonly<Record<string, string>>;
+
+/** The space's own order: children with an order first, by that string (code-point order, as the
+ *  spec says), then the rest by name; the room id breaks a tie so a reload never reshuffles. The
+ *  order is the Admin Panel's where it knows the room (`panel`), else the link's own `order`: a
+ *  Discord-bridged room's link belongs to the bridge, which rewrites it with no `order` whenever the
+ *  Discord channel changes (OOYE create-room.js _syncSpaceMember), so the panel's order cannot live
+ *  there (task 84: the list read Politics, Tech, General while the panel said General first). */
+function sortChildren(space: Room, children: Room[], panel: PanelOrder = {}): Room[] {
+  const keyed = children.map((r) => ({ r, order: panel[r.roomId] ?? childOrder(space, r.roomId), name: r.name || r.roomId }));
   keyed.sort((a, b) => {
-    if (a.order !== null && b.order !== null && a.order !== b.order) return a.order < b.order ? -1 : 1;
+    if (a.order !== null && b.order !== null && a.order !== b.order) return compareOrderKeys(a.order, b.order);
     if ((a.order === null) !== (b.order === null)) return a.order === null ? 1 : -1;
     return a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || (a.r.roomId < b.r.roomId ? -1 : a.r.roomId > b.r.roomId ? 1 : 0);
   });
@@ -156,15 +162,15 @@ function sortChildren(space: Room, children: Room[]): Room[] {
 }
 
 // @test-only matrixRooms.test.ts builds space trees from fixtures.
-export function buildSpaceNode(space: Room, allRooms: Room[], seen: Set<string> = new Set()): SpaceNode {
-  const children = sortChildren(space, getSpaceChildren(space, allRooms));
+export function buildSpaceNode(space: Room, allRooms: Room[], seen: Set<string> = new Set(), panel: PanelOrder = {}): SpaceNode {
+  const children = sortChildren(space, getSpaceChildren(space, allRooms), panel);
   // Matrix lets a user put space A inside space B and B inside A — nothing in
   // the protocol forbids a cycle, and Element will happily create one. Without
   // this guard the recursion below never terminates and takes the tab with it.
   const nextSeen = new Set(seen).add(space.roomId);
   const subSpaces = children
     .filter((r) => isSpace(r) && !nextSeen.has(r.roomId))
-    .map((s) => buildSpaceNode(s, allRooms, nextSeen));
+    .map((s) => buildSpaceNode(s, allRooms, nextSeen, panel));
 
   // A room may legitimately sit in several spaces at once (Matrix has no single
   // "the" parent). This rail is Discord-shaped, though, where a channel lives in
@@ -191,7 +197,7 @@ export type NavData = {
 
 /** The rail's spaces and the rooms in no space. A DM room is in neither: the DM list shows
  *  conversations, one per person (dmConversations.ts), not rooms. */
-export function buildNav(rooms: Room[], myUserId: string, dmRoomIds: Set<string>): NavData {
+export function buildNav(rooms: Room[], myUserId: string, dmRoomIds: Set<string>, panel: PanelOrder = {}): NavData {
   const spaces = rooms.filter(isSpace);
   const allChildIds = new Set(
     spaces.flatMap((s) => getSpaceChildren(s, rooms).map((r) => r.roomId))
@@ -201,7 +207,7 @@ export function buildNav(rooms: Room[], myUserId: string, dmRoomIds: Set<string>
     (r) => !isSpace(r) && !allChildIds.has(r.roomId) && dmPartner(r, myUserId, dmRoomIds) === null
   );
   return {
-    spaceTree: topLevelSpaces.map((s) => buildSpaceNode(s, rooms)),
+    spaceTree: topLevelSpaces.map((s) => buildSpaceNode(s, rooms, new Set(), panel)),
     orphanChannels,
   };
 }

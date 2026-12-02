@@ -46,7 +46,8 @@ test("ChatInput: the send-to control gets the binding's face and a release", () 
 });
 
 test("SendToButton: a binding renders even with nowhere else to send, wears the face, and its click RELEASES", () => {
-  assert.match(SEND_TO, /if \(!binding && destCycle\.length <= 1\) return null;/,
+  // (A sign-in-only link's posting step also keeps the menu reachable: prelinkSurfaces.test.ts.)
+  assert.match(SEND_TO, /if \(!binding && destCycle\.length <= 1 && allowable\.length === 0\) return null;/,
     "the no-choice early return yields to a binding — a DM face must show for a user with no cross-post destinations");
   assert.match(SEND_TO, /onClick=\{binding\.release\}/, "clicking the bound face releases (the window dismisses, the destination falls back)");
   assert.match(SEND_TO, /aria-label=\{`Sending to \$\{label\}\. Click to stop and send to chat again\.`\}/);
@@ -55,9 +56,11 @@ test("SendToButton: a binding renders even with nowhere else to send, wears the 
 });
 
 test("ChatInput: while a DM window holds the box, the field reads \"Message <name>\" (and its screen-reader name with it)", () => {
-  assert.match(CHAT_INPUT, /placeholder=\{binding\?\.kind === "sendTo" \? dmPlaceholder\(binding\.face\.label\) : "Send a message…"\}/);
-  assert.match(CHAT_INPUT, /import \{ dmPlaceholder \} from "@\/app\/lib\/dm\/dmPlaceholder";/);
-  assert.ok(CHAT_INPUT.lastIndexOf("</form>") > CHAT_INPUT.indexOf("dmPlaceholder(binding"), "the read reached the end of the form");
+  // The words come from composerPlaceholder (dmPlaceholder.test.ts): a DM window's name, the help
+  // desk while it holds the box, else "Send a message…".
+  assert.match(CHAT_INPUT, /placeholder=\{composerPlaceholder\(\{ dmLabel: binding\?\.kind === "sendTo" \? binding\.face\.label : null, helpDesk: supportArmed \}\)\}/);
+  assert.match(CHAT_INPUT, /import \{ composerPlaceholder \} from "@\/app\/lib\/dm\/dmPlaceholder";/);
+  assert.ok(CHAT_INPUT.lastIndexOf("</form>") > CHAT_INPUT.indexOf("composerPlaceholder({ dmLabel"), "the read reached the end of the form");
 });
 
 test("ChatInput: the terminal's `say` sends through this box's path — same destination, no reply, no spend, slow mode kept", () => {

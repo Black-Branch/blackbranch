@@ -24,8 +24,33 @@ function clientAuth(): string {
   return clientBasicAuth(id, secret);
 }
 
-/** POST to the discovered token endpoint as this site's client (client_secret_basic). */
+/** What this site's client may ask the account server for — a CLOSED list (task 78 round 5, the
+ *  reviewer's S5): a sign-in's code, a session's refresh, and the MAS admin scope (matrixMasAdmin.ts).
+ *  Each grant names every parameter it may carry and, where it carries a scope, the one scope. The
+ *  homeserver admin scope is on no line: the web process never holds a homeserver admin token. */
+const TOKEN_GRANTS: Record<string, { params: readonly string[]; scope?: string }> = {
+  authorization_code: { params: ["code", "redirect_uri", "code_verifier"] },
+  refresh_token: { params: ["refresh_token"] },
+  client_credentials: { params: ["scope"], scope: "urn:mas:admin" },
+};
+
+/** Why a token request is off the list, or null. Every key once; nothing unlisted. */
+function offTheList(params: URLSearchParams): string | null {
+  const keys = [...params.keys()];
+  if (new Set(keys).size !== keys.length) return "a repeated parameter";
+  const grant = Object.hasOwn(TOKEN_GRANTS, params.get("grant_type") ?? "") ? TOKEN_GRANTS[params.get("grant_type")!] : undefined;
+  if (!grant) return "an unlisted grant";
+  const extra = keys.filter((k) => k !== "grant_type" && !grant.params.includes(k));
+  if (extra.length) return `an unlisted parameter for this grant (${extra.join(", ").slice(0, 80)})`;
+  if (grant.scope !== undefined && params.get("scope") !== grant.scope) return "an unlisted scope";
+  return null;
+}
+
+/** POST to the discovered token endpoint as this site's client (client_secret_basic). Throws,
+ *  before any request, on anything off TOKEN_GRANTS. */
 export async function oauthTokenRequest(params: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+  const off = offTheList(params);
+  if (off) throw new Error(`oauthTokenRequest: refused ${off}`);
   const md = await authMetadata();
   return fetch(md.tokenEndpoint, {
     method: "POST",
@@ -74,9 +99,9 @@ export async function revokeAtOutcome(
   }
 }
 
-/** revokeAtOutcome, answered as confirmed / not. Never throws.
- *  @test-only the boolean form the session tests drive against stubs and the throwaway MAS; the
- *  product calls revokeAtOutcome (the journal needs the reason). */
+/** revokeAtOutcome, answered as confirmed / not. Never throws. The refused federated sign-in
+ *  (signinRefusal.ts revokeAtIssuer) needs only that; a session's end calls revokeAtOutcome (the
+ *  journal needs the reason). */
 export async function revokeAt(
   endpoint: string,
   authorization: string | null,

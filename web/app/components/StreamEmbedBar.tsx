@@ -13,6 +13,8 @@ import {
 } from "@/app/lib/playerMode";
 import { usePlayerFallbacks, type PlayerFallbacks } from "@/app/lib/plugins/player";
 import type { LiveSource } from "@/app/lib/playerSource";
+import { backgroundPlayHint } from "@/app/lib/playerBackground";
+import { detectIos } from "@/app/lib/usePwaInstall";
 import type { PanelMode } from "@/app/lib/usePanelResize";
 
 type StreamEmbedBarProps = {
@@ -109,6 +111,9 @@ export function StreamEmbedBar({
   const closeMenu = useCallback(() => setMenuFor(null), []);
   const active: RailMode | null = mode === "none" ? null : mode;
   const menuOpen = menuFor !== null && menuFor === active;
+  // On an embed with the site's player offered, the Live menu says where background play is
+  // (ticket #265). Rendered only inside the open menu — after a tap, never in the server render.
+  const hintText = backgroundPlayHint(liveSource, liveOn, detectIos());
   const items = railModes(fallbackIds).map((m) => ({
     key: m,
     label: modeLabel(m, fallbackFor),
@@ -116,6 +121,9 @@ export function StreamEmbedBar({
     tone: tones[m] ?? "off",
     detail: m === active ? detail : null,
     hasMenu: modeHasMenu(m, { communityPlatforms: communityPlatforms.length, liveSources: liveOn.length }),
+    // Folded with the stream offline and something on Featured: its word, not a bare icon — on a
+    // phone it is the one way to the video.
+    labelled: m === "community" && active === null && tones.community !== "off" && tones.live !== "live",
   }));
   return (
     <Bar
@@ -160,6 +168,7 @@ export function StreamEmbedBar({
               onPick={(k) => onSelectLiveSource(k as LiveSource)}
               onClose={closeMenu}
               anchorRef={railAnchorRef}
+              hint={hintText ? { text: hintText, pick: "native" } : undefined}
             />
           )}
           {/* The same condition modeHasMenu gates the CARET on — one platform is
@@ -184,7 +193,7 @@ export function StreamEmbedBar({
             <BarButton
               size="touch"
               icon={<GearSix size={15} weight="bold" />}
-              label="Manage community embeds"
+              label="Manage Featured"
               onClick={() => setShowEmbedMgr(true)}
             />
           )}
@@ -194,7 +203,7 @@ export function StreamEmbedBar({
               size="touch"
               display="hidden md:flex"
               icon={<CornersOut size={14} weight="bold" />}
-              label={panelMode === "theatre" ? "Exit theatre mode (Alt+R)" : "Theatre mode (Alt+R)"}
+              label={panelMode === "theatre" ? "Exit theater mode (Alt+R)" : "Theater mode (Alt+R)"}
               active={panelMode === "theatre"}
               onClick={() => applyMode(panelMode === "theatre" ? "normal" : "theatre")}
             />

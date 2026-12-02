@@ -18,9 +18,8 @@ import {
 } from "./coinProvenance.ts";
 
 /** Anything that can run the fold's query — the pool, or a transaction's
- *  client when the answer has to be consistent with a lock the caller holds.
- *  No caller passes one (see attributeWallet's docblock below); kept
- *  for the next write that needs it. */
+ *  client when the answer has to be consistent with a lock the caller holds
+ *  (attributeWallet), or a test's client (attributeAllWallets). */
 type Queryable = Pick<PoolClient, "query">;
 
 function toEntry(r: { kind: string; delta: string | number }): LedgerEntry {
@@ -75,17 +74,16 @@ export async function attributeWallet(
 // the narrower type would let provenance-report print only the three
 // UNIFORM policies — none of which the product uses. `attribute` accepts both.
 //
-// @parked consumed by scripts/provenance-report.ts (outside check-orphans'
-// app/ scan). There is deliberately no per-wallet variant — if an admin
-// surface or an enforcement rule ever needs one it is four lines, and a
-// speculative second entry point is the shape this gate catches.
-export async function attributeAllWallets(policy: DrainPolicyFor): Promise<WalletAttribution[]> {
+// Read by scripts/provenance-report.ts and by the Admin Panel's Points and store totals
+// (economyAdminServer.ts, which passes its own client so a test can run it inside one rolled-back
+// transaction on a real Postgres). There is deliberately no per-wallet variant.
+export async function attributeAllWallets(policy: DrainPolicyFor, db: Queryable = pool): Promise<WalletAttribution[]> {
   // `id ASC` IS THE CONTRACT, not a preference. `attribute` folds
   // oldest-first: the ordered policies and every restoring credit depend on it.
   // Note this is the OPPOSITE of `coin_ledger_matrix_idx` (matrix_id, id DESC),
   // the index the currency history tab reads through — so an "obvious" reuse of
   // that query silently produces a plausible, wrong answer.
-  const { rows } = await pool.query<{ matrix_id: string; kind: string; delta: string | number }>(
+  const { rows } = await db.query<{ matrix_id: string; kind: string; delta: string | number }>(
     `SELECT matrix_id, kind, delta FROM site.coin_ledger ORDER BY matrix_id, id ASC`
   );
   const byWallet = new Map<string, LedgerEntry[]>();

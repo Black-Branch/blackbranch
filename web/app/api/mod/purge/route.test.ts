@@ -98,7 +98,8 @@ test("both the purge and the ban route expand a canonical through the one helper
     return stripComments(raw);
   };
   const purge = read("route.ts");
-  assert.match(purge, /accounts = await siteAccountsOf\(targetId, /);
+  // The "together" choice pressed (modNamedTarget.ts accountIds) is its accounts; else the helper.
+  assert.match(purge, /accounts = \(targetId === named\.canonicalId \? named\.accountIds : null\)\s*\?\? await siteAccountsOf\(targetId, /);
   assert.match(purge, /await runPurge\(purgeDeps\(mod, targetId\), \{ targetId, accounts, windowMinutes, batchId \}\);/);
   const ban = read("../ban/route.ts");
   assert.match(ban, /siteAccountsOf\(canonicalId, /);
@@ -143,9 +144,9 @@ test("a mod purging a person whose account shares a canonical with a moderator i
 
   // The route runs it over every account after the expansion and before purgeLines (the first write).
   const route = stripComments(readFileSync(join(import.meta.dirname, "route.ts"), "utf8"));
-  const expand = route.indexOf("accounts = await siteAccountsOf(targetId, ");
-  const guard = route.indexOf("for (const account of accounts) {\n    const refused = await assertCanModerateAccount(mod, account);\n    if (refused) return refused;");
+  const expand = route.indexOf("?? await siteAccountsOf(targetId, ");
+  const guard = route.indexOf("for (const account of accounts) {\n    const denied = await assertCanModerateAccount(mod, account);\n    if (denied) return refused(denied, mod, account, whyOf(denied));");
   const write = route.indexOf("await runPurge(purgeDeps(mod, targetId), { targetId, accounts, ");
   assert.ok(expand > 0 && guard > expand && write > guard, "the account ceiling is not between the expansion and the first write");
-  assert.match(route.trimEnd(), /return Response\.json\(\{ ok: true, batchId, purged \}\);\n\}$/, "vacuity: the scan reached the end of the route");
+  assert.match(route.trimEnd(), /return Response\.json\(\{ ok: true, target: targetId, who: \(await reachedText\(accounts, named\)\) \?\? named\.who, batchId, purged, accounts: accounts\.length \}\);\n\}$/, "vacuity: the scan reached the end of the route");
 });

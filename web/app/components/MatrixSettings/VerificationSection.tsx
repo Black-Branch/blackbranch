@@ -108,7 +108,7 @@ export function VerificationSection(p: Props) {
         <p className="text-xs text-green-400">Verification complete!</p>
       )}
       {p.verifyPhase === "cancelled" && (
-        <p className="text-xs text-secondary">Verification cancelled.</p>
+        <p className="text-xs text-secondary">Verification canceled.</p>
       )}
       {p.verifyPhase === "error" && (
         <p className="text-xs text-red-400">Verification failed. Try again.</p>

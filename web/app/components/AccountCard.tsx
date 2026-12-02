@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import nextDynamic from "next/dynamic";
-import { Palette } from "@phosphor-icons/react/dist/ssr";
+import { SlidersHorizontal } from "@phosphor-icons/react/dist/ssr";
 import { Window } from "@/app/components/chrome";
 import { useNarrowViewport } from "@/app/lib/useNarrowViewport";
 import { useWindowDock } from "@/app/lib/chrome/windowDock";
@@ -10,6 +10,7 @@ import ProfileCardBody from "./ProfileCardBody";
 import ProfileEditor from "./ProfileEditor";
 import LinkedAccountsInline from "./LinkedAccountsInline";
 import PrivacySettings from "./PrivacySettings";
+import NotificationsSettings from "./NotificationsSettings";
 import ChatAppearanceBody from "./ChatAppearanceBody";
 import SupportContent from "./SupportContent";
 import { StoreContent } from "@/app/features/store";
@@ -126,6 +127,8 @@ export default function AccountCard({
         return <LinkedAccountsInline />;
       case "privacy":
         return <PrivacySettings />;
+      case "notifications":
+        return <NotificationsSettings />;
       case "appearance":
         return (
           <ChatAppearanceBody
@@ -185,7 +188,7 @@ export default function AccountCard({
       dock={win.dock}
       kind={key === "appearance" ? "peek" : "task"}
       name={top.title || displayName || "Profile"}
-      mark={key === "appearance" ? <Palette size={14} weight="bold" /> : undefined}
+      mark={key === "appearance" ? <SlidersHorizontal size={14} weight="bold" /> : undefined}
       title={top.title}
       storageKey="bb_profilecard_geom"
       defaultSize={{ w: 384, h: 560 }}

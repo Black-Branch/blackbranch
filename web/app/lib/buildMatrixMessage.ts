@@ -157,25 +157,42 @@ export function buildMatrixMessage(
 // easy to get subtly wrong (they must be applied to the OUTER
 // body/formatted_body, never to m.new_content, or every edit renders with a
 // literal asterisk forever).
+/** The messages that carry a file; an edit of one changes its caption, never its file. */
+const MEDIA_MSGTYPES = new Set(["m.image", "m.video", "m.audio", "m.file"]);
 export function buildEditContent(
   text: string,
   emotes: Record<string, { url: string; zeroWidth: boolean }>,
   targetEventId: string,
-  mentions: Mention[] = []
+  mentions: Mention[] = [],
+  /** The message being edited, as it shows now. A picture, video, audio or file keeps its file: the
+   *  edit replaces its caption only (spec "Event replacements": m.new_content is the full new
+   *  content; Element edits a media caption the same way). Absent or text: a text edit. */
+  original?: Record<string, unknown>
 ): Record<string, unknown> {
-  const newContent = buildMatrixMessage(text, emotes, undefined, mentions);
+  const words = buildMatrixMessage(text, emotes, undefined, mentions);
+  const media = original && MEDIA_MSGTYPES.has(original.msgtype as string)
+    ? {
+        msgtype: original.msgtype,
+        ...(original.url !== undefined ? { url: original.url } : {}),
+        ...(original.file !== undefined ? { file: original.file } : {}),
+        ...(original.info !== undefined ? { info: original.info } : {}),
+        // The file keeps its name when its body (the name, until now) becomes a caption.
+        filename: typeof original.filename === "string" ? original.filename : (original.body as string | undefined),
+      }
+    : null;
+  const newContent: Record<string, unknown> = media ? { ...words, ...media } : words;
   const editContent: Record<string, unknown> = {
-    msgtype: "m.text",
-    body: "* " + newContent.body,
+    ...(media ?? { msgtype: "m.text" }),
+    body: "* " + words.body,
     "m.new_content": newContent,
     "m.relates_to": { rel_type: "m.replace", event_id: targetEventId },
   };
-  if (newContent.format && newContent.formatted_body) {
-    editContent.format = newContent.format;
-    editContent.formatted_body = "* " + newContent.formatted_body;
+  if (words.format && words.formatted_body) {
+    editContent.format = words.format;
+    editContent.formatted_body = "* " + words.formatted_body;
   }
   // MSC3952: the outer content carries the edit's own mentions, m.new_content
   // the full replacement set (buildMatrixMessage already put them there).
-  if (newContent["m.mentions"]) editContent["m.mentions"] = newContent["m.mentions"];
+  if (words["m.mentions"]) editContent["m.mentions"] = words["m.mentions"];
   return editContent;
 }

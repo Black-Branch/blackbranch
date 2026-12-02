@@ -7,6 +7,7 @@ import { forumReader, ForumReaderUnavailable } from "@/app/lib/forumReader";
 import { loadForumJoins, applyJoins } from "@/app/lib/forumJoins";
 import { sortPostViews } from "@/app/lib/forumModel";
 import type { PostSort } from "@/app/lib/matrixForum";
+import { byPanelOrder, PANEL_ROOM_ORDER_SQL } from "@/app/lib/forumRoomOrder";
 
 // GET /api/forum/posts?room=all|!id&sort=active|new|top → { rooms, posts, generatedAt }
 // Public. The Matrix side comes from the service-account reader (cached 60s
@@ -29,7 +30,9 @@ export async function GET(req: NextRequest) {
   let myId: string | null = null;
   try { myId = (await auth())?.user?.id ?? null; } catch { /* anon */ }
   try {
-    const rooms = await forumReader.rooms();
+    // The forums in the Admin Panel's order (as the channel list has them), not the server's.
+    const order = await pool.query<{ matrix_room_id: string; order_key: string }>(PANEL_ROOM_ORDER_SQL).then((r) => r.rows, () => []);
+    const rooms = byPanelOrder(await forumReader.rooms(), order);
     const wanted = room === "all" ? rooms : rooms.filter((r) => r.roomId === room);
     const lists = await Promise.all(wanted.map((r) => forumReader.posts(r.roomId)));
     const joins = await loadForumJoins(pool, wanted.map((r) => r.roomId), myId);

@@ -143,9 +143,51 @@ test("readable while the field is FOCUSED and empty, not only at rest", () => {
   m.unmount();
 });
 
+// ── Follow (ADR 0151): followers-only with a channel page ────────────────────
+test("Follow: a link to the channel page in a new tab, clickable through the line, before the ✕", () => {
+  let clicked = 0;
+  const href = "https://kick.com/channel";
+  const m = mount({ note: { text: "Kick only lets followers chat here — Follow Streamer on Kick, then send again.", onDismiss: () => {}, action: { label: "Follow on Kick", href, onClick: () => { clicked++; } } } });
+  const a = m.host.querySelector("[data-refusal-note] a[data-note-action]") as HTMLAnchorElement | null;
+  assert.ok(a, "the Follow link rendered");
+  assert.equal(a.getAttribute("href"), href);
+  assert.equal(a.getAttribute("target"), "_blank");
+  assert.equal(a.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(a.textContent, "Follow on Kick");
+  assert.match(a.className, /pointer-events-auto/, "the line ignores taps; the link must not");
+  const x = m.host.querySelector('[data-refusal-note] button[aria-label="Dismiss"]');
+  assert.ok(x && a.compareDocumentPosition(x) === dom.window.Node.DOCUMENT_POSITION_FOLLOWING, "Follow sits before the ✕");
+  act(() => { a.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+  assert.equal(clicked, 1);
+  m.unmount();
+  const plain = mount({ note: { text: TEXT, onDismiss: () => {} } });
+  assert.equal(plain.host.querySelector("[data-note-action]") === null, true, "no channel page: no button");
+  plain.unmount();
+});
+
 test("no note: the placeholder as before", () => {
   const m = mount({ note: null });
   assert.equal(m.host.querySelector("[data-refusal-note]"), null);
   assert.equal(m.host.querySelector(".chat-input-placeholder")?.textContent, "Send a message…");
   m.unmount();
+});
+
+// ── Task 83 round 3: a note with a button gets the field's width ─────────────
+test("a note with a button: the emote button steps aside and the line spans the field; without one, both as before", () => {
+  const emote = (h: HTMLElement) => h.querySelector('button[aria-label="Emotes"]')?.parentElement as HTMLElement;
+  const m = mount({ note: { text: "Your Twitch link stopped working — reconnect it to post there again.", onDismiss: () => {}, action: { label: "Reconnect Twitch", onClick: () => {} } } });
+  assert.match(emote(m.host).className, /\bhidden\b/, "the emote button steps aside");
+  const line = m.host.querySelector("[data-refusal-note]") as HTMLElement;
+  assert.match(line.className, /\bright-0\b/);
+  const b = m.host.querySelector("[data-note-action]") as HTMLElement;
+  assert.equal(b.textContent, "Reconnect Twitch");
+  assert.match(b.className, /whitespace-nowrap/, "one line: drawn smaller if it must be, never wrapped or cut");
+  m.unmount();
+  const plain = mount({ note: { text: TEXT, onDismiss: () => {} } });
+  assert.doesNotMatch(emote(plain.host).className, /\bhidden\b/);
+  assert.match((plain.host.querySelector("[data-refusal-note]") as HTMLElement).className, /\bright-9\b/);
+  plain.unmount();
+  const typed = mount({ value: "hi", note: { text: TEXT, onDismiss: () => {}, action: { label: "Reconnect Twitch", onClick: () => {} } } });
+  assert.doesNotMatch(emote(typed.host).className, /\bhidden\b/, "with text in the field the emote button is back");
+  typed.unmount();
 });

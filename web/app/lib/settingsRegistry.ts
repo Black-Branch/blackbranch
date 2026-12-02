@@ -15,16 +15,20 @@
 
 import { chatFontCalc } from "./chatFont";
 import { hexToRgba, inkOn, readableColor } from "./colors";
+import { inkProps, INK_DESIGN } from "./textInk";
 import { lsGet, lsSet } from "./safeLocalStorage";
 import { emoteSizingChanged } from "./emoteRes";
 import { deviceClass } from "./deviceClass";
-import { pageGradient, BG_DIRS, type BgDir } from "./panelColours";
+import { pageGradient, statusBarColour, PAGE_DEFAULTS, BG_DIRS, type BgDir } from "./panelColours";
+import { Q_PHONE_EDGE, Q_STANDALONE } from "./deviceQueries";
 import { BRAND_PLATFORM_COLORS } from "./platformColors";
 import { siteName } from "./siteName";
 import { tsIndentWidth, TS_FORMATS, type TsFormat } from "./chatTime";
 import { measureTsWidth } from "./tsMeasure";
 import { MENTION_SOUNDS, playMentionSound, type MentionSound } from "./mentionSound";
 import type { HistoryLength } from "./chatCaps";
+import { pct10, remToPx, pxToRem } from "./settingsUnits";
+import { mirrorHomeLayoutCookie } from "./homeLayoutCookie";
 
 // ─── overlay settings scope ───────────────────────────────────────────────────
 // Two pages keep their appearance in an isolated keyspace ("ov:"): /chat (the
@@ -62,8 +66,8 @@ export function settingSet(lsKey: string, value: string): void {
 }
 
 // ─── scale helpers (text-size slider is non-linear: 0–100 ↔ rem) ──────────────
-export const MIN_REM = 0.65;
-export const MAX_REM = 2.0;
+const MIN_REM = 0.65;
+const MAX_REM = 2.0;
 // 1.352, not 1.35, so the slider round-trip is EXACT: remToSlider rounds to a whole
 // step, and sliderToRem(remToSlider(1.35)) comes back 1.352 — the registry would
 // disagree with itself by 0.002rem. 1.352 lands exactly on step 52 and round-trips
@@ -73,11 +77,20 @@ export const MAX_REM = 2.0;
 // DEFAULT_REM)) — that is the value SettingsHydrator applies when the user has no
 // saved size, so any disagreement is a visible font jump on every page load.
 const DEFAULT_REM = 1.352;
-export function remToSlider(rem: number): number {
+function remToSlider(rem: number): number {
   return Math.round(((rem - MIN_REM) / (MAX_REM - MIN_REM)) * 100);
 }
-export function sliderToRem(val: number): string {
+function sliderToRem(val: number): string {
   return (MIN_REM + (val / 100) * (MAX_REM - MIN_REM)).toFixed(3) + "rem";
+}
+// The text size is stored in rem and READ in px, the unit every other size in Settings uses.
+/** The slider's text size in whole px, for the readout. */
+export function sliderToPx(val: number): number {
+  return remToPx(parseFloat(sliderToRem(val)));
+}
+/** A typed px size back to the slider, clamped to the sizes the slider has. */
+export function pxToSlider(px: number): number {
+  return remToSlider(pxToRem(px, MIN_REM, MAX_REM));
 }
 
 // Font + weight option lists live in ./settingsFonts (large declarative tables);
@@ -306,20 +319,28 @@ export const DEFAULTS = {
   ownTint:       false,
   profanityFilter: false,
   unreadDots:    true,
+  // Behavior › Direct messages (#235): the DM tabs over the live chat. A viewer who touches nothing
+  // sees a tab only while a DM is open or arrived.
+  dmTabsOn:      true,
+  dmTabRequests: true,
+  dmTabDots:     true,
+  dmTabMax:      6,
   hideBots:      false,
   firstMark:     true,
   pronounColor:  "coloured" as "coloured" | "plain",
   sendToBtnOn:   true,
   toolsBtnOn:    true,
   pfpRingWidth:  2,
-  bgStart:      "#0c1020",
-  bgEnd:        "#08080a",
+  bgStart:      PAGE_DEFAULTS.bgStart as string,
+  bgEnd:        PAGE_DEFAULTS.bgEnd as string,
   // Panel colours, model B. bgStart/bgEnd above are the page gradient's two
   // colours; the tint + strengths paint bars and chat body.
   bgDir:          "glow" as BgDir,
-  panelTint:      "#141828",
+  panelTint:      PAGE_DEFAULTS.panelTint as string,
   barStrength:    1,
   bodyStrength:   1,
+  // Home's cards and the forum's posts: "" = each keeps its own translucent fill.
+  cardColor:      "",
   usernameFont:   "inherit",
   usernameWeight: 600,
   fallbackNameMode: "colour" as "colour" | "platform",
@@ -336,6 +357,16 @@ export const DEFAULTS = {
   frameWidth:         2,
   panelGap:           12,
   roundedCorners:     false,
+  // Windows (Colours › Windows): every default is today's look — the pop-up border (white at 10 %,
+  // 1 px), the 12 px corner (rounded-xl), each kind's own shadow at ×1, no padding round a sliding
+  // window. Untouched, nothing changes.
+  winBorderColor:     "#ffffff",
+  winBorderOpacity:   0.1,
+  winBorderWidth:     1,
+  winRadius:          12,
+  winFloatShadow:     1,
+  winSlidePad:        0,
+  winSlideShadow:     1,
   emoteBtnOn:         true,
   sendBtnOn:          false,
   sendColor:          "#99c1f1",
@@ -370,6 +401,7 @@ export const DEFAULTS = {
   emoteAutoSuggest:   false,
   streamAutoMute:     false,
   playerSmooth:       false,
+  playerAutoPip:      false,
   pictureCache:          true,
   pictureCacheEmotes:    true,
   pictureCacheAvatars:   true,
@@ -385,6 +417,12 @@ export const DEFAULTS = {
   tabSize:            1,
   wordmarkSize:       1,
   titleSize:          1,
+  // The pages (Home, Forums, News, VODs, the Stream tab) and the windows & menus: a font and a
+  // size each. "inherit" and × 1 are today's look.
+  pageFont:           "inherit",
+  pageSize:           1,
+  windowFont:         "inherit",
+  windowSize:         1,
   lowPower:     false,
   lowPowerPrev: "",
   // Community settings. The Community timeline's own look and behaviour;
@@ -404,10 +442,16 @@ export const DEFAULTS = {
   // event leaves this browser; see app/lib/matrixPrivacy.ts.
   mxReceipts:   true,
   mxTyping:     true,
-  // Phone switches. Each default is today's look (ADR 0116): flipping one is the owner's call.
-  communityPhoneText: "chat" as CommunityPhoneText,
+  // Phone switches. Each came in as today's look (ADR 0116): flipping one is the owner's call.
+  // Community text was flipped to 16 px by ROADMAP 24a (task 41, the owner's Discord yardstick:
+  // "body 16 px on a phone"); "Same as chat" stays the choice and a stored choice still wins.
+  communityPhoneText: "16" as CommunityPhoneText,
   phoneEdgeToEdge:    false,
   communityReturnKey: "send" as ReturnKeyMode,
+  // Home's layout ("" = the site's): written by Home's Edit layout, never a menu row.
+  homeGrid: "",
+  // The layout from before the grid: read only, as homeGrid's fallback.
+  homeLayout: "",
 };
 
 /** Community timeline layout: cozy = default, Discord's (the picture in a gutter beside the message), compact = the picture in the name line, tighter; bubbles = one tinted block per group. */
@@ -438,6 +482,47 @@ export interface ApplyCtx {
 function setProp(k: string, v: string) { document.documentElement.style.setProperty(k, v); }
 function rmProp(k: string) { document.documentElement.style.removeProperty(k); }
 function cls(c: string, on: boolean) { document.documentElement.classList.toggle(c, on); }
+/** A page or window font: the family var plus the mark the stylesheet's font rule is gated on. */
+function scopeFont(scope: "page" | "window", v: string) {
+  const on = v !== "inherit";
+  if (on) setProp(`--${scope}-font`, v); else rmProp(`--${scope}-font`);
+  cls(`${scope}-font-on`, on);
+}
+/** Card colour: a #rgb / #rrggbb, or null (today's card). The pre-paint mirror tests the same shape.
+ *  Its text is the card scope of the readable-text rule (applyInk). */
+const CARD_HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+function applyCard(v: string, ctx: ApplyCtx) {
+  const c = CARD_HEX.test(v) ? v : null;
+  if (c) setProp("--card-bg", c); else rmProp("--card-bg");
+  cls("card-custom", c !== null);
+  applyInk(ctx, c ?? "");
+}
+
+// Readable text (textInk.ts, globals.css "Readable text"): every text role re-derived for the surfaces
+// a viewer colours. Called by each effect that moves one of them. inkProps is a pure function of the
+// colours (well under a millisecond); only a property whose value changed is written, so a colour drag
+// that leaves a rung where it was costs no extra style work — the drag's own property already
+// restyles the page once per input, and these writes land in that same frame.
+// Not on the /chat window or the OBS overlay: their backdrop is the stream, which no setting describes.
+const inkWritten = new Map<string, string>();
+function applyInk(ctx: ApplyCtx, card: string = ctx.get("cardColor")) {
+  if (typeof document === "undefined") return;
+  if (isOverlayScope()) { cls("ink-on", false); return; }
+  const props = inkProps({
+    bgStart: ctx.get("bgStart"), bgEnd: ctx.get("bgEnd"), panelTint: ctx.get("panelTint"),
+    barAlpha: alphaOf(ctx, ctx.get("barStrength")), bodyAlpha: alphaOf(ctx, ctx.get("bodyStrength")),
+    glassColor: ctx.get("glassColor"), glassAlpha: glassAlpha(ctx), cardColor: card,
+    palette: ctx.get("platformPalette"),
+  }, INK_DESIGN);
+  const style = document.documentElement.style;
+  for (const k of Array.from(inkWritten.keys())) if (!(k in props)) { style.removeProperty(k); inkWritten.delete(k); }
+  for (const [k, v] of Object.entries(props)) {
+    if (inkWritten.get(k) === v && style.getPropertyValue(k) === v) continue;
+    style.setProperty(k, v);
+    inkWritten.set(k, v);
+  }
+  cls("ink-on", true);
+}
 
 // Glass blur is a custom property, so every glass surface reads ONE value.
 // A <style> overriding `.glass` would reach only elements carrying the
@@ -466,7 +551,7 @@ function glassAlpha(ctx: ApplyCtx): number {
   if (deviceClass() === "mobile" && settingGet("theme_transparencyOn") === null) return 1;
   return alphaOf(ctx, ctx.get("glassOpacity"));
 }
-function applyGlassBg(ctx: ApplyCtx){ setProp("--glass-bg", hexToRgba(ctx.get("glassColor"), glassAlpha(ctx))); }
+function applyGlassBg(ctx: ApplyCtx){ setProp("--glass-bg", hexToRgba(ctx.get("glassColor"), glassAlpha(ctx))); applyInk(ctx); }
 // ON removes the override so globals.css's :root --glass-filter applies; OFF
 // writes the keyword. Never `blur(0px)` — see the note on --glass-filter.
 function applyGlass(ctx: ApplyCtx)  { if (ctx.get("glassOn")) rmProp("--glass-filter"); else setProp("--glass-filter", "none"); }
@@ -474,10 +559,43 @@ function applyPanel(ctx: ApplyCtx) {
   const tint = ctx.get("panelTint");
   setProp("--panel-tint-bar",  hexToRgba(tint, alphaOf(ctx, ctx.get("barStrength"))));
   setProp("--panel-tint-body", hexToRgba(tint, alphaOf(ctx, ctx.get("bodyStrength"))));
+  applyThemeColor(ctx);
+  applyInk(ctx);
 }
-function applyPage(ctx: ApplyCtx) { setProp("--bg-page", pageGradient(ctx.get("bgDir"))); }
+function applyPage(ctx: ApplyCtx) { setProp("--bg-page", pageGradient(ctx.get("bgDir"))); applyThemeColor(ctx); }
+// The phone's status and gesture bars take the colour under the clock (statusBarColour). One
+// <meta name="theme-color">, rendered by layout.tsx and restored by its pre-paint; this keeps it
+// current on every change of page, tint, strength or edge to edge, and when the phone turns across
+// the phone-look width (edge to edge applies only under it).
+let themeColorCtx: ApplyCtx | null = null;
+let themeColorHooked = false;
+function applyThemeColor(ctx: ApplyCtx) {
+  if (typeof window === "undefined") return;
+  themeColorCtx = ctx;
+  const narrow = window.matchMedia?.(Q_PHONE_EDGE);
+  if (!themeColorHooked && narrow?.addEventListener) {
+    themeColorHooked = true;
+    narrow.addEventListener("change", () => { if (themeColorCtx) applyThemeColor(themeColorCtx); });
+  }
+  const colour = statusBarColour({
+    bgStart: ctx.get("bgStart"), bgEnd: ctx.get("bgEnd"), bgDir: ctx.get("bgDir"), panelTint: ctx.get("panelTint"),
+    barAlpha: alphaOf(ctx, ctx.get("barStrength")), edge: ctx.get("phoneEdgeToEdge") && !!narrow?.matches,
+  });
+  if (!colour) return;
+  let meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    document.head.appendChild(meta);
+  }
+  meta.setAttribute("content", colour);
+}
 // Always the viewer's colour — there is no "Custom border" switch; the defaults
 // (#ffffff at 10%) are a subtle border.
+// A #rrggbb from the picker (the pre-paint takes the same shape); anything else is the default white.
+function applyWinBorder(ctx: ApplyCtx) {
+  const c = ctx.get("winBorderColor");
+  setProp("--win-border-color", hexToRgba(/^#[0-9a-fA-F]{6}$/.test(c) ? c : DEFAULTS.winBorderColor, ctx.get("winBorderOpacity"))); }
 function applyFrame(ctx: ApplyCtx)  {
   setProp("--frame-color", hexToRgba(ctx.get("frameColor"), ctx.get("frameOpacity"))); }
 // The time column is MEASURED in its own font and size (a `ch`
@@ -575,11 +693,14 @@ export type Control =
       /** Run when the viewer picks an option (the mention sound plays it). */
       preview?: (v: string) => void }
   | { kind: "lowPower"; label: string }
+  /** Kept by its own surface (Home's Edit layout), never drawn in the menu. */
+  | { kind: "memory"; label: string }
   | { kind: "slider"; label: string; min: number; max: number; step?: number;
       toSlider: (v: number) => number; fromSlider: (n: number) => number;
       display: (v: number) => string; fontSize?: boolean;
-      /** Tooltip on the readout — spells out a word readout such as "Auto". */
-      title?: string };
+      /** Readout units per slider step, when the readout is not a plain multiple of the slider
+       *  value at every point (a percent readout of a 0-based slider): typing a number uses it. */
+      scale?: number };
 
 // Registry entries are intentionally loosely typed (one shape for all value
 // kinds); the public helpers below re-narrow per key, and the effect bodies cast
@@ -597,6 +718,17 @@ interface Entry {
   // preset slots and house looks never read or write it (LOOK_KEYS below). It
   // still syncs per device class.
   behavior?: boolean;
+  // A choice about THIS DEVICE, not the look (#245): Low power and its memory, and the two "On a
+  // phone" switches. Synced per device class like every setting, but Reset, a saved look and a
+  // house look never carry it — a look saved on a laptop in Low power must not switch a desktop's
+  // effects off, and a look made on a computer must not set how a phone sits on its screen.
+  deviceChoice?: boolean;
+  // A LOOK setting whose right value depends on the screen (#245): text and bar sizes, the
+  // border thickness and panel gap, and the two effects a phone starts without (Shadow, Glass
+  // blur — MOBILE_DEFAULTS). A saved look keeps a computer value and a phone value of it
+  // (lookSides.ts): applied on a phone it sets the phone's value, or leaves the phone's own when
+  // the look has none — never the computer's. The active settings already sync per device class.
+  phoneValue?: boolean;
   /** Validate a stored string; null means "absent or invalid, use DEFAULTS". */
   parse: (s: string | null) => SettingValue | null;
   serialize?: (v: SettingValue) => string;
@@ -615,6 +747,8 @@ const parseFont = (s: string | null): SettingValue | null => (s ? remapFont(s) :
 const flt = (ok: (n: number) => boolean = () => true) =>
   (s: string | null): SettingValue | null => { const n = parseFloat(s ?? ""); return Number.isFinite(n) && ok(n) ? n : null; };
 const int = (s: string | null): SettingValue | null => { const n = parseInt(s ?? "", 10); return Number.isNaN(n) ? null : n; };
+const intIn = (lo: number, hi: number) =>
+  (s: string | null): SettingValue | null => { const n = parseInt(s ?? "", 10); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
 const bool1 = (s: string | null): SettingValue | null => (s !== null ? s === "1" : null);
 const boolStr = (s: string | null): SettingValue | null =>
   (s === "true" ? true : s === "false" ? false : null);
@@ -647,14 +781,14 @@ const E = (e: Entry): Entry => e;
 
 export const ENTRIES: Record<SettingKey, Entry> = {
   // Typography
-  sliderVal: E({ ls: "chatFontSize", prePaint: true,
+  sliderVal: E({ ls: "chatFontSize", prePaint: true, phoneValue: true,
     serialize: (v) => sliderToRem(v as number),
     parse: parseFontSlider,
     // emoteSizingChanged: chat emotes are em-sized off this font, so a bigger font draws
     // more device pixels — every rendered emote re-picks its rung (emoteRes.ts).
     effect: (v, ctx) => { setProp("--chat-font-size", sliderToRem(v as number)); applyWrap(ctx); emoteSizingChanged(); },
     control: { kind: "slider", label: "Text size", min: 0, max: 100,
-      toSlider: (v) => v, fromSlider: (n) => n, display: (v) => sliderToRem(v), fontSize: true } }),
+      toSlider: (v) => v, fromSlider: (n) => n, display: (v) => `${sliderToPx(v)}px`, fontSize: true } }),
   fontFamily: E({ ls: "chatStyle_fontFamily", prePaint: true,
     parse: parseFont, effect: (v, ctx) => { setProp("--chat-font-family", v as string); applyWrap(ctx); },
     control: { kind: "font", label: "Font" } }),
@@ -666,7 +800,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: { kind: "weights", label: "Weight" } }),
   textColor: E({ ls: "chatStyle_textColor", prePaint: true,
     parse: str, effect: (v) => setProp("--chat-text-color", v as string),
-    control: { kind: "color", label: "Text colour" } }),
+    control: { kind: "color", label: "Text color" } }),
 
   // Username
   usernameFont: E({ ls: "chatStyle_usernameFont", prePaint: true,
@@ -677,17 +811,17 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: { kind: "weights", label: "Weight" } }),
   fallbackNameMode: E({ ls: "chatStyle_fallbackNameMode", prePaint: true,
     parse: oneOf(["colour", "platform"] as const), effect: (v) => cls("chat-fallback-platform", v === "platform"),
-    control: { kind: "choice", label: "Names with no colour", options: [
-      { value: "colour", label: "One colour" }, { value: "platform", label: "Platform colour" }] } }),
+    control: { kind: "choice", label: "Names with no color", options: [
+      { value: "colour", label: "One color" }, { value: "platform", label: "Platform color" }] } }),
   fallbackNameColor: E({ ls: "chatStyle_fallbackNameColor", prePaint: true,
     parse: str, effect: (v) => setProp("--chat-fallback-name", readableColor(v as string)),
-    control: { kind: "color", label: "Fallback name colour" } }),
+    control: { kind: "color", label: "Fallback name color" } }),
   usernameSat: E({ ls: "chatStyle_usernameSat", prePaint: true,
     parse: flt(), effect: (v) => setProp("--chat-username-sat", String(v)),
     control: sx10("Saturation", 0, 20, "") }),
   showMatrixName: E({ ls: "chatStyle_showMatrixName", prePaint: false,
     serialize: ser1, parse: bool1, effect: (v, ctx) => ctx.onShowMatrixName?.(v as boolean),
-    control: { kind: "toggle", label: "Show Matrix username" } }),
+    control: { kind: "toggle", label: "Show usernames, not display names" } }),
 
   // Timestamps
   showTs: E({ ls: "showTimestamps", prePaint: false,
@@ -710,26 +844,26 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     parse: flt((n) => n > 0),
     // --chat-ts-scale too: the community's phone-text scope re-derives the size from its own chat size.
     effect: (v, ctx) => { setProp("--chat-ts-size", chatFontCalc(v as number)); setProp("--chat-ts-scale", String(v)); applyWrap(ctx); },
-    control: sx10("Size", 5, 15, "×") }),
+    control: pct10("Size", 5, 15) }),
   tsColor: E({ ls: "chatStyle_tsColor", prePaint: true,
     parse: str, effect: (v) => setProp("--chat-ts-color", v as string),
-    control: { kind: "color", label: "Timestamp colour" } }),
+    control: { kind: "color", label: "Timestamp color" } }),
   // Mentions & highlights: a message that names you, and one holding one of your
   // Behavior › Words. Two colours on purpose (ticket #229) — one meaning each, on
   // the live chat and in Community alike.
   mentionColor: E({ ls: "chatStyle_mentionColor", prePaint: true,
     parse: str,
     effect: (v) => ((v as string) ? setProp("--chat-mention", v as string) : rmProp("--chat-mention")),
-    control: { kind: "color", label: "Mention colour", defaultHex: "#f0b464" } }),
+    control: { kind: "color", label: "Mention color", defaultHex: "#f0b464" } }),
   highlightColor: E({ ls: "chatStyle_highlightColor", prePaint: true,
     parse: str,
     effect: (v) => ((v as string) ? setProp("--chat-highlight", v as string) : rmProp("--chat-highlight")),
-    control: { kind: "color", label: "Highlight colour", defaultHex: "#f0b464" } }),
+    control: { kind: "color", label: "Highlight color", defaultHex: "#f0b464" } }),
 
   // Emotes
   emoteSize: E({ ls: "chatStyle_emoteSize", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => { setProp("--chat-emote-size", v + "em"); emoteSizingChanged(); },
-    control: sx10("Emote size", 8, 40, "em") }),
+    control: pct10("Emote size", 8, 40) }),
   emoteOverlap: E({ ls: "chatStyle_emoteOverlap", prePaint: true,
     parse: int,
     effect: (v) => setProp("--chat-emote-overlap", v + "px"),
@@ -770,6 +904,14 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     serialize: ser1, parse: bool1,
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_playerSmooth" })),
     control: { kind: "toggle", label: "Smoother playback (adds delay)" } }),
+  // Per-DEVICE, like its two neighbours (deviceLocal: never synced, and Reset and looks leave it):
+  // ask for Picture in Picture when the page is left, so the site's player keeps going on a phone
+  // (ticket #265; playerBackground.ts). Off on a computer (DEFAULTS), on on a phone
+  // (MOBILE_DEFAULTS). StreamplaceThinPlayer reads it with useSetting and applies it live.
+  playerAutoPip: E({ ls: "chatStyle_playerAutoPip", prePaint: false, deviceLocal: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_playerAutoPip" })),
+    control: { kind: "toggle", label: "Picture in picture" } }),
   // Storage on this device (#244): which pictures the service worker keeps. Per DEVICE (a
   // phone's storage is its own) and behavior (Reset and presets leave them). On by default.
   // pictureCache.ts sends them to the worker on every change.
@@ -821,12 +963,10 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_winFrom" })),
     control: { kind: "choice", label: "Windows slide in from", options: [
       { value: "bottom", label: "Bottom" }, { value: "top", label: "Top" }] } }),
-  // The terminal's colours and text size are lines in the terminal's own config file — one
-  // writer — and a device's older stored choice is carried into the file once by
-  // TerminalWindow (keys chatStyle_termTheme / chatStyle_termSize).
-  // The `>_` in the chat's top bar, toggled here. Per DEVICE; ChatTabBar reads it with
-  // useSetting. Off hides the button only — Ctrl+`, a bare `/` + Enter and a long reply still
-  // open the terminal.
+  // The chat console's button (a site plugin's console, app/lib/plugins/chat.ts) in the chat's top
+  // bar, toggled here; Settings shows the row only on an install with a console. Per DEVICE;
+  // ChatTabBar reads it with useSetting. Off hides the button only — the plugin's other ways in
+  // still open the console.
   termButton: E({ ls: "chatStyle_termButton", prePaint: false, deviceLocal: true, behavior: true,
     serialize: ser1, parse: bool1,
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_termButton" })),
@@ -841,7 +981,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: sraw("Wrap indent", 0, 60, "px") }),
 
   // Visual
-  shadowOn: E({ ls: "chatStyle_shadow", prePaint: true,
+  shadowOn: E({ ls: "chatStyle_shadow", prePaint: true, phoneValue: true,
     serialize: ser1, parse: bool1,
     effect: (_v, ctx) => applyShadow(ctx),
     control: { kind: "toggle", label: "Shadow" } }),
@@ -850,15 +990,14 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: sx100("Shadow strength", 20, 150) }),
   shadowBlur: E({ ls: "chatStyle_shadowBlur", prePaint: true,
     parse: flt((n) => n > 0), effect: (_v, ctx) => applyShadow(ctx),
-    control: sx10("Shadow blur", 2, 30, "×") }),
+    control: pct10("Shadow blur", 2, 30) }),
   // See shadowOffset(). Both apply to the soft AND hard styles.
   shadowAngle: E({ ls: "chatStyle_shadowAngle", prePaint: true,
     parse: flt((n) => n >= -180 && n <= 180), effect: (_v, ctx) => applyShadow(ctx),
-    control: { ...sraw("Shadow direction", -180, 180, "°"), step: 5,
-      title: "Turns the shadow around the text — 0° is where it normally falls; more turns it clockwise" } }),
+    control: { ...sraw("Shadow direction", -180, 180, "°"), step: 5 } }),
   shadowDistance: E({ ls: "chatStyle_shadowDistance", prePaint: true,
     parse: flt((n) => n >= 0 && n <= 6), effect: (_v, ctx) => applyShadow(ctx),
-    control: sx10("Shadow distance", 0, 60, "×") }),
+    control: pct10("Shadow distance", 0, 60) }),
   // ON = the hard shadow: one solid unblurred copy offset down-right (see
   // HARD_OFFSET_PX). Strength still sets its darkness; blur has nothing to do.
   shadowHard: E({ ls: "chatStyle_shadowHard", prePaint: true,
@@ -874,7 +1013,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: sx100("Separator strength", 20, 150) }),
   seamDepth: E({ ls: "chatStyle_seamDepth", prePaint: true,
     parse: flt((n) => n > 0), effect: (_v, ctx) => applySeam(ctx),
-    control: sx10("Separator depth", 2, 30, "×") }),
+    control: pct10("Separator depth", 2, 30) }),
   pfpOn: E({ ls: "chatStyle_pfp", prePaint: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("chat-pfp-on", v as boolean),
     control: { kind: "toggle", label: "Avatars in chat" } }),
@@ -955,13 +1094,32 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   firstMark: E({ ls: "chatStyle_firstMark", prePaint: true, behavior: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("chat-first-off", !(v as boolean)),
     control: { kind: "toggle", label: "Mark first-time chatters" } }),
+  // The DM tabs are drawn by React once the page runs (DmHost reads these with useSetting), so
+  // prePaint:false — nothing paints from them before hydration.
+  dmTabsOn: E({ ls: "chatStyle_dmTabs", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_dmTabs" })),
+    control: { kind: "toggle", label: "Show DM tabs" } }),
+  dmTabRequests: E({ ls: "chatStyle_dmTabRequests", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_dmTabRequests" })),
+    control: { kind: "toggle", label: "Tabs for message requests" } }),
+  dmTabDots: E({ ls: "chatStyle_dmTabDots", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_dmTabDots" })),
+    control: { kind: "toggle", label: "Dot for new messages" } }),
+  // Past this many, the least recently used fold into a "+N" tab (dmTabs.ts clamps to the same range).
+  dmTabMax: E({ ls: "chatStyle_dmTabMax", prePaint: false, behavior: true,
+    parse: intIn(2, 12),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_dmTabMax" })),
+    control: sraw("Max tabs", 2, 12, "") }),
   unreadDots: E({ ls: "chatStyle_unreadDots", prePaint: true, behavior: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("chat-dots-off", !(v as boolean)),
     control: { kind: "toggle", label: "Unread dots" } }),
   pronounColor: E({ ls: "chatStyle_pronounColor", prePaint: true,
     parse: oneOf(["coloured", "plain"] as const), effect: (v) => cls("chat-pron-plain", v === "plain"),
-    control: { kind: "choice", label: "Pronoun colour", options: [
-      { value: "coloured", label: "Coloured" }, { value: "plain", label: "Plain" }] } }),
+    control: { kind: "choice", label: "Pronoun color", options: [
+      { value: "coloured", label: "Colored" }, { value: "plain", label: "Plain" }] } }),
   sendToBtnOn: E({ ls: "chatStyle_sendToBtn", prePaint: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("chat-sendto-btn-off", !(v as boolean)),
     control: { kind: "toggle", label: "Send-to button" } }),
@@ -987,9 +1145,11 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     ] } }),
   platformPalette: E({ ls: "chatStyle_platformPalette", prePaint: true,
     parse: oneOf(["native", "brand"] as const),
-    effect: (v) => { for (const [p, hex] of Object.entries(BRAND_PLATFORM_COLORS)) {
-      if (v === "brand") setProp(`--pc-${p}`, hex); else rmProp(`--pc-${p}`); } },
-    control: { kind: "choice", label: "Platform colours", options: [
+    // The marks are re-held on each surface by the readable-text rule (applyInk), which reads the palette.
+    effect: (v, ctx) => { for (const [p, hex] of Object.entries(BRAND_PLATFORM_COLORS)) {
+      if (v === "brand") setProp(`--pc-${p}`, hex); else rmProp(`--pc-${p}`); }
+      applyInk({ get: (k) => (k === "platformPalette" ? v : ctx.get(k)) as never }); },
+    control: { kind: "choice", label: "Platform colors", options: [
       { value: "native", label: siteName() }, { value: "brand", label: "Default" }] } }),
   // Multi-platform "Send to: all" indicator color cycle. prePaint:false — it
   // only gates a CSS animation (no layout/paint flash), so no layout.tsx
@@ -1009,7 +1169,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     control: { kind: "toggle", label: "Fade chat at the top" } }),
   piSat: E({ ls: "chatStyle_piSat", prePaint: true,
     parse: flt(), effect: (v) => setProp("--chat-pi-sat", String(v)),
-    control: sx10("Indic. sat", 0, 20, "×") }),
+    control: pct10("Indic. sat", 0, 20) }),
   piBarW: E({ ls: "chatStyle_piBarW", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--chat-pi-bar-w", v + "px"),
     control: sraw("Bar width", 1, 10, "px") }),
@@ -1028,17 +1188,16 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     effect: (v) => { if ((v as number) < 0) rmProp("--chat-badge-gap"); else setProp("--chat-badge-gap", v + "px"); },
     control: { kind: "slider" as const, label: "Badge gap", min: -1, max: 20,
       toSlider: (v: number) => v, fromSlider: (n: number) => n,
-      display: (v: number) => (v < 0 ? "Auto" : v + "px"),
-      title: "Auto = same as the indicator gap" } }),
+      display: (v: number) => (v < 0 ? "Auto" : v + "px") } }),
   dotScale: E({ ls: "chatStyle_dotScale", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--chat-dot-scale", String(v)),
-    control: sx10("Dot size", 5, 30, "×") }),
+    control: pct10("Dot size", 5, 30) }),
   pfpScale: E({ ls: "chatStyle_pfpScale", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--chat-pfp-scale", String(v)),
-    control: sx10("Avatar size", 5, 30, "×") }),
+    control: pct10("Avatar size", 5, 30) }),
   badgeScale: E({ ls: "chatStyle_badgeScale", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--chat-badge-scale", String(v)),
-    control: sx10("Badge size", 5, 30, "×") }),
+    control: pct10("Badge size", 5, 30) }),
 
   // Tabs
   hideTabBar: E({ ls: "chatStyle_hideTabBar", prePaint: true,
@@ -1077,7 +1236,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   // Overlays (.glass)
   glassColor: E({ ls: "theme_glassColor", prePaint: true,
     parse: str, effect: (_v, ctx) => applyGlassBg(ctx),
-    control: { kind: "color", label: "Tint colour" } }),
+    control: { kind: "color", label: "Tint color" } }),
   glassOpacity: E({ ls: "theme_glassOpacity", prePaint: true,
     parse: flt(), effect: (_v, ctx) => applyGlassBg(ctx),
     control: sx100("Opacity", 0, 100) }),
@@ -1085,7 +1244,7 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   // slider cannot: `blur(0px)` is still a backdrop-filter. The Opacity sliders
   // cannot: at 100% `.glass` still runs its blur over a fully occluded
   // backdrop — glass logic for no reason.
-  glassOn: E({ ls: "theme_glassOn", prePaint: true,
+  glassOn: E({ ls: "theme_glassOn", prePaint: true, phoneValue: true,
     serialize: ser1, parse: bool1, effect: (_v, ctx) => applyGlass(ctx),
     control: { kind: "toggle", label: "Glass blur" } }),
   transparencyOn: E({ ls: "theme_transparencyOn", prePaint: true,
@@ -1099,10 +1258,10 @@ export const ENTRIES: Record<SettingKey, Entry> = {
 
   // Background
   bgStart: E({ ls: "theme_bgStart", prePaint: true,
-    parse: str, effect: (v) => setProp("--bg-body-start", v as string),
+    parse: str, effect: (v, ctx) => { setProp("--bg-body-start", v as string); applyThemeColor(ctx); applyInk(ctx); },
     control: { kind: "color", label: "Background 1" } }),
   bgEnd: E({ ls: "theme_bgEnd", prePaint: true,
-    parse: str, effect: (v) => setProp("--bg-body-end", v as string),
+    parse: str, effect: (v, ctx) => { setProp("--bg-body-end", v as string); applyThemeColor(ctx); applyInk(ctx); },
     control: { kind: "color", label: "Background 2" } }),
   bgDir: E({ ls: "theme_bgDir", prePaint: true,
     parse: oneOf(BG_DIRS), effect: (_v, ctx) => applyPage(ctx),
@@ -1119,20 +1278,26 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   bodyStrength: E({ ls: "theme_bodyStrength", prePaint: true,
     parse: flt((n) => n >= 0 && n <= 1), effect: (_v, ctx) => applyPanel(ctx),
     control: sx100("Body strength", 0, 100) }),
+  // Home's cards and the forum's posts (globals.css "Cards"): the fill, the readable ink on it (the
+  // Donate button's choice, mirrored in the pre-paint) and the mark that re-derives the text ladder.
+  // The swatch shown while empty is today's Home card: white at surface-2 over Background 1.
+  cardColor: E({ ls: "theme_cardColor", prePaint: true,
+    parse: str, effect: (v, ctx) => applyCard(v as string, ctx),
+    control: { kind: "color", label: "Card color", defaultHex: "#1d2130" } }),
 
   // Frame
   frameColor: E({ ls: "theme_frameColor", prePaint: true,
     parse: str, effect: (_v, ctx) => applyFrame(ctx),
-    control: { kind: "color", label: "Border colour" } }),
+    control: { kind: "color", label: "Border color" } }),
   frameOpacity: E({ ls: "theme_frameOpacity", prePaint: true,
     parse: flt(), effect: (_v, ctx) => applyFrame(ctx),
     control: sx100("Opacity", 0, 100) }),
-  frameWidth: E({ ls: "theme_frameWidth", prePaint: true,
+  frameWidth: E({ ls: "theme_frameWidth", prePaint: true, phoneValue: true,
     parse: flt((n) => n >= 0), effect: (v) => setProp("--frame-width", `${v}px`),
     control: sraw("Thickness", 0, 8, "px") }),
 
   // Layout
-  panelGap: E({ ls: "theme_panelGap", prePaint: true,
+  panelGap: E({ ls: "theme_panelGap", prePaint: true, phoneValue: true,
     parse: flt((n) => n >= 0), effect: (v) => setProp("--panel-gap", `${v}px`),
     control: sraw("Panel gap", 0, 32, "px") }),
   // Rounded corners — OFF by default (square). On => remove `panels-square` so
@@ -1140,6 +1305,31 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   roundedCorners: E({ ls: "theme_roundedCorners", prePaint: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("panels-square", !(v as boolean)),
     control: { kind: "toggle", label: "Rounded corners" } }),
+
+  // Windows — floating windows (and dialogs) and sliding windows (a phone's, or "Slide into chat").
+  // Each writes one property globals.css "Window look" reads; the shadows are a strength (×) the
+  // stylesheet multiplies into each kind's own shadow, so ×1 is exactly today's.
+  winBorderColor: E({ ls: "theme_winBorderColor", prePaint: true,
+    parse: str, effect: (_v, ctx) => applyWinBorder(ctx),
+    control: { kind: "color", label: "Window border color" } }),
+  winBorderOpacity: E({ ls: "theme_winBorderOpacity", prePaint: true,
+    parse: flt((n) => n >= 0 && n <= 1), effect: (_v, ctx) => applyWinBorder(ctx),
+    control: sx100("Window border opacity", 0, 100) }),
+  winBorderWidth: E({ ls: "theme_winBorderWidth", prePaint: true, phoneValue: true,
+    parse: flt((n) => n >= 0 && n <= 8), effect: (v) => setProp("--win-border-width", `${v}px`),
+    control: sraw("Window border thickness", 0, 8, "px") }),
+  winRadius: E({ ls: "theme_winRadius", prePaint: true, phoneValue: true,
+    parse: flt((n) => n >= 0 && n <= 32), effect: (v) => setProp("--win-radius", `${v}px`),
+    control: sraw("Window corners", 0, 32, "px") }),
+  winFloatShadow: E({ ls: "theme_winFloatShadow", prePaint: true,
+    parse: flt((n) => n >= 0 && n <= 2), effect: (v) => setProp("--win-float-shadow-k", String(v)),
+    control: sx100("Floating window shadow", 0, 200) }),
+  winSlidePad: E({ ls: "theme_winSlidePad", prePaint: true, phoneValue: true,
+    parse: flt((n) => n >= 0 && n <= 32), effect: (v) => setProp("--win-slide-pad", `${v}px`),
+    control: sraw("Sliding window padding", 0, 32, "px") }),
+  winSlideShadow: E({ ls: "theme_winSlideShadow", prePaint: true,
+    parse: flt((n) => n >= 0 && n <= 2), effect: (v) => { setProp("--win-slide-dim-k", String(v)); cls("win-dim-off", v === 0); },
+    control: sx100("Dim the chat behind sliding windows", 0, 200) }),
 
   // Shell chrome typography — the app frame OUTSIDE the chat message body: the
   // Live/Matrix tabs, the site-name wordmark, the video title and the action
@@ -1151,27 +1341,42 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   shellFont: E({ ls: "shell_font", prePaint: true,
     parse: parseFont, effect: (v) => setProp("--shell-font", v as string),
     control: { kind: "font", label: "Font" } }),
-  tabSize: E({ ls: "shell_tabSize", prePaint: true,
+  tabSize: E({ ls: "shell_tabSize", prePaint: true, phoneValue: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--tab-size", `calc(0.875rem * ${v})`),
-    control: sx10("Tab size", 5, 20, "×") }),
-  wordmarkSize: E({ ls: "shell_wordmarkSize", prePaint: true,
+    control: pct10("Tab size", 5, 20) }),
+  wordmarkSize: E({ ls: "shell_wordmarkSize", prePaint: true, phoneValue: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--wordmark-size", `calc(0.875rem * ${v})`),
-    control: sx10("Wordmark size", 5, 24, "×") }),
-  titleSize: E({ ls: "shell_titleSize", prePaint: true,
+    control: pct10("Wordmark size", 5, 24) }),
+  titleSize: E({ ls: "shell_titleSize", prePaint: true, phoneValue: true,
     parse: flt((n) => n > 0), effect: (v) => setProp("--title-size", `calc(0.875rem * ${v})`),
-    control: sx10("Title size", 5, 20, "×") }),
+    control: pct10("Title size", 5, 20) }),
+  // The page and window scales (globals.css "Text scales"): the size is the scope's factor on every
+  // text step under it; the font marks <html> so the stylesheet names a family only while one is
+  // picked (Default leaves each page's fonts — the chat font on posts and stories — as they were).
+  pageFont: E({ ls: "shell_pageFont", prePaint: true,
+    parse: parseFont, effect: (v) => scopeFont("page", v as string),
+    control: { kind: "font", label: "Font" } }),
+  pageSize: E({ ls: "shell_pageSize", prePaint: true, phoneValue: true,
+    parse: flt((n) => n > 0), effect: (v) => setProp("--page-scale", String(v)),
+    control: pct10("Text size", 8, 20) }),
+  windowFont: E({ ls: "shell_windowFont", prePaint: true,
+    parse: parseFont, effect: (v) => scopeFont("window", v as string),
+    control: { kind: "font", label: "Font" } }),
+  windowSize: E({ ls: "shell_windowSize", prePaint: true, phoneValue: true,
+    parse: flt((n) => n > 0), effect: (v) => setProp("--window-scale", String(v)),
+    control: pct10("Text size", 8, 15) }),
 
   // Low power: the switch's logic lives in lowPower.ts; ChatSettings renders it
   // (control kind "lowPower"). lowPowerPrev is its memory — a comma list of
   // registry keys — and has no menu row of its own.
-  lowPower: E({ ls: "chatStyle_lowPower", prePaint: false,
+  lowPower: E({ ls: "chatStyle_lowPower", prePaint: false, deviceChoice: true,
     serialize: ser1, parse: bool1,
     control: { kind: "lowPower", label: "Low power" } }),
   // `str` is fine here even though it folds "" to null: lowPowerPrev's own
   // DEFAULT is "" too, so a stored empty string and a missing/invalid one
   // parse to the identical value (settingsDefaults.test.ts bans an inline
   // arrow as a parser — every validator must be a named helper).
-  lowPowerPrev: E({ ls: "chatStyle_lowPowerPrev", prePaint: false,
+  lowPowerPrev: E({ ls: "chatStyle_lowPowerPrev", prePaint: false, deviceChoice: true,
     parse: str,
     control: { kind: "lowPower", label: "Low power memory" } }),
 
@@ -1227,25 +1432,42 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   // --mx-font-size, which the community's `.mx-scope` root takes as its chat size; phoneEdgeToEdge
   // marks <html> and the phone rule drops the panel gap and frame. The Return key is read by
   // MatrixInput at the key press (useSetting).
-  communityPhoneText: E({ ls: "chatStyle_mxPhoneText", prePaint: true,
+  communityPhoneText: E({ ls: "chatStyle_mxPhoneText", prePaint: true, deviceChoice: true,
     parse: oneOf(["chat", "16"] as const),
     effect: (v) => { if (v === "16") setProp("--mx-font-size", "1rem"); else rmProp("--mx-font-size"); },
     control: { kind: "choice", label: "Community text", options: [
       { value: "chat", label: "Same as chat" }, { value: "16", label: "16 px" }] } }),
-  phoneEdgeToEdge: E({ ls: "theme_phoneEdgeToEdge", prePaint: true,
-    serialize: ser1, parse: bool1, effect: (v) => cls("phone-edge", v as boolean),
+  phoneEdgeToEdge: E({ ls: "theme_phoneEdgeToEdge", prePaint: true, deviceChoice: true,
+    serialize: ser1, parse: bool1, effect: (v, ctx) => { cls("phone-edge", v as boolean); applyThemeColor(ctx); },
     control: { kind: "toggle", label: "Edge to edge" } }),
   communityReturnKey: E({ ls: "chatStyle_mxReturnKey", prePaint: false, behavior: true,
     parse: oneOf(["send", "newline"] as const),
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_mxReturnKey" })),
     control: { kind: "choice", label: "Return key", options: [
       { value: "send", label: "Sends" }, { value: "newline", label: "New line" }] } }),
+  // Home's cards — order, size in cells, folds, each card's settings and choices
+  // (features/home/widgetLayout.ts, "2:"). Set by Home's Edit layout, never a menu row. Behavior,
+  // so Reset, presets and house looks leave it; it syncs per device class (a phone and a computer
+  // keep their own). Not prePaint: the cookie mirror lets the server draw it (homeLayoutCookie.ts),
+  // so the effect keeps that cookie current.
+  homeGrid: E({ ls: "home_grid", prePaint: false, behavior: true,
+    // The cookie carries what the client will draw: the saved value, else (never saved under this
+    // key) the layout from before the grid, else nothing (homeLayoutCookie.ts mirrorHomeLayoutCookie).
+    parse: str, effect: () => mirrorHomeLayoutCookie(settingGet("home_grid"), settingGet("home_layout")),
+    control: { kind: "memory", label: "Home layout" } }),
+  // The layout from before the grid ("1:"): kept so a page from before the grid and the account
+  // sync keep their own copy; this code only reads it, as homeGrid's fallback, and never writes it
+  // (an old page reading "2:" here would write "1:" over it — task 102, after the review).
+  homeLayout: E({ ls: "home_layout", prePaint: false, behavior: true,
+    parse: str,
+    control: { kind: "memory", label: "Home layout (before the grid)" } }),
 };
 
 export const SETTING_KEYS = Object.keys(ENTRIES) as SettingKey[];
 /** Every setting that is part of a LOOK — what Reset restores and a preset slot or
- *  house look carries. Behavior settings are left out. */
-export const LOOK_KEYS = SETTING_KEYS.filter((k) => !ENTRIES[k].behavior);
+ *  house look carries. Behavior, a device's own choices and the never-synced device settings are
+ *  left out: one predicate, read from each entry. */
+export const LOOK_KEYS = SETTING_KEYS.filter((k) => !ENTRIES[k].behavior && !ENTRIES[k].deviceChoice && !ENTRIES[k].deviceLocal);
 /** Behavior settings that /chat and the OBS page never offer (the device-local
  *  one, Chat history length, has its own window control). On those pages they are
  *  read from the SITE's key, never an "ov:" copy — see settingGet. The pre-paint
@@ -1274,10 +1496,18 @@ export function serializeValue<K extends SettingKey>(key: K, v: Values[K]): stri
 // DEFAULT, not override — unlike the panel float, which is unreachable on
 // phones and is therefore a plain media query in globals.css rather than an
 // entry here.
-const MOBILE_DEFAULTS: Partial<Values> = { shadowOn: false, glassOn: false };
+// playerAutoPip is ON on phones and needs NO pre-paint mirror: it is not a
+// pre-paint key (nothing paints from it; the player applies it in an effect).
+const MOBILE_DEFAULTS: Partial<Values> = { shadowOn: false, glassOn: false, playerAutoPip: true };
 
-/** The default for `key` on THIS device — DEFAULTS unless the map overrides. */
+// The installed app is edge to edge unless the viewer switched it off; a browser tab keeps
+// DEFAULTS. Mirrored in the layout.tsx pre-paint; statusBar.test.ts runs both.
+const STANDALONE_DEFAULTS: Partial<Values> = { phoneEdgeToEdge: true };
+
+/** The default for `key` on THIS device — DEFAULTS unless a map overrides. */
 export function defaultFor<K extends SettingKey>(key: K): Values[K] {
+  const s = STANDALONE_DEFAULTS as Record<string, unknown>;
+  if (key in s && typeof window !== "undefined" && window.matchMedia?.(Q_STANDALONE).matches) return s[key] as Values[K];
   const m = MOBILE_DEFAULTS as Record<string, unknown>;
   return (deviceClass() === "mobile" && key in m ? m[key] : DEFAULTS[key]) as Values[K];
 }

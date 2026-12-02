@@ -175,7 +175,7 @@ test("wiring: the page seeds the snapshot; StreamView reads it once and filters 
   assert.match(page, /initialLiveness=\{status\?\.liveness \?\? \{ at: 0, platforms: \{\} \}\}/);
   const view = read("app/components/StreamView.tsx");
   assert.equal(view.match(/usePlatformStates\(/g)?.length, 1, "called once");
-  assert.match(view, /const platforms = usePlatformStates\(initialLiveness, liveness\);/);
+  assert.match(view, /const platforms = usePlatformStates\(initialLiveness, liveness, !\(!live && shownCommunity\)\);/);
   assert.match(view, /liveSourcesLive\(liveSourcesOn\(embedsOffKey \? embedsOffKey\.split\(","\) : \[\], setUpList\), platforms\)/);
   assert.match(view, /liveCard=\{liveCard\}/);
   assert.match(view, /liveCardReason\(liveSourcesOn\(\[\], setUpList\), liveOn, platforms\)/);

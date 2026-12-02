@@ -23,10 +23,17 @@ test("the header builder derives type AND disposition from the upstream response
   assert.match(src, /\.\.\.MEDIA_SAFETY_HEADERS,/);
 });
 
-test("both relays use the builder, and no other path picks a type", () => {
+test("every relay uses the builder (the token retry, the upstream, the signed-out forum fallback), and no other path picks a type", () => {
   const relays = src.match(/relayMedia\(\w+, \{\s*maxBytes: MEDIA_MAX_BYTES, headers: [^,]+,/g) ?? [];
-  assert.equal(relays.length, 2);
-  assert.match(relays[0]!, /headers: mediaHeaders\(retry\),/);
-  assert.match(relays[1]!, /headers: mediaHeaders\(upstream\),/);
+  assert.equal(relays.length, 3);
+  // The signed-out forum fallback comes FIRST (no token: the other paths can only fail on this
+  // homeserver), with the same headers kept a minute; then the token retry and the upstream.
+  assert.match(relays[0]!, /headers: forumMediaHeaders\(forum\),/);
+  assert.match(relays[1]!, /headers: mediaHeaders\(retry\),/);
+  assert.match(relays[2]!, /headers: mediaHeaders\(upstream\),/);
+  assert.match(src, /const forumMediaHeaders = \(upstream: Response\): Record<string, string> => \(\{ \.\.\.mediaHeaders\(upstream\), "Cache-Control": FORUM_MEDIA_CACHE \}\);/);
+  assert.match(src, /const FORUM_MEDIA_CACHE = "private, max-age=60";/);
+  assert.ok(src.indexOf("forumReader.media(") > 0 && src.indexOf("forumReader.media(") < src.indexOf("for (const url of tryUrls)"),
+    "signed out, the reader is asked before the paths that can only fail");
   assert.equal(src.match(/proxiedContentType\(/g)?.length, 1);
 });

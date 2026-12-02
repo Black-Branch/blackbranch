@@ -8,10 +8,23 @@
 // 0.54, top 1.00, bottom 1.00 of a pixel. Its width was a fixed px while the picture scaled, and
 // it sat OUTSIDE the box, so a right-margin term had to make room for it on one side only.
 //
-// Now: one rule draws the ring INSIDE the picture's own box (an outline inset by exactly its
-// width) on a box snapped to whole pixels, and the width is × the same slider as the picture.
+// Then: one rule draws the ring on the picture's own box (an outline, not a shadow) on a box snapped
+// to whole pixels, and the width is × the same slider as the picture.
 // Real-browser execution (Chromium + Firefox, 1× and 2×, sizes 1×/1.4×/2×): every side within
 // 0.05px of the others — the look script in the report.
+//
+// Task 33 (k, 2026-11-08) "the pfp sometimes bleeds past the new platform-coloured border": with the
+// ring's OUTER edge exactly on the picture's edge, both edges are anti-aliased in the same device
+// pixels, so the picture shows through the ring's soft outer edge. Measured (the look script
+// the look harness script `33-ring.mjs` (the briefs cache, outside the repo), pure-red picture, pure-green ring, blue page;
+// Chromium + Firefox at 390 DPR 2/3 and 1280 DPR 1/1.25/1.5/2; every scale step, ring 1–5px, the
+// Avatar-size slider 0.5–3.0, four sub-pixel placements): the picture reached past the ring in all
+// 14,880 drawn avatars, up to 86% picture colour in the ring's outermost pixel (Firefox), 29% at the
+// reporter's own settings. Clipping the picture inside the ring (a border, padding, or the picture
+// inset) stopped the bleed but brought #233's lopsided ring back at 125%/150% scaling (up to 1.1px,
+// Firefox): the inner box is snapped to device pixels on its own. So the ring stays ONE outline on
+// the picture's own box (concentric by construction) and moves out by one pixel: its outer edge sits
+// 1px past the picture, so the picture's soft edge lies under the ring, never past it.
 //
 // Run: env -u DATABASE_URL systemd-run --user --scope -p MemoryMax=8G node --test app/lib/avatarRing.test.ts
 import "./testInstallValues.ts";
@@ -54,12 +67,34 @@ const ringRule = () => /\.chat-pfp-ring-on \.chat-pfp-ring-el \{([^}]*)\}/.exec(
 
 // ── The defect, reproduced at the source ─────────────────────────────────────
 
-test("the ring is drawn on the picture's own box, inset by exactly its width (concentric by construction)", () => {
+test("the ring is ONE outline on the picture's own box (concentric by construction), its outer edge 1px past the picture", () => {
   const rule = ringRule();
   assert.ok(rule, "one rule draws the ring");
   assert.match(rule, /outline: var\(--avatar-ring-w\) solid var\(--ring-c\);/);
-  assert.match(rule, /outline-offset: calc\(-1 \* var\(--avatar-ring-w\)\);/,
-    "the ring's outer edge is the picture's edge and its inner edge is its width in — the same centre at every size");
+  assert.match(rule, /outline-offset: calc\(1px - var\(--avatar-ring-w\)\);/,
+    "task 33: the outer edge 1px outside the picture, so the picture's anti-aliased edge lies under the ring");
+  assert.doesNotMatch(rule, /outline-offset: calc\(-1 \* var\(--avatar-ring-w\)\)/, "the edge-on-edge offset (the bleed) is gone");
+  // The measured alternatives that brought #233's lopsided ring back: the picture must not be inset.
+  assert.doesNotMatch(rule, /\b(padding|border|clip-path|box-shadow)\s*:/, "no inset picture, no second ring geometry");
+});
+
+// Task 33, constructed (not scanned): evaluate the offset for every width the setting × slider can make.
+function ringEdges(widthPx: number) {
+  const offset = /outline-offset: calc\((-?\d+(?:\.\d+)?)px - var\(--avatar-ring-w\)\);/.exec(ringRule());
+  assert.ok(offset, "the offset is a px allowance minus the ring width");
+  const inner = Number(offset[1]) - widthPx; // outline-offset: where the ring starts, relative to the box edge
+  return { inner, outer: inner + widthPx };
+}
+
+test("task 33: at every ring width the picture's edge pixel is covered — the ring starts inside the box and ends 1px outside it", () => {
+  for (let setting = 1; setting <= 5; setting++) {
+    for (let tenths = 5; tenths <= 30; tenths++) {
+      const w = Math.max(1, Math.round((setting * tenths) / 10)); // the rule's max(1px, round(setting × slider, 1px))
+      const e = ringEdges(w);
+      assert.equal(e.outer, 1, `ring ${w}px: its outer edge is exactly 1px past the picture`);
+      assert.ok(e.inner <= 0, `ring ${w}px: it starts at or inside the picture's edge (${e.inner}px)`);
+    }
+  }
 });
 
 test("the ring's width follows the picture's size: × the same Avatar-size slider, whole pixels, never under 1px", () => {
@@ -79,13 +114,6 @@ for (const [what, msg] of [["a picture", line(1, { avatarUrl: "https://cdn.examp
     await m.unmount();
   });
 }
-
-test("vacuity: the ring rule sits after the .avatar rule it draws on, and the old ring variable is gone", () => {
-  const avatarAt = css.indexOf(".avatar {");
-  const ringAt = css.indexOf(".chat-pfp-ring-on .chat-pfp-ring-el {");
-  assert.ok(avatarAt > 0 && ringAt > avatarAt, `.avatar at ${avatarAt}, the ring at ${ringAt}`);
-  assert.doesNotMatch(css, /--chat-pfp-ring:/, "the outer-ring variable (and its margin term) is retired");
-});
 
 // ── Restart and retry ────────────────────────────────────────────────────────
 
@@ -111,4 +139,26 @@ test("retry: ring off then on again draws the same ring at the new width", () =>
   assert.ok(html.classList.contains("chat-pfp-ring-on"), "on again");
   assert.equal(html.style.getPropertyValue("--chat-pfp-ring-w"), "1px", "the width the ring reads is the last one chosen");
   applyEffect("pfpRing", false, ctx);
+});
+
+test("task 33 retry: changing the ring width (1 → 3 → 1px) keeps the same 1px allowance outside the picture", () => {
+  const ctx = { get: <K extends keyof typeof DEFAULTS>(k: K) => DEFAULTS[k] };
+  applyEffect("pfpRing", true, ctx);
+  for (const w of [1, 3, 1]) {
+    applyEffect("pfpRingWidth", w, ctx);
+    const px = Number.parseFloat(html.style.getPropertyValue("--chat-pfp-ring-w"));
+    assert.equal(px, w, "the width the rule reads is the one just chosen");
+    assert.equal(ringEdges(px).outer, 1, `ring ${w}px: still 1px past the picture`);
+  }
+  applyEffect("pfpRing", false, ctx);
+});
+
+// ── Vacuity anchor (last in the file) ────────────────────────────────────────
+
+test("vacuity: the ring rule sits after the .avatar rule it draws on, the old ring variable is gone, and this file ran to its end", () => {
+  const avatarAt = css.indexOf(".avatar {");
+  const ringAt = css.indexOf(".chat-pfp-ring-on .chat-pfp-ring-el {");
+  assert.ok(avatarAt > 0 && ringAt > avatarAt, `.avatar at ${avatarAt}, the ring at ${ringAt}`);
+  assert.doesNotMatch(css, /--chat-pfp-ring:/, "the outer-ring variable (and its margin term) is retired");
+  assert.ok(ringRule().length > 40, "the ring rule the scans read is the real one, not an empty match");
 });

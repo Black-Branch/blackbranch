@@ -1,11 +1,14 @@
 import { type NextRequest } from "next/server";
-import { requireAdminMutation, writeInstanceValue, clearInstanceValue, refindDerivedIds } from "@/app/lib/instanceAdminServer";
+import { requireAdminMutation, writeInstanceValue, clearInstanceValue, refindDerivedIds, webLockRefusal } from "@/app/lib/instanceAdminServer";
 import { instanceBool, reloadInstanceConfig } from "@/app/lib/instanceConfigServer";
 import { requestRenderFor } from "@/app/lib/hostRequests";
 import pool from "@/lib/db";
 import { paymentConfirmParam, paymentSwitchClear, paymentSwitchOff, paymentSwitchRefusal } from "@/app/lib/paymentSwitch";
 import { entitledCountFor } from "@/app/lib/subscriptions/entitlement";
 import { afterSpotlightSave } from "@/app/lib/spotlightServer";
+import { OWNER_KEYS } from "@/app/lib/announce/announceMe";
+import { meRefusalFor } from "@/app/lib/announce/announceSnapshot";
+import { announceAsEdit } from "@/app/lib/announce/announceServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,6 +16,8 @@ export const dynamic = "force-dynamic";
 // PUT    /api/admin/instance/<key>  { value }  — store a value (a credential is encrypted by
 //                                                stream-api, the one writer)
 // DELETE /api/admin/instance/<key>             — back to the default (env still wins)
+// A value the server's environment sets is locked: the writers refuse it (409, serverLock.ts says
+// where); DELETE may still remove a stored value that the environment hides.
 // ADMIN ONLY and SAME-ORIGIN ONLY, checked here. The answer is status, never the value.
 // `updated_by` is the admin's own Matrix id — taken from the session, never from the body.
 // A setting the host renders (federation, sign-up) also asks the bundle's host to re-render, so it
@@ -23,8 +28,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ key:
   const admin = await requireAdminMutation(req);
   if (admin instanceof Response) return admin;
   const name = decodeURIComponent((await params).key);
+  // Posting as an admin's own account: what is said under their name is theirs to change.
+  const notYours = OWNER_KEYS.has(name) ? await meRefusalFor(admin, "change") : null;
+  if (notYours) return Response.json({ error: notYours }, { status: 403, headers: { "Cache-Control": "no-store" } });
   const body = (await req.json().catch(() => null)) as { value?: unknown; confirm?: unknown } | null;
   if (!body || !("value" in body)) return Response.json({ error: "value is required" }, { status: 400 });
+  // Locked by web's own environment: refused before Post as or a payment switch does anything
+  // first (the writer asks again, and stream-api asks its own and stream-ingest's).
+  const lock = webLockRefusal(name);
+  if (lock) return Response.json(lock.body, { status: lock.status, headers: { "Cache-Control": "no-store" } });
+  // Post as: leaving "me" ends the kept session first; "me" itself only by Use my account.
+  if (name === "announce.as") {
+    const refused = await announceAsEdit(body.value, admin);
+    if (refused) return Response.json(refused.body, { status: refused.status, headers: { "Cache-Control": "no-store" } });
+  }
   // Switching a payment provider off ends its subscribers' perks while it keeps charging them:
   // refused until the request confirms the count the panel showed (paymentSwitch.ts).
   const off = paymentSwitchOff(name, body.value);
@@ -49,6 +66,13 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ k
   const admin = await requireAdminMutation(req);
   if (admin instanceof Response) return admin;
   const name = decodeURIComponent((await params).key);
+  const notYours = OWNER_KEYS.has(name) ? await meRefusalFor(admin, "change") : null;
+  if (notYours) return Response.json({ error: notYours }, { status: 403, headers: { "Cache-Control": "no-store" } });
+  // Clearing Post as is choosing its default, Me: only by Use my account.
+  if (name === "announce.as") {
+    const refused = await announceAsEdit(undefined, admin);
+    if (refused) return Response.json(refused.body, { status: refused.status, headers: { "Cache-Control": "no-store" } });
+  }
   // "Clear saved" on a payment switch that is on can switch it off (the default is off on a new
   // install): the same confirm as switching it off, the count carried as ?confirm=N.
   const off = paymentSwitchClear(name, instanceBool(name));

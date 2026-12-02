@@ -107,7 +107,13 @@ mx_render_signin() {
     case "$s" in
       GOOGLE) echo "      human_name: 'Google'"; echo "      brand_name: google"; echo '      issuer: "https://accounts.google.com"' ;;
       DISCORD) echo "      human_name: 'Discord'"; echo "      brand_name: discord"; echo '      issuer: "https://discord.com"' ;;
-      TWITCH) echo "      human_name: 'Twitch'"; echo '      issuer: "https://id.twitch.tv/oauth2"' ;;
+      TWITCH)
+        echo "      human_name: 'Twitch'"; echo '      issuer: "https://id.twitch.tv/oauth2"'
+        # Twitch answers the token request with its scope as a LIST; MAS reads only RFC 6749's string,
+        # so every Twitch callback failed (a 500). stream-api relays the request to Twitch and hands the
+        # answer back with the list made a string (stream-api/twitch-signin-relay.js; it relays only
+        # this install's own Twitch client id and secret). MAS still checks Twitch's id token itself.
+        echo '      token_endpoint: "http://stream-api:3001/signin/twitch/token"' ;;
       OIDC)
         host="${MX_SIGNIN_OIDC_ISSUER#*://}"; host="${host%%/*}"
         echo "      human_name: $(mx_yaml_single "${MX_SIGNIN_OIDC_NAME:-$host}")"
@@ -351,6 +357,14 @@ retention:
   allowed_lifetime_max: ${cap}d
 EOF
   fi
+  cat <<'EOF'
+# Notifications: the site's push gateway is told who wrote and where, never what — no message
+# content leaves the homeserver in a push (the gateway shows none either way). The gateway is
+# reached by the site's PUBLIC name, so no IP allowlist is ever written here: Synapse's list is
+# global — it would open that address to every pusher anyone registers, and to federation.
+push:
+  include_content: false
+EOF
   cat <<EOF
 experimental_features:
   # Extended profile fields: the username colour.
@@ -583,6 +597,11 @@ EOF
   if [ -n "${MX_CLIENT_NAME:-}" ]; then echo "    client_name: \"$MX_CLIENT_NAME\""; fi
   if [ -n "${MX_CLIENT_URI:-}" ]; then echo "    client_uri: \"$MX_CLIENT_URI\""; fi
   cat <<EOF
+# MAS's own page templates (1.26.0) with the lines Black Branch adds — a person who already has an
+# account is offered "sign in to it" instead of a second account. Every render copies them into this
+# config folder (mx_install_mas_templates), so an update carries them with the release.
+templates:
+  path: "/config/templates"
 # The same client may use the admin API (scope urn:mas:admin): self-serve "Delete my account"
 # deactivates the person's Matrix account with erase.
 policy:
@@ -637,6 +656,14 @@ mx_ooye_user_regex() { local s="${MX_SERVER_NAME//./\\.}"; printf '@%s.*:%s' "$M
 mx_ooye_alias_regex() { local s="${MX_SERVER_NAME//./\\.}"; printf '#%s.*:%s' "$MX_OOYE_PREFIX" "$s"; }
 mx_ooye_sender() { printf '@%sbot:%s' "$MX_OOYE_PREFIX" "$MX_SERVER_NAME"; }
 mx_json_bs() { local s="$1"; printf '%s' "${s//\\/\\\\}"; }
+# The media janitor's view of the bridge (install/ooye/janitor.js readAccounts): the registration's bot
+# name, user namespace and server name, from the same values mx_render_appservice_ooye uses — and
+# NOTHING else. Never the registration itself: that holds the bridge's application-service token.
+mx_render_janitor_accounts() {
+  mx_require MX_SERVER_NAME || return 1
+  printf '{"sender_localpart":"%sbot","namespaces":{"users":[{"exclusive":true,"regex":"%s"}]},"ooye":{"server_name":"%s"}}\n' \
+    "$MX_OOYE_PREFIX" "$(mx_json_bs "$(mx_ooye_user_regex)")" "$MX_SERVER_NAME"
+}
 mx_render_appservice_ooye() { # mx_render_appservice_ooye [synapse]
   mx_require MX_SERVER_NAME MX_OOYE_AS_TOKEN MX_OOYE_HS_TOKEN MX_OOYE_BRIDGE_ORIGIN || return 1
   [[ "$MX_SERVER_NAME" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || { mx_die "MX_SERVER_NAME must be a host name like example.com"; return 1; }
@@ -660,18 +687,50 @@ mx_render_appservice_ooye() { # mx_render_appservice_ooye [synapse]
 }
 
 # MAS's signing keys: generated ONCE by MAS itself (`config generate`), only its `keys:` list kept.
-# mx_generate_mas_keys <mas image> <file> — never overwrites an existing file.
+# mx_generate_mas_keys <mas image> <file> — never overwrites an existing file. A run that gives no keys
+# is tried once more; each failure says why (Docker's exit status, the last lines of its stderr: never
+# stdout, which holds the keys).
 mx_generate_mas_keys() {
-  local image="$1" out="$2" tmp
+  local image="$1" out="$2" tmp err try rc why=""
   [ -s "$out" ] && return 0
   tmp=$(mktemp "$(dirname "$out")/.mas-keys.XXXXXX")
+  err=$(mktemp "$(dirname "$out")/.mas-keys-err.XXXXXX")
   chmod 600 "$tmp"
-  docker run --rm "$image" config generate 2>/dev/null \
-    | awk '/^secrets:/{s=1; next} s && /^[^ ]/{s=0} s && /^  keys:/{k=1; print; next} s && k && /^  [^ -]/{k=0} s && k {print}' > "$tmp"
-  if ! grep -q '^  keys:$' "$tmp" || ! grep -q 'PRIVATE KEY-----' "$tmp"; then
-    rm -f "$tmp"; mx_die "MAS key generation produced no keys"; return 1
-  fi
-  mv -f "$tmp" "$out"
+  for try in 1 2; do
+    if docker run --rm "$image" config generate 2>"$err" \
+      | awk '/^secrets:/{s=1; next} s && /^[^ ]/{s=0} s && /^  keys:/{k=1; print; next} s && k && /^  [^ -]/{k=0} s && k {print}' > "$tmp"
+    then rc=0; else rc=$?; fi
+    if grep -q '^  keys:$' "$tmp" && grep -q 'PRIVATE KEY-----' "$tmp"; then
+      rm -f "$err"; mv -f "$tmp" "$out"; return 0
+    fi
+    why="docker exited $rc: $(grep -v '^[[:space:]]*$' "$err" | tail -n 3 | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-400)"
+    why="${why% }"
+    [ "$try" = 2 ] || printf 'render: MAS key generation gave no keys (%s): trying once more\n' "$why" >&2
+  done
+  rm -f "$tmp" "$err"; mx_die "MAS key generation produced no keys, twice (the last: $why)"; return 1
+}
+
+# MAS's page templates the config names (templates.path, mx_render_mas): MAS 1.26.0's own folder
+# with the lines Black Branch adds, kept in this release at install/matrix/mas-templates (each added
+# line is marked {#bb#}; mas-templates.sha256 holds the untouched originals, checked by a test).
+# mx_install_mas_templates <dest> [uid] — <dest> becomes an exact copy (a file the release no longer
+# has goes too). Built beside it and swapped in, so MAS never reads half a folder. Prints
+# "written" or "unchanged"; MAS reads its templates when it starts, so a caller restarts it on
+# "written".
+MX_MAS_TEMPLATES_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mas-templates"
+mx_install_mas_templates() {
+  local dest="$1" uid="${2:-}" src="$MX_MAS_TEMPLATES_SRC" tmp
+  [ -f "$src/pages/login.html" ] || { mx_die "the MAS templates are missing from this release ($src)"; return 1; }
+  if [ -d "$dest" ] && diff -rq "$src" "$dest" >/dev/null 2>&1; then echo unchanged; return 0; fi
+  tmp="$(dirname "$dest")/.$(basename "$dest").new"
+  rm -rf "$tmp" "$dest.old"
+  cp -R "$src" "$tmp" || { rm -rf "$tmp"; mx_die "could not copy the MAS templates"; return 1; }
+  find "$tmp" -type d -exec chmod 755 {} + && find "$tmp" -type f -exec chmod 644 {} +
+  if [ -n "$uid" ] && [ "$(id -u)" = 0 ]; then chown -R "$uid:$uid" "$tmp" || { rm -rf "$tmp"; mx_die "could not hand the MAS templates to uid $uid"; return 1; }; fi
+  if [ -e "$dest" ]; then mv -f "$dest" "$dest.old" || { rm -rf "$tmp"; return 1; }; fi
+  mv -f "$tmp" "$dest" || { [ -e "$dest.old" ] && mv -f "$dest.old" "$dest"; rm -rf "$tmp"; return 1; }
+  rm -rf "$dest.old"
+  echo written
 }
 
 # The router lines for the homeserver's hostname, inside its site block. Reads: MX_FEDERATION,

@@ -11,9 +11,11 @@ const src = stripComments(readFileSync(join(import.meta.dirname, "route.ts"), "u
 const img = stripComments(readFileSync(join(import.meta.dirname, "image", "[id]", "[file]", "route.ts"), "utf8"));
 const get = src.slice(src.indexOf("export async function GET("), src.indexOf("export async function POST("));
 
-test("GET never inlines a stored image again — every imageUrl goes through publicBadgeImageUrl", () => {
-  assert.match(get, /imageUrl: publicBadgeImageUrl\(Number\(d\.id\), d\.image_url\)/);
-  assert.doesNotMatch(get, /imageUrl: d\.image_url/, "the raw data URI is back in the polled map");
+test("GET never inlines a stored image again — every imageUrl goes through publicBadgeImageUrl (in the shared builder)", () => {
+  assert.match(get, /buildBadgesBody\(await getBadgeSnapshot\(\)/, "GET builds the map with the one builder (badgesBody.ts)");
+  const builder = stripComments(readFileSync(join(import.meta.dirname, "..", "..", "lib", "badgesBody.ts"), "utf8"));
+  assert.match(builder, /imageUrl: publicBadgeImageUrl\(Number\(d\.id\), d\.image_url\)/);
+  assert.doesNotMatch(builder + get, /imageUrl: d\.image_url/, "the raw data URI is back in the polled map");
 });
 
 test("GET answers with a strong ETag, private no-cache, and a bodiless 304 on a match", () => {

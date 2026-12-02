@@ -179,7 +179,7 @@ export const SOURCE_META: Record<LiveSource | "community", { label: string; plat
   youtube:     { label: "YouTube",          platform: "youtube" },
   twitch:      { label: "Twitch",           platform: "twitch" },
   kick:        { label: "Kick",             platform: "kick" },
-  community:   { label: "Community",        platform: "community" },
+  community:   { label: "Featured",         platform: "community" },
 };
 
 /**

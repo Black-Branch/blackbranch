@@ -4,7 +4,7 @@
 // Does nothing at all unless the per-device switch is on. MEASUREMENT ONLY: nothing here touches
 // playback.
 import { useEffect, useRef, type RefObject } from "react";
-import { PlayerDebugLog, PLAYER_DEBUG_KEY, readPlayerDebugSwitch, remountCause, type PlayerInputs } from "@/app/lib/playerDebug";
+import { PlayerDebugLog, PLAYER_DEBUG_KEY, readPlayerDebugSwitch, remountCause, mediaDebugKind, visibilityDetail, type PlayerInputs } from "@/app/lib/playerDebug";
 import { reportClientError } from "@/app/lib/clientError";
 import { lsGet, lsRemove, lsSet } from "@/app/lib/safeLocalStorage";
 import { DEBUG_FLAGS_ON } from "@/app/lib/debugFlags";
@@ -51,7 +51,10 @@ function record(l: PlayerDebugLog, kind: string, detail = "") {
   reportClientError("player", err);
 }
 
-const MEDIA_EVENTS = ["loadstart", "emptied", "play", "playing", "pause", "waiting", "stalled", "ended", "error", "volumechange"] as const;
+const MEDIA_EVENTS = [
+  "loadstart", "emptied", "play", "playing", "pause", "waiting", "stalled", "ended", "error", "volumechange",
+  "enterpictureinpicture", "leavepictureinpicture",
+] as const;
 
 /** `src` is what the box is showing (playerSrcFor) — logged on every change. `inputs` is what the
  *  box is keyed on; a remount's row names the ones that changed since its last life. */
@@ -88,7 +91,7 @@ export function usePlayerDebug(boxRef: RefObject<HTMLElement | null>, src: strin
         return;
       }
       if (!muted.has(v)) muted.set(v, v.muted);
-      record(l, e.type, `t=${v.currentTime.toFixed(1)} ready=${v.readyState}`);
+      record(l, mediaDebugKind(e.type, document.visibilityState === "hidden"), `t=${v.currentTime.toFixed(1)} ready=${v.readyState}`);
     };
     const onLoad = (e: Event) => {
       const f = e.target;
@@ -101,7 +104,8 @@ export function usePlayerDebug(boxRef: RefObject<HTMLElement | null>, src: strin
     for (const t of MEDIA_EVENTS) box.addEventListener(t, onMedia, true);
     box.addEventListener("load", onLoad, true);
 
-    const onVisibility = () => record(l, "visibility", document.visibilityState);
+    const playingInBox = () => [...box.querySelectorAll("video, audio")].some((m) => !(m as HTMLMediaElement).paused);
+    const onVisibility = () => record(l, "visibility", visibilityDetail(document.visibilityState, playingInBox()));
     const onPageHide = () => record(l, "pagehide");
     const onPageShow = (e: PageTransitionEvent) => record(l, "pageshow", e.persisted ? "from back-forward cache" : "");
     let lastSize = "";

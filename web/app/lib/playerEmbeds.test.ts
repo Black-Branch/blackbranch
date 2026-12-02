@@ -184,7 +184,9 @@ test("the meta bar keys its community block on the SELECTED source and names the
   assert.doesNotMatch(src, /!live && community/,
     "gating on Casey being offline put the featured streamer's avatar and 'Visit Channel' under the Gadget Radio title");
   assert.match(src, /const onCommunity = tab === "community";/);
-  assert.match(src, /"Community playlist"/);
+  assert.match(src, /"Featured playlist"/);
+  // Its second line says when it plays, not "Community" — that word is the channels and DMs (task 61/65).
+  assert.match(src, /\) : playlist \? \(\s*<span className="mr-1\.5">While the stream is offline<\/span>/);
   assert.doesNotMatch(src, /selectedVod \? selectedVod\.title/, "only the Replay tab shows a VOD title");
 });
 

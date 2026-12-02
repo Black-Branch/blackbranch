@@ -26,6 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
 const read = (rel) => readFileSync(path.join(here, rel), "utf8");
 const { INSTANCE_KEYS } = createRequire(import.meta.url)(path.join(root, "stream-api/instanceSchema.generated.js"));
+const { RELAY_PATH } = createRequire(import.meta.url)(path.join(root, "stream-api/twitch-signin-relay.js"));
 
 // The provider ids MAS keys each fixed-issuer slot by — and every person's link to it. They are
 // written here as literals on purpose: changing one orphans every account that signed in through it.
@@ -36,7 +37,7 @@ const SLOTS = ["google", "discord", "twitch", "oidc"];
 const FIXED = ["google", "discord", "twitch"];
 
 // ── the schema ────────────────────────────────────────────────────────────────────────────────
-test("four slots, each a switch and its credentials; secrets are stream-api's alone; every key is host-rendered", () => {
+test("four slots, each a switch and its credentials; secrets are stream-api's (Discord's also the site's, for Link Discord); every key is host-rendered", () => {
   const keys = SCHEMA.filter((e) => e.key.startsWith("signin."));
   assert.deepEqual(keys.map((e) => e.key), [
     "signin.google.enabled", "signin.google.clientId", "signin.discord.enabled", "signin.discord.clientId",
@@ -47,7 +48,11 @@ test("four slots, each a switch and its credentials; secrets are stream-api's al
     assert.equal(e.hostRendered, true, e.key); assert.equal(e.reload, "restart", e.key); assert.equal(e.module, "core", e.key);
     const slot = e.key.split(".")[1];
     assert.match(e.env[0], new RegExp(`^SIGNIN_${slot.toUpperCase()}_[A-Z_]+$`), e.key);
-    if (e.key.endsWith(".clientSecret")) {
+    if (e.key === "signin.discord.clientSecret") {
+      // The one exception (task 70, ADR 0158): the site also uses Discord's application for Linked
+      // accounts › Link Discord (scope identify), so it reads that one secret too.
+      assert.deepEqual([e.tier, e.secret, e.kind, e.packages], ["secret", true, "secret", ["stream-api", "web"]], `${e.key}: the render and Link Discord`);
+    } else if (e.key.endsWith(".clientSecret")) {
       assert.deepEqual([e.tier, e.secret, e.kind, e.packages], ["secret", true, "secret", ["stream-api"]], `${e.key}: the site never receives it`);
     } else assert.deepEqual([e.tier, e.secret, e.packages], ["instance", false, ["web"]], e.key);
   }
@@ -249,7 +254,11 @@ test("every slot switched on: one provider each, in a fixed order, under its fix
   for (const t of templates) assert.doesNotMatch(t, /\{%|\bif\b|\belse\b|\bis\b|==/, t);
 
   const t = entry(y, IDS.twitch);
-  assert.match(t, /\n {6}human_name: 'Twitch'\n {6}issuer: "https:\/\/id\.twitch\.tv\/oauth2"\n/);
+  // Twitch's token answer carries its scope as a list, which MAS 1.26 cannot read (every callback a 500):
+  // MAS asks stream-api's relay instead, which hands Twitch's answer back with the list made a string.
+  assert.match(t, /\n {6}human_name: 'Twitch'\n {6}issuer: "https:\/\/id\.twitch\.tv\/oauth2"\n {6}token_endpoint: "http:\/\/stream-api:3001\/signin\/twitch\/token"\n/);
+  assert.equal(/token_endpoint: "http:\/\/stream-api:3001(\/[^"]+)"/.exec(t)[1], RELAY_PATH, "the path stream-api serves the relay on");
+  for (const s of ["google", "discord", "oidc"]) assert.doesNotMatch(entry(y, IDS[s]), /token_endpoint:/, `${s}: MAS asks the provider itself`);
   assert.doesNotMatch(t, /brand_name/, "MAS draws no Twitch logo");
   assert.match(t, /\n {6}token_endpoint_auth_method: client_secret_post\n {6}scope: "openid user:read:email"\n/);
   // Twitch puts its user name and address in the id token only when asked for them by name.
@@ -370,7 +379,10 @@ test("the host's facts: each slot on, complete, listed by MAS and answering — 
   const h = fakeHome();
   try {
     mkdirSync(path.join(h.home, "results"), { mode: 0o755 });
-    writeFileSync(path.join(h.fake, "signin-out"), SIGNIN_OUT(["google", "oidc"]));
+    writeFileSync(path.join(h.fake, "signin-out"), SIGNIN_OUT(["google", "twitch", "oidc"]));
+    // The Twitch relay, asked from Synapse's container (MAS's own network) with a pair that is NOT the
+    // install's: the relay's refusal is the healthy answer (code, then the relay's own header).
+    writeFileSync(path.join(h.fake, "signin-relay"), "401 refused");
     assert.equal(h.run("render").status, 0);
     // MAS lists Google (enabled) and nothing else; the discovery answers come from inside stream-api.
     writeFileSync(path.join(h.fake, "mas-providers"), `${uuidOf(IDS.google)}\n`);
@@ -380,9 +392,19 @@ test("the host's facts: each slot on, complete, listed by MAS and answering — 
     assert.deepEqual(facts.signin, { read: true, slots: {
       google: { on: true, complete: true, listed: true, discovery: { status: 200, issuer: true } },
       discord: { on: false, complete: false, listed: false, discovery: null },
-      twitch: { on: false, complete: false, listed: false, discovery: null },
+      twitch: { on: true, complete: true, listed: false, discovery: null, relay: "refuses" },
       oidc: { on: true, complete: true, listed: false, discovery: { status: 200, issuer: false } },
     } });
+    // The probe carries no secret of this install: a made-up pair, on curl's command line.
+    const probe = h.calls().split("\n").find((l) => l.includes("/signin/twitch/token"));
+    assert.ok(probe, "vacuity: the relay was asked");
+    assert.match(probe, /compose exec -T synapse curl .*http:\/\/stream-api:3001\/signin\/twitch\/token/);
+    assert.doesNotMatch(probe, /twitch-secret|twitch-client/);
+    for (const [answer, relay] of [["503 refused", "unset"], ["404 ", "missing"], ["200 twitch", "open"], ["000 ", "down"], ["junk", "down"]]) {
+      writeFileSync(path.join(h.fake, "signin-relay"), answer);
+      h.runWith({ BB_DOCTOR_NODE: process.execPath }, "doctor");
+      assert.equal(JSON.parse(readFileSync(path.join(h.home, "results/doctor-host.json"), "utf8")).signin.slots.twitch.relay, relay, answer);
+    }
     const txt = JSON.stringify(facts);
     assert.doesNotMatch(txt, /-secret|-client/, "no secret and no client id in the facts");
     // The issuer travels to the check as an argument (not secret), the secrets never do.
@@ -417,5 +439,13 @@ test("doctor rows: grey off, red incomplete / not offered / not answering / a di
     assert.ok(r.fix.length > 20);
   }
   assert.equal(row(facts({ google: { ...on, listed: null } })).status, "grey", "MAS not asked (its database down): no verdict");
+  // Twitch: green only once the relay answers MAS's network and refuses a pair that is not the install's.
+  const tw = (relay) => row(facts({ twitch: { ...on, relay } }), "signin.twitch");
+  assert.deepEqual([tw("refuses").status, tw("refuses").detail], ["ok", "on the sign-in page, and Twitch answers"]);
+  assert.equal(tw(undefined).status, "grey", "an older host's facts: not checked");
+  for (const [relay, says] of [["missing", /has no Twitch relay/], ["unset", /does not hold the Twitch client id and secret/], ["down", /does not answer the sign-in service/], ["open", /did not refuse/]]) {
+    const r = tw(relay);
+    assert.equal(r.status, "fail", relay); assert.match(r.detail, says); assert.ok(r.fix.length > 20);
+  }
   for (const s of SLOTS) assert.ok(!DOCTOR.UPDATE_CHECKS.includes(`signin.${s}`), "a provider is outside the box: never an update check");
 });

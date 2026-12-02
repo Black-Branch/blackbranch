@@ -83,7 +83,7 @@ test("6. the pinned card's text keeps clear of the window's gear — by a corner
   assert.match(CSS, /\.chat-tabbar-hidden \.chat-window \.pin-row \{ padding-right: 0\.75rem; \}/);
   const banner = stripComments(read("app", "components", "PinnedBanner.tsx"));
   assert.match(banner, /className="pin-row flex items-start gap-2 px-3 py-1\.5"/, "the row padding the arithmetic assumes");
-  assert.match(banner, /className="absolute top-0 left-0 right-0 z-10 p-1\.5 /, "…and the card inset");
+  assert.match(banner, /className="absolute top-0 right-0 z-10 p-1\.5 /, "…and the card inset");
   // The terms that 28px comes from: a w-7 gear, 0.5rem in, counter-scaled by
   // the factor the root font size carries. The gear itself lives in the
   // shared OverlaySettingsPanel (one copy for the window and the OBS

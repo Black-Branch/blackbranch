@@ -167,9 +167,6 @@ export function DonateClient({
       <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-5 px-5 py-16">
       <div>
         <h1 className="text-2xl font-bold text-strong">Tip {SITE_NAME}</h1>
-        <p className="mt-2 text-sm text-secondary">
-          Chip in a one-off tip to support the stream — no account needed.
-        </p>
       </div>
 
       {view === "checkout" && clientSecret ? (
@@ -241,10 +238,12 @@ export function DonateClient({
         </section>
       )}
 
-      {/* Stripe's payment box only — PayPal shows its own currency choice. */}
+      {/* Stripe's payment box only — PayPal shows its own currency choice. A money line (task 105
+          "stays"): a payer outside the US who knows it saves the conversion fee. Every checkout
+          charges in SITE_CURRENCY, US dollars (moneyFormat.ts). */}
       {stripeOn && (
         <p className="text-center text-2xs text-muted">
-          Outside the US? You can switch the payment box to US dollars to skip the conversion fee.
+          Outside the US? Switch the payment box to US dollars to skip the conversion fee.
         </p>
       )}
 

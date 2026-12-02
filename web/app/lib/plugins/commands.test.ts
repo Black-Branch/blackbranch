@@ -45,5 +45,8 @@ test("both profile cards show the plugin's descriptor and read, and nothing in t
   assert.match(card, /\{read && \(\s*<p className="text-xs text-body-dim italic mt-1\.5 leading-snug">\s*\{read\}/);
   const own = stripComments(read("app/components/ProfileCardBody.tsx"));
   assert.match(own, /\{descriptor && <Pill label=\{descriptor\.label\}>\{descriptor\.value\}<\/Pill>\}/);
-  assert.match(own, /\{read && \(\s*<p className="px-4 pt-2 text-xs text-body-dim italic leading-snug">\s*“\{read\}”/);
+  assert.match(own, /\{read && <p className="px-4 pt-2 text-xs text-body-dim italic leading-snug">“\{read\}”<\/p>\}/, "the account card's own");
+  // Home's own card (task 102, after the lead's look) keeps the read, held to one line: the height
+  // cardRows.ts counts for it.
+  assert.match(own, /\{read && <p className="px-4 pt-2 text-xs text-body-dim italic leading-snug line-clamp-1">“\{read\}”<\/p>\}/, "Home's own card");
 });

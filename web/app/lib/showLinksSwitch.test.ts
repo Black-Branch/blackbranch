@@ -31,13 +31,16 @@ test("saving the switch tells stream-api, so the credit line follows at once", (
 
 test("GET returns the switch so the panel shows its real state", () => {
   assert.match(route, /SELECT show_links FROM site\.users WHERE matrix_id = \$1/);
-  assert.match(route, /return Response\.json\(\{ accounts, configuredPlatforms: configured, showLinks \}\);/);
+  assert.match(route, /return Response\.json\(\{ accounts, configuredPlatforms: configured, showLinks, prelinkNotes: notes, identityJoins: discordJoinsReadable\(\), discordPuppetKnown \}\);/);
 });
 
-test("the linking UI says linking is private by default, what mods see, when it shows, and how to hide it", () => {
-  for (const words of ["{LINKING_IS_PRIVATE}", "Moderators can see which accounts are linked",
-    "{POSTING_IS_SEPARATE}", "Show my linked platforms on my profile", "hides it again"]) {
+test("the linking UI: the switch named for what it shows, the posting line and who else sees a link (task 104 fix 1)", () => {
+  for (const words of ['name="Show my linked platforms on my profile"', 'label="Show my linked platforms on my profile"',
+    "{postingLine && <p data-posting-line=\"\">{postingLine}</p>}", "Moderators can see which accounts are linked."]) {
     assert.ok(panel.includes(words), `the panel no longer says: ${words}`);
+  }
+  for (const gone of ["hides it again", "{LINKING_IS_PRIVATE}"]) {
+    assert.ok(!panel.includes(gone), `the panel still says: ${gone}`);
   }
   assert.match(panel, /await postJson\("\/api\/account-links", \{ showLinks: next \}, "PATCH"\);\s*if \(!res\.ok\) throw new Error\("save failed"\);\s*setShowLinks\(next\);/,
     "the switch must show the saved state, never flip before the save");

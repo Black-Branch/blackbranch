@@ -95,11 +95,11 @@ export const USERNAME_STYLES: readonly UsernameStyle[] = [
   { id: "longshadow", label: "Long shadow", price: 300, category: "effect" },
   { id: "block",      label: "Block 3D",    price: 300, category: "effect" },
   { id: "slant",      label: "Slanted",     price: 300, category: "effect" },
-  { id: "split",      label: "Colour split", price: 300, category: "effect" },
+  { id: "split",      label: "Color split", price: 300, category: "effect" },
   { id: "squiggle",   label: "Squiggle",    price: 300, category: "effect" },
   { id: "flicker",    label: "Flicker",     price: 500, category: "effect" },
   { id: "glitch",     label: "Glitch",      price: 500, category: "effect" },
-  { id: "drift",      label: "Colour drift", price: 500, category: "effect" },
+  { id: "drift",      label: "Color drift", price: 500, category: "effect" },
   // Entrances: play ONCE when the message comes in, worn alongside an effect,
   // in their own section. See ARRIVALS.
   { id: "typein",     label: "Type in",     price: 500, category: "entrance" },

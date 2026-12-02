@@ -23,6 +23,8 @@
  * @property {DoctorStatus} status
  * @property {string} detail
  * @property {string} fix
+ * @property {string} [open]  the Admin Panel address the fix line names (a place id, a card id or a
+ *   setting key — web/app/features/instance/adminAddress.ts); absent when the fix names no place
  */
 /**
  * @typedef {object} DoctorInput
@@ -35,11 +37,11 @@
 
 export const DOCTOR = (() => {
   /** The release's database version: the newest migration it ships (install/doctor.test.mjs). */
-  const SCHEMA_VERSION = 176;
+  const SCHEMA_VERSION = 198;
   // Where a stuck operator gets help: the project's ONE copy of these addresses. install.sh's summary
   // reads the three lines below by their text (help_line), so each stays one quoted literal.
   const HELP_DOCS = 'https://blackbranch.app/docs/';
-  const HELP_DISCORD = 'https://discord.gg/uFJbHMbaE';
+  const HELP_DISCORD = 'https://discord.gg/AW7PH2jpET';
   const HELP_REPORT = 'sudo blackbranch doctor --report';
   const HELP = Object.freeze({ docs: HELP_DOCS, discord: HELP_DISCORD, report: HELP_REPORT });
   /** The one help line: the install summary, the doctor's printout and the Admin Panel's Doctor. */
@@ -65,9 +67,55 @@ export const DOCTOR = (() => {
   const SIGNIN_SLOTS = [['google', 'Google', 'Google'], ['discord', 'Discord', 'Discord'], ['twitch', 'Twitch', 'Twitch'], ['oidc', 'your OpenID server', 'your OpenID server']];
   const SETUP_WAITING = 'waiting for setup to finish';
 
+  // The Admin Panel places the fix lines name, in their own words, with the address each opens: the
+  // page's "Open it" beside a fix line goes there. The words are what the command prints and stay
+  // as they are; the address is data beside them. Longest first, so a card wins over its page.
+  // A line naming a place in words no row here holds fails web's doctorOpen.test.ts, as does an
+  // address the panel does not have.
+  const PLACES = [
+    ['Admin Panel → Site → Site, card Mail', 'mail'],
+    ['Admin Panel → Site → Site, card Sign-in providers', 'signin-providers'],
+    ['Admin Panel → Site → Site, card Alerts to your phone', 'phone-alerts'],
+    ['Admin Panel → Site → Site, card Running the site', 'updates.quietHour'],
+    ['Admin Panel → Site → Site, card Backups', 'backups'],
+    ['Admin Panel → Payments → Connections, card Stripe', 'stripe'],
+    ['Admin Panel → Payments → Connections, card PayPal', 'paypal'],
+    ['Admin Panel → Payments → Connections', 'payment-connections'],
+    ['Admin Panel → Platforms → YouTube', 'youtube'],
+    ['Admin Panel → Platforms → Twitch', 'twitch'],
+    ['Admin Panel → Platforms → Kick', 'kick'],
+    ['Admin Panel → Platforms → Streamplace', 'streamplace'],
+    ['Admin Panel → Site → Discord', 'discord'],
+    ['Admin Panel → Site → Community', 'community'],
+    ['Admin Panel → Utility → TTS', 'tts-voice'],
+    ['Admin Panel → Utility → Webhooks', 'webhooks'],
+    ['Admin Panel → Utility → Announcements', 'announcements'],
+    ['Admin Panel → Utility → OBS', 'obs'],
+    ['Admin Panel → Updates', 'updates'],
+    ['the Admin Panel sets it', 'matrix.federation'],
+  ];
+  // Words that mention the Admin Panel without naming ONE place: each check carries its own address
+  // where it knows which (the failing platform, the failing module), else there is no button.
+  const NO_PLACE = [
+    'Admin Panel → Platforms → the platform\'s tab',
+    'Admin Panel → the module\'s own page',
+    'Admin Panel → the page named beside each step',
+    'save them again in the Admin Panel',
+    'stay visible here in the Admin Panel',
+    // A fix done on another machine (the bridge's): it says so, and names no place here.
+    'not in the Admin Panel',
+  ];
+  /** The address a text names, or null. */
+  const placeOf = (text) => {
+    if (typeof text !== 'string' || !text) return null;
+    const hit = PLACES.find(([words]) => text.includes(words));
+    return hit ? hit[1] : null;
+  };
+
   const ok = (detail = '') => ({ status: 'ok', detail });
-  const fail = (detail, fix) => ({ status: 'fail', detail, ...(fix ? { fix } : {}) });
-  const warn = (detail, fix) => ({ status: 'warn', detail, ...(fix ? { fix } : {}) });
+  // `open`: the address the fix names, when the check knows it better than the words (which platform).
+  const fail = (detail, fix, open) => ({ status: 'fail', detail, ...(fix ? { fix } : {}), ...(open ? { open } : {}) });
+  const warn = (detail, fix, open) => ({ status: 'warn', detail, ...(fix ? { fix } : {}), ...(open ? { open } : {}) });
   const grey = (detail) => ({ status: 'grey', detail });
   const list = (xs) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
   const names = (xs) => list(xs.map((n) => NAME_LABEL[n] || n));
@@ -113,10 +161,16 @@ export const DOCTOR = (() => {
       } },
     { id: 'box.clock', area: 'Box', side: 'host', title: 'Clock: in sync',
       fix: 'Turn on time sync: sudo timedatectl set-ntp true. Sign-in tokens depend on the clock.',
-      judge: (h) => h.clockSynced === true ? ok('synchronised') : h.clockSynced === false ? fail('not synchronised') : grey('could not read the clock state') },
+      judge: (h) => h.clockSynced === true ? ok('synchronized') : h.clockSynced === false ? fail('not synchronized') : grey('could not read the clock state') },
     { id: 'box.upgrades', area: 'Box', side: 'host', title: 'Security updates install themselves',
       fix: 'Turn unattended upgrades back on: sudo apt install unattended-upgrades, then sudo dpkg-reconfigure -plow unattended-upgrades.',
       judge: (h) => h.upgrades === true ? ok('unattended upgrades on') : h.upgrades === false ? fail('unattended upgrades off') : grey('could not read the setting') },
+    { id: 'box.docker', area: 'Box', side: 'host', title: 'Docker: its usual root setup',
+      fix: 'Black Branch does not support this Docker setup yet. Remove userns-remap from /etc/docker/daemon.json and restart Docker (sudo systemctl restart docker), or move the install to a server with Docker\'s own packages and its root daemon.',
+      judge: (h) => h.dockerMode === 'root' ? ok('the root daemon, no user-namespace remapping')
+        : h.dockerMode === 'userns' ? fail('user namespaces are remapped (userns-remap): the homeserver cannot read its own settings, so the site does not start')
+          : h.dockerMode === 'rootless' ? fail('Docker runs rootless: the homeserver cannot read its own settings, so the site does not start')
+            : grey('could not read how Docker runs') },
 
     { id: 'door.names', area: 'Front door', side: 'host', title: 'The three names resolve',
       fix: 'Point the domain, api. and matrix. at this install: in tunnel mode check the records on Cloudflare\'s DNS page; in direct mode add an A (or AAAA) record for each to this server.',
@@ -209,7 +263,7 @@ export const DOCTOR = (() => {
         const ingestUp = !!(sv.ingest && typeof sv.ingest.reportedMinutesAgo === 'number' && sv.ingest.reportedMinutesAgo <= INGEST_QUIET_MIN);
         if (!ingestUp) return fail(`nothing reads ${list(set.map((p) => p.label))} chat while the ingest service is not running`);
         const broken = set.filter((p) => p.connected === false);
-        if (broken.length) return fail(broken.map((p) => `${p.label}: connection broken; ${last(p)}`).join('; '));
+        if (broken.length) return fail(broken.map((p) => `${p.label}: connection broken; ${last(p)}`).join('; '), undefined, broken[0].id);
         // connected: true/false when the ingest service reports its readers; null = not reported, and
         // then the reader is only known to belong to a running service.
         const conn = (p) => p.connected === true ? 'connected' : 'read by the running ingest service';
@@ -258,7 +312,7 @@ export const DOCTOR = (() => {
           const page = stale.some(([id, v]) => id === 'youtube' && v.evidence === 'unrecognized-page');
           return warn(`${words}; an open stream stays open while it can't tell`, page
             ? 'YouTube shows this server a consent or bot-check page: set youtube.apiKey (Admin Panel → Platforms → YouTube, the YouTube Data API key) so live detection asks YouTube\'s API; sudo blackbranch logs stream-ingest.'
-            : undefined);
+            : undefined, page ? 'youtube.apiKey' : undefined);
         }
         const word = (v) => (v.state === 'live' ? 'live' : v.state === 'offline' ? 'offline' : v.state === 'upcoming' ? 'scheduled' : `can't tell (${code(v)})`);
         return ok(set.map(([id, v]) => `${label(id)}: ${word(v)}`).join(' · '));
@@ -282,7 +336,7 @@ export const DOCTOR = (() => {
         if (d.registration === 'missing' || d.answer === 'waiting-settings') return fail('switched on, but waiting for its settings file', up);
         if (d.registration === 'differs') return fail('switched on, but its settings file differs from a fresh render', up);
         if (d.answer === 'waiting-storage') return fail('switched on, but it cannot keep its database: its storage belongs to another user',
-          'Run sudo blackbranch logs ooye: it names the owner of its storage (the bridge-data volume must belong to uid 1000).');
+          'Run sudo blackbranch logs ooye: it names the owner of its storage (the bridge-data volume must belong to the uid BB_BRIDGE_UID in .env names; sudo blackbranch up gives it to that uid).');
         if (d.state === 'healthy') return ok('on and running: Discord and the homeserver let it in');
         if (d.state === 'starting') return grey('on: starting');
         if (d.state === 'unhealthy') return fail('on, but it does not answer: Discord or the homeserver has not let it in yet (it keeps trying)');
@@ -312,6 +366,43 @@ export const DOCTOR = (() => {
         if (b.guild === 'absent') return fail('the bot is not in the Discord server the community was imported from',
           'Add it again with the link on Admin Panel → Site → Discord (Bot), then press Check again there.');
         return grey('on: no Discord server imported yet (Admin Panel → Site → Discord, Import)');
+      } },
+    // The bridge's account names (@_ooye_…) must be the bridge's alone: its registration declares them
+    // EXCLUSIVE. What the site can know is what that registration SAYS (the bridge's door reads the
+    // file; the bundle records what it rendered) — not that the homeserver loaded it, nor that no such
+    // account existed before (the homeserver's own availability check is switched off under MAS, so the
+    // row cannot ask it). The site trusts those accounts as the uploader of what they post (the forum's
+    // Discord pictures, public signed out) and wears a linked person's look on them; it does nothing on
+    // that trust without this word. Read by the site (web bridgeNamespace.ts); never an update check.
+    { id: 'discord.names', area: 'Services', side: 'site', title: 'The bridge\'s account names are reserved for the bridge',
+      fix: 'This is done on the machine that runs the bridge, not in the Admin Panel: update the bridge to this release\'s image (its registration then reserves the names and its door says so), then restart the homeserver and the bridge. A registration written by hand: set exclusive: true on its users namespace there.',
+      judge: (h, s) => {
+        const n = s.bridgeNames;
+        if (n === 'none' || n === undefined) return grey('no Discord bridge is set up');
+        if (n === 'reserved') return ok('the bridge\'s registration reserves them: Discord pictures in the forum show to visitors who are not signed in');
+        if (n === 'open') return fail('the bridge\'s registration does not reserve its account names: anyone could sign up as one, so Discord pictures in the forum show to signed-in readers only');
+        return warn('the bridge did not say whether its account names are reserved: Discord pictures in the forum show to signed-in readers only until it does');
+      } },
+    // The forum mirror's media janitor (task 78; install/ooye/janitor.js): the one holder of the
+    // homeserver admin token, reached by every process in the bridge's container — so a break-in to
+    // the bridge could skip the relay's checks, bounded only by the janitor's own hourly cap. A cap
+    // hit, an accounts file it refused, or one that names the bridge's accounts differently from the
+    // bridge's own registration is said here (the site's janitorState.ts, the Forum card's sentence).
+    { id: 'discord.janitor', area: 'Services', side: 'site', title: 'The forum mirror\'s media janitor removes copied files',
+      fix: 'This is done on the machine that runs the bridge, not in the Admin Panel: whoever runs the bridge sets the janitor up or fixes it there, as install/ooye/JANITOR.md says (Admin Panel → Site → Discord, Forum only shows what it reports). A cap hit: more removals than a forum makes, so read the bridge\'s and the janitor\'s logs. Its accounts file: write it again from the bridge\'s registration.',
+      open: 'discord',
+      judge: (h, s) => {
+        const f = s.forumJanitor;
+        const j = f && f.janitor;
+        if (!j || j.state === 'none') return grey('no forum mirror door');
+        if (j.state === 'off' || j.state === 'noToken') {
+          return f.enabled ? warn('the media janitor is not set up: files copied from Discord whose message was removed wait on the Forum card')
+            : grey('the forum mirror is off');
+        }
+        if (j.state === 'refused') return warn(`the media janitor deletes nothing until its accounts file is fixed: ${j.problem}`);
+        if (j.state === 'mismatch') return warn('the media janitor\'s accounts file does not name the bridge\'s accounts as the bridge\'s own registration does: copied files wait by hand');
+        if (j.state === 'capHit') return warn(`the media janitor's cap (${j.cap ?? '?'} removals an hour) was hit in the last day: the rest wait — more than a forum makes`);
+        return ok(`removes copied files, at most ${j.cap ?? '?'} an hour (${j.dayDeleted} removed, ${j.dayRefused} refused in the last day)`);
       } },
     { id: 'db.reachable', area: 'Database', side: 'site', title: 'Postgres answers',
       fix: 'sudo blackbranch status; if postgres is not healthy, sudo blackbranch logs postgres.',
@@ -456,7 +547,7 @@ export const DOCTOR = (() => {
     // service's own table has it enabled (listed), and the provider's discovery document answers this
     // server, naming the address the sign-in service is given (MAS refuses one that does not).
     ...SIGNIN_SLOTS.map(([slot, name, who]) => (
-      { id: `signin.${slot}`, area: 'Matrix', side: 'host', title: `Sign in with ${name}`,
+      { id: `signin.${slot}`, area: 'Matrix', side: 'host', title: `Sign in with ${name}`, open: `signin.${slot}.enabled`,
         fix: `Check the ${name} settings (Admin Panel → Site → Site, card Sign-in providers), then run sudo blackbranch render.`,
         judge: (h) => {
           const s = h.signin;
@@ -464,7 +555,7 @@ export const DOCTOR = (() => {
           const p = s.slots && s.slots[slot];
           if (!p || p.on !== true) return grey('off');
           if (p.complete !== true) return fail('on, but its client id or secret is not set or not usable: nobody sees the button',
-            `Fill in every ${name} field (Admin Panel → Site → Site, card Sign-in providers); sudo blackbranch render says which one it left out and why.`);
+            `Fill in every ${name} field (Admin Panel → Site → Site, card Sign-in providers); sudo blackbranch render says which one it left out and why.`, `signin.${slot}.enabled`);
           if (p.listed === null || p.listed === undefined) return grey('on; whether the sign-in service offers it could not be checked (its database did not answer)');
           if (p.listed !== true) return fail('on, but the sign-in service does not offer it yet', 'Run sudo blackbranch render (it restarts the sign-in service); if it stays red, sudo blackbranch logs mas.');
           const d = p.discovery;
@@ -473,6 +564,18 @@ export const DOCTOR = (() => {
           if (d.status !== 200) return fail(`on the sign-in page, but ${who} answered ${d.status}`, `Check the address of ${who}; it must serve /.well-known/openid-configuration.`);
           if (d.issuer !== true) return fail(`on the sign-in page, but ${who} names a different address for itself: sign-in through it fails`,
             'Copy the issuer address exactly as your OpenID server names it (its /.well-known/openid-configuration "issuer"), with or without the trailing /.');
+          // Twitch's token request goes through stream-api's relay (its scope list made a string, which
+          // MAS can read). Asked from MAS's network with a pair that is not the install's: the relay's own
+          // refusal is the healthy answer.
+          if (slot === 'twitch') {
+            const r = p.relay;
+            if (r === undefined || r === null) return grey('on the sign-in page; whether the sign-in relay answers could not be checked');
+            if (r === 'missing') return fail('on the sign-in page, but this server\'s stream-api has no Twitch relay: sign-in through Twitch fails', 'Run sudo blackbranch up (stream-api and the sign-in service must come from the same release).');
+            if (r === 'unset') return fail('on the sign-in page, but stream-api does not hold the Twitch client id and secret: sign-in through Twitch fails',
+              'Save the Twitch client id and secret again (Admin Panel → Site → Site, card Sign-in providers), then run sudo blackbranch up.', 'signin.twitch.enabled');
+            if (r === 'open') return fail('on the sign-in page, but the Twitch relay did not refuse a client secret that is not this server\'s', 'Run sudo blackbranch up; if it stays red, sudo blackbranch logs stream-api.');
+            if (r !== 'refuses') return fail('on the sign-in page, but stream-api does not answer the sign-in service: sign-in through Twitch fails', 'Run sudo blackbranch up; if it stays red, sudo blackbranch logs stream-api.');
+          }
           return ok(`on the sign-in page, and ${who} answers`);
         } })),
     { id: 'community.service', area: 'Matrix', side: 'host', title: 'The community service account answers',
@@ -522,9 +625,21 @@ export const DOCTOR = (() => {
         if (count(w.cannot_read) > 0) return { ...warn(`the community's own account cannot read ${count(w.cannot_read)} ${count(w.cannot_read) === 1 ? 'room' : 'rooms'}, so ${count(w.cannot_read) === 1 ? 'it is' : 'they are'} not kept${last}`),
           fix: 'Invite the community account to each room the Community page lists as unreadable and give it full power there.' };
         if (count(w.bridge_account_unlisted) > 0) return { ...warn(`${count(w.bridge_account_unlisted)} ${count(w.bridge_account_unlisted) === 1 ? 'room looks' : 'rooms look'} bridged by an account not listed as a bridge account${last}`),
-          fix: 'Admin Panel → Site → Community lists them: add the account under Bridge accounts if that is right.' };
+          fix: 'Admin Panel → Site → Community lists them: add the account under Bridge accounts if that is right.', open: 'bridge-accounts' };
         if (count(w.bridge_accounts_unknown) > 0) return { ...warn(`in ${count(w.bridge_accounts_unknown)} bridged ${count(w.bridge_accounts_unknown) === 1 ? 'room' : 'rooms'} nobody is removed, because the bridge's own accounts are not known${last}`),
           fix: 'Admin Panel → Site → Community lists them.' };
+        // Made outside the site (task 85): only what still waits for the owner's decision. A ban kept
+        // or a room left out is decided, and quiet; the facts count the rest.
+        const o = c.outside && typeof c.outside === 'object' ? c.outside : {};
+        const ba = count(o.banAccounts), br = count(o.banRooms), rm = count(o.rooms);
+        if (ba > 0 || rm > 0) {
+          const parts = [
+            ...(ba > 0 ? [`${ba} ${ba === 1 ? 'account' : 'accounts'} banned outside the site (in ${br} ${br === 1 ? 'room' : 'rooms'})`] : []),
+            ...(rm > 0 ? [`${rm} ${rm === 1 ? 'room' : 'rooms'} not in the panel`] : []),
+          ];
+          return { ...warn(`${parts.join(' and ')} ${ba + rm === 1 ? 'waits' : 'wait'} for a decision${last}`),
+            fix: 'Admin Panel → Site → Community, Made outside the site: Keep or Unban each ban, Adopt or Leave out each room.' };
+        }
         if (count(r.left) > 0) return { ...warn(`${things(r.left)} ${r.left === 1 ? 'differs' : 'differ'} from the Community page and ${r.left === 1 ? 'was' : 'were'} left as ${r.left === 1 ? 'it is' : 'they are'}${at ? ` (last run at ${at})` : ''}`),
           fix: 'Admin Panel → Site → Community lists them.' };
         if (count(r.putBack) > 0) return { ...warn(`${things(r.putBack)} ${r.putBack === 1 ? 'was' : 'were'} put back${at ? ` at ${at}` : ''}`),
@@ -581,6 +696,51 @@ export const DOCTOR = (() => {
         const bad = [...sct.missing, ...(sct.masKeys === false ? ['MAS signing keys'] : []), ...(sct.signingKey === false ? ['the homeserver signing key'] : [])];
         return bad.length ? fail(`missing: ${list(bad)}`) : ok(`${sct.count} present`);
       } },
+    // The account stream-api, stream-ingest and the site run as (task 97): .env's BB_APP_UID, the user each
+    // running container was started with, what the folders are (the stamp: a uid, "moving <uid>" while a
+    // move has not finished), and whether a host account has the uid (getent; it could read them through
+    // /proc). Their own account (own) is one no login account should have; uid 1000, a box from before,
+    // is on most servers the first person's. Root and the Docker group control the server either way.
+    { id: 'secrets.serviceAccount', area: 'Secrets', side: 'host', title: 'The services run under their own account',
+      fix: 'Run sudo blackbranch up: it gives stream-api, stream-ingest and the site their own account, and the Discord bridge its own. They are stopped while it gives them their files, starts the database, applies its migrations and starts the homeserver (about half a minute on a test server, longer with very many files), then started again. The next update does it too.',
+      judge: (h) => {
+        const a = h.serviceAccount;
+        // A uid in .env that is neither the own account nor 1000: up refuses to start, as status says (review 2, L3).
+        const own = (n, fallback) => (Number.isInteger(n) ? n : fallback);
+        if (a && a.uidInvalid === true) {
+          return fail(`BB_APP_UID in .env names neither ${own(a.own, 60790)} nor 1000: sudo blackbranch up refuses to start until it does`,
+            `Set BB_APP_UID=${own(a.own, 60790)} in .env (the services' own account), then run sudo blackbranch up: it gives stream-api, stream-ingest and the site their files under that account before they start.`);
+        }
+        if (a && a.bridge && typeof a.bridge === 'object' && a.bridge.invalid === true) {
+          return fail(`BB_BRIDGE_UID in .env names neither ${own(a.bridge.own, 60793)} nor 1000: sudo blackbranch up refuses to start until it does`,
+            `Set BB_BRIDGE_UID=${own(a.bridge.own, 60793)} in .env (the bridge's own account), then run sudo blackbranch up: it gives the Discord bridge its files under that account before it starts.`);
+        }
+        if (!a || !Number.isInteger(a.uid) || !Number.isInteger(a.own)) return grey('not checked');
+        const st = typeof a.stamp === 'string' ? a.stamp : '';
+        if (st !== '' && st !== String(a.uid)) {
+          return fail(`the services' folders are part-way through a move to another account (${st}), while .env names uid ${a.uid}: a service may not be able to write its own files`,
+            'Run sudo blackbranch up: it gives every folder of stream-api, stream-ingest and the site to the account .env names before any of them starts.');
+        }
+        const label = { 'stream-api': 'stream-api', 'stream-ingest': 'stream-ingest', web: 'the site' };
+        const wrong = Object.entries(a.running && typeof a.running === 'object' ? a.running : {})
+          .filter(([, u]) => typeof u === 'string' && u !== '' && u !== `${a.uid}:${a.uid}`);
+        if (wrong.length) return fail(`${list(wrong.map(([svc, u]) => `${label[svc] || svc} runs as ${u}`))}, not as uid ${a.uid}, the account .env names`);
+        if (a.uid !== a.own) return warn(`stream-api, stream-ingest and the site run as uid ${a.uid}: on most servers that is the first login account, which can then read their secrets`);
+        // The Discord bridge, when it is switched on: its own account too (task 107).
+        const b = a.bridge && typeof a.bridge === 'object' ? a.bridge : null;
+        if (b && Number.isInteger(b.uid) && Number.isInteger(b.own)) {
+          if (typeof b.running === 'string' && b.running !== '' && b.running !== `${b.uid}:${b.uid}`) return fail(`the Discord bridge runs as ${b.running}, not as uid ${b.uid}, the account .env names`);
+          if (b.uid !== b.own) return warn(`the Discord bridge runs as uid ${b.uid}: on most servers that is the first login account, which can then read its bot token`);
+        }
+        const acct = typeof a.hostAccount === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(a.hostAccount) ? a.hostAccount : null;
+        if (acct) {
+          return fail(`the host account ${acct} has uid ${a.uid}, the one stream-api, stream-ingest and the site run as: while they run it can read what they run with (every secret) through /proc`,
+            `Give the account ${acct} another uid (sudo usermod -u <a free uid> ${acct}) or remove it: nobody may log in as uid ${a.uid}.`);
+        }
+        if (a.hostChecked !== true) return grey(`not checked: whether an account on this server has uid ${a.uid} could not be looked up (no getent)`);
+        const also = a.bridge && Number.isInteger(a.bridge.uid) ? `; the Discord bridge runs as uid ${a.bridge.uid}, its own account` : '';
+        return ok(`stream-api, stream-ingest and the site run as uid ${a.uid}, which no account on this server has${also}; root and anyone in the Docker group still control the server`);
+      } },
     { id: 'secrets.site', area: 'Secrets', side: 'site', title: 'The site holds its secrets',
       fix: 'The site was started without some of its secrets: compare .env with the backup, then sudo blackbranch up.',
       judge: (h, s) => {
@@ -617,7 +777,7 @@ export const DOCTOR = (() => {
         if (!tests.length) return ok(`${list(mods.map((m) => m.id))} on; none has a Test${also}`);
         const bad = tests.filter((t) => t.ok === false);
         const unrun = tests.filter((t) => t.ok !== true && t.ok !== false);
-        if (bad.length) return fail(bad.map((t) => `${t.module}: ${t.detail || 'failed'}`).join('; '));
+        if (bad.length) return fail(bad.map((t) => `${t.module}: ${t.detail || 'failed'}`).join('; '), undefined, `modules.${bad[0].module}`);
         if (unrun.length) return grey(unrun.map((t) => `${t.module}: ${t.detail || 'not run'}`).join('; '));
         return ok(`${tests.length} passed${also}`);
       } },
@@ -707,7 +867,7 @@ export const DOCTOR = (() => {
         const tested = used.filter((x) => x.tested !== false);
         const notChecked = untested.length ? `not checked — ${list(untested.map((x) => x.label))}: channel set; nothing to test` : '';
         const bad = tested.filter((x) => x.ok === false);
-        if (bad.length) return fail(bad.map((x) => `${x.label}: ${x.detail || 'failed'}`).join('; '));
+        if (bad.length) return fail(bad.map((x) => `${x.label}: ${x.detail || 'failed'}`).join('; '), undefined, bad[0].id);
         const unrun = tested.filter((x) => x.ok !== true);
         const okd = tested.filter((x) => x.ok === true).map((x) => x.label);
         if (unrun.length) return grey([unrun.map((x) => `${x.label}: ${x.detail || 'not checked'}`).join('; '), okd.length ? `${list(okd)} accepted` : '', notChecked].filter(Boolean).join('; '));
@@ -726,6 +886,72 @@ export const DOCTOR = (() => {
         if (a.topics === 0) return warn('Alerts reach nobody: no alert topic is set. Important problems stay visible here in the Admin Panel; a failed backup or update is seen only here (unless the server\'s .env names a channel of its own).');
         return ok(a.topics === 1 ? 'one topic: urgent and quiet alerts both go to it, the server\'s own (a failed backup or update, low disk) too'
           : 'urgent and quiet alerts each have a topic; the server\'s own (a failed backup or update, low disk) go to them too');
+      } },
+    // The webhook output (stream-api/webhook-out.js, the `webhooks` module): one line per endpoint,
+    // by the name the admin gave it (never its address). Failing = its newest delivery failed and
+    // nothing has been delivered since; it is tried 5 times over about an hour.
+    { id: 'alerts.webhooks', area: 'Alerts', side: 'site', title: 'Webhook endpoints deliver',
+      fix: 'Admin Panel → Utility → Webhooks: open the failing endpoint\'s deliveries for what its address answered, then fix the address or the tool behind it, or switch the endpoint off. A failing endpoint never holds up alerts, the bar or the timer.',
+      judge: (h, s) => {
+        const w = s.webhooks;
+        if (!w || typeof w.on !== 'boolean') return grey('the chat service did not report');
+        if (!w.on) return grey('the Webhooks module is off');
+        const eps = Array.isArray(w.endpoints) ? w.endpoints : [];
+        if (!eps.length) return ok('switched on, no endpoint added yet');
+        const failing = (e) => e.enabled === true && typeof e.failingMinutes === 'number';
+        const words = eps.map((e) => `${e.name}: ${e.enabled !== true ? 'off' : failing(e) ? `failing since ${minutesWords(e.failingMinutes)}` : 'ok'}`).join(' · ');
+        return eps.some(failing) ? fail(words) : ok(words);
+      } },
+    // The go-live announcements (web/app/lib/announce/, the `announce` module): the room is chosen,
+    // the token is the account's, the account is in the room with the power to post and, while the
+    // ping is on, to notify everyone; a seat that also moderates the room is said. The Announcements
+    // page shows this same row.
+    { id: 'alerts.announce', area: 'Alerts', side: 'site', title: 'Go-live announcements can post',
+      fix: 'Admin Panel → Utility → Announcements: choose the room and who it posts as. Your own account: press Use my account (again once its token stops working: it was ended at the sign-in service, the account was deactivated, or that admin is an admin no more). A separate account: type its id and paste its token. The community\'s runs invite the account to that room and give it only the power to post there, and to notify everyone while the ping is on. By hand: invite it, give it power 40, and where the room asks more set its Send messages (a room only mods post in) and Notify everyone (for the ping) to 40, not 50, which also lets it moderate the room. In a room linked to Discord the bridge sets those two: give it what they ask. The site joins the room on its next post, or press Join there.',
+      judge: (h, s) => {
+        const a = s.announce;
+        if (!a || typeof a.on !== 'boolean') return grey('the site did not report');
+        if (!a.on) return grey('the Go-live announcements module is off');
+        if (!a.roomSet) return fail('no room is chosen');
+        // Posting as the owner's own account (announce.as = me): whose it is, and that they are still an admin.
+        const me = a.as === 'me';
+        const meWho = a.meName ? `${a.meName} (${a.meUser})` : a.meUser;
+        if (me && !a.meUser) return fail('no account is chosen to post as: press Use my account on the Announcements page, or choose A separate account');
+        if (me && a.meAdmin === false) return fail(`${meWho} is no longer an admin here, so the site does not post as them: an admin presses Use my account, or chooses A separate account`);
+        if (me && typeof a.meForeign === 'string' && a.meForeign) return fail(`${a.meForeign} (the go-live post is not sent until then)`);
+        if (!a.tokenSet) return fail('no token is set for the announcements account');
+        if (a.tokenError) return fail(me ? `the announcements token for ${a.meName || a.meUser} no longer works (${a.tokenError}): press Use my account again` : `the token does not work: ${a.tokenError}`);
+        const who = me ? meWho : a.userId || 'the account';
+        if (a.account && a.userId && a.account !== a.userId) return fail(`the token belongs to ${a.userId}, not ${a.account}`);
+        const room = a.roomName || 'the room';
+        if (a.joined === false) return fail(`${who} is not in ${room} yet: invite it there (the site joins it on its next post), or press Join`);
+        if (a.roomError) return warn(`${room} could not be read: ${a.roomError}`);
+        if (a.encrypted === true) return fail(`${room} is encrypted: the announcements account cannot post into an encrypted room`);
+        if (typeof a.power !== 'number' || typeof a.postLevel !== 'number' || typeof a.notifyLevel !== 'number') return grey(`${room} could not be read`);
+        const power = a.power >= 1e9 ? 'the room\'s creator' : `power ${a.power}`;
+        const moderates = !me && typeof a.modLevel === 'number' && a.power >= a.modLevel ? `, which also lets it moderate ${room}` : '';
+        if (a.power < a.postLevel) return fail(`${who} has ${power} in ${room}; posting there needs ${a.postLevel}`);
+        if (a.ping && a.power < a.notifyLevel) return fail(`${who} has ${power} in ${room}; notifying everyone needs ${a.notifyLevel}, so the go-live ping would reach nobody (and no @everyone on Discord)`);
+        if (a.templateError) return warn(`the go-live message cannot be used as written (${a.templateError}): the default message is posted instead`);
+        if (!me && !a.account) return warn(`posts as ${who}, but its id is not typed on the Announcements page (the community's runs need it to keep its seat)`);
+        if (a.last && a.last.status === 'failed') return warn(`the last go-live post was not sent: ${a.last.error || 'no reason recorded'}`);
+        return ok(`posts in ${room} as ${me ? `${a.meName || a.meUser} (${a.meName ? `${a.meUser}, ` : ''}${power})` : `${who} (${power}${moderates})`}; the go-live post is ${a.onGoLive ? 'on' : 'off'}, the ping ${a.ping ? 'on' : 'off'}`);
+      } },
+    // Notifications on people's devices (web/app/lib/push/, pushFacts): the install's own push key is
+    // there and readable, and how the last notification went. Nothing to set up: stream-api makes the key.
+    { id: 'alerts.push', area: 'Alerts', side: 'site', title: 'Notifications reach people\'s devices',
+      fix: 'Nothing is set up by hand: stream-api makes the site\'s push key when it starts with INSTANCE_MASTER_KEY set (its journal says "[push] made this install\'s push key"). A key it cannot read means INSTANCE_MASTER_KEY changed: put the old one back, or delete the stored push.vapidKey row and restart stream-api to make a new key; every device then has to be turned on again in Settings → Notifications. A failed send names the push service\'s answer; the website\'s journal has the [push] lines.',
+      judge: (h, s) => {
+        const p = s.push;
+        if (!p || typeof p.on !== 'boolean') return grey('the site did not report');
+        if (!p.on) return grey('the Notifications module is off');
+        if (p.keyError) return fail(`the push key cannot be read: ${p.keyError}`);
+        if (!p.keySet) return fail('there is no push key yet (stream-api makes one on its next start)');
+        const devices = typeof p.devices === 'number' ? `${p.devices} device${p.devices === 1 ? '' : 's'} turned on` : 'devices not counted';
+        const last = p.last;
+        if (last && last.status === 'failed') return warn(`${devices}; the last notification did not arrive: ${last.error || 'no reason recorded'}`);
+        if (last && last.status === 'expired') return warn(`${devices}; the last notification could not be sent in time: ${last.error || 'no reason recorded'}`);
+        return ok(`${devices}; ${last ? 'the last notification reached the push service' : 'none sent yet'}`);
       } },
     { id: 'backups.age', area: 'Backups', side: 'host', title: `The last good backup is less than ${MAX_BACKUP_AGE_H} hours old`,
       fix: 'Run sudo blackbranch backup and read why it stops; sudo blackbranch status shows the last run. The nightly one runs at the quiet hour (Admin Panel → Site → Site, card Running the site).',
@@ -806,9 +1032,9 @@ export const DOCTOR = (() => {
         }
         if (l.result === 'not-applied') return warn(`${l.to} was not applied (${when}): ${l.message}`);
         if (l.result === 'rollback-failed') return fail(`${l.to} failed, and going back did not finish cleanly (${when}): ${l.message}`,
-          'Run sudo blackbranch status and sudo blackbranch doctor; the backup made before the update brings the data back: sudo blackbranch restore <snapshot> --yes (sudo blackbranch backup list).');
+          'Run sudo blackbranch update --reconcile: it finishes going back (it restores the backup made before the update again when that is what did not finish) and lets visitors back in once every service runs. sudo blackbranch doctor says what else is wrong.');
         if (l.result === 'interrupted') return fail(`an update stopped without finishing (${when}): ${l.message}`,
-          'Run sudo blackbranch status. If the site does not answer, bring back the backup made before the update: sudo blackbranch restore <snapshot> --yes (sudo blackbranch backup list), then sudo blackbranch up.');
+          'Run sudo blackbranch update --reconcile: it starts the site again, or goes back to the release before and its data, and lets visitors back in once every service runs. sudo blackbranch status shows what runs.');
         return grey('the last result is not readable');
       } },
   ];
@@ -831,7 +1057,13 @@ export const DOCTOR = (() => {
       else {
         try { v = c.judge ? c.judge(h, s, input) : grey('no check'); } catch { v = grey('could not judge these facts'); }
       }
-      return { id: c.id, area: c.area, title: c.title, status: v.status, detail: v.detail || '', fix: v.fix || (input.hostState === 'none' && c.fixOutside) || c.fix };
+      const fix = v.fix || (input.hostState === 'none' && c.fixOutside) || c.fix;
+      // The place the shown fix line names: the judge's own (it knows which platform), else the
+      // check's, else the words'; a fix that names none may still list places in its detail (the
+      // skipped setup steps). A fix that names no place gets no address, whatever the check's is.
+      const named = placeOf(fix);
+      const open = v.open || (named ? c.open || named : null) || (NO_PLACE.some((w) => fix && fix.includes(w)) ? placeOf(v.detail) : null);
+      return { id: c.id, area: c.area, title: c.title, status: v.status, detail: v.detail || '', fix, ...(open ? { open } : {}) };
     });
   }
 
@@ -896,5 +1128,5 @@ export const DOCTOR = (() => {
     return { ok: bad.length === 0, failed: bad.map((r) => r.id), rows: bad };
   }
 
-  return Object.freeze({ SCHEMA_VERSION, AREAS, UPDATE_CHECKS, CHECKS: CHECKS.map(({ id, area, title, side, fix }) => ({ id, area, title, side, fix })), GROUPS, HELP, helpLine, evaluate, summary, health, text, report });
+  return Object.freeze({ SCHEMA_VERSION, AREAS, UPDATE_CHECKS, CHECKS: CHECKS.map(({ id, area, title, side, fix }) => ({ id, area, title, side, fix })), GROUPS, HELP, PLACES, NO_PLACE, placeOf, helpLine, evaluate, summary, health, text, report });
 })();

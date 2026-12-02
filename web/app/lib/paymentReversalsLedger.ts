@@ -1,6 +1,6 @@
 // A refund or dispute of a payment that was SUPPORT (a donation, a gift, a sub) takes that support
 // back out of stream-api's ledger: POST /support/reverse writes a reversing row keyed to the
-// original event, so lifetime support, support tiers and sponsor weighting go down. The per-stream
+// original event, so the ledger nets it out and sponsor weighting goes down. The per-stream
 // bar and the timer are not touched (stream-api's route says why). A points purchase is not support
 // and is left alone — its clawback is coinsServer's.
 //

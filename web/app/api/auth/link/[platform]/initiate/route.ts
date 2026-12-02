@@ -2,19 +2,25 @@ import { NextRequest } from "next/server";
 import { requireUser } from "@/app/lib/authGuard";
 import { cookies } from "next/headers";
 import { isModUser } from "@/app/lib/admin";
-import { getPlatformConfig, scopesFor } from "@/app/lib/platformOAuth";
+import { getPlatformConfig, isStreamerAccount, scopesFor } from "@/app/lib/platformOAuth";
 import { viewerMayLink } from "@/app/lib/viewerLinks";
 import { pkcePair, randomToken } from "@/app/lib/pkce";
 import { authOrigin } from "@/app/lib/authOrigin";
+import { sameOriginRequest } from "@/app/lib/instanceAdminView";
+import { hostCookie, sealState, stateSecrets } from "@/app/lib/signedStateCookie";
+import { LINK_STATE_COOKIE, LINK_STATE_PURPOSE, LINK_STATE_TTL_S } from "@/app/lib/linkState";
 
 // Derived, not hardcoded: in dev this is what sends the platform's OAuth round
 // trip back to localhost instead of the live site. See authOrigin.ts.
 const BASE_URL = authOrigin();
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ platform: string }> }
 ) {
+  // Started only from this site's own pages: another site cannot begin a link in a signed-in
+  // person's browser (the callback is then bound to this session by the state cookie).
+  if (!sameOriginRequest(req.headers)) return Response.json({ error: "cross-site request refused" }, { status: 403 });
   const matrixId = await requireUser();
   if (typeof matrixId !== "string") return matrixId;
 
@@ -24,26 +30,21 @@ export async function POST(
     return Response.json({ error: "unsupported_platform" }, { status: 404 });
   }
 
-  // Mods get the moderation scopes; regular viewers see a lean consent screen.
-  const scopes = scopesFor(platform, await isModUser()).join(" ");
+  // Mods get the moderation scopes, the streamer the stream-info scopes; regular viewers see a lean consent screen.
+  const scopes = scopesFor(platform, await isModUser(), isStreamerAccount(matrixId)).join(" ");
 
   const { codeVerifier, codeChallenge } = pkcePair();
   const state = randomToken(16);
 
+  // Sealed (signedStateCookie.ts): a `__Host-` cookie with an HMAC, so nobody can plant a state that
+  // names another person's account (task 70 F2). No session secret → no link, never an unsigned one.
+  // scopes ride along so the callback can record what was REQUESTED when the provider doesn't echo
+  // the granted set back.
+  const secrets = stateSecrets();
+  if (!secrets.length) return Response.json({ error: "unavailable" }, { status: 503 });
+  const cookie = hostCookie(LINK_STATE_COOKIE, LINK_STATE_TTL_S);
   const cookieStore = await cookies();
-  cookieStore.set(
-    "mx_link_state",
-    // scopes ride along so the callback can record what was REQUESTED when the
-    // provider doesn't echo the granted set back.
-    JSON.stringify({ state, codeVerifier, matrixId, platform, scopes }),
-    {
-      httpOnly: true,
-      secure: true,
-      sameSite: "lax",
-      maxAge: 300,
-      path: "/api/auth/link",
-    }
-  );
+  cookieStore.set(cookie.name, sealState(LINK_STATE_PURPOSE, { state, codeVerifier, matrixId, platform, scopes }, secrets), cookie.options);
 
   const url = new URL(config.authorizationUrl);
   url.searchParams.set("client_id", config.clientId);

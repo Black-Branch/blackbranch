@@ -1,12 +1,9 @@
 "use client";
 
-import { CHAT_FONT, chatFontVar, rowBasisCalc } from "@/app/lib/chatFont";
-import { useState, useCallback, useMemo, memo, useRef } from "react";
+import { rowBasisCalc } from "@/app/lib/chatFont";
+import { useState, useMemo, memo } from "react";
 import type { Room, RoomMember, MatrixEvent } from "matrix-js-sdk";
 import { renderText } from "@/app/lib/renderText";
-import { useLongPress } from "@/app/lib/useLongPress";
-import { useOutsideClick } from "@/app/lib/useOutsideClick";
-import { useExclusiveOpen, claimExclusive } from "@/app/lib/exclusiveOpen";
 import { keepFocus, keepFocusCoarse } from "@/app/lib/keepFocus";
 import { countThreadReplies, lastThreadReply } from "@/app/lib/matrixThreads";
 import { usernameColor } from "@/app/lib/avatarColor";
@@ -14,40 +11,35 @@ import { memberContentColor } from "@/app/lib/matrixProfileColor";
 import { copyText } from "@/app/lib/clipboard";
 import type { EmoteMap } from "@/app/lib/useEmotes";
 import { EMPTY_REACTIONS, type ReactionAgg, type ReactionExtra } from "@/app/lib/matrixReactions";
-import { extractUrls, uniqueUrls, snippet } from "@/app/lib/textFormat";
+import { snippet } from "@/app/lib/textFormat";
 import { formatChatTime, communityHeaderParts, type TsFormat } from "@/app/lib/chatTime";
 import { memberName, memberAvatar } from "@/app/lib/matrixDisplay";
 import { senderLabel as discordLabel } from "@/app/lib/discordSender";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
 import { useBadges, badgesForMatrixId } from "@/app/lib/BadgesContext";
-import { Smiley, Chats } from "@phosphor-icons/react/dist/ssr";
 import { Avatar } from "./Avatar";
 import { AVATAR_PX, type AvatarStep } from "@/app/lib/avatarSize";
 import { stripReplyFallback } from "@/app/lib/stripReplyFallback";
-import { sanitizeMatrixHtml, treeHrefs, treeText, treeHasEmbed } from "@/app/lib/matrixHtml";
-import { previewCandidates } from "@/app/lib/linkPreviewLimits";
-import { MatrixHtml } from "./MatrixHtml";
+import { sanitizeMatrixHtml } from "@/app/lib/matrixHtml";
 import { LinkPreview } from "./LinkPreview";
-import { ReactionKey, ReactionPicker, getRecentReactions, saveRecentReaction } from "./ReactionPicker";
-import { MsgContextMenu } from "./MsgContextMenu";
-import { msgMenuItems, type MsgMenuCtx } from "./msgMenuItems";
-import { MessageSheet, type MessageSheetView } from "./MessageSheet";
-import { MatrixImage, MatrixFile, MatrixVideo, MatrixAudio } from "./MatrixAttachments";
+import type { MsgMenuCtx } from "./msgMenuItems";
+import { messageBody, rowPreviewCards, ReactionPills, useRowMenus } from "./messageRowParts";
 import { mediaKindLabel } from "@/app/lib/mediaKind";
-import { attachmentCaption } from "@/app/lib/mediaInfo";
 import { ForumVoteControl } from "./ForumVoteControl";
-import { PollStartCard } from "./PollStartCard";
-import { isPollStartType, textOf } from "@/app/lib/pollStart";
 import { MemberCard } from "./MemberCard";
 import { PronounMark } from "./PronounMark";
+import { useAdminNickname, nicknameTitle, NickName } from "@/app/lib/adminNicknames";
 import { usernameStyleCSS, usernameStyleAnimClass } from "@/app/lib/usernameStyles";
 import { useAnimFence } from "@/app/lib/animFence";
-import type { UserLooks } from "@/app/lib/useUserLooks";
+import { useUserLooks, type UserLooks } from "@/app/lib/useUserLooks";
+import { lookAvatar, personIdOf } from "@/app/lib/userStyleStore";
+import { withoutStaffBadges } from "@/app/lib/puppetAlias";
 import { useWantUserStyles } from "@/app/lib/useUserColors";
 import type { EchoState } from "@/app/lib/localEcho";
 import { NotSentLine } from "./NotSentLine";
 import { lockCopy } from "@/app/lib/keyWait";
 import { useReplyTarget } from "@/app/lib/replyTarget";
+import { COMMUNITY } from "@/app/lib/communityName";
 
 const NO_LOOKS: UserLooks = {};
 /** The head avatar's thumbnail in Cozy is fetched for the gutter's size (globals.css
@@ -83,6 +75,11 @@ function ReplyPreview({
   onJump?: (id: string) => void;
 }) {
   const target = useReplyTarget(room.client, room, eventId);
+  const quoted = target.state === "loaded" ? target.ev.getSender() ?? null : null;
+  // A Discord bridge puppet whose person shows their links is quoted under the person (ADR 0158).
+  const quoteLooks = useUserLooks();
+  useWantUserStyles(quoted ? [quoted] : []);
+  const nick = useAdminNickname({ matrixId: quoted ? personIdOf(quoteLooks, quoted) : null });
   const quoteStyle = { fontSize: "var(--text-chat-xs)" };
   if (target.state !== "loaded") {
     const say = target.state === "loading" ? "Loading reply…" : target.state === "deleted" ? "Reply to deleted message" : "Original message isn't available";
@@ -98,8 +95,11 @@ function ReplyPreview({
   // The bridge writes its own "(Discord)" into the ghost's displayname;
   // senderLabel strips it and flags the sender so the platform shows as a
   // glyph, not prose inside a name.
-  const { label: senderLabel, fromDiscord } = discordLabel(memberName(member, senderId), senderId);
+  const { label: bridgedLabel, fromDiscord } = discordLabel(memberName(member, senderId), senderId);
+  const senderLabel = quoteLooks[senderId]?.n ?? bridgedLabel;
   const preview = quoteText(ev);
+  // An admin's nickname takes the name's place; the colour stays the real name's.
+  const nameTitle = nick ? nicknameTitle(nick, senderLabel) : fromDiscord ? `${senderLabel} (via Discord)` : undefined;
   return (
     <div
       className="mb-1 flex min-w-0 gap-1.5 pl-2 border-l-2 border-control text-muted leading-snug"
@@ -111,18 +111,18 @@ function ReplyPreview({
           aria-label={`Open member card for ${senderLabel}`}
           onClick={(e) => onOpenMember(member, e)}
           className="min-w-0 max-w-[50%] shrink-0 truncate text-left"
-          title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}
+          title={nameTitle}
           style={{ color: usernameColor(senderLabel), fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
-          {senderLabel}
+          {nick ?? senderLabel}
           {fromDiscord && (
-            <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
+            <NameMark platform="discord" className="ml-1" />
           )}
         </button>
       ) : (
-        <span className="min-w-0 max-w-[50%] shrink-0 truncate" title={fromDiscord ? `${senderLabel} (via Discord)` : undefined} style={{ color: usernameColor(senderLabel), fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
-          {senderLabel}
+        <span className="min-w-0 max-w-[50%] shrink-0 truncate" title={nameTitle} style={{ color: usernameColor(senderLabel), fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
+          {nick ?? senderLabel}
           {fromDiscord && (
-            <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
+            <NameMark platform="discord" className="ml-1" />
           )}
         </span>
       )}
@@ -141,23 +141,7 @@ function ReplyPreview({
   );
 }
 
-/** A reaction pill's tooltip: the first ten names, then how many more. */
-function reactorsTitle(names: string[]): string {
-  const shown = names.slice(0, 10).join(", ");
-  return names.length > 10 ? `${shown} and ${names.length - 10} more` : shown;
-}
-
 // ─── Shared message row ──────────────────────────────────────────────────────
-
-/**
- * The text sent with a picture, video, audio or file, under it. Its own
- * component: reading `content` through a call in the row's render would make
- * the compiler drop the row's memo.
- */
-function Caption({ content, emotes }: { content: Record<string, unknown>; emotes: EmoteMap }) {
-  const text = attachmentCaption(content.body, content.filename);
-  return text ? <div data-caption="" className="mt-1.5">{renderText(text, emotes)}</div> : null;
-}
 
 function MatrixMessageRowImpl({
   ev,
@@ -311,68 +295,28 @@ function MatrixMessageRowImpl({
   // formatChatTime's "now". Nothing here reads its value.
   void tick;
   const badgeState = useBadges();
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [reactAnchor, setReactAnchor] = useState<{ x: number; y: number } | null>(null);
   const [memberCard, setMemberCard] = useState<{ member: RoomMember; x: number; y: number } | null>(null);
-  // The toolbar is a hover (and keyboard) surface only — the `(hover: hover)` gate in globals.css.
-  // A long press opens the phone's ONE sheet instead (`sheet`), never the toolbar as well.
-  const [barOpen, setBarOpen] = useState(false);
-  const [sheet, setSheet] = useState<{ view: MessageSheetView; x: number; y: number } | null>(null);
   // "(edited)" tapped: the original text shows under the message.
   const [showOriginal, setShowOriginal] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
-  const closeBar = useCallback(() => setBarOpen(false), []);
-  const closeSheet = useCallback(() => setSheet(null), []);
-  const closeMenus = useCallback(() => { setBarOpen(false); setSheet(null); }, []);
-  // ONE menu open app-wide — see exclusiveOpen.ts. Dismissal events cannot
-  // carry this: a long press swallows its own touchend, so the previously
-  // open row never saw a mousedown to close on.
-  const owner = useExclusiveOpen(barOpen || sheet !== null, closeMenus);
-  // The pile a press started on (its key), or null for the message itself.
-  const pressedPile = useRef<string | null>(null);
-  // Claim BEFORE flipping open: any other open row is already closing, and
-  // this row cannot tell itself to close because it has not subscribed yet.
-  const handleLongPress = useCallback((pos: { x: number; y: number }) => {
-    const key = pressedPile.current;
-    claimExclusive(owner); setSheet({ view: key ? { kind: "reactions", key } : { kind: "actions" }, ...pos });
-  }, [owner]);
-  const longPress = useLongPress(handleLongPress);
-  // Touches inside this row's portals (the sheet, the picker, the card) bubble here through React;
-  // only a press on the row itself is the row's long press.
-  const onRowTouchStart = (e: React.TouchEvent) => {
-    const t = e.target as Element;
-    if (!rowRef.current?.contains(t)) return;
-    pressedPile.current = t.closest?.("[data-reaction-key]")?.getAttribute("data-reaction-key") ?? null;
-    longPress.onTouchStart(e);
-  };
-  useOutsideClick(barRef, closeBar, { enabled: barOpen, escape: true, touch: false });
-
-  // Toggle: if I already reacted with this key, redact it; otherwise add it.
-  // A bridged custom-emoji pile is sent as its mxc (the only key the bridge
-  // relays to Discord) with the shortcode alongside, so both spellings fold.
-  const toggleReaction = (key: string) => {
-    const existing = reactions.find((r) => r.key === key);
-    if (existing?.mine) onUnreact?.(existing.mine);
-    else if (existing?.mxc && /^:[A-Za-z0-9_~-]+:$/.test(key)) onReact?.(ev, key, { mxc: existing.mxc, shortcode: key });
-    else onReact?.(ev, key);
-  };
-  const myKeys = new Set(reactions.filter((r) => r.mine).map((r) => r.key));
-  // The viewer's three quick reactions (most used, then the curated defaults) — the bar's left end
-  // and the sheet's top row. A use is counted when it adds, never when it takes one off.
-  const recentReacts = onReact ? getRecentReactions() : [];
-  const quickReact = (k: string) => { if (!myKeys.has(k)) saveRecentReaction(k); toggleReaction(k); };
 
   const content = ev.getContent() as Record<string, unknown>;
   const senderId = ev.getSender() ?? "";
   // userColors/looks hold only the ids something asked for.
   useWantUserStyles([senderId]);
   const member = room.getMember(senderId);
-  const avatarUrl = memberAvatar(member);
+  // A line that wears a person's name wears their picture (lookAvatar: the ONE decision, task 70 round 5).
+  const avatarUrl = lookAvatar(looks, senderId, memberAvatar(member), (id) => memberAvatar(room.getMember(id)));
   // The bridge writes its own "(Discord)" into the ghost's displayname;
   // senderLabel strips it and flags the sender so the platform shows as a
   // glyph, not prose inside a name.
-  const { label: senderLabel, fromDiscord } = discordLabel(memberName(member, senderId), senderId);
+  const { label: bridgedLabel, fromDiscord } = discordLabel(memberName(member, senderId), senderId);
+  // A Discord bridge puppet whose person linked that Discord account and shows their links wears
+  // the person: their site name, and below their badges and nickname (ADR 0158). The Discord glyph stays.
+  const personId = personIdOf(looks, senderId);
+  const senderLabel = looks[senderId]?.n ?? bridgedLabel;
+  // An admin's nickname for them stands in place of the name (ADR 0148); null for anyone else.
+  const nick = useAdminNickname({ matrixId: personId });
+  const shownLabel = nick ?? senderLabel;
   const isOwn = senderId === myUserId;
   // Custom username colour carried on the member event (either namespace).
   const memberColor = memberContentColor(member?.events?.member?.getContent() as Record<string, unknown> | undefined);
@@ -401,14 +345,12 @@ function MatrixMessageRowImpl({
   const canRedact =
     !ev.isRedacted() && room.currentState.maySendRedactionForEvent(ev, myUserId);
   // Edit only your own plain-text messages (not images/files/video/audio/stickers/redacted).
+  // Your own messages, a picture's or file's caption among them (the edit keeps the file —
+  // buildEditContent); not stickers, polls or deleted lines.
   const canEdit =
     isOwn &&
     !ev.isRedacted() &&
-    evType === "m.room.message" &&
-    content.msgtype !== "m.image" &&
-    content.msgtype !== "m.file" &&
-    content.msgtype !== "m.video" &&
-    content.msgtype !== "m.audio";
+    evType === "m.room.message";
 
   // Edited messages render their latest content; the reply fallback prefix only
   // lives on the original body, so don't strip it from edited content.
@@ -441,9 +383,6 @@ function MatrixMessageRowImpl({
     [formattedBody],
   );
 
-  let body: React.ReactNode;
-  let previewUrls: string[] = [];
-  let rawBodyText = "";
   // Community › Deleted messages › "Show a note" lets a deleted message through
   // (timelineRows.ts); it renders as the note alone — no toolbar, reactions,
   // thread chip or votes.
@@ -452,86 +391,30 @@ function MatrixMessageRowImpl({
   const failed = echo === "failed";
   const lockText = redacted ? undefined : (lock ?? lockCopy(ev, false));
 
+  let body: React.ReactNode;
+  let previewUrls: string[] = [];
+  let rawBodyText = "";
   if (redacted) {
     body = <span className="text-muted italic">Message deleted</span>;
   } else if (lockText !== undefined) {
     // Never the SDK's "** Unable to decrypt: … **" body. One line's height held, so the text
     // replaces it in place when the key arrives.
     body = <span data-lock="" className="inline-block text-muted italic" style={{ minHeight: "1lh" }}>{lockText}</span>;
-  } else if (isPollStartType(evType)) {
-    // A poll from another Matrix app: read-only until voting is built here.
-    body = <PollStartCard content={content} />;
-    rawBodyText = textOf(content) ?? "";
-  } else if (evType === "m.sticker" || content.msgtype === "m.image") {
-    // Forum image post: show the image, then its description (bodyOverride) below
-    // so the post's prose + links render in the thread view. Otherwise the
-    // caption, when the sender wrote one (`body` beside a different `filename`).
-    const desc = bodyOverride?.trim() ?? "";
-    body = (
-      <>
-        <MatrixImage content={content} />
-        {desc ? <div className="mt-1.5">{renderText(desc, emotes)}</div> : <Caption content={content} emotes={emotes} />}
-      </>
-    );
-    // A caption's links get the card a plain line gets (under the media + caption).
-    previewUrls = extractUrls(desc || (attachmentCaption(content.body, content.filename) ?? ""));
-    rawBodyText = (content.body as string) ?? "";
-  } else if (content.msgtype === "m.video" || content.msgtype === "m.audio" || content.msgtype === "m.file") {
-    body = (
-      <>
-        {content.msgtype === "m.video" ? <MatrixVideo content={content} />
-          : content.msgtype === "m.audio" ? <MatrixAudio content={content} />
-          : <MatrixFile content={content} />}
-        <Caption content={content} emotes={emotes} />
-      </>
-    );
-    previewUrls = extractUrls(attachmentCaption(content.body, content.filename) ?? "");
-    rawBodyText = (content.body as string) ?? "";
-  } else if (dc.msgtype === "m.emote") {
-    const src = (dc.body as string) ?? "";
-    const emoteBody = stripReply ? stripReplyFallback(src) : src;
-    body = (
-      <span className="text-secondary italic">
-        <span className="min-w-0 [overflow-wrap:anywhere]" title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}>
-          * {senderLabel}
-          {fromDiscord && (
-            <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
-          )}
-        </span>{" "}
-        {renderText(emoteBody, emotes)}
-      </span>
-    );
-    rawBodyText = emoteBody;
-  } else if (htmlTree) {
-    // The reply fallback is stripped STRUCTURALLY here — the sanitizer drops the
-    // whole <mx-reply> element — so stripReplyFallback is not needed on this path.
-    body = (
-      <span>
-        <MatrixHtml nodes={htmlTree.nodes} truncated={htmlTree.truncated} emotes={emotes} />
-      </span>
-    );
-    // Preview candidates are the tree's real anchors PLUS bare URLs in the
-    // rendered text, not just the anchors: wordsToHtml (buildMatrixMessage)
-    // escapes a bare URL as plain text, never an <a>, so once a pill forces
-    // formatted_body, treeHrefs alone would miss a bare URL sitting next to
-    // it and the card would silently vanish. uniqueUrls dedupes the two lists.
-    previewUrls = uniqueUrls([...treeHrefs(htmlTree.nodes), ...extractUrls(treeText(htmlTree.nodes))]);
-    rawBodyText = treeText(htmlTree.nodes);
   } else {
-    const src = bodyOverride !== undefined ? bodyOverride : (dc.body as string) ?? "";
-    const rawBody = stripReply && bodyOverride === undefined ? stripReplyFallback(src) : src;
-    body = <span>{renderText(rawBody, emotes)}</span>;
-    previewUrls = extractUrls(rawBody);
-    rawBodyText = rawBody;
+    // The shared part (messageRowParts.tsx): the Forums tab renders a message the same way.
+    ({ body, previewUrls, rawBodyText } = messageBody({
+      evType, content, dc, senderId, senderLabel, shownLabel, fromDiscord, bodyOverride, stripReply, htmlTree, emotes,
+    }));
   }
 
   // Cards come from the capped, embed-aware list — see linkPreviewLimits.ts. Only
   // a bridge ghost can truthfully carry Discord's own unfurl; a native user's
   // hand-written embed markup must not switch the site's own cards off.
-  const cards = previewCandidates(previewUrls, fromDiscord && !!htmlTree && treeHasEmbed(htmlTree.nodes));
+  const cards = rowPreviewCards(previewUrls, { fromDiscord, msgtype: dc.msgtype, htmlTree });
 
   const ts = new Date(ev.getTs());
-  const badges = badgesForMatrixId(badgeState, senderId);
+  // A Discord line wearing its person: their badges without the staff ones (task 70 F5).
+  const badges = personId !== senderId ? withoutStaffBadges(badgesForMatrixId(badgeState, personId), badgeState.modBadgeId) : badgesForMatrixId(badgeState, senderId);
   const shortTime = formatChatTime(ts, tsFormat, "community-hover");
   const headerTime = communityHeaderParts(ts, tsFormat);
   const nameColor =
@@ -542,14 +425,12 @@ function MatrixMessageRowImpl({
   // a live line arrives, and a Community row mounts on every scroll and room switch.
   const look = looks[senderId];
   const nameStyle = look?.s ? { ...look.s, entrance: null } : null;
-  const nameStyleCss = usernameStyleCSS(nameStyle, nameColor, senderLabel);
+  const nameStyleCss = usernameStyleCSS(nameStyle, nameColor, shownLabel);
   const nameAnimClass = usernameStyleAnimClass(nameStyle);
-  // An animated style pauses while its row is off screen — the same fence as a
-  // live-chat row (animFence.ts).
-  useAnimFence(rowRef, nameAnimClass !== "");
   const nameInner = (
     <>
-      <span className={`chat-un-style ${nameAnimClass}`} style={nameStyleCss}>{senderLabel}</span>
+      <span className={`chat-un-style ${nameAnimClass}`} style={nameStyleCss}
+        {...(nick ? { title: nicknameTitle(nick, senderLabel), "data-admin-nick": "" } : {})}>{shownLabel}</span>
       <PronounMark pronouns={look?.p} />
     </>
   );
@@ -589,8 +470,8 @@ function MatrixMessageRowImpl({
 
   // What this message offers — one list for the ⋯ menu and the long-press sheet. `at` anchors the
   // reaction picker the React item opens.
-  const menuCtx = (at: { x: number; y: number }): MsgMenuCtx => ({
-    onReact: onReact ? () => setReactAnchor(at) : undefined,
+  const menuCtx = (_at: { x: number; y: number }, openPicker: () => void): MsgMenuCtx => ({
+    onReact: onReact ? openPicker : undefined,
     onReply: onReply ? () => onReply(ev) : undefined,
     onThread: canThread ? () => onOpenThread?.(ev) : undefined,
     onMention: onMention ? () => onMention(senderId) : undefined,
@@ -604,6 +485,18 @@ function MatrixMessageRowImpl({
     onDrop: failed && onDrop ? () => onDrop(ev) : undefined,
   });
   const nameOf = (id: string) => discordLabel(memberName(room.getMember(id), id), id).label;
+  // The bar, the ⋯ menu, the long-press sheet and the picker: the shared part (messageRowParts.tsx).
+  const { rowRef, rowProps, bar, overlays, toggleReaction } = useRowMenus({
+    reactions, emotes, nameOf,
+    onReact: onReact ? (key, extra) => onReact(ev, key, extra) : undefined,
+    onUnreact,
+    onReply: onReply ? () => onReply(ev) : undefined,
+    onThread: canThread ? () => onOpenThread?.(ev) : undefined,
+    menuCtx, echo, redacted,
+  });
+  // An animated style pauses while its row is off screen — the same fence as a
+  // live-chat row (animFence.ts).
+  useAnimFence(rowRef, nameAnimClass !== "");
 
   return (
     <div
@@ -619,85 +512,21 @@ function MatrixMessageRowImpl({
       data-head={grouped ? undefined : ""}
       data-gend={groupEnd ? "" : undefined}
       // The row's horizontal inset is globals.css `--mx-row-inset` (the Cozy gutter's gap too).
-      // A head row's top padding is globals.css `--mx-head-pad` (the hover bar is anchored to it).
-      className={`group relative mx-row hover:bg-surface-1 touch-no-select ${grouped ? "py-0.5" : "pb-0.5"} ${
+      // A head row's top padding is globals.css `--mx-head-pad` (the hover bar is anchored to it);
+      // every vertical pad is globals.css too — Cozy's from the density scale (--gap-message,
+      // --gap-person), so a person's lines pack and one gap opens before the next person.
+      className={`group relative mx-row hover:bg-surface-1 touch-no-select ${
         alt ? "chat-msg-alt" : ""
       } ${mentioned ? "chat-row-mention-mx" : ""} ${highlighted ? "bg-accent/15 hover:bg-accent/15" : ""}`}
       // Same reason as ChatMessage's row: a tap on the message TEXT blurs the
       // composer and drops the keyboard, and the text is the biggest target on
       // screen. Coarse-only so desktop drag-selection survives.
       onMouseDown={keepFocusCoarse}
-      {...longPress}
-      onTouchStart={onRowTouchStart}
+      {...rowProps}
     >
       {/* Hover action bar (desktop) — touch gets the long-press menu. Shares
-          `.row-actions` with ChatMessage: one definition of "the row toolbar",
-          opaque rather than glass. This copy always had the cost right
-          (`hidden group-hover:flex`); what it lacked was the fade, which the
-          class now gives both. */}
-      {(onReply || onReact) && !redacted && !failed && (
-        <div
-          ref={barRef}
-          data-open={barOpen || undefined}
-          // Reactions are repeatable/toggleable like votes, so the bar must
-          // survive them — no blanket close on the container (see ChatMessage).
-          // The container as well as its buttons — see ChatMessage's copy.
-          onMouseDown={keepFocus}
-          className="row-actions absolute right-3 -top-2.5 gap-0.5 rounded-lg px-1 py-1 z-10 glyph-text">
-          {recentReacts.map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => quickReact(k)}
-              // keepFocus on every button, as on ChatMessage's equivalents:
-              // reacting or replying from the Matrix timeline must not drop the
-              // soft keyboard (the rule covers the whole chat surface).
-              onMouseDown={keepFocus}
-              title={`React with ${k}`}
-              className="w-8 h-8 flex items-center justify-center rounded hover:bg-surface-3 transition-colors"
-            >
-              <ReactionKey k={k} emotes={emotes} size="1.15rem" />
-            </button>
-          ))}
-          {recentReacts.length > 0 && <span className="w-px h-5 bg-surface-3 mx-0.5 shrink-0" />}
-          {/* Safe under keepFocus carve-out 1: the picker's search box is not
-              autofocused, so this press is not handing focus to an input. */}
-          {onReact && (
-            <button type="button" onClick={(e) => setReactAnchor({ x: e.clientX, y: e.clientY })} title="React"
-              onMouseDown={keepFocus}
-              className="w-8 h-8 flex items-center justify-center rounded text-body-dim hover:text-strong hover:bg-surface-3 transition-colors">
-              <Smiley size={17} weight="bold" />
-            </button>
-          )}
-          {onReply && (
-            <button type="button" onClick={() => { onReply(ev); closeBar(); }} title="Reply"
-              onMouseDown={keepFocus}
-              className="w-8 h-8 flex items-center justify-center rounded text-base text-body-dim hover:text-strong hover:bg-surface-3 transition-colors">
-              ↩
-            </button>
-          )}
-          {canThread && (
-            <button type="button" onClick={() => { onOpenThread?.(ev); closeBar(); }} title="Reply in thread"
-              onMouseDown={keepFocus}
-              className="w-8 h-8 flex items-center justify-center rounded text-body-dim hover:text-strong hover:bg-surface-3 transition-colors">
-              <Chats size={16} weight="bold" />
-            </button>
-          )}
-          <button type="button" onClick={(e) => {
-              // A keyboard activation (click detail 0) carries clientX/Y 0,0 —
-              // anchor to the button instead of the screen corner, and HOLD the
-              // bar open so the menu's focus return has a visible target
-              // (contextMenuKeyboard.test.ts).
-              const r = e.currentTarget.getBoundingClientRect();
-              setCtxMenu(e.detail === 0 ? { x: r.left, y: r.bottom } : { x: e.clientX, y: e.clientY });
-              if (e.detail === 0) setBarOpen(true); else closeBar();
-            }} title="More"
-            onMouseDown={keepFocus}
-            className="w-8 h-8 flex items-center justify-center rounded text-lg text-body-dim hover:text-strong hover:bg-surface-3 transition-colors">
-            ⋯
-          </button>
-        </div>
-      )}
+          `.row-actions` with ChatMessage: one definition of "the row toolbar". */}
+      {bar}
 
       {/* The body column (.mx-body). Cozy (the default layout) pads it by the gutter
           and lifts the head's avatar — or a grouped row's hover time — into that
@@ -720,7 +549,7 @@ function MatrixMessageRowImpl({
           // that holds a focusable control). Touch cannot reach a grouped row's time.
           // aria-hidden: the text's tooltip below carries the same time.
           <span className="mx-gutter-time mx-time tabular-nums" aria-hidden="true"
-            style={{ fontSize: "var(--text-chat-xs)", fontFamily: "var(--chat-ts-font, inherit)", color: "var(--chat-ts-color, #71717a)" }}>
+            style={{ fontSize: "var(--text-row-meta)", fontFamily: "var(--chat-ts-font, inherit)", color: "var(--chat-ts-color, #71717a)" }}>
             {formatChatTime(ts, tsFormat, "community-gutter")}
           </span>
         ) : (
@@ -741,29 +570,30 @@ function MatrixMessageRowImpl({
                   style={{ height: rowBasisCalc('1.10 * var(--chat-badge-scale, 1)'), width: "auto" }} />
               ))}
             </span>
-            {member ? (
-              <button type="button" aria-label={`Open member card for ${senderLabel}`} onClick={openMemberCard}
-                className="mx-text min-w-0 [overflow-wrap:anywhere] text-left hover:underline cursor-pointer"
-                title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}
-                style={{ color: nameColor, fontSize: CHAT_FONT, fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
-                {nameInner}
-                {fromDiscord && (
-                  <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
-                )}
-              </button>
-            ) : (
-              <span className="mx-text min-w-0 [overflow-wrap:anywhere]"
-                title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}
-                style={{ color: nameColor, fontSize: CHAT_FONT, fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
-                {nameInner}
-                {fromDiscord && (
-                  <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
-                )}
-              </span>
-            )}
+            {/* The name and its Discord mark, with no gap between them: the mark sits in the name's
+                upper-right corner as a pronoun symbol does (NameMark `corner`, nameCornerMark.ts). */}
+            <span className="inline-flex min-w-0 items-baseline">
+              {member ? (
+                <button type="button" aria-label={`Open member card for ${senderLabel}`} onClick={openMemberCard}
+                  className="mx-text min-w-0 [overflow-wrap:anywhere] text-left hover:underline cursor-pointer"
+                  title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}
+                  style={{ color: nameColor, fontSize: "var(--text-row-name)", fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
+                  {nameInner}
+                </button>
+              ) : (
+                <span className="mx-text min-w-0 [overflow-wrap:anywhere]"
+                  title={fromDiscord ? `${senderLabel} (via Discord)` : undefined}
+                  style={{ color: nameColor, fontSize: "var(--text-row-name)", fontFamily: "var(--chat-username-font, inherit)", fontWeight: "var(--chat-username-weight, 600)" as React.CSSProperties["fontWeight"], filter: "saturate(var(--chat-username-sat, 1))" }}>
+                  {nameInner}
+                </span>
+              )}
+              {/* The Discord mark stays OUTSIDE the name's own element, which is the same as on that person's
+                  site line (task 70 round 5); it is sized from the name. */}
+              {fromDiscord && <NameMark platform="discord" fontSize="var(--text-row-name)" corner />}
+            </span>
             {/* The day part hides on a narrow pane (globals.css [data-mx-pane="narrow"]);
                 the full stamp stays the tooltip. */}
-            <span className="mx-time tabular-nums" title={formatChatTime(ts, tsFormat, "community-header")} style={{ fontSize: chatFontVar("--chat-ts-size"), fontFamily: "var(--chat-ts-font, inherit)", color: "var(--chat-ts-color, #71717a)" }}>
+            <span className="mx-time tabular-nums" title={formatChatTime(ts, tsFormat, "community-header")} style={{ fontSize: "var(--text-row-meta)", fontFamily: "var(--chat-ts-font, inherit)", color: "var(--chat-ts-color, #71717a)" }}>
               {headerTime.day && <span className="mx-time-day">{headerTime.day} </span>}{headerTime.time}
             </span>
           </div>
@@ -771,7 +601,7 @@ function MatrixMessageRowImpl({
         {/* A grouped row's time is also the text's tooltip, for a mouse in Compact /
             Bubbles (no gutter). Touch shows no tooltip: it cannot reach this time. */}
         {/* Text colour = Colours › Text colour. */}
-        <div className="mx-text break-words" title={grouped ? shortTime : undefined} style={{ color: "var(--chat-text-color)", fontSize: CHAT_FONT, fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"], lineHeight: "var(--chat-line-height, 1.4)" }}>
+        <div className="mx-text break-words" title={grouped ? shortTime : undefined} style={{ color: "var(--chat-text-color)", fontSize: "var(--text-row-body)", fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"], lineHeight: "var(--chat-line-height, 1.4)" }}>
           {body}
           {isEdited && !redacted && showEdited && (
             // Community › "(edited)" tag: tap it for the original text.
@@ -785,7 +615,7 @@ function MatrixMessageRowImpl({
         </div>
         {isEdited && !redacted && showEdited && showOriginal && (
           <div className="mt-0.5 pl-2 border-l-2 border-control text-muted break-words" style={{ fontSize: "var(--text-chat-sm)" }}>
-            <span className="text-faint">Original: </span>{originalText ? renderText(originalText, emotes) : <span className="italic">no text</span>}
+            <span className="text-muted">Original: </span>{originalText ? renderText(originalText, emotes) : <span className="italic">no text</span>}
           </div>
         )}
         {cards.map((url) => <LinkPreview key={url} url={url} />)}
@@ -794,7 +624,7 @@ function MatrixMessageRowImpl({
             type="button"
             onClick={() => onOpenThread?.(ev)}
             disabled={!onOpenThread}
-            title={onOpenThread ? "Open thread" : "Threads open in any Matrix client"}
+            title={onOpenThread ? "Open thread" : `Threads open in ${COMMUNITY}`}
             className={`mt-1 flex items-center gap-2 max-w-md rounded-md border px-2 py-1 transition-colors ${
               activeThreadRootId && activeThreadRootId === evId
                 ? "bg-accent/15 border-accent/50 text-heading"
@@ -812,38 +642,13 @@ function MatrixMessageRowImpl({
             </span>
             {lrPreview && (
               <span className="text-muted truncate min-w-0">
-                <span className="text-secondary">{lrSender}</span> {lrPreview}
+                <span className="text-secondary">{lrSender !== null && <NickName name={lrSender} matrixId={lrSenderId} />}</span> {lrPreview}
               </span>
             )}
             {onOpenThread && <span className="text-muted shrink-0 ml-auto pl-1">›</span>}
           </button>
         )}
-        {reactions.length > 0 && !redacted && (
-          <div className="flex flex-wrap gap-1 mt-1">
-            {reactions.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                data-reaction-key={r.key}
-                onClick={() => toggleReaction(r.key)}
-                aria-pressed={!!r.mine}
-                aria-label={`${r.key}, ${r.count}. ${r.mine ? "Remove your reaction" : "React"}`}
-                // Who reacted (a phone holds the pill for the full list, MessageSheet).
-                title={reactorsTitle(r.senders.map(nameOf))}
-                className={`flex items-center gap-1 rounded-full border px-2 py-0.5 leading-none transition-colors ${
-                  r.mine
-                    ? "bg-accent/20 border-accent/50 text-heading"
-                    : "bg-surface-1 border-edge text-body-dim hover:bg-surface-2"
-                }`}
-                // Community › Reaction size: × --mx-react-scale (normal = 1).
-                style={{ fontSize: "calc(var(--text-chat-sm) * var(--mx-react-scale, 1))" }}
-              >
-                <ReactionKey k={r.key} emotes={emotes} size="1.05em" mxc={r.mxc} />
-                <span className="tabular-nums">{r.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {!redacted && <ReactionPills reactions={reactions} emotes={emotes} nameOf={nameOf} onToggle={toggleReaction} />}
         {onVote && !ev.isRedacted() && (
           <div className="mt-1.5 flex">
             <ForumVoteControl
@@ -860,41 +665,7 @@ function MatrixMessageRowImpl({
         {failed && <NotSentLine onRetry={() => onRetry?.(ev)} onDelete={() => onDrop?.(ev)} />}
       </div>
 
-      {ctxMenu && (
-        <MsgContextMenu
-          x={ctxMenu.x}
-          y={ctxMenu.y}
-          {...menuCtx({ x: ctxMenu.x, y: ctxMenu.y })}
-          onClose={() => setCtxMenu(null)}
-        />
-      )}
-
-      {sheet && !redacted && (
-        <MessageSheet
-          open
-          onClose={closeSheet}
-          view={sheet.view}
-          quickReactions={onReact && !failed && echo === "sent" ? recentReacts : []}
-          activeKeys={myKeys}
-          onReact={quickReact}
-          onMore={() => { setReactAnchor({ x: sheet.x, y: sheet.y }); setSheet(null); }}
-          items={msgMenuItems(menuCtx({ x: sheet.x, y: sheet.y }), echo)}
-          reactions={reactions}
-          nameOf={nameOf}
-          emotes={emotes}
-        />
-      )}
-
-      {reactAnchor && onReact && (
-        <ReactionPicker
-          x={reactAnchor.x}
-          y={reactAnchor.y}
-          activeKeys={myKeys}
-          emotes={emotes}
-          onPick={(key) => toggleReaction(key)}
-          onClose={() => setReactAnchor(null)}
-        />
-      )}
+      {overlays}
 
       {memberCard && (
         <MemberCard member={memberCard.member} room={room} x={memberCard.x} y={memberCard.y} side="right"

@@ -18,6 +18,8 @@ export type BadgeDef = {
   id: number; name: string; imageUrl: string; isSubscriber?: boolean; isMod?: boolean;
   /** Coin-store price (v67); null/absent = not for sale. */
   coinPrice?: number | null;
+  /** width / height of the image (badgesBody.ts); null/absent = unknown, nothing reserved. */
+  ar?: number | null;
 };
 
 export interface BadgesState {
@@ -62,19 +64,21 @@ export interface BadgesState {
   /** The viewer's own Matrix id (null when signed out) — used to personalize a
    *  gift-sub announcement they're a recipient of, and to edit their own slots. */
   myMatrixId: string | null;
+  /** The badge map has been read at least once (false until /api/badges answers). */
+  loaded: boolean;
   refresh: () => void;
 }
 
 const EMPTY: BadgesState = {
   catalog: [], byId: {}, perUser: {}, subscriberBadgeId: null, modBadgeId: null,
   maxSlots: MAX_SLOTS, isAdmin: false, isMod: false, tier: undefined, supporter: undefined,
-  myMatrixId: null, refresh: () => {},
+  myMatrixId: null, loaded: false, refresh: () => {},
 };
 
 const Ctx = createContext<BadgesState>(EMPTY);
 export const useBadges = () => useContext(Ctx);
 
-interface BadgesResponse {
+export interface BadgesResponse {
   catalog?: BadgeDef[];
   perUser?: Record<string, BadgeUserState>;
   subscriberBadgeId?: number | null;
@@ -104,6 +108,7 @@ export function BadgesProvider({ children }: { children: React.ReactNode }) {
   const [tier, setTier] = useState<string | null | undefined>(undefined);
   const [supporter, setSupporter] = useState<boolean | undefined>(undefined);
   const [myMatrixId, setMyMatrixId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(() => {
     getJson<BadgesResponse>("/api/badges")
@@ -117,6 +122,7 @@ export function BadgesProvider({ children }: { children: React.ReactNode }) {
         setSubscriberBadgeId(d.subscriberBadgeId ?? null);
         setModBadgeId(d.modBadgeId ?? null);
         setMaxSlots(typeof d.maxSlots === "number" ? d.maxSlots : MAX_SLOTS);
+        setLoaded(true);
       })
       .catch(() => {});
     // The viewer's own flags ride the SAME refresh: read on mount only, a new
@@ -168,8 +174,33 @@ export function BadgesProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<BadgesState>(() => {
     const byId: Record<number, BadgeDef> = {};
     for (const b of catalog) byId[b.id] = b;
-    return { catalog, byId, perUser, subscriberBadgeId, modBadgeId, maxSlots, isAdmin, isMod, tier, supporter, myMatrixId, refresh };
-  }, [catalog, perUser, subscriberBadgeId, modBadgeId, maxSlots, isAdmin, isMod, tier, supporter, myMatrixId, refresh]);
+    return { catalog, byId, perUser, subscriberBadgeId, modBadgeId, maxSlots, isAdmin, isMod, tier, supporter, myMatrixId, loaded, refresh };
+  }, [catalog, perUser, subscriberBadgeId, modBadgeId, maxSlots, isAdmin, isMod, tier, supporter, myMatrixId, loaded, refresh]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/**
+ * The badges a page's SERVER render already knows (badgesBody.ts badgesSeed: the catalog and the
+ * people on that page), handed to everything below until the provider's own read lands — so the
+ * server's HTML, the hydration render and the first paint all carry the same badges, and nothing
+ * moves when the read arrives with the same answer. After it lands the provider's answer is used
+ * as it is (it holds everyone, and it is kept fresh).
+ */
+export function BadgesSeed({ initial, children }: { initial: BadgesResponse | null; children?: React.ReactNode }) {
+  const parent = useContext(Ctx);
+  const seeded = useMemo<BadgesState | null>(() => {
+    if (parent.loaded || !initial) return null;
+    const catalog = Array.isArray(initial.catalog) ? initial.catalog : [];
+    const byId: Record<number, BadgeDef> = {};
+    for (const b of catalog) byId[b.id] = b;
+    return {
+      ...parent, catalog, byId, perUser: initial.perUser ?? {},
+      subscriberBadgeId: initial.subscriberBadgeId ?? null, modBadgeId: initial.modBadgeId ?? null,
+      maxSlots: typeof initial.maxSlots === "number" ? initial.maxSlots : MAX_SLOTS,
+    };
+  }, [parent, initial]);
+  // Always the same element: switching to a bare fragment when the read lands would remount the
+  // whole page below (a different element type at this position).
+  return <Ctx.Provider value={seeded ?? parent}>{children}</Ctx.Provider>;
 }

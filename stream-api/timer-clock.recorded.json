@@ -1,0 +1,3658 @@
+[
+ {
+  "label": "boot",
+  "value": null,
+  "st": {
+   "running": false,
+   "remainingSec": 10800,
+   "updatedAt": 1795143600000,
+   "runningSinceMs": null,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 0,
+    "elapsedSec": 0,
+    "seedSec": 7200,
+    "priceCents": 0,
+    "blocks": null,
+    "overflowCents": 0,
+    "startedAt": null
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": false,
+    "remainingSec": 10800,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 0,
+     "elapsedSec": 0,
+     "gapSec": 10800,
+     "seedSec": 7200,
+     "frontierSec": 10800,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": null
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": false,
+    "remaining_sec": 10800,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 0,
+    "night_elapsed_sec": 0,
+    "night_seed_sec": 7200,
+    "night_price_cents": 0,
+    "night_blocks": null,
+    "night_overflow_cents": 0,
+    "night_started_at": null,
+    "paused_by": null,
+    "running_since": null,
+    "updated_at": "2026-11-20T03:00:00.000Z"
+   }
+  ]
+ },
+ {
+  "label": "startNight",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 7200,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 0,
+    "gapSec": 7200,
+    "seedSec": 7200,
+    "frontierSec": 7200,
+    "funded": false,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 7200,
+   "updatedAt": 1795143601000,
+   "runningSinceMs": 1795143601000,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 0,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 7200,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 0,
+     "gapSec": 7200,
+     "seedSec": 7200,
+     "frontierSec": 7200,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 7200,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 0,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:00:01.000Z",
+    "updated_at": "2026-11-20T03:00:01.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 5.00",
+  "value": 413,
+  "st": {
+   "running": true,
+   "remainingSec": 7013,
+   "updatedAt": 1795144201000,
+   "runningSinceMs": 1795143601000,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 600,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 7013,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 413,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 600,
+     "gapSec": 7013,
+     "seedSec": 7200,
+     "frontierSec": 7613,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 7013,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 600,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:00:01.000Z",
+    "updated_at": "2026-11-20T03:10:01.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 12.34",
+  "value": 1020,
+  "st": {
+   "running": true,
+   "remainingSec": 8031.766,
+   "updatedAt": 1795144202234,
+   "runningSinceMs": 1795143601000,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 601.234,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 8032,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 1020,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 601,
+     "gapSec": 8032,
+     "seedSec": 7200,
+     "frontierSec": 8633,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 8032,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 601,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:00:01.000Z",
+    "updated_at": "2026-11-20T03:10:02.000Z"
+   }
+  ]
+ },
+ {
+  "label": "mod adds 30m",
+  "value": 1800,
+  "st": {
+   "running": true,
+   "remainingSec": 9801.766,
+   "updatedAt": 1795144232234,
+   "runningSinceMs": 1795143601000,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 631.234,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 9802,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 1800,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 631,
+     "gapSec": 9802,
+     "seedSec": 7200,
+     "frontierSec": 10433,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 9802,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 631,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:00:01.000Z",
+    "updated_at": "2026-11-20T03:10:32.000Z"
+   }
+  ]
+ },
+ {
+  "label": "mod takes 10m",
+  "value": -600,
+  "st": {
+   "running": true,
+   "remainingSec": 9156.266,
+   "updatedAt": 1795144277734,
+   "runningSinceMs": 1795143601000,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 676.734,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 9156,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": -600,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 677,
+     "gapSec": 9156,
+     "seedSec": 7200,
+     "frontierSec": 9833,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 9157,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 676,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:00:01.000Z",
+    "updated_at": "2026-11-20T03:11:17.000Z"
+   }
+  ]
+ },
+ {
+  "label": "hand pause",
+  "value": true,
+  "st": {
+   "running": false,
+   "remainingSec": 9151.266,
+   "updatedAt": 1795144282734,
+   "runningSinceMs": null,
+   "pausedBy": "hand",
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 681.734,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": false,
+    "remainingSec": 9151,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 682,
+     "gapSec": 9151,
+     "seedSec": 7200,
+     "frontierSec": 9833,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": false,
+    "remaining_sec": 9151,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 682,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": "hand",
+    "running_since": null,
+    "updated_at": "2026-11-20T03:11:22.734Z"
+   }
+  ]
+ },
+ {
+  "label": "play",
+  "value": true,
+  "st": {
+   "running": true,
+   "remainingSec": 9151.266,
+   "updatedAt": 1795144582734,
+   "runningSinceMs": 1795144582734,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 681.734,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 9151,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 682,
+     "gapSec": 9151,
+     "seedSec": 7200,
+     "frontierSec": 9833,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 9152,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 681,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:16:22.734Z",
+    "updated_at": "2026-11-20T03:16:22.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 100",
+  "value": 7481,
+  "st": {
+   "running": true,
+   "remainingSec": 15730.929,
+   "updatedAt": 1795145484071,
+   "runningSinceMs": 1795144582734,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1583.071,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 15731,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 7481,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1583,
+     "gapSec": 15731,
+     "seedSec": 7200,
+     "frontierSec": 17314,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15731,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1583,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:16:22.734Z",
+    "updated_at": "2026-11-20T03:31:24.000Z"
+   }
+  ]
+ },
+ {
+  "label": "outage given back",
+  "value": {
+   "type": "timerState",
+   "running": false,
+   "remainingSec": 15611,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1703,
+    "gapSec": 15611,
+    "seedSec": 7200,
+    "frontierSec": 17314,
+    "funded": false,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": false,
+   "remainingSec": 15610.929,
+   "updatedAt": 1795145724071,
+   "runningSinceMs": null,
+   "pausedBy": "liveness",
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1703.071,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": false,
+    "remainingSec": 15611,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1703,
+     "gapSec": 15611,
+     "seedSec": 7200,
+     "frontierSec": 17314,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": false,
+    "remaining_sec": 15611,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1703,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": "liveness",
+    "running_since": null,
+    "updated_at": "2026-11-20T03:35:24.071Z"
+   }
+  ]
+ },
+ {
+  "label": "play again",
+  "value": true,
+  "st": {
+   "running": true,
+   "remainingSec": 15610.929,
+   "updatedAt": 1795145784071,
+   "runningSinceMs": 1795145784071,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1703.071,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 15611,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1703,
+     "gapSec": 15611,
+     "seedSec": 7200,
+     "frontierSec": 17314,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15611,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1703,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:36:24.071Z",
+    "updated_at": "2026-11-20T03:36:24.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 0.99",
+  "value": 70,
+  "st": {
+   "running": true,
+   "remainingSec": 15603.152,
+   "updatedAt": 1795145861848,
+   "runningSinceMs": 1795145784071,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1780.848,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 15603,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 70,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1781,
+     "gapSec": 15603,
+     "seedSec": 7200,
+     "frontierSec": 17384,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15604,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1780,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:36:24.071Z",
+    "updated_at": "2026-11-20T03:37:41.000Z"
+   }
+  ]
+ },
+ {
+  "label": "snapshot",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 15603,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1781,
+    "gapSec": 15603,
+    "seedSec": 7200,
+    "frontierSec": 17384,
+    "funded": false,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 15603.152,
+   "updatedAt": 1795145861848,
+   "runningSinceMs": 1795145784071,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1780.848,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [],
+  "saves": []
+ },
+ {
+  "label": "stop",
+  "st": {
+   "running": true,
+   "remainingSec": 15603.152,
+   "updatedAt": 1795145861848,
+   "runningSinceMs": 1795145784071,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1780.848,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15594,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1790,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:36:24.071Z",
+    "updated_at": "2026-11-20T03:37:51.000Z"
+   }
+  ]
+ },
+ {
+  "label": "restarted",
+  "value": {
+   "fromMs": 1795145871000,
+   "toMs": 1795145881349,
+   "runningSinceMs": 1795145784071
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 15594,
+   "updatedAt": 1795145871000,
+   "runningSinceMs": 1795145784071,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1790,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15584,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1800,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:36:24.071Z",
+    "updated_at": "2026-11-20T03:38:01.000Z"
+   }
+  ]
+ },
+ {
+  "label": "downtime settled (proof 4 s before the load)",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 15587,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1797,
+    "gapSec": 15587,
+    "seedSec": 7200,
+    "frontierSec": 17384,
+    "funded": false,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 15587.401,
+   "updatedAt": 1795145881599,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1796.599,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 15587,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1797,
+     "gapSec": 15587,
+     "seedSec": 7200,
+     "frontierSec": 17384,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 15588,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1796,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:38:01.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 20 (save fails)",
+  "value": 1364,
+  "st": {
+   "running": true,
+   "remainingSec": 16948.068,
+   "updatedAt": 1795145884932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1799.932,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 16948,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 1364,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1800,
+     "gapSec": 16948,
+     "seedSec": 7200,
+     "frontierSec": 18748,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": []
+ },
+ {
+  "label": "pay 1 (save lands)",
+  "value": 66,
+  "st": {
+   "running": true,
+   "remainingSec": 17013.068,
+   "updatedAt": 1795145885932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1800.932,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 0,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 17013,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 66,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1801,
+     "gapSec": 17013,
+     "seedSec": 7200,
+     "frontierSec": 18814,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 17014,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1800,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 0,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:38:05.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 400 (past gold)",
+  "value": 9986,
+  "st": {
+   "running": true,
+   "remainingSec": 26879.068,
+   "updatedAt": 1795146005932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1920.932,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 19184.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 26879,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 9986,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 28800,
+     "elapsedSec": 1921,
+     "gapSec": 26879,
+     "seedSec": 7200,
+     "frontierSec": 28800,
+     "funded": true,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 26880,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 28800,
+    "night_elapsed_sec": 1920,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 19185,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:40:05.000Z"
+   }
+  ]
+ },
+ {
+  "label": "quote 10",
+  "value": 389,
+  "st": {
+   "running": true,
+   "remainingSec": 26879.068,
+   "updatedAt": 1795146005932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 28800,
+    "elapsedSec": 1920.932,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 19184.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [],
+  "saves": []
+ },
+ {
+  "label": "encore 1h",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 30462,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1938,
+    "gapSec": 30462,
+    "seedSec": 7200,
+    "frontierSec": 32400,
+    "funded": true,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 30462.068,
+   "updatedAt": 1795146022932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1937.932,
+    "seedSec": 7200,
+    "priceCents": 36200,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 4355
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 4718
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 5081
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 5443
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 7349
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 9254
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 9254
+     }
+    ],
+    "overflowCents": 9930.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 30462,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 3600,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 32400,
+     "elapsedSec": 1938,
+     "gapSec": 30462,
+     "seedSec": 7200,
+     "frontierSec": 32400,
+     "funded": true,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 30463,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 1937,
+    "night_seed_sec": 7200,
+    "night_price_cents": 36200,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":4355},{\"startSec\":10800,\"lenSec\":3600,\"cents\":4718},{\"startSec\":14400,\"lenSec\":3600,\"cents\":5081},{\"startSec\":18000,\"lenSec\":3600,\"cents\":5443},{\"startSec\":21600,\"lenSec\":3600,\"cents\":7349},{\"startSec\":25200,\"lenSec\":3600,\"cents\":9254},{\"startSec\":28800,\"lenSec\":3600,\"cents\":9254}]",
+    "night_overflow_cents": 9931,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:40:22.000Z"
+   }
+  ]
+ },
+ {
+  "label": "reprice 300.00",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 30432,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1968,
+    "gapSec": 30432,
+    "seedSec": 7200,
+    "frontierSec": 32400,
+    "funded": true,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 30432.068,
+   "updatedAt": 1795146052932,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1967.932,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 9930.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 30432,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 32400,
+     "elapsedSec": 1968,
+     "gapSec": 30432,
+     "seedSec": 7200,
+     "frontierSec": 32400,
+     "funded": true,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 30433,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 1967,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 9931,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:40:52.000Z"
+   }
+  ]
+ },
+ {
+  "label": "pay 7.77",
+  "value": 0,
+  "st": {
+   "running": true,
+   "remainingSec": 30430.568,
+   "updatedAt": 1795146054432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1969.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 30431,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 32400,
+     "elapsedSec": 1969,
+     "gapSec": 30431,
+     "seedSec": 7200,
+     "frontierSec": 32400,
+     "funded": true,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 30431,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 1969,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:40:54.000Z"
+   }
+  ]
+ },
+ {
+  "label": "mod sets 2h",
+  "value": 7200,
+  "st": {
+   "running": true,
+   "remainingSec": 7200,
+   "updatedAt": 1795146059432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 1974.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 7200,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 32400,
+     "elapsedSec": 1974,
+     "gapSec": 7200,
+     "seedSec": 7200,
+     "frontierSec": 9174,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 7200,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 1974,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T03:40:59.000Z"
+   }
+  ]
+ },
+ {
+  "label": "an hour streamed: pay 3.21",
+  "value": 374,
+  "st": {
+   "running": true,
+   "remainingSec": 3974,
+   "updatedAt": 1795149659432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": true,
+    "durationSec": 32400,
+    "elapsedSec": 5574.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 3974,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 374,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": true,
+     "durationSec": 32400,
+     "elapsedSec": 5574,
+     "gapSec": 3974,
+     "seedSec": 7200,
+     "frontierSec": 9548,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 3974,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": true,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5574,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T04:40:59.000Z"
+   }
+  ]
+ },
+ {
+  "label": "end night",
+  "value": {
+   "type": "timerState",
+   "running": true,
+   "remainingSec": 3964,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "deltaSec": 0,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "barTotal": 0,
+   "locked": false,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584,
+    "gapSec": 3964,
+    "seedSec": 7200,
+    "frontierSec": 9548,
+    "funded": false,
+    "deficitSec": 0,
+    "startedAtMs": 1795143601000
+   }
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 3964,
+   "updatedAt": 1795149669432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 40,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 3964,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 40,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 32400,
+     "elapsedSec": 5584,
+     "gapSec": 3964,
+     "seedSec": 7200,
+     "frontierSec": 9548,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 3964,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 40,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5584,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T04:41:09.432Z"
+   }
+  ]
+ },
+ {
+  "label": "marathon rate 30/h",
+  "value": {
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 30,
+   "fillUsd": 200,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55
+  },
+  "st": {
+   "running": true,
+   "remainingSec": 3962,
+   "updatedAt": 1795149671432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 30,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 3962,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 30,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 32400,
+     "elapsedSec": 5584,
+     "gapSec": 3962,
+     "seedSec": 7200,
+     "frontierSec": 9546,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 3962,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 30,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5584,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T04:41:11.432Z"
+   }
+  ]
+ },
+ {
+  "label": "marathon pay 20",
+  "value": 2400,
+  "st": {
+   "running": true,
+   "remainingSec": 6361,
+   "updatedAt": 1795149672432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 30,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 6361,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 30,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 2400,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 32400,
+     "elapsedSec": 5584,
+     "gapSec": 6361,
+     "seedSec": 7200,
+     "frontierSec": 11945,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 6361,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 30,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5584,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T04:41:12.432Z"
+   }
+  ]
+ },
+ {
+  "label": "marathon adds 15m",
+  "value": 900,
+  "st": {
+   "running": true,
+   "remainingSec": 7200,
+   "updatedAt": 1795149733432,
+   "runningSinceMs": 1795145881349,
+   "pausedBy": null,
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 30,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": true,
+    "remainingSec": 7200,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 30,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 900,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 32400,
+     "elapsedSec": 5584,
+     "gapSec": 7200,
+     "seedSec": 7200,
+     "frontierSec": 12784,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": true,
+    "remaining_sec": 7200,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 30,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5584,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": null,
+    "running_since": "2026-11-20T03:38:01.349Z",
+    "updated_at": "2026-11-20T04:42:13.432Z"
+   }
+  ]
+ },
+ {
+  "label": "reset",
+  "st": {
+   "running": false,
+   "remainingSec": 10800,
+   "updatedAt": 1795149740432,
+   "runningSinceMs": null,
+   "pausedBy": "hand",
+   "capEnabled": true,
+   "capSec": 28800,
+   "usdPerHour": 30,
+   "fillUsd": 200,
+   "baseSec": 10800,
+   "lockAtZero": false,
+   "lowPulseEnabled": true,
+   "lowThresholdSec": 300,
+   "lowRampRate": 1.6,
+   "lowGlowMax": 0.55,
+   "night": {
+    "active": false,
+    "durationSec": 32400,
+    "elapsedSec": 5584.432,
+    "seedSec": 7200,
+    "priceCents": 30000,
+    "blocks": [
+     {
+      "startSec": 7200,
+      "lenSec": 3600,
+      "cents": 3093
+     },
+     {
+      "startSec": 10800,
+      "lenSec": 3600,
+      "cents": 3308
+     },
+     {
+      "startSec": 14400,
+      "lenSec": 3600,
+      "cents": 3523
+     },
+     {
+      "startSec": 18000,
+      "lenSec": 3600,
+      "cents": 3738
+     },
+     {
+      "startSec": 21600,
+      "lenSec": 3600,
+      "cents": 4318
+     },
+     {
+      "startSec": 25200,
+      "lenSec": 3600,
+      "cents": 5446
+     },
+     {
+      "startSec": 28800,
+      "lenSec": 3600,
+      "cents": 6574
+     }
+    ],
+    "overflowCents": 10707.722777777773,
+    "startedAt": "2026-11-20T03:00:01.000Z"
+   }
+  },
+  "frames": [
+   {
+    "type": "timerState",
+    "running": false,
+    "remainingSec": 10800,
+    "capEnabled": true,
+    "capSec": 28800,
+    "usdPerHour": 30,
+    "fillUsd": 200,
+    "baseSec": 10800,
+    "deltaSec": 0,
+    "lockAtZero": false,
+    "lowPulseEnabled": true,
+    "lowThresholdSec": 300,
+    "lowRampRate": 1.6,
+    "lowGlowMax": 0.55,
+    "barTotal": 0,
+    "locked": false,
+    "night": {
+     "active": false,
+     "durationSec": 32400,
+     "elapsedSec": 5584,
+     "gapSec": 10800,
+     "seedSec": 7200,
+     "frontierSec": 16384,
+     "funded": false,
+     "deficitSec": 0,
+     "startedAtMs": 1795143601000
+    }
+   }
+  ],
+  "saves": [
+   {
+    "id": 1,
+    "running": false,
+    "remaining_sec": 10800,
+    "cap_enabled": true,
+    "cap_sec": 28800,
+    "usd_per_hour": 30,
+    "fill_usd": 200,
+    "base_sec": 10800,
+    "lock_at_zero": false,
+    "low_pulse_enabled": true,
+    "low_threshold_sec": 300,
+    "low_ramp_rate": 1.6,
+    "low_glow_max": 0.55,
+    "night_active": false,
+    "night_duration_sec": 32400,
+    "night_elapsed_sec": 5584,
+    "night_seed_sec": 7200,
+    "night_price_cents": 30000,
+    "night_blocks": "[{\"startSec\":7200,\"lenSec\":3600,\"cents\":3093},{\"startSec\":10800,\"lenSec\":3600,\"cents\":3308},{\"startSec\":14400,\"lenSec\":3600,\"cents\":3523},{\"startSec\":18000,\"lenSec\":3600,\"cents\":3738},{\"startSec\":21600,\"lenSec\":3600,\"cents\":4318},{\"startSec\":25200,\"lenSec\":3600,\"cents\":5446},{\"startSec\":28800,\"lenSec\":3600,\"cents\":6574}]",
+    "night_overflow_cents": 10708,
+    "night_started_at": "2026-11-20T03:00:01.000Z",
+    "paused_by": "hand",
+    "running_since": null,
+    "updated_at": "2026-11-20T04:42:20.432Z"
+   }
+  ]
+ }
+]

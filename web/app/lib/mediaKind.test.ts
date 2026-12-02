@@ -46,7 +46,8 @@ test("every preview site uses the helper and carries no literal media label", ()
 });
 
 test("the row dispatches video and audio to their own renderers", () => {
-  const row = read("app/components/MatrixMessageRow.tsx", /export const MatrixMessageRow = memo\(MatrixMessageRowImpl, rowPropsEqual\);\s*$/);
+  // The dispatch is the shared parts' (MediaBody), which the row and the Forums tab both render.
+  const row = read("app/components/messageRowParts.tsx", /toggleReaction,\n {2}\};\n\}\s*$/);
   assert.match(row, /content\.msgtype === "m\.video"[\s\S]{0,80}<MatrixVideo content=\{content\} \/>/);
   assert.match(row, /content\.msgtype === "m\.audio"[\s\S]{0,80}<MatrixAudio content=\{content\} \/>/);
   const att = read("app/components/MatrixAttachments.tsx", /<\/div>\s*\);\s*}\s*$/);

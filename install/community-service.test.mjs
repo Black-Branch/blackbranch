@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeHome } from "./scratch-home.mjs";
+import { fakeHome, standIn, ended } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
@@ -26,7 +26,7 @@ const AS = "a1".repeat(32);
 const USER = "@blackbranch:example.test";
 
 // ── migration 005 ─────────────────────────────────────────────────────────────────────────────
-// The runner itself, lifted out of blackbranch (as update.test.mjs does), over this checkout's migrations.
+// The runner itself, lifted out of blackbranch (as update.test.cases.mjs does), over this checkout's migrations.
 const migrate = (envFile) => spawnSync("bash", ["-c",
   `. <(sed -n '/^env_migrations() {/,/^}/p;/^env_get() {/,/^}/p;/^env_quote() {/p;/^replace_file() {/,/^}/p;/^env_set() {/,/^}/p;/^env_file_get() {/p;/^env_file_set() {/p' "$1") && env_migrations "$2" "$3"`,
   "_", path.join(here, "blackbranch"), root, envFile], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
@@ -45,12 +45,12 @@ test("005 adds COMMUNITY_AS_TOKEN and COMMUNITY_HS_TOKEN as 64 hex chars and nev
   try {
     const r = migrate(f);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout.trim(), "3", "005 and the two after it (006 the Discord bridge's token, 007 its registration's tokens) ran");
+    assert.equal(r.stdout.trim(), "5", "005 and the four after it (006 the Discord bridge's token, 007 its registration's tokens, 008 the services' account, 009 the bridge's account) ran");
     const env = readFileSync(f, "utf8");
     const as = keyOf(env, "COMMUNITY_AS_TOKEN"), hs = keyOf(env, "COMMUNITY_HS_TOKEN");
     assert.match(as, /^[0-9a-f]{64}$/); assert.match(hs, /^[0-9a-f]{64}$/);
     assert.notEqual(as, hs, "two tokens, not one twice");
-    assert.match(env, /^BB_ENV_VERSION="?7"?$/m);
+    assert.match(env, /^BB_ENV_VERSION="?9"?$/m);
     // The account's name, and the community keeper off: an install made before it keeps its rooms as they are.
     assert.equal(keyOf(env, "COMMUNITY_LOCALPART"), "blackbranch");
     assert.equal(keyOf(env, "COMMUNITY_RECONCILER"), "false");
@@ -81,7 +81,7 @@ test("a new install's .env holds the same keys: install.sh makes both tokens wit
   assert.match(inst, /^COMMUNITY_AS_TOKEN=\$SECRET_COMMUNITY_AS_TOKEN$/m); assert.match(inst, /^COMMUNITY_HS_TOKEN=\$SECRET_COMMUNITY_HS_TOKEN$/m);
   assert.match(inst, /^COMMUNITY_LOCALPART=blackbranch$/m); assert.match(inst, /^COMMUNITY_RECONCILER=true$/m);
   assert.match(example, /^COMMUNITY_AS_TOKEN=change-me$/m); assert.match(example, /^COMMUNITY_HS_TOKEN=change-me$/m);
-  assert.match(example, /^BB_ENV_VERSION=7$/m);
+  assert.match(example, /^BB_ENV_VERSION=9$/m);
   // Only the host reads the tokens (render, and the profile job's stdin): no service's environment holds them.
   assert.doesNotMatch(read("compose.yaml"), /COMMUNITY_(AS|HS)_TOKEN/);
 });
@@ -114,23 +114,24 @@ function fakeHomeserver({ user = USER, token = AS } = {}) {
   });
   return { srv, calls, profile, media, state };
 }
-function job(base, env = {}, token = AS) {
-  return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, "matrix/community-service.mjs")],
-      { env: { PATH: process.env.PATH, MX_BASE: base, MX_USER_ID: USER, MX_DISPLAY_NAME: "Example Stream", ...env } });
-    let out = "", err = "";
-    p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
-    p.on("close", (code) => resolve({ code, out, err, line: (() => { try { return JSON.parse(out.trim().split("\n").pop()); } catch { return null; } })() }));
-    p.stdin.end(`${token}\n`);
-  });
+async function job(base, env = {}, token = AS) {
+  const p = spawn(process.execPath, [path.join(here, "matrix/community-service.mjs")],
+    { env: { PATH: process.env.PATH, MX_BASE: base, MX_USER_ID: USER, MX_DISPLAY_NAME: "Example Stream", ...env } });
+  let out = "", err = "";
+  p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
+  p.stdin.end(`${token}\n`);
+  const code = await ended(p, "the profile job");
+  return { code, out, err, line: (() => { try { return JSON.parse(out.trim().split("\n").pop()); } catch { return null; } })() };
 }
 const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("an icon, for the test")]);
 async function withHomeserver(opts, fn) {
   const hs = fakeHomeserver(opts);
-  await new Promise((r) => hs.srv.listen(0, "127.0.0.1", r));
-  const dir = mkdtempSync(path.join(tmpdir(), "bb-icon-"));
-  try { await fn({ ...hs, base: `http://127.0.0.1:${hs.srv.address().port}`, dir }); }
-  finally { hs.srv.close(); rmSync(dir, { recursive: true, force: true }); }
+  await new Promise((r) => standIn(hs.srv).listen(0, "127.0.0.1", r));
+  let dir;
+  try {
+    dir = mkdtempSync(path.join(tmpdir(), "bb-icon-"));
+    await fn({ ...hs, base: `http://127.0.0.1:${hs.srv.address().port}`, dir });
+  } finally { hs.srv.close(); if (dir) rmSync(dir, { recursive: true, force: true }); }
 }
 
 test("the profile job: the site's name and icon, set once; restart and retry — a second run only reads", async () => {
@@ -222,7 +223,7 @@ function upHome(extra = "") {
   const token = () => keyOf(h.env(), "COMMUNITY_AS_TOKEN");
   return { ...h, go, token };
 }
-const JOB = /^compose run --rm --no-deps -T -v (\S+)\/release\/install\/matrix:\/bb-matrix:ro (.*)--entrypoint node stream-api \/bb-matrix\/community-service\.mjs$/m;
+const JOB = /^compose run (?:--label com\.blackbranch\.up-run=\d+ )?--rm --no-deps -T -v (\S+)\/release\/install\/matrix:\/bb-matrix:ro (.*)--entrypoint node stream-api \/bb-matrix\/community-service\.mjs$/m;
 const STAMP = `${"c3".repeat(32)} mxc://example.test/abc`;
 const answer = (avatar = "set") => `{"user":"${USER}","name":"set","avatar":"${avatar}","avatarStamp":${avatar === "none" ? "null" : `"${STAMP}"`}}\n`;
 

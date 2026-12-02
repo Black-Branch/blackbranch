@@ -5,9 +5,8 @@
 
 import { useState } from "react";
 import { LoadingState } from "@/app/components/Spinner";
-import { siteName } from "@/app/lib/siteName";
 import { card, h2, btn, timeAgo } from "../shared";
-import { useAutomodQueue, isDismissOnly, degradedLine, resolveNote } from "@/app/lib/useAutomodQueue";
+import { useAutomodQueue, useLeavingHeld, heldRowMotion, swallowClick, isDismissOnly, degradedLine, resolveNote, type HeldMessage } from "@/app/lib/useAutomodQueue";
 import { isNativePlatform } from "@/app/lib/nativePlatform";
 
 // Fetching + resolving live in useAutomodQueue, shared with the inline chat
@@ -22,11 +21,15 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
   // Always enabled: this section only ever renders inside the mod panel.
   const { held, automod, resolve: resolveHold } = useAutomodQueue(true);
   const degraded = degradedLine(automod);
+  // A resolved line fades in its slot for LEAVE_MS (ticket #262), so the next one does not
+  // slide up under the mod's cursor.
+  const { rows, markLeaving } = useLeavingHeld(held);
   const [busy, setBusy] = useState<number | null>(null);
 
-  async function resolve(id: number, action: "allow" | "deny") {
-    setBusy(id);
-    const r = await resolveHold(id, action);
+  async function resolve(m: HeldMessage, action: "allow" | "deny", index: number) {
+    markLeaving(m, index);
+    setBusy(m.id);
+    const r = await resolveHold(m.id, action);
     const said = resolveNote(r);
     if (said) note(said);
     setBusy(null);
@@ -40,13 +43,21 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
       {degraded && <p role="status" className="mb-2 rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs text-amber-300">{degraded}</p>}
       {held === null ? (
         <LoadingState />
-      ) : held.length === 0 ? (
-        <p className="text-xs text-muted">Nothing held. Messages the automod holds back wait here for a mod to allow or remove (Twitch automod holds expire after ~5 minutes).</p>
+      ) : rows.length === 0 ? (
+        <p className="text-xs text-muted">Nothing held.</p>
       ) : (
         <ul className="space-y-2">
-          {held.map((m) => (
-            <li key={m.id} className="flex items-start gap-3 rounded-lg bg-surface-1 px-3 py-2">
-              <div className="flex-1 min-w-0">
+          {rows.map(({ m, leaving }, index) => (
+            <li
+              key={m.id}
+              // The buttons wrap under the line where the row is too narrow for both (a cross-post's
+              // longer Deny once squeezed the message into a one-word column at 390 px).
+              className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg bg-surface-1 px-3 py-2 ${heldRowMotion(leaving)}`}
+              data-leaving={leaving ? "" : undefined}
+              aria-hidden={leaving || undefined}
+              onClickCapture={leaving ? swallowClick : undefined}
+            >
+              <div className="min-w-0 flex-1 basis-48">
                 <div className="text-xs text-secondary">
                   <span className="text-body font-medium">{m.userName ?? m.userLogin ?? m.msgId ?? "unknown"}</span>
                   {m.category && <span className="ml-2 text-amber-400/90">{m.category}{m.level != null ? ` L${m.level}` : ""}</span>}
@@ -66,8 +77,7 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
                   {/* The hold is only the platform COPY — Deny also removes the
                       already-posted site original. */}
                   {m.siteMsgId != null && (
-                    <span className="ml-2 text-sky-400/90"
-                      title={`Copy of a ${siteName()} message that already posted. Deny also removes the original and its other platform copies.`}>
+                    <span className="ml-2 text-sky-400/90">
                       cross-post
                     </span>
                   )}
@@ -81,15 +91,16 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
                   exactly like the inline bar (which had this right first). */}
               <div className="shrink-0 flex gap-1.5">
                 {isDismissOnly(m) ? (
-                  <button className={btn} disabled={busy === m.id}
-                    title="Clear from the review queue. Does not punish — use the user card to ban or time out."
-                    onClick={() => resolve(m.id, "deny")}>Dismiss</button>
+                  <button className={btn} disabled={leaving || busy === m.id}
+                    onClick={() => resolve(m, "deny", index)}>Dismiss</button>
                 ) : (
                   <>
-                    <button className={`${btn} hover:!bg-emerald-900/50`} disabled={busy === m.id}
-                      onClick={() => resolve(m.id, "allow")}>Allow</button>
-                    <button className={`${btn} hover:!bg-red-900/50`} disabled={busy === m.id}
-                      onClick={() => resolve(m.id, "deny")}>Deny</button>
+                    <button className={`${btn} hover:!bg-emerald-900/50`} disabled={leaving || busy === m.id}
+                      onClick={() => resolve(m, "allow", index)}>Allow</button>
+                    {/* On a cross-post hold, Deny also deletes the site message that already posted and
+                        its other platform copies: the button says so (task 104 fix 1; never a hover). */}
+                    <button className={`${btn} hover:!bg-red-900/50`} disabled={leaving || busy === m.id}
+                      onClick={() => resolve(m, "deny", index)}>{m.siteMsgId != null ? "Deny and delete original" : "Deny"}</button>
                   </>
                 )}
               </div>

@@ -15,12 +15,15 @@ import {
   readDockTab, writeDockTab, dockShown, contentAvail,
 } from "@/app/lib/dockState";
 import {
-  DOCK_DEFAULT_ARMED, readArmed, writeArmed, armTab, closeTab,
-  partitionTabs, clampOpen, openAfterClose, armFlagKey, armOnce, isPinnedTab, type SiteTabKey,
+  clampOpen, openAfterClose, armFlagKey, isPinnedTab, isSiteTabKey, type SiteTabKey,
 } from "@/app/lib/tabRegistry";
+import {
+  armOnceIn, canPlace, closeIn, isTabKey, nudgeTab, placeTab, shownIn, tabLabel, unarmedIn,
+} from "@/app/lib/tabLayout";
+import { useTabLayout, tabHostFor, OPEN_NEWS_STORY_EVENT } from "@/app/lib/useTabLayout";
 import { OPEN_FORUM_THREAD_EVENT, readThreadDetail, type ThreadRef } from "@/app/lib/forumLinks";
+import { OPEN_STREAM_TAB_EVENT } from "@/app/lib/streamTabLink";
 import { claimEvent } from "@/app/lib/claimableEvent";
-import { narrowViewportNow } from "@/app/lib/useNarrowViewport";
 import { viewForHeight } from "@/app/lib/feedMode";
 import { useFeedResize } from "@/app/lib/useFeedResize";
 import { useLocalStorageString } from "@/app/lib/useClientState";
@@ -51,6 +54,7 @@ export default function BottomDock({
   onPickVod,
   homeInitial,
   isSignedIn,
+  userId = null,
   live,
   isAdmin = false,
   onWatchCommunity,
@@ -66,6 +70,8 @@ export default function BottomDock({
   homeInitial: HomePayload | null;
   /** Home's signed-out column vs the signed-in page. */
   isSignedIn: boolean;
+  /** The signed-in account's Matrix id from the server render (Home's own card), or null. */
+  userId?: string | null;
   /** Live: Home is a compact row under the player. */
   live: boolean;
   /** The owner's account (site.users.is_admin, from the server render): the Stream tab's readiness. */
@@ -73,48 +79,54 @@ export default function BottomDock({
   /** Home's "<name> is live → Watch" switches the player to Community. */
   onWatchCommunity: () => void;
 }) {
-  // Registry-armed tabs (cycle 6b): the armed set persists (dock_armed) and
-  // display filters to what this host can show right now — persistence ≠
-  // display, tabRegistry.ts says why. The readiness Record is exhaustive over
+  // This row is the "under" group of the one tab layout (tabLayout.ts), shared
+  // with the side panel's bar: a tab lives in one of the two, and either row
+  // can take a tab from the other. Persistence ≠ display: `shownIn` draws only
+  // what this host can show right now. The readiness Record is exhaustive over
   // SiteTabKey, so a new registry tab does not compile here until the dock
   // says whether it has anything to show.
-  const [armedRaw, setArmedRaw] = useLocalStorageString("dock_armed");
-  const armed = readArmed(armedRaw, DOCK_DEFAULT_ARMED);
-  // A one-time arm: existing devices get Home added to their stored list
-  // once; the flag makes a later close stick.
+  const { layout, hadStored, update } = useTabLayout();
+  const armed = layout.under;
+  // The one-time arms (tabRegistry armFlagKey): an existing device gets the tab
+  // added once on the computer; the flag makes a later close stick.
   const [homeArmFlag, setHomeArmFlag] = useLocalStorageString(armFlagKey("home", "dock"));
   useEffect(() => {
     if (homeArmFlag === "1") return;
-    const next = armOnce(armedRaw, homeArmFlag, DOCK_DEFAULT_ARMED, "home");
-    if (next !== null) setArmedRaw(next);
+    if (armOnceIn(layout, hadStored, homeArmFlag, "desk", "home")) update((l) => armOnceIn(l, true, null, "desk", "home") ?? l);
     setHomeArmFlag("1");
-  }, [homeArmFlag, armedRaw, setArmedRaw, setHomeArmFlag]);
-  // Forums: the same once, in the dock only.
+  }, [homeArmFlag, layout, hadStored, update, setHomeArmFlag]);
+  // Forums: the same once, on the computer only.
   const [forumsArmFlag, setForumsArmFlag] = useLocalStorageString(armFlagKey("forums", "dock"));
   useEffect(() => {
     if (forumsArmFlag === "1") return;
-    const next = armOnce(armedRaw, forumsArmFlag, DOCK_DEFAULT_ARMED, "forums");
-    if (next !== null) setArmedRaw(next);
+    if (armOnceIn(layout, hadStored, forumsArmFlag, "desk", "forums")) update((l) => armOnceIn(l, true, null, "desk", "forums") ?? l);
     setForumsArmFlag("1");
-  }, [forumsArmFlag, armedRaw, setArmedRaw, setForumsArmFlag]);
+  }, [forumsArmFlag, layout, hadStored, update, setForumsArmFlag]);
   // The Stream tab: the same once, for an admin only — a device that is not an admin's spends no
   // flag on it.
   const [streamArmFlag, setStreamArmFlag] = useLocalStorageString(armFlagKey("stream", "dock"));
   useEffect(() => {
     if (!isAdmin || streamArmFlag === "1") return;
-    const next = armOnce(armedRaw, streamArmFlag, DOCK_DEFAULT_ARMED, "stream");
-    if (next !== null) setArmedRaw(next);
+    if (armOnceIn(layout, hadStored, streamArmFlag, "desk", "stream")) update((l) => armOnceIn(l, true, null, "desk", "stream") ?? l);
     setStreamArmFlag("1");
-  }, [isAdmin, streamArmFlag, armedRaw, setArmedRaw, setStreamArmFlag]);
+  }, [isAdmin, streamArmFlag, layout, hadStored, update, setStreamArmFlag]);
   const newsHasItems = (useSyncExternalStore(subscribeHomeStore, readHomeStore, () => null)?.news?.length ?? 0) > 0;
-  const { shown, tabs, unarmed } = partitionTabs(armed, {
+  const ready = {
     home: true,
     forums: true,
     // Hidden until a feed has items (§0): read from the remembered Home body.
     news: newsHasItems,
     vods: vods.length > 0,
     stream: isAdmin,
-  });
+  };
+  // The chat pair never sits here on a computer (canPlace), so the row is page tabs only.
+  const shown = shownIn(layout, "under", ready).filter(isSiteTabKey);
+  // The + offers what is armed nowhere, then what the side panel holds — so a
+  // row emptied by moving every tab away can always take one back.
+  const pickable = [
+    ...unarmedIn(layout, "desk", ready).map((t) => ({ key: t.key, label: t.label })),
+    ...shownIn(layout, "side", ready).filter(isSiteTabKey).map((k) => ({ key: k, label: `${tabLabel(k)} (from the side panel)` })),
+  ];
 
   // The user's choice, device-local (same mechanism as feed_manual_h). "" is
   // collapsed; unknown keys fall back to the default (dockState.ts says why),
@@ -136,15 +148,16 @@ export default function BottomDock({
 
   // Arming opens (you asked for it, show it); closing hands the open slot to
   // the next armed tab, or collapses with the same pull-up exit collapse uses.
+  // Taking a tab from the side panel is an arm too, and opens it here.
   const onArm = (k: SiteTabKey) => {
-    setArmedRaw(writeArmed(armTab(armed, k)));
+    update((l) => (l.under.includes(k) ? l : placeTab(l, k, "under", null)));
     setOpenTab(k);
   };
   const onCloseTab = (k: SiteTabKey) => {
-    setArmedRaw(writeArmed(closeTab(armed, k)));
-    // `shown` is already armed ∩ ready in armed order, so dropping k from it
+    update((l) => closeIn(l, k, "desk"));
+    // `shown` is already armed ∩ ready in row order, so dropping k from it
     // IS the next shown set — no second readiness pass to keep in step.
-    const nextOpen = openAfterClose(openTab, k, closeTab(shown, k));
+    const nextOpen = openAfterClose(openTab, k, shown.filter((s) => s !== k));
     if (nextOpen !== openTab) setOpenTab(nextOpen);
     if (openTab === k && nextOpen === null) setClosingTab(k);
   };
@@ -159,7 +172,7 @@ export default function BottomDock({
   useEffect(() => { openForumsRef.current = () => (armed.includes("forums") ? setOpenTab("forums") : onArm("forums")); });
   useLayoutEffect(() => {
     const onThread = (e: Event) => {
-      if (narrowViewportNow()) return;
+      if (tabHostFor("forums") !== "dock") return;
       const ref = readThreadDetail(e);
       if (!ref) return;
       claimEvent(e);
@@ -170,16 +183,48 @@ export default function BottomDock({
     return () => window.removeEventListener(OPEN_FORUM_THREAD_EVENT, onThread);
   }, []);
   const consumeThread = useCallback(() => setPendingThread(null), []);
+  // "Open the Stream tab" (the Admin Panel's Announcements page): this host claims it on desktop,
+  // for an admin only, and arms the tab when it was closed. Same latest-value refs as the thread link.
+  const openStreamRef = useRef<() => void>(() => {});
+  const isAdminRef = useRef(isAdmin);
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+    openStreamRef.current = () => (armed.includes("stream") ? setOpenTab("stream") : onArm("stream"));
+  });
+  useLayoutEffect(() => {
+    const onStreamTab = (e: Event) => {
+      if (tabHostFor("stream") !== "dock" || !isAdminRef.current) return;
+      claimEvent(e);
+      openStreamRef.current();
+    };
+    window.addEventListener(OPEN_STREAM_TAB_EVENT, onStreamTab);
+    return () => window.removeEventListener(OPEN_STREAM_TAB_EVENT, onStreamTab);
+  }, []);
   // A headline from Home opens the News tab ON that story: the
   // item waits here until FeedPanel mounts and consumes it once — the same
   // handoff as pendingThread, without the window event (Home's callback
   // already reaches this host).
   const [pendingStory, setPendingStory] = useState<RssItem | null>(null);
   const consumeStory = useCallback(() => setPendingStory(null), []);
+  // News may live in the side panel: then the story goes to that host.
+  const openNewsHereRef = useRef<(item: RssItem) => void>(() => {});
+  useEffect(() => {
+    openNewsHereRef.current = (item) => {
+      setPendingStory(item);
+      if (armed.includes("news")) setOpenTab("news"); else onArm("news");
+    };
+  });
   const openNewsOn = (item: RssItem) => {
-    setPendingStory(item);
-    if (armed.includes("news")) setOpenTab("news"); else onArm("news");
+    if (tabHostFor("news") === "dock") openNewsHereRef.current(item);
+    else window.dispatchEvent(new CustomEvent(OPEN_NEWS_STORY_EVENT, { detail: item }));
   };
+  useLayoutEffect(() => {
+    const onStory = (e: Event) => {
+      if (tabHostFor("news") === "dock" && e instanceof CustomEvent) openNewsHereRef.current(e.detail as RssItem);
+    };
+    window.addEventListener(OPEN_NEWS_STORY_EVENT, onStory);
+    return () => window.removeEventListener(OPEN_NEWS_STORY_EVENT, onStory);
+  }, []);
   // Reopening (or switching) during the exit cancels it — the fresh mount
   // wins; without this a re-click inside the 300ms window would render the
   // same tab twice.
@@ -271,14 +316,32 @@ export default function BottomDock({
           background={barsOverlay ? "var(--glass-bg)" : undefined}
           center={
             <Sections
-              items={tabs.map((t) => ({ key: t.key, label: t.label, closable: !isPinnedTab(t.key) }))}
+              items={shown.map((k) => ({ key: k, label: tabLabel(k), closable: !isPinnedTab(k) }))}
               value={openTab}
               onChange={(k) => (k === openTab ? collapse() : setOpenTab(k))}
               onClose={onCloseTab}
               label="Dock sections"
+              arrange={{
+                zone: "under",
+                accepts: (k) => isTabKey(k) && canPlace(k, "under"),
+                onDrop: (k, from, before) => {
+                  if (!isSiteTabKey(k)) return;
+                  update((l) => placeTab(l, k, "under", before));
+                  if (from !== "under") setOpenTab(k);
+                },
+                menu: (k) => {
+                  const i = shown.indexOf(k);
+                  return [
+                    ...(i > 0 ? [{ label: "Move left", run: () => update((l) => nudgeTab(l, k, -1, "under", shown)) }] : []),
+                    ...(i < shown.length - 1 ? [{ label: "Move right", run: () => update((l) => nudgeTab(l, k, 1, "under", shown)) }] : []),
+                    { label: "Move to side panel", run: () => update((l) => placeTab(l, k, "side", null)) },
+                    ...(!isPinnedTab(k) ? [{ label: "Close tab", run: () => onCloseTab(k) }] : []),
+                  ];
+                },
+              }}
             />
           }
-          trailing={unarmed.length > 0 && (
+          trailing={pickable.length > 0 && (
             <span ref={plusRef} className="shrink-0">
               <button
                 type="button"
@@ -293,7 +356,7 @@ export default function BottomDock({
               {/* A PORTAL, not an absolute child: the strip is overflow-x-auto,
                   which clips an absolutely-positioned menu at the row edge, so
                   the picker would open invisibly. */}
-              <FloatingPicker anchorRef={plusRef} open={pickerOpen} onClose={() => setPickerOpen(false)} items={unarmed} onPick={onArm} align="left" />
+              <FloatingPicker anchorRef={plusRef} open={pickerOpen} onClose={() => setPickerOpen(false)} items={pickable} onPick={onArm} align="left" />
             </span>
           )}
         />
@@ -328,6 +391,7 @@ export default function BottomDock({
                     active={contentActive}
                     initial={homeInitial}
                     signedIn={isSignedIn}
+                    signedInAs={userId}
                     variant={live ? "compact" : "grid"}
                     selectedVodId={selectedVodId}
                     onPickVod={onPickVod}

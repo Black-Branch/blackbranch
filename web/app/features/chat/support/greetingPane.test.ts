@@ -24,7 +24,7 @@ test("original path: a phone already on the live chat, or a computer, stays wher
 
 test("wiring: the opener asks for the pane once, and the sidebar commits it through selectPane", () => {
   const src = stripComments(readFileSync(new URL("../ChatSidebar.tsx", import.meta.url), "utf8"));
-  const opener = src.indexOf('getJson<{ link_account?: { show: boolean; offerNever: boolean } }>("/api/nudges")');
+  const opener = src.indexOf('getJson<{ link_account?: { show: boolean; offerNever: boolean }; spoken?: boolean }>("/api/nudges")');
   const ask = src.indexOf("setGreetPending(true);", opener);
   assert.ok(opener > 0 && ask > opener, "the load-time opener does not ask for the live pane when it greets");
   assert.match(src, /if \(greetPending\) \{\n\s*setGreetPending\(false\);\n\s*const pane = paneForGreeting\(pagerOn, activePane\);\n\s*if \(pane\) selectPane\(pane\);\n\s*\}/,

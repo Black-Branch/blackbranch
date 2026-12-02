@@ -14,7 +14,9 @@ import { buildMatrixMessage } from "@/app/lib/buildMatrixMessage";
 import { localEchoOf } from "@/app/lib/localEcho";
 import { roomForSending, SEND_FAILED } from "@/app/lib/matrixDm";
 import { useEmotes } from "@/app/lib/useEmotes";
-import { dmPlaceholder } from "@/app/lib/dm/dmPlaceholder";
+import { conversationStart, dmPlaceholder } from "@/app/lib/dm/dmPlaceholder";
+import { useEncryptionStatus } from "@/app/lib/useEncryptionStatus";
+import { EncryptionSetupAsk } from "@/app/components/EncryptionSetupAsk";
 
 export function DmDraftPane({ client, userId, name, onOpened, onBack }: {
   client: MatrixClient;
@@ -29,6 +31,9 @@ export function DmDraftPane({ client, userId, name, onOpened, onBack }: {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The first line makes an encrypted room: a device that is not set up is asked here, at the
+  // start of its first DM (task 62) — the same ask an open conversation carries.
+  const { verdict } = useEncryptionStatus();
 
   const send = async () => {
     const body = input.trim();
@@ -64,9 +69,9 @@ export function DmDraftPane({ client, userId, name, onOpened, onBack }: {
           <div className="flex-1 min-w-0 text-sm font-medium text-body leading-tight truncate">{name}</div>
         </>
       } />
+      {verdict === "red" && <EncryptionSetupAsk />}
       <div className="flex-1 min-h-0 flex flex-col justify-end gap-1 px-4 py-3">
-        <p className="text-sm text-body">This is the start of your conversation with {name}.</p>
-        <p className="text-xs text-muted">Nothing is sent until you write — your first line goes to them as a message request.</p>
+        <p className="text-sm text-body">{conversationStart(name)}</p>
         {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
       </div>
       <Bar slot="bottom" name="mx-composer" center={

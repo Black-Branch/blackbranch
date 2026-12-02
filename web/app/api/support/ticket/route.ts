@@ -33,5 +33,7 @@ export async function POST(req: NextRequest) {
      VALUES ($1, $2, $3, $4) RETURNING id`,
     [matrixId, clamped.kind, body, clamped.transcript ? JSON.stringify(clamped.transcript) : null]
   );
-  return Response.json({ ok: true, id: rows[0]?.id });
+  // The number (site.support_tickets.id, a bigint pg hands back as text) as a number: the viewer's
+  // confirmation names it so they can quote it.
+  return Response.json({ ok: true, id: Number(rows[0]?.id) || null });
 }

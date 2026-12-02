@@ -50,7 +50,7 @@ export default function ReportsSection({ note, onBan, onCount }: {
       {reports === null ? (
         <LoadingState label="Loading reports…" />
       ) : reports.length === 0 ? (
-        <p className="text-sm text-muted">No pending reports. What viewers report from a chat line&apos;s ⋯ menu or a user card waits here for a mod.</p>
+        <p className="text-sm text-muted">No pending reports.</p>
       ) : (
         <ul className="space-y-2">
           {reports.map((r) => (

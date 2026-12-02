@@ -16,6 +16,13 @@ const { default: ModeratorList, StaffList } = await import("@/app/features/moder
 const { helpText } = await import("./commands/parse.ts");
 const { createRoot } = await import("react-dom/client");
 
+// A role removal ignores a confirm within 500 ms of the press that armed it (the same gesture, not an
+// answer): the tests move the clock instead of waiting.
+const realNow = performance.now.bind(performance);
+let skew = 0;
+performance.now = () => realNow() + skew;
+const later = () => { skew += 1000; };
+
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
 function serve(routes: Record<string, unknown>) {
   const calls: Call[] = [];
@@ -90,7 +97,10 @@ test("the Admin Panel's Moderators lists the role, adds by name and removes", as
   await act(async () => { type(host.querySelector('input[aria-label="Who to make a moderator"]') as HTMLInputElement, "@quinn:site.test"); });
   await act(async () => { button(/^Make moderator$/)!.click(); });
   await tick();
-  await act(async () => { button(/^Remove moderator$/)!.click(); });
+  // Task 104: one small mark per row, named for what it does and for whom; it asks once (fix 1).
+  await act(async () => { (host.querySelector('button[aria-label="Remove moderator: Rosalind"]') as HTMLButtonElement).click(); });
+  later();
+  await act(async () => { button(/^Confirm remove\?$/)!.click(); });
   await tick();
   assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => c.body), [
     { targetId: "@quinn:site.test", grant: true },
@@ -114,13 +124,68 @@ test("Staff list renders: who holds Staff, Give Staff by name, Remove from Staff
   await act(async () => { type(field, "@quinn:site.test"); });
   await act(async () => { button(/^Give Staff$/)!.click(); });
   await tick();
-  await act(async () => { button(/^Remove from Staff$/)!.click(); });
+  await act(async () => { (host.querySelector('button[aria-label="Remove from Staff: Sam"]') as HTMLButtonElement).click(); });
+  later();
+  await act(async () => { button(/^Confirm remove\?$/)!.click(); });
   await tick();
   assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => [c.url, c.body]), [
     ["/api/admin/staff", { targetId: "@quinn:site.test", grant: true }],
     ["/api/admin/staff", { targetId: "@sam:site.test", grant: false }],
   ]);
   assert.deepEqual(notes, ["quinn is now Staff.", "Sam is no longer Staff."]);
+  await cleanup();
+});
+
+test("removing a role asks once: the first press arms 'Confirm remove?' in place and sends nothing; leaving it disarms; the second press removes (task 104 fix 1)", async () => {
+  const calls = serve({ "/api/admin/admins": { admins: [{ matrixId: "@ada:site.test", displayName: "Ada", since: null }, { matrixId: "@bo:site.test", displayName: "Bo", since: null }] } });
+  const { AdminList } = await import("@/app/features/moderation/sections/ModeratorList");
+  const { host, cleanup } = await mount(React.createElement(AdminList, { note: () => {} }));
+  await tick();
+  const mark = host.querySelector('button[aria-label="Remove admin: Ada"]') as HTMLButtonElement;
+  assert.ok(mark, "the row's remove mark");
+  await act(async () => { mark.click(); });
+  await tick();
+  assert.equal(calls.filter((c) => c.method === "POST").length, 0, "one press sends nothing");
+  const confirm = button(/^Confirm remove\?$/);
+  assert.ok(confirm, "the confirm in place of the mark");
+  assert.ok(confirm === mark, "the same button changed its face, so focus stays on it");
+  assert.equal(confirm!.getAttribute("aria-label"), "Confirm remove? Remove admin: Ada", "its name starts with what it shows and says whom");
+  // A held Enter keeps clicking for as long as it is held, past any time guard: a repeated keydown is refused
+  // (its default, the click, never happens), a first keydown is not.
+  const held = new dom.window.KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+  confirm!.dispatchEvent(held);
+  assert.equal(held.defaultPrevented, true, "a repeated Enter is refused");
+  const first = new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  confirm!.dispatchEvent(first);
+  assert.equal(first.defaultPrevented, false, "a deliberate Enter is not");
+  // A double-click, a double tap or a held Enter: the second press lands on the confirm at once. It is the
+  // same gesture, not an answer, so nothing is removed.
+  await act(async () => { confirm!.click(); });
+  await tick();
+  assert.equal(calls.filter((c) => c.method === "POST").length, 0, "a press right after arming sends nothing");
+  assert.ok(button(/^Confirm remove\?$/), "and it is still asking");
+  assert.ok(host.querySelector('button[aria-label="Remove admin: Bo"]'), "only the pressed row arms");
+  // Leaving the confirm disarms it.
+  await act(async () => { confirm!.dispatchEvent(new dom.window.FocusEvent("blur", { bubbles: false })); confirm!.dispatchEvent(new dom.window.FocusEvent("focusout", { bubbles: true })); });
+  await tick();
+  assert.ok(button(/^Confirm remove\?$/) === null, "blur disarms");
+  await act(async () => { (host.querySelector('button[aria-label="Remove admin: Ada"]') as HTMLButtonElement).click(); });
+  later();
+  await act(async () => { button(/^Confirm remove\?$/)!.click(); });
+  await tick();
+  assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => [c.url, c.body]), [["/api/admin/admins", { targetId: "@ada:site.test", grant: false }]]);
+  await cleanup();
+});
+
+test("a role row: the name on its line, the id on its own line cut with an ellipsis (still in the row's text)", async () => {
+  serve({ "/api/mod/setmod": { moderators: [{ matrixId: "@a-very-long-name-here:a-long-server.example", displayName: "Long", since: null }] } });
+  const { host, cleanup } = await mount(React.createElement(ModeratorList, { note: () => {} }));
+  await tick();
+  const id = host.querySelector("[data-role-id]") as HTMLElement;
+  assert.ok(id, "the id has its own element");
+  assert.equal(id.textContent, "@a-very-long-name-here:a-long-server.example");
+  assert.match(id.className, /\btruncate\b/);
+  assert.equal(host.querySelector("[data-role-name]")?.textContent, "Long");
   await cleanup();
 });
 

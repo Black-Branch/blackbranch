@@ -81,3 +81,35 @@ export const ACCOUNT_CANONICALS_SQL = `(
     UNION
     SELECT canonical FROM stream.links WHERE platform IN ${NATIVE_SQL} AND platform_id = $1
   ) linked`;
+
+/** The canonicals linked to any of the site accounts in the text[] parameter `p` (both link tables):
+ *  a FROM item, column `c`. */
+export const accountsCanonicalsSql = (p: string) => `(
+    SELECT canonical_id AS c FROM site.platform_links WHERE matrix_id = ANY(${p}::text[])
+    UNION
+    SELECT canonical FROM stream.links WHERE platform IN ${NATIVE_SQL} AND platform_id = ANY(${p}::text[])
+  )`;
+
+/** The site accounts linked to any of the canonicals in the text[] parameter `p` (both link tables):
+ *  a FROM item, column `m`. */
+export const canonicalsAccountsSql = (p: string) => `(
+    SELECT matrix_id AS m FROM site.platform_links WHERE canonical_id = ANY(${p}::text[])
+    UNION
+    SELECT platform_id FROM stream.links WHERE platform IN ${NATIVE_SQL} AND canonical = ANY(${p}::text[])
+  )`;
+
+/** The platforms of the identities linked to the site accounts in `$1` (text[]) that a live site
+ *  account OUTSIDE them also holds — what an action on those accounts alone also lands on (its
+ *  standing, and with purge on its lines; task 112). An identity is named by the platform accounts
+ *  it holds (stream.links, and the link rows that tie it to an account). Column `platform`. */
+export const SHARED_IDENTITY_PLATFORMS_SQL = `
+  WITH shared AS (
+    SELECT mine.c FROM ${accountsCanonicalsSql("$1")} mine
+     WHERE EXISTS (SELECT 1 FROM ${canonicalsAccountsSql("ARRAY[mine.c]")} o
+                     JOIN site.users u ON u.matrix_id = o.m AND u.deleted_at IS NULL
+                    WHERE NOT (o.m = ANY($1::text[])))
+  )
+  SELECT lower(l.platform) AS platform FROM shared JOIN stream.links l ON l.canonical = shared.c WHERE l.platform NOT IN ${NATIVE_SQL}
+  UNION
+  SELECT lower(pl.platform) FROM shared JOIN site.platform_links pl ON pl.canonical_id = shared.c`;
+

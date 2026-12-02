@@ -10,18 +10,33 @@ import { useState } from "react";
 import type { RoleRow } from "@/app/lib/community/desired";
 import { ColorInput, Toggle } from "@/app/components/SettingsControls";
 import type { Save } from "./ChannelsPage";
-import { btn, card, chip, h2, input } from "./parts";
+import { SettingRow, CardTitle } from "@/app/components/SettingRows";
+import { btn, card, chip, input } from "./parts";
 
-/** What each built-in rung can do, in plain words. */
-const CAN: Record<string, string> = {
-  admin: "Everything.",
-  staff: "Moderate and edit channels. Not roles, who can see, how long messages are kept, or encryption.",
-  mod: "Remove, ban and time out people, delete messages, pin, and mention everyone.",
-  bot: "The same as Mod, listed with the bots.",
-  supporter: "Post where a channel says Supporters and above.",
-  member: "Post, react, upload, reply and start threads.",
-  timeout: "Read only, until the time out ends.",
+/** What each built-in rung may do, in a few words: part of the role's own label (task 101 review B —
+ *  a choice of privilege needs its meaning, as the label, not as a paragraph under it). Each rung
+ *  can do everything the ones below it can; the full list is the wiki's. A role of your own has
+ *  none: it sits between the rungs around it. */
+const POWERS: Record<string, string> = {
+  admin: "everything",
+  staff: "mod powers and channels",
+  mod: "remove, ban, time out, pin",
+  bot: "mod powers, listed with bots",
+  supporter: "posts in Supporter channels",
+  member: "posts, reacts, uploads",
+  timeout: "read only",
 };
+
+/** A role's name with what it may do. */
+function RoleName({ label, powers, colour }: { label: string; powers?: string; colour?: string | null }) {
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
+      {colour && <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: colour }} />}
+      <span>{label}</span>
+      {powers && <span className="text-xs text-secondary" data-role-powers>· {powers}</span>}
+    </span>
+  );
+}
 
 const NAME_MAX = 40;
 /** The colour a role starts from when one is first given. */
@@ -37,7 +52,7 @@ function RoleEditor({ role, save, onDone }: { role: RoleRow; save: Save; onDone:
   // Why Save is off, said beside it (a disabled button alone tells nobody what to fix).
   const why = name.length < 1 ? "A role needs a name."
     : name.length > NAME_MAX ? `A name is ${NAME_MAX} characters at most.`
-    : colour !== null && !HEX.test(colour) ? "A colour is written as # and six letters or digits, like #33aa55."
+    : colour !== null && !HEX.test(colour) ? "A color is written as # and six letters or digits, like #33aa55."
     : null;
   const valid = why === null;
   const whyId = `role-why-${role.key}`;
@@ -60,13 +75,13 @@ function RoleEditor({ role, save, onDone }: { role: RoleRow; save: Save; onDone:
           onChange={(e) => setLabel(e.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2 text-xs text-body-dim">
-        <span className="w-24 shrink-0">Colour</span>
-        <Toggle on={colour !== null} label="Use a colour" onToggle={() => setColour(colour === null ? FIRST_COLOUR : null)} />
+        <span className="w-24 shrink-0">Color</span>
+        <Toggle on={colour !== null} label="Use a color" onToggle={() => setColour(colour === null ? FIRST_COLOUR : null)} />
         {colour !== null && <ColorInput value={colour} onChange={setColour} />}
       </div>
       <div className="flex items-center gap-2 text-xs text-body-dim">
-        <Toggle on={hoist} label="Show as its own group in the member list" onToggle={() => setHoist(!hoist)} />
-        <span>Show as its own group in the member list</span>
+        <Toggle on={hoist} label="Own group in member list" onToggle={() => setHoist(!hoist)} />
+        <span>Own group in member list</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className={btn} disabled={!valid || busy} aria-describedby={why ? whyId : undefined}>Save</button>
@@ -77,29 +92,28 @@ function RoleEditor({ role, save, onDone }: { role: RoleRow; save: Save; onDone:
   );
 }
 
+/** Each role on one line (the row rules): its name with what it may do, its labels and Edit. */
 export default function RolesPage({ roles, save }: { roles: readonly RoleRow[]; save: Save }) {
   const [editing, setEditing] = useState<string | null>(null);
   return (
     <section className={card} aria-label="Roles">
-      <h2 className={h2}>Roles</h2>
-      <p className="mt-0.5 text-xs text-muted">Each role can do everything the ones below it can. You can change a role&apos;s name and colour, and whether it is its own group in the member list.</p>
-      <ul className="mt-3 space-y-2">
-        <li className="flex flex-wrap items-baseline gap-x-2" data-role="creator">
-          <span className="text-sm text-body">Creator</span>
-          <span className="text-2xs text-secondary">The community&apos;s own account. It can do everything and is never listed.</span>
+      <CardTitle title="Roles" />
+      <ul className="mt-2">
+        <li className="py-1.5" data-role="creator">
+          <SettingRow layout="line" name={<RoleName label="Creator" powers="everything, never listed" />} />
         </li>
         {roles.map((r) => (
-          <li key={r.key} className="flex flex-wrap items-baseline gap-x-2 border-t border-edge pt-2" data-role={r.key}>
-            <span className="inline-flex items-center gap-1.5 text-sm text-body">
-              {r.colour && <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: r.colour }} />}
-              {r.label}
-            </span>
-            {r.hoist && <span className={chip}>Listed apart</span>}
-            {editing !== r.key && (
-              <button type="button" className={`${btn} ml-auto`} aria-label={`Edit ${r.label}`} onClick={() => setEditing(r.key)}>Edit</button>
-            )}
-            <span className="basis-full text-2xs text-secondary">{CAN[r.key] ?? "A role of your own, between the ones above and below it."}</span>
-            {editing === r.key && <RoleEditor role={r} save={save} onDone={() => setEditing(null)} />}
+          <li key={r.key} className="border-t border-edge py-1.5" data-role={r.key}>
+            <SettingRow layout="line"
+              name={<RoleName label={r.label} powers={POWERS[r.key]} colour={r.colour} />}
+              control={
+                <>
+                  {r.hoist && <span className={chip}>Listed apart</span>}
+                  {editing !== r.key && <button type="button" className={btn} aria-label={`Edit ${r.label}`} onClick={() => setEditing(r.key)}>Edit</button>}
+                </>
+              }>
+              {editing === r.key && <RoleEditor role={r} save={save} onDone={() => setEditing(null)} />}
+            </SettingRow>
           </li>
         ))}
       </ul>

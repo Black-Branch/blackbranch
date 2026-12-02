@@ -51,6 +51,22 @@ const eslintConfig = defineConfig([
       "@next/next/no-img-element": "off",
     },
   },
+
+  {
+    // ── The announcements' credentials have ONE reader ─────────────────────
+    // The kept own-account session and the separate account's token are read only in
+    // app/lib/announce/announceSnapshot.ts, which seals them into a snapshot whose tokens only
+    // announceAuth.ts `authorize` can hand out (after every rule). A second reader would be a
+    // second door to posting under someone's name. announceAuthWiring.test.ts holds the same line.
+    files: ["**/*.ts", "**/*.tsx"],
+    ignores: ["app/lib/announce/announceSnapshot.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: "CallExpression[callee.name=/^instance(String|Resolve|Bool|List)$/][arguments.0.value=/^announce\\.(meSession|matrixToken)$/]",
+        message: "Only announceSnapshot.ts reads the announcements' credentials; ask announceAuth.ts authorize() for a token.",
+      }],
+    },
+  },
 ]);
 
 export default eslintConfig;

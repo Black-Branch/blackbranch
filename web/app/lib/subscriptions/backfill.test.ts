@@ -9,7 +9,9 @@
 //
 // Readers: for those viewers plus gifts, each moved reader's NEW query (from the fragment) gives the
 // same entitled set as its OLD query did (quoted from f9740396) — getActiveTier, the badge map, the
-// badge re-point, badge equip, and account deletion's "still bills". Then switching the source off
+// badge re-point, badge equip, and account deletion's "still bills" — except two intended
+// differences: a record with no tier, and a Stripe trial (a trial is not a payment; security read S5,
+// giftTrial.db.test.ts). Then switching the source off
 // removes exactly its members. Staff are entitled by code (staff.ts), outside every query, unchanged.
 // Locally: SQL_PARSE_DATABASE_URL=… node --test app/lib/subscriptions/backfill.test.ts
 import test from "node:test";
@@ -75,6 +77,7 @@ test("v161's back-fill and the readers moved onto the one fragment", { skip }, a
   await add("past_due", "supporter", true);
   const pointerOnly = await add(null, null, false, false); // a customer pointer, no subscription
   const noTier = await add("active", null);          // a price the install does not sell
+  const trialing = () => viewers.find((v) => v.status === "trialing")!.who; // no gift on it
   // Gifts: one on a subscriber, one on a non-subscriber, one expired.
   let g = 0;
   const gift = async (who: string, days: number) => pool.query(
@@ -117,14 +120,16 @@ test("v161's back-fill and the readers moved onto the one fragment", { skip }, a
     const newSubs = mine((await pool.query(ENTITLED_VIEWERS_SQL, [SOURCES])).rows);
     // The ONE intended difference: an active subscription at a price the install does not sell
     // (tier NULL). getActiveTier never counted it; the badge map did. The fragment takes
-    // getActiveTier's answer, so every reader now agrees.
-    assert.deepEqual(newSubs, oldSubs.filter((m) => m !== noTier));
-    assert.ok(oldSubs.includes(noTier));
+    // getActiveTier's answer, so every reader now agrees. The second: a Stripe trial, which the old
+    // readers counted and which is not a payment (security read S5).
+    const notNow = (m: string) => m !== noTier && m !== trialing();
+    assert.deepEqual(newSubs, oldSubs.filter(notNow));
+    assert.ok(oldSubs.includes(noTier) && oldSubs.includes(trialing()));
     const oldRepoint = mine((await pool.query(`SELECT matrix_id AS mid FROM site.subscriptions WHERE status IN ('active','trialing','past_due') AND matrix_id IS NOT NULL
       UNION SELECT recipient_matrix_id FROM site.gift_subscriptions WHERE expires_at > now()`)).rows);
     const newRepoint = mine((await pool.query(`SELECT r.matrix_id AS mid FROM site.subscription_records r WHERE ${entitledRecordsSql("r", "$1")}
       UNION SELECT recipient_matrix_id FROM site.gift_subscriptions WHERE expires_at > now()`, [SOURCES])).rows);
-    assert.deepEqual(newRepoint, oldRepoint.filter((m) => m !== noTier));
+    assert.deepEqual(newRepoint, oldRepoint.filter(notNow));
     assert.ok(newSubs.length >= 4, "vacuity: the fixture has entitled viewers");
   });
 
@@ -138,14 +143,14 @@ test("v161's back-fill and the readers moved onto the one fragment", { skip }, a
       const nw = (await pool.query(`SELECT ARRAY(${VIEWER_TIERS_SQL}) AS sub_tiers,
           EXISTS (SELECT 1 FROM site.gift_subscriptions g WHERE g.recipient_matrix_id = $1 AND g.expires_at > now()) AS gift_active`, [who, SOURCES])).rows[0];
       const newTier = highestTier(nw.sub_tiers) ?? (nw.gift_active ? "supporter" : null);
-      assert.equal(newTier, oldTier, `getActiveTier for ${status}`);
+      assert.equal(newTier, status === "trialing" ? null : oldTier, `getActiveTier for ${status}`);
 
       // Badge equip's `entitled`.
       const oldEquip = (await pool.query(`SELECT ( EXISTS (SELECT 1 FROM site.subscriptions s WHERE s.matrix_id = $1 AND s.status IN ('active','trialing','past_due'))
         OR EXISTS (SELECT 1 FROM site.gift_subscriptions g WHERE g.recipient_matrix_id = $1 AND g.expires_at > now()) ) AS e`, [who])).rows[0].e;
       const newEquip = (await pool.query(`SELECT ( ${viewerEntitledSql("$1", "$2")}
         OR EXISTS (SELECT 1 FROM site.gift_subscriptions g WHERE g.recipient_matrix_id = $1 AND g.expires_at > now()) ) AS e`, [who, SOURCES])).rows[0].e;
-      assert.equal(newEquip, who === noTier ? false : oldEquip, `equip for ${status}`);
+      assert.equal(newEquip, who === noTier || status === "trialing" ? false : oldEquip, `equip for ${status}`);
 
       // Account deletion's block, at f9740396: the row's status in this list and renewal not off.
       const l = (await pool.query(`SELECT status, cancel_at_period_end FROM site.subscriptions WHERE matrix_id = $1`, [who])).rows;

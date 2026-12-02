@@ -35,6 +35,10 @@ export type ModLogEntry = {
     | "stream_force_offline"
     // A mod setting someone's pronouns from their card or
     // `/pronouns @name`; the value (or "cleared") rides in the reason.
+    // Admin Panel › Site › Community, Made outside the site (task 85): the owner's decision on a room
+    // ban made by hand (target the account) or a room not in the panel (target the room id), one row
+    // per room; the decision IS the action (community/outsideChanges.ts reads them).
+    | "community_ban_kept" | "community_ban_lifted" | "community_room_left_out" | "community_room_adopted" | "community_decision_undone"
     | "pronouns_set"
     // The AI automod switch flipped from the Mod Panel; the lockdown's
     // levers (ingest per platform, sub-only chat) and its expiry. Site-wide: target "site";
@@ -65,13 +69,32 @@ export type ModLogEntry = {
     // target "site"; the plugin, the switch and its new value ride in the reason, written by the
     // plugin's own route — core never names a plugin.
     | "plugin_switch_set"
+    // An installed plugin's setting changed (a bot's dials, its prompt text, what it knows). Site-
+    // wide (target "site") unless the plugin's route names a person; what changed rides in the
+    // reason, written by the plugin's own route — core never names a plugin.
+    | "plugin_setting_set"
     // Two chat identities folded into one (Identity links): target = the survivor; the merged-away
     // identity (gone after the merge) rides in the reason. A report resolved: target = who it was
     // about. A held line released into chat: target = its sender. Rows built by modlogActions.ts.
     | "identity_merged" | "report_resolved" | "held_released"
     // A ban's "Delete message history" (banHistory.ts): target = the person; the window and the
     // community and site-chat counts ride in the reason ("1h · 3 community · 2 site chat").
-    | "history_deleted";
+    | "history_deleted"
+    // An admin's nickname for a person set or cleared (ADR 0148; the nickname rides in the reason).
+    // Written in one statement with the row (adminNicknameServer.ts), never through appendModLog;
+    // api/mod/log shows these to admins only.
+    | "nickname_set" | "nickname_cleared"
+    // v188. A moderator's pause of the forum mirror (target "site"): nothing crosses while paused.
+    | "forum_mirror_paused" | "forum_mirror_resumed"
+    // v188. An admin ticked off a deleted account's copy on Discord the bridge could not remove
+    // (Admin Panel › Site › Discord › Forum): target "site"; the Discord link (ids only) rides in the reason.
+    | "forum_mirror_removed_by_hand"
+    // v197 (task 112). A ban, timeout, unban or by-author removal made ON a platform, as the platform
+    // reported it: written by stream-api (chat-mod.js), never through appendModLog; target = the
+    // chatter's canonical id, performed_by "platform:<platform>". Never the site's own standing
+    // (config/canonical-standing.mjs reads only ban/timeout/unban). And a moderator's Dismiss of the
+    // offer to ban them everywhere (platformEvents.ts).
+    | "platform_ban" | "platform_timeout" | "platform_unban" | "platform_removed" | "platform_ban_dismissed";
   target: string;
   by: string;
   durationMinutes?: number | null;
@@ -82,7 +105,8 @@ export type ModLogEntry = {
 };
 
 // Append-only moderation audit trail in site.mod_log. Never throws — logging
-// must not break a mod action.
+// must not break a mod action — but a failed write is said loudly in the server log: a missing row
+// is how "it didn't work" becomes unanswerable.
 export async function appendModLog(entry: ModLogEntry) {
   try {
     await pool.query(
@@ -99,7 +123,7 @@ export async function appendModLog(entry: ModLogEntry) {
         entry.batchId ?? null,
       ]
     );
-  } catch {
-    // swallow — audit logging is best-effort
+  } catch (e) {
+    console.error(`[mod-log] write failed action=${entry.action} target=${entry.target} by=${entry.by}: ${(e as Error)?.message ?? e}`);
   }
 }

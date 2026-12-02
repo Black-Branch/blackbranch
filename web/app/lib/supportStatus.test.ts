@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { subscriptionStatusLine, giftPurchaseLine, giftReceivedLine, queuedGiftLine } from "./supportStatus.ts";
+import { subscriptionStatusLine, giftPurchaseLine, giftReceivedLine, queuedGiftLine, supporterPill } from "./supportStatus.ts";
 
 const NOW = new Date("2026-09-14T12:00:00Z");
 // A fixed formatter so the assertions don't depend on the machine's locale.
@@ -42,6 +42,31 @@ test("renewal switched off in the portal reads as ENDING, not renewing — the f
     NOW, fmt
   );
   assert.deepEqual(line, { tone: "ending", text: "Renewal is off — access ends 2026-10-13 (29 days left)" });
+});
+
+// A card bought during a gift is a Stripe trial until the gift ends (security read S5): it is not a
+// renewal and gives no perks by itself, so it never reads "Renews on".
+test("a card trial during a gift says billing starts when the gift ends — not 'Renews on'", () => {
+  const line = subscriptionStatusLine({ ...base, tier: "supporter", subStatus: "trialing", subRenewsAt: "2027-09-14T12:00:00Z",
+    giftActive: true, giftExpiresAt: "2027-09-14T12:00:00Z", giftFrom: "casey" }, NOW, fmt);
+  assert.deepEqual(line, { tone: "gift", text: "Supporter via a gift from casey — your card is first charged on 2027-09-14 (365 days), when the gift ends" });
+});
+
+test("a card trial with no gift left (the gift was refunded): the first charge date, and that perks begin with it", () => {
+  const line = subscriptionStatusLine({ ...base, tier: "supporter", subStatus: "trialing", subRenewsAt: "2026-10-13T12:00:00Z" }, NOW, fmt);
+  assert.deepEqual(line, { tone: "ending", text: "Your card is first charged on 2026-10-13 (29 days) — Supporter perks begin with that payment" });
+});
+
+test("a card trial cancelled before its first charge says nothing will be charged", () => {
+  const line = subscriptionStatusLine({ ...base, tier: "supporter", subStatus: "trialing", subRenewsAt: "2026-10-13T12:00:00Z", subCancelAtPeriodEnd: true }, NOW, fmt);
+  assert.deepEqual(line, { tone: "ended", text: "Your card subscription ends on 2026-10-13 before its first charge — nothing will be charged" });
+});
+
+test("the Supporter pill tells one truthful state: a card trial is not 'Active'", () => {
+  assert.equal(supporterPill({ subStatus: "active", paypalPastDue: false }), "Active");
+  assert.equal(supporterPill({ subStatus: "past_due", paypalPastDue: false }), "Payment due");
+  assert.equal(supporterPill({ subStatus: null, paypalPastDue: true }), "Payment due");
+  assert.equal(supporterPill({ subStatus: "trialing", paypalPastDue: false }), "Not billed yet");
 });
 
 test("past_due keeps the date but says payment is due", () => {

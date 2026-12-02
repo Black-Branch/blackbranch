@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/app/lib/http";
 import nextDynamic from "next/dynamic";
 import { Window } from "@/app/components/chrome";
@@ -9,10 +9,11 @@ import LinkedAccountsInline from "@/app/components/LinkedAccountsInline";
 import PresenceStatusPicker from "@/app/components/PresenceStatusPicker";
 import { useMatrixIdentity } from "@/app/lib/MatrixClientContext";
 import { useEncryptionStatus } from "@/app/lib/useEncryptionStatus";
+import { SETUP_ENCRYPTION } from "@/app/lib/encryptionWords";
 import { useNarrowViewport } from "@/app/lib/useNarrowViewport";
 import { bumpAvatarVersion, patchProfileCardMe } from "@/app/lib/profileCardPrefetch";
 import { useSignupProgress } from "./useSignupProgress";
-import { OwnCard } from "./OwnCard";
+import { OwnCard, type OwnSections } from "./OwnCard";
 
 // The sign-up steps: after the first sign-in the
 // left column walks the person through linking platforms, making the profile
@@ -73,6 +74,40 @@ function usePlatformsToLink(ask: boolean): boolean | undefined {
 const TITLES: Record<Shipped, string> = { 2: "Link your platforms", 3: "Make it yours", 5: "Secure your DMs" };
 const BTN = "px-3 py-1.5 rounded-md bg-surface-3 hover:bg-surface-5 text-sm text-strong";
 
+/** "Make it yours": the account card's own profile editor and status picker — step 3 of the walk
+ *  and the own card's Edit profile both draw this, so there is one editor. */
+function ProfileFields({ matrixId }: { matrixId: string }) {
+  return (
+    <>
+      {/* onBack fires only when the name is saved unchanged — a no-op here;
+          the host's own Next / Done moves on. */}
+      <ProfileEditor
+        matrixId={matrixId}
+        onBack={() => {}}
+        onAvatarChanged={() => { bumpAvatarVersion(); window.dispatchEvent(new Event("bb:avatar-changed")); }}
+        onBannerChanged={(mxc) => patchProfileCardMe(matrixId, { bannerMxc: mxc })}
+      />
+      <PresenceStatusPicker />
+    </>
+  );
+}
+
+/** The own card's Edit profile, in the card's place: the editor and one way back (Done). Not a
+ *  sign-up step — no counter, no platforms, no encryption — and it never writes the sign-up
+ *  progress: before task 100, Edit moved a finished person back into the walk (k, 2026-11-20:
+ *  "stuck at Step 2 of 3 ... as if you're a first-time user again"). */
+function ProfileEdit({ matrixId, onDone }: { matrixId: string; onDone: () => void }) {
+  return (
+    <section className="rounded-lg bg-surface-1 p-4 flex flex-col gap-3 min-w-0" data-profile-edit>
+      {/* No heading of its own: the editor's first line already says "Edit profile". */}
+      <ProfileFields matrixId={matrixId} />
+      <footer className="flex items-center gap-2 pt-1">
+        <button type="button" onClick={onDone} className={`font-semibold ${BTN}`}>Done</button>
+      </footer>
+    </section>
+  );
+}
+
 /** @test-only rendered by SignedInColumn below; exported so each step's copy and buttons render under test without the identity context. */
 export function StepView({ step, matrixId, encryptionReady = false, steps = SHIPPED_STEPS, onNext, onBack, onSkipAll }: {
   step: Shipped; matrixId: string; onNext: () => void; onBack: () => void; onSkipAll: () => void;
@@ -98,24 +133,11 @@ export function StepView({ step, matrixId, encryptionReady = false, steps = SHIP
 
       {step === 2 && (
         <>
-          <p className="text-xs text-secondary">Your messages from these get your name and colour here.</p>
           <LinkedAccountsInline />
         </>
       )}
 
-      {step === 3 && (
-        <>
-          {/* onBack fires only when the name is saved unchanged — a no-op here;
-              the step's own Next moves on. */}
-          <ProfileEditor
-            matrixId={matrixId}
-            onBack={() => {}}
-            onAvatarChanged={() => { bumpAvatarVersion(); window.dispatchEvent(new Event("bb:avatar-changed")); }}
-            onBannerChanged={(mxc) => patchProfileCardMe(matrixId, { bannerMxc: mxc })}
-          />
-          <PresenceStatusPicker />
-        </>
-      )}
+      {step === 3 && <ProfileFields matrixId={matrixId} />}
 
       {step === 5 && encryptionReady && (
         <p className="text-xs text-secondary" data-encryption-ready>
@@ -125,10 +147,9 @@ export function StepView({ step, matrixId, encryptionReady = false, steps = SHIP
 
       {step === 5 && !encryptionReady && (
         <>
-          <p className="text-xs text-secondary">DMs are end-to-end encrypted. Public rooms and forums are not.</p>
-          <p className="text-xs text-secondary">A recovery key lets you read your DMs on a new device. You see it once — save it somewhere safe. Without it, DMs from before a new device can&apos;t be read.</p>
+          <p className="text-xs text-secondary">You see the recovery key once: save it, or old DMs can&apos;t be read on a new device.</p>
           <button type="button" onClick={() => setSecurity(true)} className={`self-start font-semibold ${BTN}`}>
-            Set up encryption
+            {SETUP_ENCRYPTION}
           </button>
           {security && (
             <Window presentation={narrow ? "panel" : "dialog"} kind="task" name="Security" title="Devices & Security" onClose={() => setSecurity(false)} width={480}>
@@ -151,30 +172,52 @@ export function StepView({ step, matrixId, encryptionReady = false, steps = SHIP
   );
 }
 
-/** The whole signed-in left column: the card, or the step the person is on. */
-export function SignedInColumn({ active }: { active: boolean }) {
-  const { matrixId } = useMatrixIdentity();
+/** What the signed-in own card is right now (task 102: Home draws the card in its cell, and the
+ *  profile editor or a sign-up step ABOVE the grid at full width, the card's cell left out
+ *  meanwhile): `view` null = nothing yet (no identity, or step 2 waiting for its answer). */
+export type OwnColumn = { view: null | "card" | "edit" | "steps"; node: ReactNode };
+
+export function useOwnColumn(active: boolean, serverId: string | null, shape?: OwnSections): OwnColumn {
+  // The server's answer until the browser's own arrives (the same session, asked again): the card
+  // is in the first paint instead of pushing Home down when it lands (task 65).
+  const { matrixId: resolved, identityKnown } = useMatrixIdentity();
+  const matrixId = identityKnown ? resolved : serverId;
   const { step, setStep } = useSignupProgress(active, !!matrixId);
   // Green = this device is cross-signed: the sign-in pop-up already set encryption up.
   const { verdict } = useEncryptionStatus();
   const walking = step !== undefined && step !== "done";
   const platforms = usePlatformsToLink(active && !!matrixId && walking);
-  if (!matrixId) return null;
-  // Not asked yet → the card (never a flash of steps over it); done → the card.
-  if (step === undefined || step === "done") return <OwnCard onEdit={() => setStep(3)} />;
+  // Edit profile on the card: held here only, never in the sign-up progress (a reload is the card).
+  const [editing, setEditing] = useState(false);
+  if (!matrixId) return { view: null, node: null };
+  // Not asked yet → the card (never a flash of steps over it); done → the card, or its editor.
+  if (step === undefined || step === "done") {
+    if (editing) return { view: "edit", node: <ProfileEdit matrixId={matrixId} onDone={() => setEditing(false)} /> };
+    return { view: "card", node: <OwnCard matrixId={matrixId} onEdit={() => setEditing(true)} shape={shape} /> };
+  }
   // Step 2 waits for the answer: never a flash of "Link your platforms" on an install with none.
-  if (platforms === undefined && shownStep(step ?? 2, SHIPPED_STEPS) === 2) return null;
+  if (platforms === undefined && shownStep(step ?? 2, SHIPPED_STEPS) === 2) return { view: null, node: null };
   const steps = stepsFor(platforms !== false);
   const shown = shownStep(step ?? 2, steps);
-  return (
-    <StepView
-      step={shown}
-      steps={steps}
-      matrixId={matrixId}
-      encryptionReady={verdict === "green"}
-      onNext={() => setStep(nextShipped(shown, steps))}
-      onBack={() => { const p = prevShipped(shown, steps); if (p !== null) setStep(p); }}
-      onSkipAll={() => setStep("done")}
-    />
-  );
+  return {
+    view: "steps",
+    node: (
+      <StepView
+        step={shown}
+        steps={steps}
+        matrixId={matrixId}
+        encryptionReady={verdict === "green"}
+        onNext={() => setStep(nextShipped(shown, steps))}
+        onBack={() => { const p = prevShipped(shown, steps); if (p !== null) setStep(p); }}
+        onSkipAll={() => setStep("done")}
+      />
+    ),
+  };
+}
+
+/** The whole signed-in own column on its own: the card, its editor, or the step the person is on.
+ *  @test-only HomeView splits it (useOwnColumn: the card in its cell, the rest above the grid);
+ *  task 100's tests mount the column whole, as a person meets it. */
+export function SignedInColumn({ active, serverId = null }: { active: boolean; serverId?: string | null }) {
+  return <>{useOwnColumn(active, serverId).node}</>;
 }

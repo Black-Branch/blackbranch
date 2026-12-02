@@ -81,6 +81,30 @@
   var queue = [];
   var busy = false;
 
+  // The alerts this page has shown, by the id stream-api gives each (ws-hub.js broadcastAlert): an
+  // alert overlay is handed the last 15 s of alerts whenever it connects, live ones included, so the
+  // page shows an id once — across a reload too. Kept in THIS page's own session storage (one per
+  // browser source, kept across that source's reload), never the origin's local storage, which every alert
+  // source shares: a second source must still show what only the first one showed (task 113). It
+  // works without storage.
+  var SEEN_MAX = 50;
+  var SEEN_KEY = 'bb-alert-overlay-seen';
+  var seen = loadSeen();
+  function loadSeen() {
+    try {
+      var v = JSON.parse(sessionStorage.getItem(SEEN_KEY) || '[]');
+      return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string'; }).slice(-SEEN_MAX) : [];
+    } catch (e) { return []; }
+  }
+  function firstShowing(id) {
+    if (typeof id !== 'string' || !id) return true;
+    if (seen.indexOf(id) !== -1) return false;
+    seen.push(id);
+    if (seen.length > SEEN_MAX) seen.splice(0, seen.length - SEEN_MAX);
+    try { sessionStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) { /* kept in memory only */ }
+    return true;
+  }
+
   function text(v) { return v == null ? '' : String(v); }
 
   // The picture comes off the public socket, so only an https: address is loaded.
@@ -131,12 +155,15 @@
 
   function enqueue(f) {
     if (queue.length >= MAX_QUEUE) return;
+    if (!firstShowing(f.alertId)) return;
     queue.push(f);
     if (!busy) playNext();
   }
 
   function connect() {
-    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    // ?overlay=alert: the alerts of the last 15 s are handed to it on every connect (a restart, an
+    // update); it skips the ids it has shown (above), which is what the parameter promises.
+    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/?overlay=alert');
     ws.onmessage = function (ev) {
       var f; try { f = JSON.parse(ev.data); } catch (e) { return; }
       if (f && f.type === 'showAlert') enqueue(f);

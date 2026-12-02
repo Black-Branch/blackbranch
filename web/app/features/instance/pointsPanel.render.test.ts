@@ -46,7 +46,9 @@ test("Store prices: each row is its price, saved as that price; the typical earn
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(sticker, "150");
     sticker.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
-  await act(async () => { card.querySelector('[data-item="sticker"] form')!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+  // Re-pinned by task 88 (rule 3): one Save for the card, which sends each changed price.
+  assert.equal([...card.querySelectorAll("button")].filter((b) => b.textContent === "Save").length, 1, "one Save for the card");
+  await act(async () => { card.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
   assert.deepEqual(sent[0], { url: "/api/admin/points/prices/sticker", method: "PUT", body: { baseStreams: 0.75 } });
   await done();
 });

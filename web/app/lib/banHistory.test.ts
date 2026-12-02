@@ -200,3 +200,24 @@ test("the route shell is the handler with requireMod and the ceiling (end anchor
   // Vacuity anchor: the scan read the whole file — the handler's call is its last statement.
   assert.match(src.trimEnd(), /\}\);\s*\}$/);
 });
+
+test("ban_reach_words: the confirm says the whole reach before it is pressed — a bridged account linked to a site account is that person's site and platform ban; unlinked, the rooms only; unknown, said as unknown", async () => {
+  const { banReachLabel, unbanReachLabel } = await import("./banHistory.ts");
+  const c = "3 channels";
+  assert.equal(banReachLabel({ channels: c, ghost: false, isSiteMod: true, linked: null }), "Confirm ban from 3 channels, the site and platforms?");
+  assert.equal(banReachLabel({ channels: c, ghost: false, isSiteMod: false, linked: null }), "Confirm ban from 3 channels?");
+  assert.equal(banReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: false }), "Confirm ban from 3 channels?");
+  assert.equal(banReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: true }),
+    "Confirm ban from 3 channels? This Discord account belongs to a site account: that person is also banned on the site and the platforms.");
+  assert.equal(banReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: null }),
+    "Confirm ban from 3 channels? If this Discord account belongs to a site account, that person is also banned on the site and the platforms.");
+  // A viewer without site-mod rights cannot place a site ban at all: the rooms only, whatever the link.
+  assert.equal(banReachLabel({ channels: c, ghost: true, isSiteMod: false, linked: true }), "Confirm ban from 3 channels?");
+  assert.equal(unbanReachLabel({ channels: c, ghost: false, isSiteMod: true, linked: null }), "Confirm unban in 3 channels?");
+  assert.equal(unbanReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: false }), "Confirm unban in 3 channels?");
+  assert.equal(unbanReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: true }),
+    "Confirm unban in 3 channels? This Discord account belongs to a site account: that person's site ban is lifted too.");
+  assert.equal(unbanReachLabel({ channels: c, ghost: true, isSiteMod: true, linked: null }),
+    "Confirm unban in 3 channels? If this Discord account belongs to a site account, that person's site ban is lifted too.");
+  assert.equal(unbanReachLabel({ channels: c, ghost: true, isSiteMod: false, linked: true }), "Confirm unban in 3 channels?");
+});

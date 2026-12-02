@@ -107,27 +107,36 @@ export function networkFailureKind(err: unknown): "timeout" | "unreachable" | nu
 // ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX. Identical at runtime; keep it spelled out.
 export class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The error answer's JSON body, when it had one (a caller that needs more than the code reads it). */
+  readonly body: unknown;
+  constructor(status: number, message: string, body: unknown = null) {
     super(message);
     this.status = status;
     this.name = "HttpError";
+    this.body = body;
   }
 }
 
 // Pull the most useful message out of an error Response: the server's { error }
 // JSON field if present, else the raw text, else a generic status line.
-async function errorMessage(res: Response): Promise<string> {
+async function errorDetail(res: Response): Promise<{ message: string; body: unknown }> {
+  let body: unknown = null;
   try {
     const ct = res.headers.get("content-type") ?? "";
     if (ct.includes("application/json")) {
-      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-      if (typeof body?.error === "string" && body.error) return body.error;
+      body = await res.json().catch(() => null);
+      const error = (body as { error?: unknown } | null)?.error;
+      if (typeof error === "string" && error) return { message: error, body };
     } else {
       const text = await res.text().catch(() => "");
-      if (text) return text;
+      if (text) return { message: text, body };
     }
   } catch { /* fall through to generic */ }
-  return `Request failed (${res.status})`;
+  return { message: `Request failed (${res.status})`, body };
+}
+async function httpError(res: Response): Promise<HttpError> {
+  const { message, body } = await errorDetail(res);
+  return new HttpError(res.status, message, body);
 }
 
 /** GET a JSON endpoint and parse it as T. Throws HttpError on non-2xx (use a
@@ -135,7 +144,7 @@ async function errorMessage(res: Response): Promise<string> {
  * `fetch().then(r => r.json())` reads scattered across the app. */
 export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
-  if (!res.ok) throw new HttpError(res.status, await errorMessage(res));
+  if (!res.ok) throw await httpError(res);
   return res.json() as Promise<T>;
 }
 
@@ -150,7 +159,7 @@ export async function postJsonOrThrow<T = unknown>(
   opts?: { timeoutMs?: number },
 ): Promise<T> {
   const res = await postJson(url, body, method, opts);
-  if (!res.ok) throw new HttpError(res.status, await errorMessage(res));
+  if (!res.ok) throw await httpError(res);
   if (res.status === 204) return undefined as T;
   return res.json().catch(() => undefined) as Promise<T>;
 }

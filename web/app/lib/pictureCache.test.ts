@@ -41,7 +41,7 @@ test("the switches are per device, never part of a look, never painted before fi
 
 test("the page and the worker name the same caches", () => {
   const sw = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
-  assert.match(sw.slice(-600), /\}\s*$/, "vacuity anchor: sw.js read truncated");
+  assert.match(sw.slice(-600), /\}\)?;?\s*$/, "vacuity anchor: sw.js read truncated");
   for (const name of PICTURE_CACHES) assert.ok(sw.includes(`"${name}"`), `sw.js has no cache named ${name}`);
   const warmer = readFileSync(new URL("./emoteWarmer.ts", import.meta.url), "utf8");
   assert.match(warmer, /const RECORD_KEY = WARM_RECORD_KEY;/, "Clear cached pictures forgets a different record than the warm keeps");

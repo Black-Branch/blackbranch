@@ -57,6 +57,46 @@ test("no file writes its own show_links predicate; every SQL reader of the opt-i
   assert.ok(seen >= 6, `vacuity anchor: only ${seen} files mention show_links`);
 });
 
+test("two named rules, each reader saying which: a self-claimed link's look uses the account's own consent, never the canonical-wide one", async () => {
+  // The second rule (config/public-id.mjs accountShowsLinkSql) is for showing ONE link the person
+  // made through that platform's own sign-in — the Discord link (ADR 0158) — and nothing of the
+  // canonical behind it. The canonical-wide rule guards platform identities a mod or an old name
+  // match merged in without the person's say; the Discord look shows none of those.
+  const { accountShowsLinkSql } = await import("./linkConsent.ts");
+  const sql = accountShowsLinkSql("h.matrix_id");
+  assert.match(sql, /^EXISTS \(SELECT 1 FROM site\.users consent_s\s+WHERE consent_s\.matrix_id = h\.matrix_id AND consent_s\.show_links AND consent_s\.deleted_at IS NULL\)$/);
+  const puppets = stripComments(readFileSync(join(process.cwd(), "app", "lib", "discordPuppets.ts"), "utf8"));
+  assert.match(puppets, /AND \$\{accountShowsLinkSql\("u\.matrix_id"\)\}/, "the Discord look does not use the account's own consent");
+  assert.doesNotMatch(puppets, /noOptOutSql\(/, "the Discord look is gated by the canonical-wide rule (it hid the owner over unrelated rows)");
+  assert.doesNotMatch(puppets, /show_links/, "the Discord look reads the switch itself instead of through the rule");
+  // Both rules are generated from the one source into both packages (the generator copies
+  // config/public-id.mjs whole, byte for byte); stream-api has NO reader of the narrow one — the scan
+  // below holds it to that.
+  for (const copy of ["web/app/lib/publicId.generated.mjs", "stream-api/publicId.generated.js"]) {
+    assert.match(readFileSync(join(ROOT, copy), "utf8"), /accountShowsLinkSql\(accountExpr\)/, copy);
+  }
+});
+
+test("narrow_rule_readers_are_exactly_two: no other source file anywhere uses the narrow rule — every canonical reader keeps the wide one", () => {
+  // Every non-test, non-generated source in the four packages' trees, comments stripped. A reader
+  // moved to accountShowsLinkSql by mistake — in web or in a backend, whose generated copy exports
+  // the rule too — turns this red.
+  const all = [...files("web/app"), ...files("web/lib"), ...files("stream-api"), ...files("stream-ingest")];
+  const users: string[] = [];
+  for (const rel of all) {
+    if (stripComments(readFileSync(join(ROOT, rel), "utf8")).includes("accountShowsLinkSql")) users.push(rel);
+  }
+  assert.deepEqual(users.sort(), ["web/app/lib/discordPuppets.ts", "web/app/lib/linkConsent.ts"]);
+  // Vacuity: the walk read real trees, the known readers of the wide rule among them, and a file read
+  // to its end (the rule's own definition is the last thing in linkConsent.ts).
+  assert.ok(all.length > 500, `vacuity: only ${all.length} files scanned`);
+  for (const known of ["web/app/lib/boards.ts", "web/app/lib/pinAuthor.ts", "web/app/lib/identitySpan.ts", "stream-api/sponsors.js", "stream-api/pseudonym.js"]) {
+    assert.ok(all.includes(known), `vacuity: ${known} was not scanned`);
+  }
+  assert.match(stripComments(readFileSync(join(ROOT, "web/app/lib/linkConsent.ts"), "utf8")),
+    /export function accountShowsLinkSql\(accountExpr: string\): string \{\s*return PUBLIC_ID\.accountShowsLinkSql\(accountExpr\);\s*\}\s*$/);
+});
+
 test("the cards' identity span and the credit line use it too", () => {
   const span = readFileSync(join(process.cwd(), "app", "lib", "identitySpan.ts"), "utf8");
   assert.match(span, /NOT EXISTS \(SELECT 1 FROM canon WHERE NOT \(\$\{noOptOutSql\("canon\.c"\)\}\)\) AS all_show/);
@@ -99,6 +139,7 @@ test("unlink: the platform identity's card, board rows and credit line stop carr
   const yt = `${run}-yt`;
   const clean = async () => {
     await pool.query(`DELETE FROM stream.chat_log WHERE user_id = $1`, [canon]);
+    await pool.query(`DELETE FROM site.prelink_marks WHERE matrix_id = $1`, [me]);
     await pool.query(`DELETE FROM site.platform_links WHERE matrix_id = $1`, [me]);
     await pool.query(`DELETE FROM stream.links WHERE canonical = $1`, [canon]);
     await pool.query(`DELETE FROM stream.users WHERE id = $1`, [canon]);
@@ -130,8 +171,12 @@ test("unlink: the platform identity's card, board rows and credit line stop carr
 
   assert.deepEqual(await consent(), { web: true, sponsors: true, card: true, board: [me] }, "an opted-in, linked person shows the link");
 
-  // DELETE /api/account-links { platform: 'twitch' } — the route's own statement.
-  await pool.query(`DELETE FROM site.platform_links WHERE matrix_id = $1 AND platform = $2`, [me, "twitch"]);
+  // DELETE /api/account-links { platform: 'twitch' } — the route's own statement (it also
+  // remembers the unlink, site.prelink_marks v180).
+  await pool.query(`WITH gone AS (DELETE FROM site.platform_links WHERE matrix_id = $1 AND platform = $2 RETURNING platform_id AS id)
+     INSERT INTO site.prelink_marks (matrix_id, platform, platform_id, kind)
+     SELECT DISTINCT $1::text, $2::text, id, 'unlinked' FROM gone
+     ON CONFLICT (matrix_id, platform, platform_id) DO UPDATE SET kind = 'unlinked', marked_at = now()`, [me, "twitch"]);
 
   assert.deepEqual(await consent(), { web: false, sponsors: false, card: false, board: [`c:${canon}|twitch`] },
     "an unlinked platform identity still carries the site identity");
@@ -144,7 +189,7 @@ test("the unlink route's statement is the one the test runs", () => {
   // The rows go in the ordered unlink helper (platformUnlink.ts, after stream-api's identity split);
   // the route then tells the sponsor pool.
   const lib = stripComments(readFileSync(join(process.cwd(), "app", "lib", "platformUnlink.ts"), "utf8"));
-  assert.match(lib, /await deps\.query\(`DELETE FROM site\.platform_links WHERE matrix_id = \$1 AND platform = \$2`, \[matrixId, platform\]\);\s*return \{ ok: true \};\n\}\s*$/,
+  assert.match(lib, /`WITH gone AS \(DELETE FROM site\.platform_links WHERE matrix_id = \$1 AND platform = \$2 RETURNING platform_id AS id\)\s*\$\{UNLINKED_MARK_SQL\}`,\s*\[matrixId, platform\],\s*\);\s*\}\)\.catch\(\(e: unknown\) => \{ if \(isLockTimeout\(e\)\) return "busy" as const; throw e; \}\);\s*if \(removed === "busy"\) return retry;\s*if \(removed && removed\.overtaken\) return \{ ok: false, status: 409, error: "Linked again meanwhile — nothing was unlinked\." \};\s*return \{ ok: true \};\n\}/,
     "the unlink helper's statement is not the one this test runs");
   assert.match(del, /const result = await unlinkPlatformAccount\(matrixId, platform, \{[\s\S]*?\}\);\s*if \(!result\.ok\) \{[\s\S]*?\}\s*await streamApiFetch\("\/sponsors\/links-changed"/,
     "an unlink does not tell the sponsor pool to re-read");

@@ -77,7 +77,7 @@ test("every page that seeds rows inlines their emote slice, from the manifest th
     ["chat/page.tsx", /\/>;\s*}\s*$/],
     ["(main)/page.tsx", /\);\s*}\s*$/],
     ["popout/page.tsx", /\);\s*}\s*$/],
-    ["overlay/chat/page.tsx", /\/>;\s*}\s*$/],
+    ["overlay/chat/page.tsx", /<\/AdminNicknamesOff>;\s*}\s*$/],
   ];
   for (const [rel, tail] of pages) {
     const src = read(rel, tail);

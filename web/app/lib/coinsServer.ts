@@ -303,6 +303,8 @@ export function createMoneyCredits(deps: { pool: Pool }) {
   // Two transaction-scoped advisory locks serialise the races, always taken in
   // this order: the PAYMENT (a credit and every reversal of it), then the
   // REVERSAL ref (a reversal and its own outcome). The wallet row comes last.
+  // A tip's credit takes the payer's deletion lock (`billing:viewer:<id>`) before
+  // all of them (recordTipCredit); nothing here takes it after one of them.
   async function lock(c: PoolClient, key: string): Promise<void> {
     await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [key]);
   }
@@ -359,9 +361,17 @@ export function createMoneyCredits(deps: { pool: Pool }) {
    *  first — one transaction, so the points are never spendable in between. */
   async function creditPayment(a: {
     matrixId: string; cents: number; kind: "purchase" | "tip"; ref: string; payment: PaymentRef;
-  }): Promise<void> {
+  }, opts: { notToDeleted?: boolean } = {}): Promise<void> {
     const { key, id } = metaKeyOf(a.payment);
     await inTx(async (c) => {
+      if (opts.notToDeleted) {
+        await lock(c, `billing:viewer:${a.matrixId}`);
+        const gone = await c.query(`SELECT 1 FROM site.users WHERE matrix_id = $1 AND deleted_at IS NOT NULL`, [a.matrixId]);
+        if ((gone.rowCount ?? 0) > 0) {
+          console.warn("[coins] a %s for a deleted account — no points written (the payment is kept, the support bar gets it anonymously) ref=%s", a.kind, a.ref);
+          return;
+        }
+      }
       await lock(c, paymentLock(key, id));
       const held = await c.query<{ ref: string }>(
         `SELECT ref FROM site.payment_reversals
@@ -390,10 +400,18 @@ export function createMoneyCredits(deps: { pool: Pool }) {
     });
   }
 
+  /** A tip's points for its payer. Not for an account that was deleted (task 108 fix round): the
+   *  deletion forfeited its balance and no one can sign in to it, so points written now would bring a
+   *  balance back to an account the deletion emptied. Asked under the deletion's own lock
+   *  (`billing:viewer:<id>`, taken FIRST, as the deletion takes it — then the payment, the reversal and
+   *  the wallet, the order above), so a tip in the same instant as the deletion serialises with it: the
+   *  deletion's forfeit takes back what landed first, and what comes after sees the account gone. The
+   *  payment itself is still recorded (the donation row, for refunds and the books) and still reaches
+   *  the support bar, as an anonymous tip (donationRecorder.ts, paypalWebhookHandlers.ts). */
   async function recordTipCredit(a: { matrixId: string; cents: number; ref: string; payment: PaymentRef }): Promise<void> {
     const cents = Math.round(a.cents);
     if (!(cents > 0)) return;
-    await creditPayment({ ...a, cents, kind: "tip" });
+    await creditPayment({ ...a, cents, kind: "tip" }, { notToDeleted: true });
   }
 
   /** A quiet points purchase paid OUTSIDE Stripe Checkout (PayPal/Venmo).

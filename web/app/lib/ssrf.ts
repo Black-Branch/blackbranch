@@ -1,6 +1,7 @@
 import dns from "dns/promises";
 import net from "net";
 import { fetch as undiciFetch, Agent, type RequestInit as UndiciRequestInit } from "undici";
+import { ADDRESS_RULE } from "./addressRule.generated.mjs";
 
 // SSRF guards for server-side fetches of user-influenced URLs (link previews,
 // federated Matrix discovery, OAuth endpoints). A string-only hostname check is
@@ -18,15 +19,16 @@ import { fetch as undiciFetch, Agent, type RequestInit as UndiciRequestInit } fr
 // a different major than the one in node_modules and the handler interfaces don't
 // match — so we call undici's own fetch, keeping undici encapsulated here.)
 
-// Fast path: reject obviously-private hostnames and literal private IPs.
+// Fast path: reject this machine's and the metadata services' names, and judge an IP literal by
+// the SAME rule as a DNS answer (isPrivateIp) — two judges would let one door pass what the other
+// refuses. A name merely shaped like a private address ("10.x.example") is refused too.
 // @test-only ssrf.test.ts pins the private-range checks.
 export function isPrivateHost(host: string): boolean {
   const h = (host.startsWith("[") ? host.slice(1, -1) : host).toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost")) return true;
-  if (/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.|0\.)/.test(h)) return true;
-  // IPv6: loopback, link-local (fe80::/10), ULA (fc00::/7), IPv6-mapped IPv4
-  if (/^(::1$|fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|::ffff:)/i.test(h)) return true;
-  return false;
+  if (ADDRESS_RULE.nameProblem(h, { publicOnly: true })) return true;
+  if (net.isIP(h)) return isPrivateIp(h);
+  return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.|0\.)/.test(h);
 }
 
 // Backwards-compatible boolean check (also enforces an http(s) scheme).
@@ -40,14 +42,13 @@ export function isPrivateUrl(raw: string): boolean {
   }
 }
 
-function isPrivateIp(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.|0\.)/.test(ip);
-  }
-  const l = ip.toLowerCase();
-  if (l === "::1") return true;
-  if (l.startsWith("::ffff:")) return isPrivateIp(l.slice(7)); // IPv6-mapped IPv4
-  return /^fe[89ab]/.test(l) || /^f[cd][0-9a-f]{2}/.test(l);
+/** Private, for a fetch whose URL someone else chose: the ONE address rule (config/address-rule.mjs,
+ *  publicOnly) — loopback, private networks, link-local, carrier-grade NAT, the unspecified address,
+ *  multicast and reserved ranges; an IPv6 form that carries an IPv4 (mapped, compatible, NAT64,
+ *  6to4) is judged as that IPv4. Anything that is not an address is private.
+ *  @test-only exported so ssrf.test.ts can pin the ranges; resolvePublic is its caller. */
+export function isPrivateIp(ip: string): boolean {
+  return ADDRESS_RULE.addressProblem(ip, null, "link targets", { publicOnly: true }) !== null;
 }
 
 type PinnedAddr = { address: string; family: number };

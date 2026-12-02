@@ -1,5 +1,6 @@
 import pool from "@/lib/db";
 import { requireUser } from "@/app/lib/authGuard";
+import { isModerator } from "@/app/lib/admin";
 import { getActiveTier } from "@/app/lib/entitlements";
 import { createSlidingWindowLimiter } from "@/app/lib/rateLimit";
 
@@ -44,8 +45,7 @@ export async function GET(
   //     still be able to read their own words, and it costs nothing — they
   //     typed the message.
   type MsgRow = { encrypted_text: string | null; matrix_id: string; is_deleted: boolean };
-  type ViewerRow = { is_mod: boolean; is_admin: boolean };
-  const [tier, row, viewer] = await Promise.all([
+  const [tier, row, isMod] = await Promise.all([
     getActiveTier(matrixId),
     pool
       .query<MsgRow>(
@@ -58,13 +58,11 @@ export async function GET(
     // `isMod` inside the not-a-subscriber branch, so a viewer who was BOTH a
     // subscriber and a mod read isMod === false and would have been refused
     // deleted messages — the one group most likely to be reading them.
-    pool
-      .query<ViewerRow>(`SELECT is_mod, is_admin FROM site.users WHERE matrix_id = $1`, [matrixId])
-      .catch(() => ({ rows: [] as ViewerRow[] })),
+    // The mod gate: a timed-out mod reads what a viewer reads.
+    isModerator(matrixId),
   ]);
 
   const message = row.rows[0];
-  const isMod = !!(viewer.rows[0]?.is_mod || viewer.rows[0]?.is_admin);
   // 404 for "no such message" AND for "that message is not encrypted" — the
   // difference is not the caller's business, and distinguishing them turns this
   // into an oracle for which message ids exist.

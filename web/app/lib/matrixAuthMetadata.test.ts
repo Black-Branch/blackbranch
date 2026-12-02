@@ -50,7 +50,17 @@ test("a real document parses to the endpoints", () => {
     revocationEndpoint: DOC.revocation_endpoint,
     accountManagementUri: DOC.account_management_uri,
     registrationEndpoint: DOC.registration_endpoint,
+    signupAdvertised: null,
   });
+});
+
+// Task 65: MAS advertises `create` in prompt_values_supported exactly when password sign-up is on
+// (discovery.rs, MAS 1.26.0) — the one place the site can read an outside-run server's sign-up.
+test("whether the server takes new accounts is read from its advertised prompts; not stated = not known", () => {
+  assert.equal(parseAuthMetadata({ ...DOC, prompt_values_supported: ["login", "create"] }, ISSUER).signupAdvertised, true);
+  assert.equal(parseAuthMetadata({ ...DOC, prompt_values_supported: ["login"] }, ISSUER).signupAdvertised, false);
+  assert.equal(parseAuthMetadata({ ...DOC, prompt_values_supported: "create" }, ISSUER).signupAdvertised, null, "junk is not an answer");
+  assert.equal(parseAuthMetadata(without("prompt_values_supported"), ISSUER).signupAdvertised, null);
 });
 
 test("the issuer must match BYTE FOR BYTE (RFC 8414 §3.3)", () => {

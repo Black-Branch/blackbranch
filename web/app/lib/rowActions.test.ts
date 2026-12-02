@@ -29,7 +29,8 @@ const read = (...p: string[]) => stripComments(readFileSync(join(process.cwd(), 
 // Every component that floats a per-row action bar. A third one belongs here.
 const ROW_TOOLBARS = [
   ["app", "features", "chat", "ChatMessage.tsx"],
-  ["app", "components", "MatrixMessageRow.tsx"],
+  // The Community row's toolbar is rendered by the shared parts (useRowMenus).
+  ["app", "components", "messageRowParts.tsx"],
 ];
 
 /** The className string of the `.row-actions` element in a component source. */

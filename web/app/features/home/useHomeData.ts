@@ -17,6 +17,9 @@ import { readHomeStore, writeHomeStore, subscribeHomeStore } from "@/app/lib/hom
 // "bb:home-refresh" is a manual refetch hook (tests, and later the widgets'
 // own "refresh" affordance); the interval is the normal path.
 const POLL_MS = 60_000;
+/** @test-only how soon a body without the install's forums and feeds (choicesUnknown: their read
+ *  failed; the server tries again after 10 s) is asked for again. */
+export const homeDataTiming = { choicesRetryMs: 10_000 };
 // Not exported: nothing outside this hook fires it yet, and an unreferenced
 // export fails check-orphans. Tests dispatch the literal.
 const HOME_REFRESH_EVENT = "bb:home-refresh";
@@ -32,20 +35,29 @@ function newer(a: HomePayload | null, b: HomePayload | null): HomePayload | null
   return tb > ta ? b : a;
 }
 
-export function useHomeData(active: boolean, initial: HomePayload | null = null): { data: HomePayload | null; loading: boolean; error: boolean } {
+export function useHomeData(active: boolean, initial: HomePayload | null = null, query = ""): { data: HomePayload | null; loading: boolean; error: boolean } {
   const remembered = useSyncExternalStore(subscribeHomeStore, readHomeStore, nothing);
-  const data = newer(remembered, initial);
+  // `query` = the person's Active threads order and forum and News source (lib/homeChoices.ts). A
+  // body answers the choices it says (`chosen`; none = the defaults): one that answers these wins
+  // over one that answers others, whatever their times (they share the 60 s body's).
+  const fits = (b: HomePayload | null) => !!b && (b.chosen ?? "") === query;
+  const data = fits(remembered) && !fits(initial) ? remembered : fits(initial) && !fits(remembered) ? initial : newer(remembered, initial);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
+    let soon: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
+      clearTimeout(soon);
       setLoading(true);
       try {
-        const body = await getJson<HomePayload>("/api/home");
-        if (!cancelled) { writeHomeStore(body); setError(false); }
+        const body = await getJson<HomePayload>(`/api/home${query}`);
+        if (!cancelled) {
+          writeHomeStore(body); setError(false);
+          if (body.choicesUnknown) soon = setTimeout(() => { void load(); }, homeDataTiming.choicesRetryMs);
+        }
       } catch {
         if (!cancelled) setError(true);
       } finally {
@@ -59,9 +71,10 @@ export function useHomeData(active: boolean, initial: HomePayload | null = null)
     return () => {
       cancelled = true;
       clearInterval(id);
+      clearTimeout(soon);
       window.removeEventListener(HOME_REFRESH_EVENT, onRefresh);
     };
-  }, [active]);
+  }, [active, query]);
 
   return { data, loading, error };
 }

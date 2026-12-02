@@ -5,7 +5,7 @@
 
 export const card = "rounded-xl border border-edge bg-surface-1 p-4";
 export const h2 = "text-sm font-semibold text-body mb-3";
-export const input = "flex-1 min-w-0 rounded-lg border border-edge bg-surface-1 px-3 py-1.5 text-sm text-body placeholder:text-faint outline-none focus:border-edge-strong";
+export const input = "flex-1 min-w-0 rounded-lg border border-edge bg-surface-1 px-3 py-1.5 text-sm text-body placeholder:text-muted outline-none focus:border-edge-strong";
 export const btn = "text-xs font-medium px-3 py-1.5 rounded-lg border border-edge bg-surface-1 hover:bg-surface-2 text-body transition-colors disabled:opacity-40";
 
 export function timeAgo(t: string | number): string {

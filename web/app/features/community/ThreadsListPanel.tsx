@@ -9,7 +9,7 @@ import { Avatar } from "@/app/components/Avatar";
 import { stripReplyFallback } from "@/app/lib/stripReplyFallback";
 import { memberName, memberAvatar } from "@/app/lib/matrixDisplay";
 import { senderLabel } from "@/app/lib/discordSender";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
 import { useOutsideClick } from "@/app/lib/useOutsideClick";
 import { listThreads, threadReplies, type ThreadSummary } from "@/app/lib/matrixThreads";
 import { mediaKindLabel } from "@/app/lib/mediaKind";
@@ -145,7 +145,7 @@ export function ThreadsListPanel({
                   <span className="text-body font-medium truncate" style={{ fontSize: "var(--text-chat-md)" }}>
                     {rp.name}
                     {rp.fromDiscord && (
-                      <PlatformIcon platform="discord" size="0.85em" className="ml-1 inline-block align-baseline opacity-70" />
+                      <NameMark platform="discord" className="ml-1" />
                     )}
                   </span>
                   <span className="text-muted shrink-0 ml-auto" style={{ fontSize: "var(--text-chat-xs)" }}>

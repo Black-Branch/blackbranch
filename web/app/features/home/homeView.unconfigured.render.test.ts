@@ -35,8 +35,11 @@ test("no playlist: no VODs card on Home — not 'Latest VODs', not the phone's '
   for (const variant of ["grid", "compact"] as const) {
     for (const signedIn of [false, true]) {
       const out = render(variant, signedIn);
-      // Not vacuous: the rest of the grid rendered (status, threads, boards — no feed, so no news).
-      assert.equal((out.match(/data-widget="/g) ?? []).length, 3, `${variant}/${signedIn}: three widgets`);
+      // Not vacuous: the rest of the grid rendered (status, threads, boards — no feed, so no news),
+      // plus the own card (task 98: a card of the same layout; task 113: under the player too).
+      const cards = (out.match(/data-widget="(?!me")/g) ?? []).length;
+      assert.equal(cards, 3, `${variant}/${signedIn}: three widgets`);
+      assert.match(out, /data-widget="me"/, `${variant}: the own card on both`);
       assert.match(out, /data-widget="status"/);
       assert.doesNotMatch(out, /data-widget="vods"/);
       assert.doesNotMatch(out, /Latest VODs|>Last stream<|i\.ytimg\.com|Somebody else/);

@@ -19,6 +19,10 @@
 //   setup             init.js runs (3)                       running          OOYE runs (4)
 //   retrying          the wait before the next try
 //
+// With a key in the settings folder (/config/door.key: an install whose bridge runs on another
+// machine than its site; the bundle never writes one) it also opens the bridge's door (door.js) for
+// that site, from the start, whatever the bridge is doing.
+//
 // BB_OOYE_CONFIG, BB_OOYE_INIT, BB_OOYE_START, BB_OOYE_STATE_FILE and the two BB_OOYE_*_MS move the
 // defaults below (install/ooye.test.mjs runs this file with stand-ins for OOYE).
 "use strict"
@@ -37,6 +41,7 @@ const MAX_DELAY_MS = 300_000
 const LONG_RUN_MS = 600_000
 const POLL_MS = Number(process.env.BB_OOYE_POLL_MS) || 10_000
 const STATE_FILE = process.env.BB_OOYE_STATE_FILE || "/tmp/bridge-state"
+const DOOR_KEY = path.join(CONFIG, "door.key")
 
 const log = (msg) => console.log(`[bridge] ${msg}`)
 let stopping = false
@@ -114,6 +119,7 @@ function run(script, args = []) {
 }
 
 async function main() {
+  if (fs.existsSync(DOOR_KEY)) require("./door.js").startDoor({ config: CONFIG, data: DATA, stateFile: STATE_FILE })
   await waitFor(registrationProblem, "waiting-settings")
   await waitFor(dataProblem, "waiting-storage")
   if (stopping) process.exit(0)

@@ -19,6 +19,9 @@ export type IconRailItem<K extends string> = {
   detail?: string | null;
   /** Active item gets a caret that calls onMenu(key). */
   hasMenu?: boolean;
+  /** Show the word although the item is not selected: the rail's way of saying "there is
+   *  something here" when nothing is selected (a folded player). Not a selection. */
+  labelled?: boolean;
 };
 
 export type IconRailProps<K extends string> = {
@@ -64,10 +67,10 @@ export function IconRail<K extends string>({ items, value, onChange, label, onMe
               className="chrome-tab"
               data-tone={t.tone}
               title={t.label}
-              aria-label={on ? undefined : t.label}
+              aria-label={on || t.labelled ? undefined : t.label}
             >
               <span className="chrome-iconrail-icon" aria-hidden="true">{t.icon}</span>
-              {on && <span className="chrome-tab-label" data-l={t.label}><span>{t.label}</span></span>}
+              {(on || t.labelled) && <span className="chrome-tab-label" data-l={t.label}><span>{t.label}</span></span>}
               {on && t.detail && <span className="chrome-iconrail-detail">· {t.detail}</span>}
             </button>
             {on && t.hasMenu && onMenu && (

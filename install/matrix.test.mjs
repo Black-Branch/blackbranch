@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderHome, runRender, fakeHome } from "./scratch-home.mjs";
+import { renderHome, runRender, fakeHome, ended } from "./scratch-home.mjs";
 import { loadConfig, countLiterals } from "../tools/check-owner-literals.mjs";
 import { clientWellKnown } from "../web/app/lib/matrixWellKnown.ts";
 import { FORUM_ORDER, GENERAL_ORDER, joinedViaHub } from "./matrix/community-rooms.mjs";
@@ -187,7 +187,7 @@ test("federation OFF: no federation listener, an empty whitelist, the router ans
     assert.doesNotMatch(hs, /^\s*- port: 8448\b|names: \[[a-z, ]*federation/m);
     assert.match(hs, /^federation_domain_whitelist: \[\]$/m);
     assert.match(hs, /^trusted_key_servers: \[\]$/m);
-    assert.match(caddy, /\t@federation path \/_matrix\/federation\/\* \/_matrix\/key\/\*\n\t# Federation OFF: nothing answers for other servers\.\n\thandle @federation \{\n\t\trespond 404\n\t\}\n/);
+    assert.match(caddy, /\n\t\t@federation path \/_matrix\/federation\/\* \/_matrix\/key\/\*\n\t\t# Federation OFF: nothing answers for other servers\.\n\t\thandle @federation \{\n\t\t\trespond 404\n\t\t\}\n/);
     assert.doesNotMatch(caddy, /synapse:8448/);
     // The federation route comes before the catch-all /_matrix/* one (Caddy's handle blocks are
     // mutually exclusive and ordered by path specificity; a named matcher sorts first — stated
@@ -203,7 +203,7 @@ test("federation ON: the listener and the route appear, the whitelist goes, the 
     assert.deepEqual(listeners(on.hs), ["8008:client", "8448:federation"]);
     assert.doesNotMatch(on.hs, /federation_domain_whitelist/);
     assert.match(on.hs, /^trusted_key_servers: \[\]$/m, "no third-party notary either way");
-    assert.match(on.caddy, /\thandle @federation \{\n\t\timport upstream synapse:8448\n\t\}\n/);
+    assert.match(on.caddy, /\n\t\thandle @federation \{\n\t\t\timport upstream synapse:8448\n\t\t\}\n/);
     assert.match(on.out, /homeserver\.yaml: written \(federation on\)/);
     const name = (t) => t.match(/^server_name: "([^"]+)"$/m)[1];
     assert.equal(name(on.hs), name(off.hs));
@@ -256,9 +256,9 @@ test("MAS: the issuer under matrix.<domain>, the site's confidential client, its
     assert.match(mas, new RegExp(`\\nsecrets:\\n {2}encryption: "${env.MAS_ENCRYPTION_SECRET}"\\n {2}keys:\\n`));
     assert.match(mas, /\n {2}trusted_proxies:\n {4}- "172\.29\.83\.0\/24"\n/, "only the bundle's network may say who the client is");
     // The router: MAS under the issuer's path (stripped), the login endpoints it answers for Synapse.
-    assert.match(caddy, /\thandle_path \/auth\/\* \{\n\t\timport upstream mas:8080\n\t\}\n/);
-    assert.match(caddy, /\t@mas_compat path \/_matrix\/client\/\*\/login \/_matrix\/client\/\*\/login\/\* \/_matrix\/client\/\*\/logout \/_matrix\/client\/\*\/logout\/\* \/_matrix\/client\/\*\/refresh\n/);
-    assert.match(caddy, /\thandle \/_synapse\/client\/\* \{\n\t\timport upstream synapse:8008\n\t\}\n/);
+    assert.match(caddy, /\n\t\thandle_path \/auth\/\* \{\n\t\t\timport upstream mas:8080\n\t\t\}\n/);
+    assert.match(caddy, /\n\t\t@mas_compat path \/_matrix\/client\/\*\/login \/_matrix\/client\/\*\/login\/\* \/_matrix\/client\/\*\/logout \/_matrix\/client\/\*\/logout\/\* \/_matrix\/client\/\*\/refresh\n/);
+    assert.match(caddy, /\n\t\thandle \/_synapse\/client\/\* \{\n\t\t\timport upstream synapse:8008\n\t\t\}\n/);
     assert.doesNotMatch(caddy, /_synapse\/(admin|mas)/, "Synapse's admin and MAS-internal APIs stay inside the network");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -291,6 +291,23 @@ test("sign-up: closed until setup is finished, then the switch `matrix.registrat
     assert.notEqual(bad.status, 0); assert.match(bad.stderr, /matrix\.registration must be open or closed/);
     assert.equal(reg(), "false", "a failed render replaced nothing");
   } finally { rmSync(h.home, { recursive: true, force: true }); }
+});
+
+test("notifications: no message content leaves Synapse in a push, and the bundle never writes an ip_range_whitelist", () => {
+  // The site's push gateway is reached by its public name. Synapse's ip_range_whitelist is global —
+  // it would open an address to every pusher any person registers (their URL, any port) and to
+  // federation — so no render writes one, whatever the environment carries.
+  const home = renderHome();
+  try {
+    for (const env of [{}, { MX_PUSH_ALLOW_IPS: "172.29.83.0/24", ip_range_whitelist: "10.0.0.0/8" }]) {
+      const r = spawnSync("bash", [path.join(here, "blackbranch"), "render"], { encoding: "utf8", env: { ...process.env, BB_HOME: home, PATH: "/usr/bin:/bin", ...env } });
+      assert.equal(r.status, 0, r.stderr);
+      const hs = readFileSync(path.join(home, "rendered/synapse/homeserver.yaml"), "utf8");
+      assert.match(hs, /\npush:\n {2}include_content: false\n/);
+      assert.match(hs, /\nexperimental_features:\n/, "the read reached the sections after it");
+      assert.doesNotMatch(hs, /ip_range_whitelist|ip_range_allowlist/, JSON.stringify(env));
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("Synapse takes uploads up to 20 MB unless MX_MAX_UPLOAD says otherwise; a size it cannot read is refused", () => {
@@ -383,7 +400,9 @@ test("rendered/ is root's alone: a host account that shares Synapse's or MAS's u
   const caddy = src.match(/\n {2}caddy:\n([\s\S]*?)(?=\n {2}[a-z-]+:\n)/)?.[1] ?? "";
   assert.match(caddy, /\n {4}healthcheck:\n/, "the caddy block was found whole");
   const mounts = [...caddy.matchAll(/\n {6}- (\.\/[^:\n]+):/g)].map((m) => m[1]);
-  assert.deepEqual(mounts, ["./rendered/caddy"], "caddy mounts its own folder of rendered/ and nothing else of it");
+  // Its config folder, and the front door's (task 72: door/closed while an update runs), both read-only.
+  assert.deepEqual(mounts, ["./rendered/caddy", "./door"], "caddy mounts its own folder of rendered/ and nothing else of it");
+  assert.match(caddy, /\n {6}- \.\/door:\/door:ro\n/, "the door is read-only to caddy");
   assert.doesNotMatch(src, /- \.\/rendered:/, "no service mounts all of rendered/");
   assert.match(read("install.sh"), /getent passwd "\$n"/, "the installer says when a host account already has one of those uids");
 });
@@ -480,15 +499,14 @@ function fakeHomeserver(server = "example.test", owner = `@admin:${server}`, adm
   });
   return { srv, rooms, aliases, writes, plant, left };
 }
-function bootstrap(base, env = {}, token = "tok") {
-  return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, "matrix/bootstrap.mjs")],
-      { env: { PATH: process.env.PATH, MX_BASE: base, MX_SERVER_NAME: "example.test", MX_SPACE_NAME: "Example Stream", ...env } });
-    let out = "", err = "";
-    p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
-    p.on("close", (code) => resolve({ code, out, err }));
-    p.stdin.end(`${token}\n`);
-  });
+async function bootstrap(base, env = {}, token = "tok") {
+  const p = spawn(process.execPath, [path.join(here, "matrix/bootstrap.mjs")],
+    { env: { PATH: process.env.PATH, MX_BASE: base, MX_SERVER_NAME: "example.test", MX_SPACE_NAME: "Example Stream", ...env } });
+  let out = "", err = "";
+  p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
+  p.stdin.end(`${token}\n`);
+  const code = await ended(p, "the community bootstrap");
+  return { code, out, err };
 }
 
 test("bootstrap: creates the space, #general and #forum as the owner, idempotently, writing Matrix's m.* state and the product's forum flag", async () => {

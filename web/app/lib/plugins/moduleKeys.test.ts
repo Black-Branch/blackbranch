@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { moduleKeyInstalled } from "./moduleKeys.ts";
-import { MODULES } from "../instanceSchema.generated.mjs";
+import { MODULES as PRODUCT } from "../instanceSchema.generated.mjs";
+
+// The product ships no owner module now (the room lights left, ADR 0147); an install's plugin may
+// bring one, so a made-up one stands in for it.
+const MODULES: readonly { id: string; kind: string }[] = [...PRODUCT, { id: "gadget", kind: "owner" }];
 
 test("an owner module's keys show only when a plugin implements it", () => {
   const owner = MODULES.filter((m) => m.kind === "owner");
-  assert.ok(owner.length >= 1, "the manifest has owner modules to test against");
+  assert.equal(PRODUCT.filter((m) => m.kind === "owner").length, 0, "the product ships no owner module");
+  assert.ok(owner.length >= 1, "the test list has an owner module to test against");
   for (const m of owner) {
     assert.equal(moduleKeyInstalled(m.id, MODULES, null), false, `${m.id} without a plugin`);
     assert.equal(moduleKeyInstalled(m.id, MODULES, { id: "x", ownerModules: [] }), false);

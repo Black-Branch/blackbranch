@@ -656,10 +656,10 @@ export function createTwitchChatClient(options = {}) {
         targetMsgId: userstate?.['target-msg-id'] || null }));
     bind('timeout', (chan, username, reason, duration, userstate) =>
       modEvt('timeout', { username, duration,
-        targetUserId: userstate?.['target-user-id'] || null }));
+        targetUserId: userstate?.['target-user-id'] || null, sentAt: userstate?.['tmi-sent-ts'] || null }));
     bind('ban', (chan, username, reason, userstate) =>
       modEvt('ban', { username,
-        targetUserId: userstate?.['target-user-id'] || null }));
+        targetUserId: userstate?.['target-user-id'] || null, sentAt: userstate?.['tmi-sent-ts'] || null }));
 
     bind('error', (err) => {
       state.lastError = err;

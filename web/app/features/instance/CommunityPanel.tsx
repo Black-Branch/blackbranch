@@ -18,13 +18,16 @@ import ChannelsPage, { type Save } from "./ChannelsPage";
 import RolesPage from "./RolesPage";
 import RunsCard from "./RunsCard";
 import BannerCard from "./BannerCard";
+import OutsideCard, { type Decide } from "./OutsideCard";
 
 /** How often the page looks for the run a save asked for, and for how long. */
 const POLL_MS = 3_000;
 const WAIT_MS = 180_000;
 
-const OFF_WORDS = "Saved. Changes are applied by the reconciler when it is turned on.";
-const LATER_WORDS = "Saved. Changes are applied on the next scheduled run.";
+// A save's word when no run was asked for: the runs are off (their card says so), or the next one
+// applies it.
+const OFF_WORDS = "Saved (runs off).";
+const LATER_WORDS = "Saved (next run).";
 
 export default function CommunityPanel({ inst, reloadInst, note }: {
   /** The settings view, for the key cards; null while it loads (the channels do not wait for it). */
@@ -59,7 +62,7 @@ export default function CommunityPanel({ inst, reloadInst, note }: {
   const checking = waiting?.mode === "report";
   const notice = hostRefused && answer ? `${checking ? "Not checked" : "Not applied"}: ${answer.message}`
     : waiting && expired && !answered
-      ? (checking ? "The server has not finished checking yet." : "The server has not applied the change yet. It will on its next run.")
+      ? (checking ? "Not checked yet." : "Not applied yet.")
       : null;
 
   const wait = useCallback((at: string, mode: "report" | "apply") => { setExpired(false); setWaiting({ at, mode, since: Date.now() }); }, []);
@@ -95,16 +98,29 @@ export default function CommunityPanel({ inst, reloadInst, note }: {
     }
   }, [note, wait]);
 
+  // Made outside the site: a decision is saved, then the page reads the list again. An Unban or an
+  // Adopt asks the host for a run and waits for it like a save.
+  const decide: Decide = useCallback(async (body) => {
+    try {
+      const res = await postJson("/api/admin/community/outside", body);
+      const j = (await res.json().catch(() => ({}))) as { error?: string; requestedAt?: string | null };
+      if (!res.ok) { note(j.error ?? "Not saved."); return false; }
+      const runs = body.decision === "unban" || body.decision === "adopt";
+      if (runs) afterAsk(j.requestedAt ?? null, body.decision === "unban" ? "Unban saved." : "Adopt saved.");
+      else note(body.decision === "undo" ? "Undone." : body.decision === "keep" ? "Kept." : "Left out.");
+      load();
+      return true;
+    } catch {
+      note("Not saved: the site did not answer.");
+      return false;
+    }
+  }, [afterAsk, load, note]);
+
   const cards = inst ? keyGroupsFor("site", "community", inst.ownerPlugin !== false) : [];
   return (
     <>
       {err && <p className="text-sm text-red-300">Could not load the community: {err}</p>}
       {!view && !err && <p role="status" className="text-sm text-muted">Loading the community…</p>}
-      {view && !view.reconciler && (
-        <p className="rounded-lg border border-edge bg-surface-1 px-3 py-2 text-xs text-body-dim">
-          Changes here are saved, and applied by the reconciler when it is turned on.
-        </p>
-      )}
       {view && (
         <>
           <BannerCard bannerMxc={view.spaces.find((s) => s.kind === "hub")?.bannerMxc ?? null} note={note}
@@ -112,10 +128,11 @@ export default function CommunityPanel({ inst, reloadInst, note }: {
           <ChannelsPage spaces={view.spaces} rooms={view.rooms} cap={view.retentionCapDays} save={save} note={note} />
           <RunsCard lastApply={view.lastApply} lastReport={view.lastReport} reconciler={view.reconciler} canAsk={view.canAsk}
             waiting={pending && waiting ? waiting.mode : null} notice={notice} onRun={(m) => void run(m)} />
+          <OutsideCard outside={view.outside} decide={decide} />
           <RolesPage roles={view.roles} save={save} />
         </>
       )}
-      {inst && <KeyCards view={inst} groups={cards} onChanged={reloadInst} note={note} placeLabel="Community" />}
+      {inst && <KeyCards view={inst} groups={cards} onChanged={reloadInst} note={note} />}
     </>
   );
 }

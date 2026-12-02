@@ -22,6 +22,7 @@ function space(state: Record<string, unknown> = {}) {
   const room = Object.assign(new EventEmitter(), {
     roomId: "!hub:example.test",
     name: "Example Community",
+    getJoinedMemberCount: () => 3,
     currentState: {
       getStateEvents: (type: string, key: string) => (key === "" && type in state ? { getContent: () => state[type], getType: () => type } : null),
     },

@@ -108,8 +108,7 @@ test('a relay failure never rejects — the guard path must not be able to fail 
 
 test('the relay is disableable without unsetting a shared credential', async () => {
   // Matches stream-api's own OPS_NOTIFY_ENABLED escape hatch, so ops can silence
-  // both ends of the relay with one switch instead of pulling a token that
-  // lights.js also uses.
+  // both ends of the relay with one switch instead of pulling a shared token.
   const prev = process.env.OPS_NOTIFY_ENABLED;
   process.env.OPS_NOTIFY_ENABLED = '0';
   try {

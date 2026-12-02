@@ -236,6 +236,7 @@ const NAMES_NOBODY: Record<string, string> = {
   "chat-history": "reads",
   "embed": "the embeds list",
   "emotes": "the emote set",
+  "forum-mirror": "pauses the forum mirror (site-wide, like the lockdown)",
   "identity/resolve": "reads ids for the mod's own client",
   "linkgate": "a site-wide posture",
   "lockdown": "site-wide levers",
@@ -244,6 +245,7 @@ const NAMES_NOBODY: Record<string, string> = {
   "marks": "reads (GET only); clearing is marks/[id]/clear",
   "memory/forget": "admin only (requireAdmin) — the ceiling only limits non-admins",
   "payments": "admin only (requireAdmin), reads",
+  "payments/owed": "admin only (requireAdmin); acts on a payment's support-ledger credit, not on a person",
   "platform-actions": "reads",
   "platform-availability": "reads",
   "player-sources": "the player list",
@@ -253,7 +255,7 @@ const NAMES_NOBODY: Record<string, string> = {
 };
 
 // The writes a guard must come before, per verb.
-const WRITE = /pool\.query\(\s*`\s*(?:INSERT|UPDATE|DELETE)|appendModLog\(|streamApiFetch\(|askPronounCommand\((?![^)]*resolveOnly: true)|clearMark\(|deleteSiteMessageEverywhere\(|runPurge\(|fanOut[A-Z]\w*\(|\b(?:ban|unban|delete|purge)On[A-Z]\w*\(/;
+const WRITE = /pool\.query\(\s*`\s*(?:INSERT|UPDATE|DELETE)|appendModLog\(|dismissOffers\(|continuePurge\(|streamApiFetch\(|askPronounCommand\((?![^)]*resolveOnly: true)|clearMark\(|deleteSiteMessageEverywhere\(|runPurge\(|fanOut[A-Z]\w*\(|\b(?:ban|unban|delete|purge)On[A-Z]\w*\(/;
 
 function routes(dir: string): string[] {
   const out: string[] = [];
@@ -305,6 +307,17 @@ test("every mod route that acts on a person calls the ceiling before its first w
     }
   }
   for (const name of Object.keys(NAMES_NOBODY)) assert.ok(seen.has(name), `NAMES_NOBODY lists ${name}, which no longer exists`);
+});
+
+test("a typed name is resolved BEFORE the ceiling, which then judges the person it found (task 111)", () => {
+  for (const file of ["app/api/mod/ban/route.ts", "app/api/mod/purge/route.ts"]) {
+    for (const { verb, body } of verbs(read(file)).filter((v) => v.verb !== "GET")) {
+      const named = body.indexOf("namedTarget(");
+      const guard = body.search(/assertCanModerate(?:Account)?\(/);
+      assert.ok(named > 0, `${file} ${verb}: does not resolve a typed name`);
+      assert.ok(guard > named, `${file} ${verb}: the ceiling runs before the typed name is resolved`);
+    }
+  }
 });
 
 test("the person each route guards is the right one", () => {

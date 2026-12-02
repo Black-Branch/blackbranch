@@ -13,6 +13,7 @@ import { appendModLog } from "@/app/lib/modlog";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { fanOutDelete } from "@/app/lib/platformMod";
 import { NATIVE_PLATFORM } from "@/app/lib/nativePlatform";
+import { dropHomeHighlights } from "@/app/lib/homeHighlightsServer";
 
 /**
  * The WS delete frame and the mod-log target carry the site's own platform id in its
@@ -33,6 +34,8 @@ export async function deleteSiteMessageEverywhere(
     [siteMsgId]
   );
   if (!rowCount) return;
+  // A pinned line deleted: off Home's Highlights on the next read (homeHighlightsServer.ts).
+  dropHomeHighlights();
 
   // Live-view broadcast; best-effort (the flag above already hides it on load).
   await streamApiFetch(`/chat/delete`, {

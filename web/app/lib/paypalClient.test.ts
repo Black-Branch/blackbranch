@@ -20,6 +20,7 @@ const {
   capturePaypalOrder,
   verifyPaypalWebhook,
   _resetPaypalAccessTokenCache,
+  paypalRefusalOf,
 } = await import("./paypalClient.ts");
 
 // ─── env + fetch-stub plumbing ──────────────────────────────────────────────
@@ -545,4 +546,67 @@ test("capturePaypalOrder never logs the response body it reads (it can carry pay
   const fnBody = src.slice(fnAt);
   assert.ok(fnBody.length > 200, "vacuity anchor: capturePaypalOrder's body reads implausibly short");
   assert.doesNotMatch(fnBody, /console\.(log|error|warn)\([^)]*(bodyText|await res\.text)/, "the capture response body must never be logged — it can carry payer fields");
+});
+
+// ─── a refusal leaves a trace (task 89) ──────────────────────────────────────
+// One viewer started five PayPal tips in a night, none was captured, and the site had not one line
+// about it. A non-2xx from PayPal now carries WHICH call refused, PayPal's status, its issue code
+// (details[].issue, read structurally like isOrderAlreadyCaptured) and its debug_id — the three
+// things PayPal support asks for — and nothing else of the body (it can carry payer fields).
+// `charged` is what the tipper may be told: "no" only where no money can have moved.
+
+const PAYER_BODY = JSON.stringify({
+  name: "UNPROCESSABLE_ENTITY", debug_id: "f00dfeed1234a",
+  details: [{ issue: "INSTRUMENT_DECLINED", description: "The instrument presented was declined." }],
+  payer: { name: { given_name: "Someone" }, email_address: "someone@example.test" },
+});
+
+test("a refused capture carries PayPal's status, issue code and debug id — and nothing else of the body", async () => {
+  fresh();
+  const f = stubCaptureFlow(() => json422(PAYER_BODY));
+  const err = await capturePaypalOrder("ORDER-1", f).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof Error && /422/.test(err.message), "still a throw naming the status");
+  const r = paypalRefusalOf(err);
+  assert.deepEqual(r, { call: "capture", status: 422, issue: "INSTRUMENT_DECLINED", debugId: "f00dfeed1234a", charged: "no" });
+  const seen = JSON.stringify(err) + String((err as Error).message) + JSON.stringify(r);
+  assert.doesNotMatch(seen, /Someone|example\.test|declined\./, "no payer field and no free text of PayPal's leaves the client");
+});
+
+test("the real ORDER_NOT_APPROVED fixture reads its issue and debug id structurally", async () => {
+  fresh();
+  const f = stubCaptureFlow(() => json422(notApprovedFixtureText));
+  const r = paypalRefusalOf(await capturePaypalOrder("ORDER-1", f).then(() => null, (e: unknown) => e));
+  assert.equal(r.issue, "ORDER_NOT_APPROVED");
+  assert.equal(r.debugId, "ca3f5374b79a7");
+  assert.equal(r.charged, "no");
+});
+
+test("a 5xx on capture, or no answer at all, is 'unknown' — PayPal may have taken the money", async () => {
+  fresh();
+  const five = paypalRefusalOf(await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => json({ name: "INTERNAL_SERVER_ERROR" }, 500))).then(() => null, (e: unknown) => e));
+  assert.deepEqual([five.status, five.charged], [500, "unknown"]);
+  fresh();
+  const none = paypalRefusalOf(await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => Promise.reject(new DOMException("timed out", "TimeoutError")))).then(() => null, (e: unknown) => e));
+  assert.deepEqual([none.call, none.status, none.issue, none.charged], ["unknown", null, null, "unknown"]);
+});
+
+test("a refused token is 'no': the capture call was never made", async () => {
+  fresh();
+  const f = stubFetch(() => json({ error: "invalid_client" }, 401));
+  const r = paypalRefusalOf(await capturePaypalOrder("ORDER-1", f).then(() => null, (e: unknown) => e));
+  assert.deepEqual([r.call, r.status, r.charged], ["token", 401, "no"]);
+});
+
+test("a refused order creation names the order call", async () => {
+  fresh();
+  const f = stubOrderFlow(() => json({ name: "INVALID_REQUEST", debug_id: "abc123", details: [{ issue: "CURRENCY_NOT_SUPPORTED" }] }, 422));
+  const r = paypalRefusalOf(await createPaypalOrder({ amountUsd: 5, customId: "x" }, f).then(() => null, (e: unknown) => e));
+  assert.deepEqual([r.call, r.status, r.issue, r.debugId], ["order", 422, "CURRENCY_NOT_SUPPORTED", "abc123"]);
+});
+
+test("an issue code or debug id of the wrong shape is dropped, never passed through", async () => {
+  fresh();
+  const f = stubCaptureFlow(() => json422(JSON.stringify({ debug_id: "x y <b>", details: [{ issue: "not a code; drop table" }] })));
+  const r = paypalRefusalOf(await capturePaypalOrder("ORDER-1", f).then(() => null, (e: unknown) => e));
+  assert.deepEqual([r.issue, r.debugId], [null, null]);
 });

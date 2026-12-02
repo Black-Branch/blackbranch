@@ -4,16 +4,23 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createModules, STREAM_API_MODULES: MODULES } = require('./modules.js');
+const { createModules: create, STREAM_API_MODULES } = require('./modules.js');
 const { MODULES: ALL } = require('./instanceSchema.generated.js');
+
+// The product ships no owner module now (the room lights left, ADR 0147), but the kind stays: an
+// install's plugin may bring one. A made-up one stands in for it here.
+const GADGET = { id: 'gadget', label: 'Gadget', kind: 'owner', defaultOn: false, packages: ['stream-api'], description: 'A made-up owner module.', api: { files: [] }, settings: [], doneTest: [] };
+const MODULES = [...STREAM_API_MODULES, GADGET];
+const createModules = (o) => create({ modules: MODULES, ...o });
 
 const ids = (kind) => MODULES.filter((m) => (kind === 'owner' ? m.kind === 'owner' : m.kind !== 'owner')).map((m) => m.id);
 const config = (on) => ({ get: (k) => on.includes(k.replace(/^modules\./, '')), loaded: Promise.resolve() });
 const logger = () => { const lines = []; return { lines, log: (l) => lines.push(l), error: (l) => lines.push(l) }; };
 const starters = (list, started) => Object.fromEntries(list.map((id) => [id, () => started.push(id)]));
 
-test('vacuity: the manifest has product and owner modules', () => {
-  assert.ok(ids('product').length >= 1 && ids('owner').length >= 1);
+test('vacuity: the manifest has product modules, and the test list an owner one', () => {
+  assert.ok(ids('product').length >= 2 && ids('owner').length >= 1);
+  assert.deepEqual(STREAM_API_MODULES.filter((m) => m.kind === 'owner'), [], 'the product ships no owner module');
 });
 
 test('a module only another process reads (youtube, stripe, paypal) needs no starter here and is not on the boot line', async () => {

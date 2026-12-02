@@ -11,7 +11,7 @@ const ROLE = { key: "mod", label: "Mod", level: 50, colour: "#123456", hoist: tr
 
 test("an older server's answer (modIds and keepIds only) reads as no hub, nobody hidden and the default ladder", () => {
   const a = parseCommunityAnswer({ modIds: ["@m:x"], keepIds: ["@k:x"] });
-  assert.deepEqual(a, { modIds: ["@m:x"], keepIds: ["@k:x"], hubRoomId: null, hiddenIds: [], roles: [], staffIds: [], botIds: [] });
+  assert.deepEqual(a, { modIds: ["@m:x"], keepIds: ["@k:x"], hubRoomId: null, hiddenIds: [], roles: [], staffIds: [], botIds: [], order: {} }); // an older server sends no order: the links' own (task 84)
 });
 
 test("a member's answer has no mod list: modIds is null, never an empty list (empty would read as 'nobody is a mod')", () => {

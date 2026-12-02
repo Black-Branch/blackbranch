@@ -9,7 +9,7 @@ import { loopPlaylistSrc } from "./loopPlaylist.ts";
 import { parseYoutubeVideoId, youtubeVideoIdFromUrl } from "./youtubeId.ts";
 import { availableSources, fallbackSource, type PlayerState } from "./playerSource.ts";
 
-const FB = ["radio"] as const; // the registered fallback this install has (app/(owner)/player.ts)
+const FB = ["radio"] as const; // a registered fallback, as an install's plugin would add one (app/lib/plugins/player.ts)
 
 type LoopVideo = { video_id: string; title: string | null };
 
@@ -25,12 +25,13 @@ test("an empty playlist yields no src", () => {
   assert.equal(loopPlaylistSrc([]), null, "the caller must render nothing, not a broken embed");
 });
 
-test("the first id goes in the PATH and playlist= carries only the REST", () => {
-  // Putting the whole list in `playlist=` plays the first video twice per lap.
+test("the first id names the PATH and playlist= carries the WHOLE list", () => {
+  // Task 84: the embed takes playlist= as the playlist and drops a path id that is not in it
+  // (measured with the IFrame API's getPlaylist()); "the rest only" never played the first video.
   const src = loopPlaylistSrc([vid("aaa1"), vid("bbb2"), vid("ccc3")])!;
   const u = new URL(src);
   assert.equal(u.pathname, "/embed/aaa1");
-  assert.equal(u.searchParams.get("playlist"), "bbb2,ccc3");
+  assert.equal(u.searchParams.get("playlist"), "aaa1,bbb2,ccc3");
 });
 
 test("a SINGLE video repeats its own id, or it does not loop", () => {

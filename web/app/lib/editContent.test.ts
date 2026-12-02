@@ -94,8 +94,9 @@ const read = (f: string) => readFileSync(join(COMMUNITY, f), "utf8");
 // builds the payload, and both panels go through the hook.
 test("useMatrixEditComposer builds the edit payload through buildEditContent", () => {
   const s = read("useMatrixEditComposer.ts");
-  assert.match(s, /buildEditContent\(body, emotes, targetId \?\? "", mentions\)/,
-    "the hook constructs the edit payload inline again");
+  // …with the message as it shows now, so a picture's caption edit keeps the picture.
+  assert.match(s, /buildEditContent\(body, emotes, targetId \?\? "", mentions, capturedEdit\.getContent\(\) as Record<string, unknown>\)/,
+    "the hook constructs the edit payload inline again (or drops the original: a picture's edit would lose the picture)");
   assert.doesNotMatch(s, /"m\.new_content": newContent/,
     "the hand-rolled edit payload is back — the '* ' prefix rules can now drift");
 });

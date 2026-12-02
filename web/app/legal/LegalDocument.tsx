@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { LINKING_IS_PRIVATE, POSTING_IS_SEPARATE } from "@/app/lib/crossPostCopy";
 import {
   OPERATOR,
   SITE_NAME,
@@ -211,7 +212,7 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             <UL>
               {payments.subscriptions && (
                 <li>
-                  <B>Subscriptions</B> renew automatically each billing period until cancelled.
+                  <B>Subscriptions</B> renew automatically each billing period until canceled.
                   You can cancel at any time; access continues until the end of the paid period.
                 </li>
               )}
@@ -304,7 +305,7 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             {` ${linkPlatforms}`}, we store the platform identifier and display name to link
             your identities, and the sign-in tokens that platform gives us, stored encrypted, so the
             site can act for you there (such as posting the messages you send) — never your
-            password. Unlinking the account deletes its tokens. Linking an account is private: the link itself is shown only where you choose to show it. Posting is separate: while an account is linked, your messages here are also posted to that platform unless you pick a different destination in the chat box, and a message posted there carries your name there.
+            password. Unlinking the account deletes its tokens. {LINKING_IS_PRIVATE} {POSTING_IS_SEPARATE}{" "}
             The link is private by default: other people see each of your accounts under its own name and
             are not told they belong to the same person, and public chat and profiles carry a
             separate id for each platform. A message you send from {SITE_NAME} to a platform
@@ -317,6 +318,22 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             <B>Chat &amp; activity:</B> messages you
             send in {SITE_NAME} chat, messages aggregated from connected public platform
             chats, reactions, votes, and moderation events.
+          </li>
+          <li>
+            <B>Notifications:</B> if you turn on notifications on a device, we store the address
+            your browser&apos;s push service gave that device, the keys that encrypt messages to it,
+            which notifications you chose, and a label such as &quot;Chrome on Android&quot; taken
+            from your browser. Each notification is encrypted to your device, so the push service that
+            carries it (your browser maker&apos;s) cannot read it. If you choose direct messages or
+            mentions, the community server tells us who wrote and in which room (never what was
+            written), we keep that for at most a day so a repeat is not sent twice, and while the
+            site is open we note which room you have on screen so it does not also notify you.
+            Stopping notifications on that device, signing out there, or deleting your account
+            removes it. If you set quiet hours, we store your time zone and the two times. If you
+            add your own push address (an ntfy topic), we store it, the access token you give for
+            it (encrypted), and the notifications you chose for it; those notifications are sent to
+            the ntfy server you named, which can read them, as can anyone who knows the topic&apos;s
+            name on a public server. Stopping it or deleting your account removes it.
           </li>
           {hasAi && (
             <li>
@@ -503,7 +520,7 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
               <P>
                 If you choose to link your YouTube account, we store your YouTube channel identifier
                 and display name (to link your identities) and OAuth tokens — encrypted at rest — used
-                only to recognise you and to post chat messages to the live chat when you send them.
+                only to recognize you and to post chat messages to the live chat when you send them.
                 Google labels this permission &ldquo;Manage your YouTube account&rdquo;; we never
                 create, edit, or delete your videos, playlists, comments, or anything else on your
                 channel — posting the live-chat messages you send from {SITE_NAME} is the only write
@@ -544,7 +561,11 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
           You can delete your account yourself, in your account settings under Privacy: it removes your
           profile, settings, linked platform accounts and their tokens, your messages (they stay
           in the conversation as “deleted”),{hasAi ? " what the AI remembers about you," : ""} your votes and your
-          points, and deactivates your Matrix account. We keep payment records the law requires
+          points, and deactivates your Matrix account. If this site copies forum posts to Discord,
+          deleting your account also deletes the copies of your posts there the next time that copying runs.
+          Some things may remain on Discord, such as the title of a post you started, other people&apos;s replies to it, and
+          any copy the site can no longer find or reach. To have those removed, write to <Contact />. Posts you wrote on
+          Discord itself stay until you remove them there. We keep payment records the law requires
           (amount, date and the payment processor&apos;s reference, without your name or message)
           and moderation records — deleting an account does not lift a ban, and while moderators
           have an open case about you (a report, a held message, a mark or a ban) the words of your

@@ -5,9 +5,10 @@
 // one-row-per-viewer mirror below (site.subscriptions — kept, and written by the
 // rule it was always written by, until S1b drops it).
 //
-// ONE caller: app/api/billing/webhook/route.ts, after Stripe's signature check —
-// a provider-verified path. Pinned to that one importer by
-// subStatusWiring.test.ts ("2b"); lifted out of the route so a test can drive it
+// ONE caller: the Stripe webhook's post-verification path (stripeWebhookApply.ts), which
+// app/api/billing/webhook/route.ts calls after Stripe's signature check and the money hold's
+// replay calls for an event that route kept after the same check (task 79) — a provider-verified
+// path. Pinned to that one importer, and it to those two, by subStatusWiring.test.ts ("2b"); lifted out of the route so a test can drive it
 // against a real database (subscriptionSync.test.ts). Injectable-pool factory,
 // the same shape and reason as paymentEventHandlers.ts.
 import type { Pool, PoolClient } from "pg";

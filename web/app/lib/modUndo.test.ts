@@ -56,10 +56,10 @@ test("with the switch off, the ban removes only the clicked line, at once", asyn
 
 test("the toast says in plain words what Undo does and does not take back", async () => {
   await modBanAtOnce(msg);
-  assert.equal(pendingUndos()[0]!.label, "Ban: done. Undo lifts the ban. Removed messages stay removed.");
+  assert.equal(pendingUndos()[0]!.label, "Banned. Undo lifts the ban. Removed messages stay removed.");
   flushUndos();
   await modBanAtOnce(msg, 10);
-  assert.equal(pendingUndos()[0]!.label, "Timeout 10m: done. Undo lifts the timeout. Removed messages stay removed.");
+  assert.equal(pendingUndos()[0]!.label, "Timed out 10 minutes. Undo lifts the timeout. Removed messages stay removed.");
 });
 
 test("Undo of a fresh ban lifts the ban only: it sends no un-delete", async () => {

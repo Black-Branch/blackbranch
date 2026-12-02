@@ -18,6 +18,7 @@ import { matrixIdForCanonical } from "@/app/lib/canonicalIdentity";
 import { NextRequest } from "next/server";
 import { isNativePlatform, normalizePlatform } from "@/app/lib/nativePlatform";
 import { pinSnapshotFrom } from "@/app/lib/pinSnapshot";
+import { dropHomeHighlights } from "@/app/lib/homeHighlightsServer";
 
 // POST /api/chat/vote — up/downvote a live-chat message.
 // Body: { platform, messageId, vote: 1 | -1 | 0 } (0 clears the vote).
@@ -268,7 +269,7 @@ async function tryAutoPin(platform: string, id: number) {
   try {
     await client.query("BEGIN");
     await client.query(
-      `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now() WHERE active`
+      `UPDATE site.pinned_messages SET active = FALSE, unpinned_at = now(), ended_by = 'replaced' WHERE active`
     );
     const { rows } = await client.query(
       `INSERT INTO site.pinned_messages
@@ -278,6 +279,7 @@ async function tryAutoPin(platform: string, id: number) {
       [platform, id, snap.username, snap.message, snap.emotes]
     );
     await client.query("COMMIT");
+    dropHomeHighlights();
     r = rows[0];
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});

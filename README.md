@@ -79,6 +79,36 @@ community's rooms and your backups). The whole path, with every page: [docs/publ
 Previews are published on the **beta** release channel, and a server installed this way follows it.
 Every release is signed; the list is at <https://blackbranch.app/releases>.
 
+**Checked against a second place first.** The pipe above trusts blackbranch.app alone: whoever could
+change that one file there would own every new install. Each release's installer is also published,
+with its sha256 and its signature, on this repository's
+[releases](https://github.com/Black-Branch/blackbranch/releases), which a different account controls.
+Download it, compare it, then run it:
+
+```bash
+curl -fsSLO https://blackbranch.app/install-beta.sh
+curl -fsSL https://github.com/Black-Branch/blackbranch/releases/latest/download/install-beta.sh.sha256 | sha256sum -c && sudo bash install-beta.sh
+```
+
+`install-beta.sh: OK` means the file is byte for byte the one published here, and only then does it
+run; anything else stops before it runs. It behaves exactly like the pipe (options go after the file
+name: `sudo bash install-beta.sh --domain example.com --mode tunnel`). Take these two lines from this
+page on GitHub, not from blackbranch.app: a page on a changed site could name a changed checksum.
+
+The signature is for checking the key rather than the address. Every release is signed by the release
+key in [`install/release-key.pub`](install/release-key.pub), the key your server keeps trusting for
+its updates. With the `ssh-keygen` every Debian and Ubuntu server has:
+
+```bash
+echo 'blackbranch-release namespaces="blackbranch-installer" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODdWRscKxsm21LhdlaaWYP7LxPKe/PMFfgP3eM5yruW' > blackbranch-signers
+curl -fsSLO https://github.com/Black-Branch/blackbranch/releases/latest/download/install-beta.sh.sig
+ssh-keygen -Y verify -f blackbranch-signers -I blackbranch-release -n blackbranch-installer -s install-beta.sh.sig < install-beta.sh
+```
+
+It answers `Good "blackbranch-installer" signature for blackbranch-release with ED25519 key
+SHA256:igv78xmntQ9qBPrFOybFBCszoo5cvDtNl+evDvNbNKg`. The installer has no check of its own to offer
+instead: a file cannot vouch for itself, because a changed copy would simply say it is fine.
+
 **From a clone of this repository instead** (then `sudo ./install/install.sh` in it), the server builds
 the site's image itself, which needs more memory ([install, section 1](docs/public/install.md#1-before-you-start)),
 and follows the **stable** channel, which has no release yet: run `sudo blackbranch update --channel beta`
@@ -110,7 +140,7 @@ been rehearsed end to end on a fresh public server by the project. The full list
 
 - **Setup help** and **bug reports**: open an issue here — the templates ask for what helps
   (`sudo blackbranch doctor --report` writes a report with no secrets in it).
-- **Talk with the team and other streamers** on the project's Discord: <https://discord.gg/uFJbHMbaE>.
+- **Talk with the team and other streamers** on the project's Discord: <https://discord.gg/AW7PH2jpET>.
 - **A paid setup call**: one of the team installs it with you, then you own and run the box. What the
   call covers: [docs/public/setup-call.md](docs/public/setup-call.md).
 - **Security problems**: report them privately — see [SECURITY.md](SECURITY.md).
@@ -125,9 +155,9 @@ paperwork is settled — see [CONTRIBUTING.md](CONTRIBUTING.md).
 Black Branch is open source with no paid tier. If it is useful to you, you can tip the people who
 make it: <https://blackbranch.app/tip>.
 
-## Licence
+## License
 
 Black Branch is free software under the GNU Affero General Public License, version 3 only
 (`SPDX-License-Identifier: AGPL-3.0-only`); the full text is in [LICENSE](LICENSE). You may run,
-study, change and share it. If you run a changed copy as a site other people use, the licence asks
+study, change and share it. If you run a changed copy as a site other people use, the license asks
 you to offer those people the source of your changed version.

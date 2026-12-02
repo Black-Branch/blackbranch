@@ -121,7 +121,7 @@ test("post-reset 4S mint must NOT create a second key backup (resetEncryption al
 test("the not-ready guards SPEAK — a click during warmup must never silently no-op", () => {
   const text = stripComments(hookSrc());
   assertWholeHookRead(hookSrc());
-  const spoken = text.match(/setSetupError\("Matrix not connected yet\."\)/g) ?? [];
+  const spoken = text.match(/setSetupError\("Not connected yet — try again in a moment\."\)/g) ?? [];
   assert.equal(spoken.length, 2,
     "rotateRecoveryKey and generateAndSetupEncryption must both refuse out loud");
   assert.doesNotMatch(text, /status !== "ready"\) return;/,
@@ -141,16 +141,17 @@ test("the reset is reachable WITHOUT a recovery key (otherwise a lost key is a d
   // fresh appearing solely after a typed key failed with a mismatch error, is
   // unreachable for the person who LOST the key, which is who a reset is for.
   const text = stripComments(sectionSrc());
-  assert.match(text, /Lost your recovery key\? Start fresh/,
+  assert.match(text, /No key\? Start fresh/,
     "the lost-key entry into the reset is gone from the restore branch");
   assert.match(text,
-    /p\.setRestoreError\(null\); p\.setShowSetupFlow\(true\); \}\}[\s\S]{0,400}?Lost your recovery key\? Start fresh/,
+    /p\.setRestoreError\(null\); p\.setShowSetupFlow\(true\); \}\}[\s\S]{0,400}?No key\? Start fresh/,
     "the lost-key link must open the setup flow, not the key input");
   // And what that flow shows for a restore-state account is the reset confirm
   // (cost stated, Start fresh = forceNew), never the first-time "Set up
   // encryption" that would bounce off the second-identity guard.
   assert.match(text, /p\.flowState === "setup" \? \(/,
     "the setup flow no longer branches on flowState — restore-state users get the wrong offer");
-  assert.match(text, /Starting fresh replaces your encryption keys/,
+  // Task 104: the cost is the one line, RESET_COST, before the Start fresh button.
+  assert.match(text, /<p className="text-3xs text-secondary leading-relaxed">\{RESET_COST\}<\/p>\s*<div className="flex gap-1\.5">\s*<button\s*onClick=\{\(\) => \{ p\.setSetupError\(null\); p\.generateAndSetupEncryption\(true\); \}\}/,
     "the reset confirm must state the cost before the button");
 });

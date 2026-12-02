@@ -62,8 +62,10 @@ test("mobile only mounts the feed while the News tab is open (or one pane from i
     "more than one FeedPanel mount point in the sidebar — each one needs its own gate");
   assert.match(src, /const newsPaneEl = \([^]{0,200}<FeedPanel/,
     "the feed is no longer the body of newsPaneEl — the gates below guard nothing");
-  assert.match(src, /\{!pagerOn && contentTab === "news" && newsPaneEl\}/,
-    "FeedPanel is mounted outside the news content-tab gate on mobile");
+  // Task 95 moved this pin: off the pager the page tabs render in the row's map of the tabs on
+  // screen (the one picked, or a half of the split), still one literal gate per key.
+  assert.match(src, /\{!pagerOn && deskContent\.map\(\(k\) => \([\s\S]{0,400}\{k === "news" && newsPaneEl\}/,
+    "FeedPanel is mounted outside the news gate off the pager");
   assert.match(src, /\{k === "news" && paneMounted\("news"\) && newsPaneEl\}/,
     "the pager row mounts the feed unconditionally — a swipe past News would start the poll and never stop it");
 });

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFil
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOCTOR } from "../config/doctor.mjs";
-import { fakeHome } from "./scratch-home.mjs";
+import { fakeHome, standIn, deadline, killTree } from "./scratch-home.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const READ_JS = path.join(here, "ooye/discord-read.js");
@@ -22,10 +22,13 @@ const NEW = "MTAwMDAwMDAwMDAwMDAwOTAw.Hxyzab.the-new-token-for-this-test_456";
 
 /** The stand-in Discord (fixtures/discord/stand-in.cjs): the only Discord these tests reach. */
 async function discord() {
-  const p = spawn(process.execPath, [path.join(here, "fixtures/discord/stand-in.cjs")], { stdio: ["ignore", "pipe", "pipe"] });
+  const p = standIn(spawn(process.execPath, [path.join(here, "fixtures/discord/stand-in.cjs")], { stdio: ["ignore", "pipe", "pipe"] }));
   let log = "";
   p.stderr.on("data", (d) => (log += d));
-  const port = await new Promise((ok) => p.stdout.once("data", (d) => ok(String(d).trim())));
+  const port = await deadline(new Promise((ok, fail) => {
+    p.stdout.once("data", (d) => ok(String(d).trim()));
+    p.once("exit", () => fail(new Error(`the stand-in Discord ended before it listened: ${log}`)));
+  }), 15_000, "the stand-in Discord's port", () => killTree(p));
   return {
     api: `http://127.0.0.1:${port}`,
     get seen() { return log.split("\n").filter(Boolean); },

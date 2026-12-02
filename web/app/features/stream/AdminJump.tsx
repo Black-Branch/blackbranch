@@ -2,8 +2,8 @@
 // A jump from the Stream tab into the Admin Panel at one place. The tab is a streamer's live tool,
 // so the jump opens the Admin WINDOW over the stream (the claimable bb:open-adminpanel event, with
 // the place — the user-menu hub hosts it) and the stream keeps playing. With no host mounted the
-// link does what any link does: the /admin/<section>?sub=<place> page, the same deep link the
-// Admin window's pop-out uses. No new routing.
+// link does what any link does: the place's address (/admin?at=<id>), the same deep link the
+// Admin window's pop-out uses.
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { dispatchClaimable } from "@/app/lib/claimableEvent";

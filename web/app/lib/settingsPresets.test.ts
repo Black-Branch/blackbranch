@@ -91,7 +91,7 @@ test("saving into a slot makes it the selected one; clearing it drops the pick",
   // reports back once it returns, and says so when it did not.
   const slots = read("../components/PresetSlots.tsx");
   const save = slots.slice(slots.indexOf("const save = async"), slots.indexOf("const apply ="));
-  assert.match(save, /await savePreset\(store\(\), n, collectLookSettings\(\)\)/);
+  assert.match(save, /await savePreset\(store\(\), n, lookToSave\(collectLookSettings\(\), deviceClass\(\), presetFor\(n\)\?\.settings\)\)/);
   assert.match(save, /onSaved\(n\)/);
   assert.match(save, /setSaveError\(/, "a failed save must say so — it was once swallowed");
   const store = read("./presetStore.ts");
@@ -146,16 +146,16 @@ test("house-look publishing is offered only to a signed-in admin", () => {
 });
 
 test("a house look applied under Low power does not switch its effects back on", () => {
-  // A house look never carries Low power (houseBlob strips it), so the merge
-  // keeps the viewer's switch ON while the look's glass / shadow / animation
-  // land ON. Re-running Low power over the merged values files them in its
-  // memory instead, where turning Low power off brings them back.
-  const src = read("../components/ChatSettings.tsx");
-  const applyBlob = src.slice(src.indexOf("const applyBlob = useCallback"), src.indexOf("function resetToDefaults"));
-  assert.match(applyBlob, /if \(blob\[ENTRIES\.lowPower\.ls\] == null && next\.lowPower\)/);
-  assert.match(applyBlob, /lowPowerOn\(next as unknown as Record<string, unknown>\)/);
-  const lp = applyBlob.indexOf("lowPowerOn(");
-  assert.ok(lp < applyBlob.indexOf("valuesRef.current = next"), "Low power re-runs after the values are committed");
+  // No look carries Low power (it is the device's — lookSides.ts), so the merge keeps the
+  // viewer's switch ON while the look's glass / shadow / animation land ON. Re-running Low power
+  // over the merged values files them in its memory instead, where turning Low power off brings
+  // them back. Run for real in lookSides.test.ts; pinned here: it happens after the look's values.
+  const sides = read("./lookSides.ts");
+  const apply = sides.slice(sides.indexOf("export function applyLook"), sides.indexOf("export function resetLook"));
+  const vals = apply.indexOf("setValue(next, key, raw)");
+  const hold = apply.indexOf("holdLowPower(next)");
+  assert.ok(vals !== -1 && hold > vals, "Low power is not held after the look's values land");
+  assert.match(sides, /const lp = lowPowerOn\(next as unknown as Record<string, unknown>\);/);
 });
 
 test("browser presets are imported to the account ONCE, and only into an empty account", () => {
@@ -215,7 +215,7 @@ test("the seven rail sections carry the agreed grouping", () => {
     [
       ["text", "Text"],
       ["rows", "Chat rows"],
-      ["colours", "Colours"],
+      ["colours", "Colors"],
       ["site", "Site & bars"],
       ["effects", "Effects"],
       ["behavior", "Behavior"],
@@ -223,15 +223,17 @@ test("the seven rail sections carry the agreed grouping", () => {
     ],
   );
   const want: Record<string, string[]> = {
-    text: ["Message text", "Names", "Site text", "Timestamps"],
+    // "Pages" and "Windows & menus": every text surface on one scale (#256, task 64).
+    text: ["Message text", "Names", "Site text", "Pages", "Windows & menus", "Timestamps"],
     rows: ["Names & badges", "Platform", "Avatars", "Layout", "Emotes"],
-    colours: ["Text colours", "Mentions & highlights", "Panel colours", "Borders", "Shape", "Buttons"],
+    // "Cards": Home's cards and the forum's posts (#256, task 64).
+    colours: ["Text colors", "Mentions & highlights", "Panel colors", "Cards", "Borders", "Shape", "Windows", "Buttons"],
     // "On a phone": client polish Task 17 (the brief's phone group; edge to edge + community text).
     // "Storage on this device": the picture-cache switches (#244, task 22, 2026-11-08).
     site: ["Composer", "Sizes", "On a phone", "Tabs", "Player", "Storage on this device"],
     effects: ["Effects"],
-    // Behavior (Highlights lives here, including "hide streamer highlight").
-    behavior: ["Sound", "Highlights", "Messages", "People", "Words", "Tabs", "History", "Windows", "Terminal"],
+    // Behavior (Highlights lives here, including "hide streamer highlight"). "Direct messages": the DM tabs (#235).
+    behavior: ["Sound", "Notifications", "Highlights", "Messages", "People", "Words", "Tabs", "Direct messages", "History", "Windows", "Terminal"],
     // Community — its own settings.
     // Composer: the Return key moved here from Site & bars (k, #242, 2026-11-06).
     community: ["Timeline", "Edits & deletions", "Channel list", "Composer", "Privacy"],
@@ -246,5 +248,5 @@ test("the seven rail sections carry the agreed grouping", () => {
   // The group count is pinned — a regroup moves sections, it never loses one.
   // A removed SETTING can remove a group; a merge or a new section changes the
   // count on purpose. Update the number only with such a change.
-  assert.equal(SECTIONS.length, 36); // 34: Task 17 added "On a phone"; 35: #242 added Community › Composer; 36: #244 added Site & bars › Storage on this device
+  assert.equal(SECTIONS.length, 42); // 42: task 86 added Colours › Windows (how windows look); 41: task 64 added Text › Pages, Text › Windows & menus, Colours › Cards; 34: Task 17 added "On a phone"; 35: #242 added Community › Composer; 36: #244 added Site & bars › Storage on this device; 37: #235 added Behavior › Direct messages; 38: task 46 added Behavior › Notifications
 });

@@ -50,3 +50,10 @@ test("an unknown node prints as ? and a null counters block survives", () => {
   assert.match(ev.message, / node=\?$/);
   assert.equal(JSON.parse(ev.stack).counters, null);
 });
+
+test("a decision on a hidden page is its own row; a visible one reads exactly as before", () => {
+  const base = { kind: "reconnect" as const, reason: "watchdog", connectionState: "connecting", iceConnectionState: "checking", attempt: 0, node: null, mode: "webrtc" as const, phase: "connect" as const, elapsedMs: 9000, counters: null };
+  assert.match(buildPlayerEvent({ ...base, hidden: true }).message, / node=\? page=hidden$/);
+  assert.match(buildPlayerEvent({ ...base, hidden: false }).message, / node=\?$/);
+  assert.match(buildPlayerEvent(base).message, / node=\?$/);
+});

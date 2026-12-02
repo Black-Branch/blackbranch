@@ -21,3 +21,7 @@ INSERT INTO site.lockdown (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 -- The stream timer. stream-api writes it with an UPDATE … WHERE id = 1, so with no row the
 -- timer never survives a restart.
 INSERT INTO stream.timer_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- The forum mirror's one pairing row (v188). The Admin Panel saves it with an UPDATE … WHERE
+-- id = 1; with no row a pairing is silently dropped. Its defaults are the mirror OFF, unpaired.
+INSERT INTO site.forum_mirror (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

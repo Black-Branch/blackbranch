@@ -6,11 +6,16 @@ import type { Room, RoomMember } from "matrix-js-sdk";
 import { CryptoEvent } from "matrix-js-sdk/lib/crypto-api/CryptoEvent.js";
 import { ShieldCheck } from "@phosphor-icons/react/dist/ssr";
 import { Avatar } from "@/app/components/Avatar";
-import PlatformIcon from "@/app/components/PlatformIcon";
+import { NameMark } from "@/app/components/PlatformIcon";
+import { AdminNicknameEditor } from "@/app/components/AdminNick";
+import { NickName, useAdminNickname } from "@/app/lib/adminNicknames";
+import { useUserLooks } from "@/app/lib/useUserLooks";
+import { lookAvatar, personIdOf } from "@/app/lib/userStyleStore";
+import { siteName } from "@/app/lib/siteName";
 import { PresenceDot } from "@/app/components/PresenceDot";
 import { memberName as displayName, memberAvatar } from "@/app/lib/matrixDisplay";
 import {
-  HISTORY_WINDOWS, banConfirmText, deleteConfirmText, deleteHistoryAfterBan, refusalOf,
+  HISTORY_WINDOWS, banConfirmText, deleteConfirmText, deleteHistoryAfterBan, refusalOf, banReachLabel, unbanReachLabel,
   type HistoryRunDeps, type HistoryWindow,
 } from "@/app/lib/banHistory";
 import { redactHistory, type RedactClient } from "@/app/lib/matrixRedactHistory";
@@ -21,6 +26,7 @@ import { copyText } from "@/app/lib/clipboard";
 import { usePresence, presenceOf, matrixSnapshotOf } from "@/app/lib/usePresence";
 import { deriveState, presenceLine } from "@/app/lib/presenceState";
 import { powerTier, canKick, canBan, isBannedIn, moderationSummary, type RoomOutcome, type SiteOutcome } from "@/app/lib/matrixModeration";
+import { awaitPropagation, propagationLine } from "@/app/lib/modPropagation";
 import { moderateEverywhere, type ModAction } from "@/app/lib/matrixModerate";
 import { useSiteMod } from "@/app/lib/useSiteMod";
 import { TimeoutAction } from "@/app/components/TimeoutAction";
@@ -60,6 +66,11 @@ type MemberCardProps = {
 
 export function MemberCard({ member, room, x, y, side, color, canMessage, onMessage, onClose, scopeRooms, myUserId }: MemberCardProps) {
   const [copied, setCopied] = useState(false);
+  const looks = useUserLooks();
+  const link = looks[member.userId];
+  // The card wears the person's picture when it wears their name (lookAvatar, task 70 round 5).
+  const picture = lookAvatar(looks, member.userId, memberAvatar(member), (id) => memberAvatar(room.getMember(id)));
+  const nick = useAdminNickname({ matrixId: personIdOf(looks, member.userId) });
   const tier = powerTier(member.powerLevel);
   const cardRef = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
@@ -99,6 +110,19 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
   const [sitePurge, setSitePurge] = useState(true);
   const [progress, setProgress] = useState<string | null>(null);
   const siteBanApplies = !ghost && isSiteMod;
+  // A Discord bridge account, for a site mod: does it belong to a site account (their Discord link)?
+  // Asked once, mod-only (GET /api/mod/ban answers `linkedAccount`), so Ban and Unban can say their
+  // whole reach before they are pressed. null = not known (not asked, or the read failed).
+  const [linked, setLinked] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!ghost || !isSiteMod || !mayBan) return;
+    let live = true;
+    fetch(`/api/mod/ban?targetId=${encodeURIComponent(member.userId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { linkedAccount?: unknown } | null) => { if (live && typeof d?.linkedAccount === "boolean") setLinked(d.linkedAccount); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [ghost, isSiteMod, mayBan, member.userId]);
   // The card's real height, so it is placed wholly on screen: the Ban choices make it taller than
   // a phone has room for below the row that opened it.
   const [cardH, setCardH] = useState(240);
@@ -157,31 +181,35 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
   }
 
   /** The site half, and what a ban's own site-chat purge removed (null when it did not run). */
-  async function siteBan(action: ModAction): Promise<SiteOutcome & { purged?: number | null; batchId?: string | null }> {
+  async function siteBan(action: ModAction): Promise<SiteOutcome & { purged?: number | null; batchId?: string | null; platforms?: string[] }> {
     // A kick has no site half at all — checked FIRST, because a bridged
     // (Discord) member is always a ghost too, and checking ghost first made
     // kicking one print "No site ban — they have no account here.", which
     // implies a site ban was ever in play for a kick. It never is (defect #6).
     if (action === "kick") return { attempted: false, ok: false };
-    // A bridged member has no `site.users` row, and `site.bans.matrix_id` is a
-    // foreign key into it — attempting the insert would fail with a FK error
-    // that reads like a bug. Skip by construction and say so.
-    if (ghost) return { attempted: false, ok: false, reason: "they have no account here" };
+    // A bridged member has no `site.users` row of its own. When its person linked that Discord
+    // account here, the site ban is the PERSON's (the route resolves the puppet, ADR 0158) and their
+    // ban then covers the puppet everywhere; otherwise the route answers "not an account" (404) and
+    // this says so, as before.
+    if (ghost && (!isSiteMod || linked === false)) return { attempted: false, ok: false, reason: "they have no account here" };
     if (!isSiteMod) return { attempted: false, ok: false, reason: "your account can't apply a site ban" };
     try {
       const res = await fetch("/api/mod/ban", {
         method: action === "ban" ? "POST" : "DELETE",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(action === "ban" ? { targetId: member.userId, purge: sitePurge } : { targetId: member.userId }),
+        // A puppet's ban is its person's: their site lines are not purged from a card that never showed that switch.
+        body: JSON.stringify(action === "ban" ? { targetId: member.userId, purge: ghost ? false : sitePurge } : { targetId: member.userId }),
       });
       if (res.ok) {
-        const d = (await res.json().catch(() => ({}))) as { purged?: unknown; batchId?: unknown };
+        const d = (await res.json().catch(() => ({}))) as { purged?: unknown; batchId?: unknown; platforms?: unknown };
         return {
           attempted: true, ok: true,
           purged: typeof d.purged === "number" ? d.purged : null,
           batchId: typeof d.batchId === "string" ? d.batchId : null,
+          platforms: Array.isArray(d.platforms) ? d.platforms.filter((p): p is string => typeof p === "string") : [],
         };
       }
+      if (ghost && res.status === 404) return { attempted: false, ok: false, reason: "they have no account here" };
       const text = (await res.text().catch(() => "")).trim();
       return { attempted: true, ok: false, reason: text && text.length < 120 ? text : undefined };
     } catch {
@@ -230,6 +258,14 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
       const site = await siteBan(action);
       const lines = moderationSummary(action, rooms, site);
       setResult(lines);
+      // Then how each platform answered (the fan-out runs after the site's answer), added to the
+      // card's result, which stays until the next action.
+      if (site.ok && site.batchId && site.platforms?.length && (action === "ban" || action === "unban")) {
+        void awaitPropagation({ batchId: site.batchId, platforms: site.platforms }).then((o) => {
+          const said = propagationLine(o);
+          if (said) setResult((prev) => [...(prev ?? lines), said]);
+        });
+      }
       // The ban first (no new lines while their history goes), then their community lines — only when
       // the ban took effect: the site ban for a site account (its ceiling said yes), the room bans
       // for a bridged member, who has no site half. A refused ban deletes nothing.
@@ -255,26 +291,31 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
   const top = Math.max(8, Math.min(y, vh - cardH - 8));
 
   return createPortal(
-    <div ref={cardRef} className="fixed z-(--z-menu) glass rounded-xl overflow-x-hidden overflow-y-auto overscroll-contain p-3"
+    <div ref={cardRef} className="window-text-scope fixed z-(--z-menu) glass rounded-xl overflow-x-hidden overflow-y-auto overscroll-contain p-3"
       style={{ left, top, width: W, maxHeight: "calc(100dvh - 16px)" }}>
       <div className="flex items-center gap-3">
         <div className="relative shrink-0">
-          <Avatar mxcUrl={memberAvatar(member)} name={memberName(member)} size="xl" />
+          <Avatar mxcUrl={picture} name={link?.n ?? memberName(member)} size="xl" />
           <span className="absolute -bottom-0.5 -right-0.5"><PresenceDot state={state} size={14} /></span>
         </div>
         <div className="min-w-0">
           {/* The name truncates on its own; the marks sit beside it, so a long name's ellipsis
               never cuts them off. */}
           <p className="flex items-baseline min-w-0 text-shadow-chat" style={{ fontSize: "var(--text-chat-lg)", ...usernameStyle, color }}>
-            <span className="truncate">{memberName(member)}</span>
+            <span className="truncate"><NickName name={link?.n ?? memberName(member)} matrixId={personIdOf(looks, member.userId)} /></span>
             {fromDiscord(member) && (
-              <PlatformIcon platform="discord" size="0.85em" className="ml-1 shrink-0 inline-block align-baseline opacity-70" />
+              <NameMark platform="discord" className="ml-1" />
             )}
             {trust === "verified" && (
               <ShieldCheck aria-label="Verified" role="img" weight="fill" size="0.85em" className="ml-1 shrink-0 inline-block self-center text-green-400" />
             )}
           </p>
+          {/* Under a nickname, the real name — one quiet line (ADR 0148; admins only). */}
+          {nick && <p className="truncate text-secondary" data-admin-nick-real="" style={{ fontSize: "var(--chat-ts-size, 0.72rem)" }}>{memberName(member)}</p>}
           <p className="truncate text-muted" style={{ fontSize: "var(--chat-ts-size, 0.72rem)" }}>{member.userId}</p>
+          {/* Both of a person's accounts, as far as they show their links (ADR 0158). */}
+          {link?.a && <p className="truncate text-secondary" data-puppet-person="" style={{ fontSize: "var(--chat-ts-size, 0.72rem)" }}>On {siteName()} as {link.n ?? link.a}</p>}
+          {link?.d && <p className="truncate text-secondary" data-person-discord="" style={{ fontSize: "var(--chat-ts-size, 0.72rem)" }}>Also on Discord</p>}
         </div>
       </div>
 
@@ -327,6 +368,7 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
           className="w-full text-sm px-3 py-1.5 rounded-md text-body-dim hover:bg-surface-2 transition-colors">
           {copied ? "Copied!" : "Copy user ID"}
         </button>
+        <AdminNicknameEditor ids={{ matrixId: member.userId }} className="px-3 py-1.5" />
         {/* The site's own timeout: a site mod's, whatever their power in this channel. */}
         {isSiteMod && !ghost && member.userId !== myUserId && (
           <TimeoutAction userId={member.userId} onOpen={() => setPending(null)} />
@@ -337,6 +379,7 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
             {ghost && (
               <p className="text-2xs text-body-dim">
                 They are on Discord. This removes them here, not on Discord.
+                {isSiteMod && linked && <span data-ghost-linked=""> This Discord account belongs to a site account.</span>}
               </p>
             )}
             {mayKick && !banned && (
@@ -372,23 +415,21 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
               <button type="button" disabled={busy}
                 onClick={() => (pending === "ban" ? void run("ban") : setPending("ban"))}
                 className="w-full text-sm px-3 py-1.5 rounded-md text-red-300 hover:bg-red-500/15 transition-colors">
-                {/* The reach is undisclosed otherwise (defect #1): a site ban
-                    AND a fan-out to Twitch/Kick/YouTube (not every platform —
-                    stream.place has no ban call, so this never claims "all")
-                    ride along with every Matrix ban. Neither happens for a
-                    ghost (siteBan() short-circuits for them) or for a viewer
-                    without site-mod rights (siteBan() refuses them too), so
-                    the disclosure only applies when both hold. */}
-                {pending === "ban"
-                  ? `Confirm ban from ${channels}${ghost || !isSiteMod ? "" : ", the site and platforms"}?`
-                  : "Ban"}
+                {/* The whole reach, said before it is pressed (defect #1; task 70 F1): a site ban AND
+                    a fan-out to Twitch/Kick/YouTube (not every platform — stream.place has no ban
+                    call, so this never claims "all") ride along with a site mod's Matrix ban. A
+                    viewer without site-mod rights places none (siteBan() refuses them). A Discord
+                    bridge account: the site ban is its PERSON's when it belongs to a site account
+                    (/api/mod/ban resolves it), so the mod-only `linked` answer decides the words —
+                    unknown is said as a condition. */}
+                {pending === "ban" ? banReachLabel({ channels, ghost, isSiteMod, linked }) : "Ban"}
               </button>
             )}
             {mayBan && banned && (
               <button type="button" disabled={busy}
                 onClick={() => (pending === "unban" ? void run("unban") : setPending("unban"))}
                 className="w-full text-sm px-3 py-1.5 rounded-md text-body-dim hover:bg-surface-2 transition-colors">
-                {pending === "unban" ? `Confirm unban in ${channels}?` : "Unban"}
+                {pending === "unban" ? unbanReachLabel({ channels, ghost, isSiteMod, linked }) : "Unban"}
               </button>
             )}
             {mayBan && banned && isSiteMod && pending === "history" && (

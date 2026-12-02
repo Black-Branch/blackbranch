@@ -25,13 +25,13 @@ stream-api WebSocket for live chat.
 ## Build
 
 ```bash
-npm run build   # runs `npm run check:all` (12 gates) then `next build`
+npm run build   # runs `npm run check:all` (14 gates) then `next build`
 npm run lint
 npm run check:types   # tsc --noEmit alone — `next build` does NOT typecheck test files
 npm test              # node --test "app/**/*.test.ts"
 ```
 
-The twelve gates, any one of which fails the build:
+The fourteen gates, any one of which fails the build:
 
 | Gate | Catches |
 |---|---|
@@ -42,6 +42,8 @@ The twelve gates, any one of which fails the build:
 | `check-device-queries` | media-query shape |
 | `check-orphans` | unreferenced exports in `app/lib/**`, `lib/**`, `app/features/**`, `app/components/**` (tag `@parked`/`@test-only` + a reason, in the definition's own docblock). References are counted with comments stripped — a mention is not a call site. |
 | `check-chrome` | tab / bar / window chrome rendered anywhere but `app/components/chrome/` — `role="tab"`, a direct import of a chrome internal, or a retired chrome class |
+| `check-spelling` | a British spelling in text a person reads — product text is American (JSX text, text attributes and strings, the public docs' prose, the host scripts' lines, the sign-in pages' own lines). Identifiers, keys, stored values, comments, SQL and log lines are not text. Word list and reasoned allow-list: `scripts/spelling.json`. |
+| `check-helper-text` | explainer text going up in the product (a ratchet: no hint line, helper paragraph, "?" mark or rendered description may be added; kept piece by piece, so a sentence swapped for another fails too; a removed one is locked in with `node scripts/check-helper-text.mjs --update`; a new file starts at zero). Counted by what the text says, not the prop that carries it. The reasoned allow-list (`scripts/helper-text.json`) is for a destructive or paid action's one-line consequence and an error that says what to do. |
 | `check-owner-literals` | a NEW literal that belongs to one install or one person — a private-network address, a home folder, a personal email address, a live key (`tools/literals.json`), plus an install owner's own names where that owner keeps a private pattern file: a ratchet against `tools/owner-literals.baseline.json`; a file's count may only go down, a new file must be zero. Comments count. Shared with the backends (`../tools/check-owner-literals.mjs`). |
 | `check-owner-seam` | product code importing an install's owner folder `app/(owner)/` anywhere but the one seam, `app/lib/plugins/` (`@owner/…`) — the product must build without that folder. Shared with the backends (`../tools/check-owner-seam.mjs`). |
 | `check-instance-schema` | `app/lib/instanceSchema.generated.mjs` drifted from `config/instance-schema.mjs` (the one settings schema; regenerate with `node tools/gen-instance-schema.mjs`, never hand-edit). Shared with the backends. |

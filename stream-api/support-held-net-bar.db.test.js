@@ -90,8 +90,8 @@ test('a credit with held refunds moves the bar and timer by its net, live and af
 
   const frames = [];
   const earned = []; // every dollar amount the timer was asked to turn into time
-  const flashed = []; // every dollar amount the room lights were flashed for
-  const published = []; // every money-bus payload (meter, sponsor pool) — cents
+  const flashed = []; // every dollar amount the webhook output was handed
+  const published = []; // every money-bus payload (the sponsor pool) — cents
   const bar = createSupportBar({
     pool, broadcast: (f) => frames.push(f), getStreamId: async () => SESSION,
     earnTime: (usd) => { earned.push(usd); return Math.round(usd * 60); },
@@ -100,7 +100,7 @@ test('a credit with held refunds moves the bar and timer by its net, live and af
   await quietly(() => bar.init());
   const alert = createAlert({
     broadcast: (f) => frames.push(f), bufferPush: () => {}, obs: null, tts: null,
-    lights: { flash: async (_kind, { usd }) => { flashed.push(usd); } },
+    outputs: { alert: (a) => { flashed.push(a.admittedUsd); } },
     supportBar: bar, logSupport: recordSupport, logUnpriced: recordUnpriced, persistCard: async () => null,
     ledgerRetryMs: [1], ledgerSlowMs: 60_000, sleep: async () => {},
   });
@@ -146,7 +146,7 @@ test('a credit with held refunds moves the bar and timer by its net, live and af
     assert.equal(barFrames().length, 0, 'a fully refunded credit broadcast a bar move');
     assert.equal(out.addedSeconds, 0);
     assert.equal(out.marathonEnded, false, 'a refunded credit is not a "the marathon is over" contribution');
-    assert.deepEqual(published, [], 'a fully refunded credit reached the meter / sponsor pool');
+    assert.deepEqual(published, [], 'a fully refunded credit reached the sponsor pool');
     assert.equal(await admitted('g6test-full'), 0, 'the admitted amount must be PERSISTED so the rebuild agrees');
     await assertRestartAgrees('full cover');
   });
@@ -160,8 +160,8 @@ test('a credit with held refunds moves the bar and timer by its net, live and af
     assert.equal(bar.getTotal(), Math.round((before + 7.5) * 100) / 100, 'the bar must move by the net, not the gross take-home');
     assert.deepEqual(earned, [7.5], 'the timer must be credited the net');
     assert.equal(out.addedSeconds, 450);
-    assert.deepEqual(flashed, [7.5], 'the lights must flash for the same net the bar moved');
-    assert.deepEqual(published, [750], 'the meter / sponsor pool must get the same net');
+    assert.deepEqual(flashed, [7.5], 'the webhook output carries the same net the bar moved');
+    assert.deepEqual(published, [750], 'the sponsor pool must get the same net');
     assert.equal(await admitted('g6test-part'), 7.5);
     await assertRestartAgrees('partial cover');
   });

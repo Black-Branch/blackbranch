@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import type { SetupStepView } from "@/app/lib/setup/setupPages";
+import { Fold } from "@/app/components/chrome";
 
 // Opaque, not a translucent surface: a browser theme that makes the page see-through (Zen's) left
 // translucent buttons invisible.
@@ -37,13 +38,8 @@ function splitExplain(text: string): { lead: string; rest: string | null } {
   return m ? { lead: m[1]!, rest: m[2]! } : { lead: text, rest: null };
 }
 
-function Fold({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <details className="rounded-md border border-edge px-2 py-1">
-      <summary className="cursor-pointer text-xs font-medium text-body">{title}</summary>
-      <div className="mt-1 space-y-1">{children}</div>
-    </details>
-  );
+function StepFold({ title, children }: { title: string; children: React.ReactNode }) {
+  return <Fold framed size="xs" summary={title}><div className="space-y-1">{children}</div></Fold>;
 }
 
 export function PasteLine({ label, value, copy }: { label: string; value: string; copy: boolean }) {
@@ -68,7 +64,7 @@ export default function SetupStepGuide({ step }: { step: SetupStepView }) {
         <span className="text-2xs text-muted">{step.need}</span>
       </div>
       <p className="text-sm text-secondary">{lead}</p>
-      {rest && <Fold title="How, step by step"><p className="text-xs text-secondary">{rest}</p></Fold>}
+      {rest && <StepFold title="How, step by step"><p className="text-xs text-secondary">{rest}</p></StepFold>}
       {help?.note && <p className="text-xs text-body">{help.note}</p>}
       {help?.later && <p className="text-xs text-body">{help.later}</p>}
       {step.links.map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="block text-xs text-body underline">{l.label} ↗</a>)}
@@ -78,9 +74,9 @@ export default function SetupStepGuide({ step }: { step: SetupStepView }) {
       })}
       {help?.extraPaste?.map((p) => <PasteLine key={p.label} label={p.label} value={p.value} copy />)}
       {help?.more?.map((m) => (
-        <Fold key={m.title} title={m.title}>
+        <StepFold key={m.title} title={m.title}>
           <ul className="list-disc space-y-0.5 pl-4">{m.body.map((b) => <li key={b} className="text-xs text-secondary">{b}</li>)}</ul>
-        </Fold>
+        </StepFold>
       ))}
     </div>
   );

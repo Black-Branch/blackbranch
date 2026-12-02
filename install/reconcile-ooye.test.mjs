@@ -222,3 +222,71 @@ test("with the bridge's accounts unknown, a banned account's grant in a linked r
   assert.equal(c.users[`@moddy:${S}`], 50, "every other existing grant stays while the accounts are unknown");
   assert.ok(!(ME in c.users), "the service account is a creator here: never listed");
 });
+
+// The go-live announcements account (web announce/, ROADMAP 29b): the feed names it and its room.
+const ANN = `@announce:${S}`;
+const withAnnouncer = (f, roomId = GENERAL, ping = true) => ({ ...f, announcer: { userId: ANN, roomId, ping } });
+const annMember = { type: "m.room.member", state_key: ANN, sender: ANN, content: { membership: "join" } };
+const moderationOf = (pl) => ["ban", "kick", "redact", "state_default", "invite"].map((k) => pl[k] ?? 50);
+
+test("announcer seat: invited into ITS room only, and seated there with the power to post and to notify everyone", async () => {
+  const actual = await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked);
+  const { ops } = planAll(withAnnouncer(feed()), actual, { mode: "apply" });
+  assert.deepEqual(ops.filter((o) => o.op === "invite").map((o) => [o.roomId, o.userId]), [[GENERAL, ANN]]);
+  const power = ops.find((o) => o.op === "setPowerLevels" && o.roomId === GENERAL)?.content;
+  // The bridge set this linked room's levels (who may post, who may notify): the seat is the higher of
+  // the two, and the bridge's own levels are left as they are.
+  const room = actual.rooms.get(GENERAL).powerLevels;
+  assert.equal(power.users[ANN], Math.max(room.events_default ?? 0, room.notifications.room));
+  assert.deepEqual(power.notifications, room.notifications);
+  assert.deepEqual(power.events, room.events, "the bridge's per-event table: never lowered for the seat");
+  for (const m of moderationOf(power)) assert.ok(power.users[ANN] < m, `below every moderation level (${m})`);
+  assert.equal(power.users[BOT], 100);
+  assert.ok(!ops.some((o) => o.op === "setPowerLevels" && o.roomId === HUB && ANN in (o.content.users ?? {})), "no power in the hub");
+  assert.ok(!ops.some((o) => o.code === "announcer_can_moderate"));
+});
+
+test("announcer seat: with the ping off, a linked room where everyone posts gives it nothing", async () => {
+  const actual = await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked.concat([annMember]));
+  const room = actual.rooms.get(GENERAL).powerLevels;
+  assert.equal(room.events_default ?? 0, 0, "not vacuous: everyone posts here");
+  const plan = planAll(withAnnouncer(feed(), GENERAL, false), actual, { mode: "apply" });
+  assert.deepEqual([...plan.ops, ...plan.drift].map(describe), [], "nothing to grant: 0 is everyone's");
+});
+
+test("announcer seat: a read-only linked room asks 50 to post; the seat follows it, the run says it can moderate there; the next run writes nothing", async () => {
+  const ro = FIX.roomLinked.map((e) => (e.type === "m.room.power_levels" ? { ...e, content: { ...e.content, events_default: 50 } } : e));
+  const seated = ro.map((e) => (e.type === "m.room.power_levels" ? { ...e, content: { ...e.content, users: { ...e.content.users, [ANN]: 50 } } } : e))
+    .concat([annMember]);
+  for (const ping of [false, true]) {
+    const before = planAll(withAnnouncer(feed(), GENERAL, ping), await actualOf([...FIX.hubLinked, KIND], ro), { mode: "apply" }).ops;
+    const power = before.find((o) => o.op === "setPowerLevels" && o.roomId === GENERAL)?.content;
+    assert.equal(power.users[ANN], 50, `ping ${ping}`);
+    assert.equal(power.events_default, 50, "the bridge's level: never lowered");
+    const after = planAll(withAnnouncer(feed(), GENERAL, ping), await actualOf([...FIX.hubLinked, KIND], seated), { mode: "apply" });
+    assert.deepEqual([...after.ops, ...after.drift].map(describe),
+      [`${ANN} needs power 50 ${ping ? "to post and to notify everyone" : "to post"} in #general (the Discord bridge sets who may post there), and in Matrix that power also lets it moderate #general (remove messages, kick, ban), and so does its token. A room where everyone may post, or a mods-only room not linked to Discord, needs less`],
+      "seated: only the note");
+  }
+});
+
+test("announcer seat: never seated when the site has banned it, and never removed from a mods-only room", async () => {
+  const actual = await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked);
+  const banned = withAnnouncer(feed());
+  banned.banned = [ANN];
+  assert.ok(!planAll(banned, actual, { mode: "apply" }).ops.some((o) => o.op === "invite" && o.userId === ANN));
+  const modsOnly = withAnnouncer(feed());
+  modsOnly.rooms = modsOnly.rooms.map((r) => ({ ...r, see: "mods" }));
+  const viewer = { type: "m.room.member", state_key: `@viewer:${S}`, sender: `@viewer:${S}`, content: { membership: "join" } };
+  const ops = planAll(modsOnly, await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked.concat([annMember, viewer])), { mode: "apply" }).ops;
+  assert.ok(ops.some((o) => o.userId === `@viewer:${S}` && o.op !== "warn"), `the mods-only rule removes a viewer here (the case is not vacuous): ${ops.map(describe).join("; ")}`);
+  assert.ok(!ops.some((o) => o.op === "kick" && o.userId === ANN), ops.map(describe).join("\n"));
+});
+
+test("announcer seat: a feed naming no announcer (or a room the panel does not hold) changes nothing", async () => {
+  const actual = await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked);
+  for (const f of [feed(), withAnnouncer(feed(), `!elsewhere:${S}`)]) {
+    const plan = planAll(f, actual, { mode: "apply" });
+    assert.deepEqual([...plan.ops, ...plan.drift].map(describe), []);
+  }
+});
