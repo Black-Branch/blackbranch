@@ -4,11 +4,14 @@ What each release changed. Every release is signed and listed, with its checksum
 <https://blackbranch.app/releases>. Black Branch is in **preview**: every release so far is a preview
 on the beta channel.
 
-## 0.1.0-preview.6, 2026-12-02
+## 0.1.0-preview.7, 2026-12-02
 
 Home becomes a grid you arrange yourself, payments and alerts come through an update, bans made on a
 platform reach your mods, and every piece of the install arrives ready-made and runs under an
 account of its own.
+
+0.1.0-preview.6 was tagged and never released. This release is that one plus a security update to
+the networking library the Bluesky and stream.place sign-in uses.
 
 Install and updates: your server downloads every piece and builds nothing, and an update no longer
 loses a payment or an alert.
