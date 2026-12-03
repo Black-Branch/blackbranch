@@ -121,6 +121,26 @@ test(`a response body over ${CAP} bytes is refused; one at the cap is read`, asy
   }, "a streamed 576 kB body was read whole");
 });
 
+// zod 3 keeps an issue per failing array element (GHSA-mrhx-c7xc-m3w5), so the count of JSON values
+// is what bounds memory, not bytes (atprotoHostileAnswers.test.ts measures it on the real client).
+test("a JSON answer over 1000 values is refused; one at 1000, and any non-JSON answer, is passed on intact", async () => {
+  // Root + an array member + 998 elements = 1000 values.
+  const at = JSON.stringify({ a: Array(998).fill(0) });
+  const atFetch = (async () => new Response(at, { status: 201, statusText: "Created", headers: { "x-n": "1", "content-type": "application/json" } })) as typeof globalThis.fetch;
+  const res = await makeAtprotoFetch(atFetch)("https://example.test/a", { redirect: "error" });
+  assert.equal(res.status, 201);
+  assert.equal(res.statusText, "Created");
+  assert.equal(res.headers.get("x-n"), "1");
+  assert.equal(await res.text(), at);
+  // Counted wherever the values sit: object members nested in an array count too.
+  for (const over of [JSON.stringify({ a: Array(999).fill(0) }), JSON.stringify([{ ...Object.fromEntries(Array.from({ length: 999 }, (_, i) => [`k${i}`, 0])) }])]) {
+    const r = recorder(() => over);
+    await assert.rejects(makeAtprotoFetch(r.fetch)("https://example.test/a", { redirect: "error" }), /json_values_over_1000/);
+  }
+  const text = recorder(() => "not json ".repeat(5000));
+  assert.equal(await (await makeAtprotoFetch(text.fetch)("https://example.test/a", { redirect: "error" })).text(), "not json ".repeat(5000));
+});
+
 test("a Request with no redirect mode (how the OAuth client's DPoP wrapper calls) goes through", async () => {
   // @atproto/oauth-client's token, PAR and PDS requests hand fetch a bare Request. The wrapper's
   // default refuses those; ours must not, or linking and posting to stream.place would fail.

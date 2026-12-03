@@ -18,7 +18,8 @@
 // own compose files; the product's compose.yaml carries none), so ops/leftovers.sh finds it by them.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 export const MADE_BY = "bb.made-by";
@@ -48,6 +49,7 @@ export function dockerScope(t, tool = "install-tests") {
   if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(tool)) throw new Error(`dockerScope: tool must be a short lower-case name: ${tool}`);
   const run = `${tool}-${process.pid}-${randomBytes(4).toString("hex")}`;
   const projects = new Set();
+  const dirs = new Set();
   let cleaned = false;
   const scope = {
     run,
@@ -78,6 +80,13 @@ export function dockerScope(t, tool = "install-tests") {
       cleaned = false;
       return file;
     },
+    /** A temp folder of this run (what the test mounts into its containers): removed with everything else, so an
+     *  interrupted run leaves none. A test's own `after` hook does not run on a signal; the clean-up does. */
+    tmp(prefix) {
+      const dir = mkdtempSync(path.join(tmpdir(), prefix));
+      dirs.add(dir);
+      return dir;
+    },
     /** What is still there of this scope (for the tests of this file and for a test's own assertions). */
     left() {
       const by = [`label=${RUN}=${run}`, ...[...projects].map((p) => `label=com.docker.compose.project=${p}`)];
@@ -93,6 +102,8 @@ export function dockerScope(t, tool = "install-tests") {
     },
     /** Removes everything of this run and of its projects. Safe to call more than once. */
     clean() {
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+      dirs.clear();
       if (cleaned) return;
       const l = scope.left();
       // Anonymous volumes go with their container (-v); a named one after every container that used it.

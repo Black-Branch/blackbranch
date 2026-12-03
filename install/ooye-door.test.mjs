@@ -1,6 +1,6 @@
 // The bridge's door (install/ooye/door.js): the same reads and link calls the bundle's host makes
 // inside the bridge container, offered over HTTP to a site whose bridge runs on ANOTHER machine.
-// Run for real: the door as its own process, the real links.js against OOYE 3.7's tables, the real
+// Run for real: the door as its own process, the real links.js against OOYE 3.8.3's tables, the real
 // link.js against a stand-in of OOYE's /api/* (the h3 session sealed by a stand-in iron-webcrypto,
 // so the stand-in can read who the session names). Run: node --test install/
 import { test } from "node:test";
@@ -25,11 +25,11 @@ const SVC = "@blackbranch:example.test";
 const SCHEMA = `
 CREATE TABLE "guild_active" ("guild_id" TEXT NOT NULL, "autocreate" INTEGER NOT NULL, PRIMARY KEY("guild_id")) WITHOUT ROWID;
 CREATE TABLE "guild_space" ("guild_id" TEXT NOT NULL, "space_id" TEXT NOT NULL, "privacy_level" INTEGER NOT NULL DEFAULT 0,
-  presence INTEGER NOT NULL DEFAULT 1, url_preview INTEGER NOT NULL DEFAULT 1, webhook_profile INTEGER NOT NULL DEFAULT 0,
+  presence INTEGER NOT NULL DEFAULT 1, url_preview INTEGER NOT NULL DEFAULT 1, webhook_profile INTEGER NOT NULL DEFAULT 0, nicknamed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY("guild_id"), FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE "channel_room" ("channel_id" TEXT NOT NULL, "room_id" TEXT NOT NULL UNIQUE, "name" TEXT NOT NULL, "nick" TEXT,
   "thread_parent" TEXT, "custom_avatar" TEXT, "last_bridged_pin_timestamp" INTEGER, "speedbump_checked" INTEGER,
-  "guild_id" TEXT NOT NULL, "custom_topic" INTEGER DEFAULT 0, PRIMARY KEY("channel_id"),
+  "guild_id" TEXT NOT NULL, "custom_topic" INTEGER DEFAULT 0, room_mention_role TEXT, PRIMARY KEY("channel_id"),
   FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE "sim" ("user_id" TEXT NOT NULL, "username" TEXT NOT NULL, "sim_name" TEXT NOT NULL, "mxid" TEXT NOT NULL, PRIMARY KEY("user_id")) WITHOUT ROWID;`;
 

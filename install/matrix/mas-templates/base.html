@@ -1,4 +1,4 @@
-{# Modified by Black Branch, 2026-11-19 (AGPL-3.0 section 5a): the lines marked bb are its changes; every other line is MAS 1.26.0's, unchanged. #}{#bb#}
+{# Modified by Black Branch, 2026-12-02 (AGPL-3.0 section 5a): the lines marked bb are its changes; every other line is MAS 1.30.0's, unchanged. #}{#bb#}
 {#
 Copyright 2025, 2026 Element Creations Ltd.
 Copyright 2024, 2025 New Vector Ltd.
@@ -17,7 +17,6 @@ Please see LICENSE files in the repository root for full details.
 {% import "components/errors.html" as errors %}
 {% import "components/icon.html" as icon %}
 {% import "components/scope.html" as scope %}
-{% import "components/captcha.html" as captcha %}
 
 <!DOCTYPE html>
 <html lang="{{ lang }}">
@@ -29,8 +28,10 @@ Please see LICENSE files in the repository root for full details.
     {{ include_asset('src/entrypoints/shared.css') | indent(4) | safe }}
     {{ include_asset('src/entrypoints/templates.css') | indent(4) | safe }}
     {{ include_asset('src/entrypoints/templates.ts') | indent(4) | safe }}
+    {% block head %}{% endblock head %}
     {# Black Branch: a text field under 16 px makes an iPhone zoom in on focus and stay zoomed (ticket #264). #}{#bb#}
-    <style>@media (pointer: coarse), (max-width: 600px) { .cpd-text-control { font-size: max(16px, 1em); } }</style>{#bb#}
+    {# The sign-up form is drawn by MAS's script (1.28+) with generated class names: it is reached by its page's id. #}{#bb#}
+    <style>@media (pointer: coarse), (max-width: 600px) { .cpd-text-control, #register-form input { font-size: max(16px, 1em); } }</style>{#bb#}
   </head>
   <body>
     <div class="layout-container{% if consent_page is defined %} consent{% endif %}">

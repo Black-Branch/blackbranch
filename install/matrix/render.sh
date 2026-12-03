@@ -597,7 +597,7 @@ EOF
   if [ -n "${MX_CLIENT_NAME:-}" ]; then echo "    client_name: \"$MX_CLIENT_NAME\""; fi
   if [ -n "${MX_CLIENT_URI:-}" ]; then echo "    client_uri: \"$MX_CLIENT_URI\""; fi
   cat <<EOF
-# MAS's own page templates (1.26.0) with the lines Black Branch adds — a person who already has an
+# MAS's own page templates (1.30.0) with the lines Black Branch adds — a person who already has an
 # account is offered "sign in to it" instead of a second account. Every render copies them into this
 # config folder (mx_install_mas_templates), so an update carries them with the release.
 templates:
@@ -647,6 +647,11 @@ EOF
 #                       actions would let any Discord server's manager bridge it into this homeserver.
 #                       The panel links rooms without them (Slice 2 task 2.4).
 #   receive_ephemeral   true, or OOYE rewrites the file (it is read-only to the bridge)
+#   content_length_workaround  true: OOYE streams a file to synapse:8008 with no Content-Length, which
+#                       Synapse's upload refuses ("Request must specify a Content-Length"); with false,
+#                       OOYE's first upload after each start switches it on and saves the file, the save
+#                       fails on the read-only mount, and that upload's request fails (src/matrix/file.js).
+#                       True buffers each file (at most max_file_size) before sending it.
 # Reads: MX_SERVER_NAME MX_OOYE_AS_TOKEN MX_OOYE_HS_TOKEN MX_OOYE_BRIDGE_ORIGIN, and the optional
 # MX_OOYE_DISCORD_TOKEN (empty: the bridge waits for one) and MX_OOYE_CLIENT_SECRET (empty: no
 # "log in with Discord" on the bridge page).
@@ -682,7 +687,7 @@ mx_render_appservice_ooye() { # mx_render_appservice_ooye [synapse]
   if [ "${1:-}" = synapse ]; then printf '%s}\n' "$head"; return 0; fi
   pw=$(printf 'ooye web_password\n%s' "$MX_OOYE_AS_TOKEN" | sha256sum | cut -c1-64)
   [[ "$pw" =~ ^[0-9a-f]{64}$ ]] || { mx_die "could not derive the bridge page's password (sha256sum)"; return 1; }
-  printf '%s,"ooye":{"namespace_prefix":"%s","server_name":"%s","server_origin":"http://synapse:8008","bridge_origin":"%s","discord_token":"%s","discord_client_secret":"%s","web_password":"%s","max_file_size":5000000,"content_length_workaround":false,"include_user_id_in_mxid":false,"invite":[],"receive_presences":false}}\n' \
+  printf '%s,"ooye":{"namespace_prefix":"%s","server_name":"%s","server_origin":"http://synapse:8008","bridge_origin":"%s","discord_token":"%s","discord_client_secret":"%s","web_password":"%s","max_file_size":5000000,"content_length_workaround":true,"include_user_id_in_mxid":false,"invite":[],"receive_presences":false}}\n' \
     "$head" "$MX_OOYE_PREFIX" "$MX_SERVER_NAME" "$MX_OOYE_BRIDGE_ORIGIN" "${MX_OOYE_DISCORD_TOKEN:-}" "${MX_OOYE_CLIENT_SECRET:-}" "$pw"
 }
 
@@ -710,7 +715,7 @@ mx_generate_mas_keys() {
   rm -f "$tmp" "$err"; mx_die "MAS key generation produced no keys, twice (the last: $why)"; return 1
 }
 
-# MAS's page templates the config names (templates.path, mx_render_mas): MAS 1.26.0's own folder
+# MAS's page templates the config names (templates.path, mx_render_mas): MAS 1.30.0's own folder
 # with the lines Black Branch adds, kept in this release at install/matrix/mas-templates (each added
 # line is marked {#bb#}; mas-templates.sha256 holds the untouched originals, checked by a test).
 # mx_install_mas_templates <dest> [uid] — <dest> becomes an exact copy (a file the release no longer

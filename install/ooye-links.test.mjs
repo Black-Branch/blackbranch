@@ -1,11 +1,12 @@
 // What the Discord bridge has linked, for the panel's Discord page (community plan task 2.4): the
 // reader inside the bridge's container (install/ooye/links.js), run for real against a database with
-// OOYE 3.7's own table definitions, and the host's two requests (`discord-links`, `discord-guild-<id>`)
+// OOYE 3.8.3's own table definitions, and the host's two requests (`discord-links`, `discord-guild-<id>`)
 // that run it and leave its answer in results/. Run: node --test install/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,15 +18,16 @@ const LINKS = path.join(here, "ooye/links.js");
 const GUILD = "100000000000000101";
 const CHANNEL = "100000000000000201";
 
-// OOYE 3.7's tables as its migrations leave them (read from a migrated ooye.db, `sqlite_master`).
+// OOYE 3.8.3's tables as its migrations leave them (read from a migrated ooye.db, `sqlite_master`;
+// 3.8 added guild_space.nicknamed and channel_room.room_mention_role to 3.7's).
 const SCHEMA = `
 CREATE TABLE "guild_active" ("guild_id" TEXT NOT NULL, "autocreate" INTEGER NOT NULL, PRIMARY KEY("guild_id")) WITHOUT ROWID;
 CREATE TABLE "guild_space" ("guild_id" TEXT NOT NULL, "space_id" TEXT NOT NULL, "privacy_level" INTEGER NOT NULL DEFAULT 0,
-  presence INTEGER NOT NULL DEFAULT 1, url_preview INTEGER NOT NULL DEFAULT 1, webhook_profile INTEGER NOT NULL DEFAULT 0,
+  presence INTEGER NOT NULL DEFAULT 1, url_preview INTEGER NOT NULL DEFAULT 1, webhook_profile INTEGER NOT NULL DEFAULT 0, nicknamed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY("guild_id"), FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE "channel_room" ("channel_id" TEXT NOT NULL, "room_id" TEXT NOT NULL UNIQUE, "name" TEXT NOT NULL, "nick" TEXT,
   "thread_parent" TEXT, "custom_avatar" TEXT, "last_bridged_pin_timestamp" INTEGER, "speedbump_checked" INTEGER,
-  "guild_id" TEXT NOT NULL, "custom_topic" INTEGER DEFAULT 0, PRIMARY KEY("channel_id"),
+  "guild_id" TEXT NOT NULL, "custom_topic" INTEGER DEFAULT 0, room_mention_role TEXT, PRIMARY KEY("channel_id"),
   FOREIGN KEY("guild_id") REFERENCES "guild_active"("guild_id") ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE "sim" ("user_id" TEXT NOT NULL, "username" TEXT NOT NULL, "sim_name" TEXT NOT NULL, "mxid" TEXT NOT NULL, PRIMARY KEY("user_id")) WITHOUT ROWID;`;
 
@@ -211,6 +213,49 @@ test("link.js refuses a bad call before anything else (no ids in their shape, no
     assert.equal(r.status, 1);
     assert.match(r.stderr, /no registration\.yaml/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// OOYE 3.8.3 (src/web/web-utils.js) opens a page session with the password reg.as_token + "2" (3.7:
+// the token alone, which 3.8.3 refuses with its 403 "Can't change settings…", seen on a real 3.8.3), and
+// refuses a POST that says it is cross-site: Sec-Fetch-Site other than same-origin, an Origin other
+// than the bridge's, or neither from a browser (a User-Agent naming Mozilla).
+test("link.js seals its session with the password OOYE 3.8.3 opens it with, and its POST passes OOYE's cross-site guard", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "bb-link-seal-"));
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push({ path: req.url, cookie: req.headers.cookie ?? "", origin: req.headers.origin, site: req.headers["sec-fetch-site"], ua: req.headers["user-agent"] ?? "" });
+    req.resume();
+    req.on("end", () => { res.statusCode = 204; res.end(); });
+  });
+  try {
+    const ooye = path.join(dir, "ooye");
+    mkdirSync(path.join(ooye, "node_modules/iron-webcrypto"), { recursive: true });
+    // A stand-in iron-webcrypto that writes down the password it was handed.
+    writeFileSync(path.join(ooye, "node_modules/iron-webcrypto/index.js"),
+      `exports.defaults = {}; exports.seal = async (_c, _obj, password) => "sealed." + Buffer.from(password).toString("base64url");`);
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const token = "c".repeat(64);
+    writeFileSync(path.join(dir, "registration.yaml"), JSON.stringify({ as_token: token, socket: server.address().port }));
+    const out = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [path.join(here, "ooye/link.js"), "privacy", "@blackbranch:example.test", GUILD], { cwd: dir, env: { ...process.env, BB_OOYE_ROOT: ooye } });
+      let s = "";
+      p.stdout.on("data", (c) => { s += c; });
+      p.on("exit", (code) => resolve({ code, s }));
+    });
+    assert.equal(out.code, 0);
+    assert.deepEqual(JSON.parse(out.s), { ok: true, status: 204, data: "" });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].path, "/api/privacy-level");
+    const sealedWith = /^h3=sealed\.([A-Za-z0-9_-]+)$/.exec(seen[0].cookie)?.[1];
+    assert.ok(sealedWith, seen[0].cookie);
+    assert.equal(Buffer.from(sealedWith, "base64url").toString(), `${token}2`, "OOYE 3.8.3's session password");
+    assert.equal(seen[0].origin, undefined, "no Origin");
+    assert.equal(seen[0].site, undefined, "no Sec-Fetch-Site");
+    assert.doesNotMatch(seen[0].ua, /Mozilla/, "not a browser's User-Agent");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the panel's Discord calls: ids from the request's name, rooms from the site's rows, the bridge's answer as the result", () => {

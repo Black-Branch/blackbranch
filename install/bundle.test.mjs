@@ -110,7 +110,7 @@ test("the box never builds the site at run time — no web-build, no build volum
   assert.equal(cfg.services.web.build.target, "web");
   const docker = read("Dockerfile");
   assert.doesNotMatch(docker, /web-builder|web-build\.sh|\/build\/current/);
-  assert.match(docker, /\nFROM base AS web-build\n[\s\S]*RUN npx --no-install next build[\s\S]*\nFROM base AS web\n/, "the image is built once, with nothing install-specific");
+  assert.match(docker, /\nFROM base AS web-build\n[\s\S]*RUN npx --no-install next build[\s\S]*\nFROM runtime AS web\n/, "the image is built once, with nothing install-specific");
 });
 
 test("profiles: tunnel and discord are the only optional parts — the homeserver is core", () => {
@@ -225,9 +225,9 @@ test("the front door, run: a real caddy closes and opens on the file alone, pass
     writeFileSync(path.join(home, "apps/Caddyfile"), [":3000, :3001, :8008, :8080, :6693 {", '\trespond "app {http.request.port} saw door=[{header.X-Blackbranch-Door}] {path}" 200', "}", ""].join("\n"));
     assert.equal(dk("network", "create", ...scope.labels, tag).status, 0);
     assert.equal(dk("run", "-d", ...scope.labels, "--name", `${tag}-apps`, "--network", tag, ...["web", "stream-api", "synapse", "mas", "ooye"].flatMap((a) => ["--network-alias", a]),
-      "-v", `${path.join(home, "apps")}:/etc/caddy:ro`, "caddy:2.10.2-alpine").status, 0);
+      "-v", `${path.join(home, "apps")}:/etc/caddy:ro`, "caddy:2.11.9-alpine").status, 0);
     assert.equal(dk("run", "-d", ...scope.labels, "--name", `${tag}-door`, "--network", tag, "-p", "127.0.0.1::80",
-      "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "-v", `${path.join(home, "door")}:/door:ro`, "caddy:2.10.2-alpine").status, 0);
+      "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "-v", `${path.join(home, "door")}:/door:ro`, "caddy:2.11.9-alpine").status, 0);
     const port = dk("port", `${tag}-door`, "80/tcp").stdout.trim().split(":").pop();
     const ask = (host, p, headers = {}, method = "GET") => {
       const out = spawnSync("curl", ["-s", "-D", "-", "-X", method, "-H", `Host: ${host}`, ...Object.entries(headers).flatMap(([k, v]) => ["-H", `${k}: ${v}`]), `http://127.0.0.1:${port}${p}`], { encoding: "utf8" }).stdout;
@@ -320,7 +320,7 @@ test("the front door, run: a real caddy closes and opens on the file alone, pass
   } finally {
     // caddy's image declares /data and /config: -v takes the containers' anonymous volumes with them.
     dk("rm", "-fv", `${tag}-door`, `${tag}-apps`); dk("network", "rm", tag); scope.clean();
-    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "caddy:2.10.2-alpine", "-c", "rm -rf /h/door /h/apps"]);
+    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "caddy:2.11.9-alpine", "-c", "rm -rf /h/door /h/apps"]);
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -394,9 +394,9 @@ test("lab mode, run: a real caddy's first start obtains all three names with its
   const scope = dockerScope(t);
   try {
     const r = runRender(home); assert.equal(r.status, 0, r.stderr);
-    const v = dk("run", "--rm", ...scope.labels, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.10.2-alpine", "caddy", "validate", "--config", "/etc/caddy/Caddyfile");
+    const v = dk("run", "--rm", ...scope.labels, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.11.9-alpine", "caddy", "validate", "--config", "/etc/caddy/Caddyfile");
     assert.equal(v.status, 0, `caddy accepts the lab Caddyfile: ${v.stderr}`);
-    assert.equal(dk("run", "-d", ...scope.labels, "--name", name, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.10.2-alpine").status, 0);
+    assert.equal(dk("run", "-d", ...scope.labels, "--name", name, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.11.9-alpine").status, 0);
     let logs = "";
     const end = Date.now() + 30_000;
     while ((logs.match(/"certificate obtained successfully"/g) ?? []).length < 3) {
@@ -918,9 +918,9 @@ test("ingest health: the readers' state on the bundle network, a node health che
   // The site never waits for the readers: a platform outside the box must not keep the site down.
   assert.doesNotMatch(web, /stream-ingest: \{ condition/);
   const docker = read("Dockerfile");
-  const stage = docker.split("FROM base AS stream-ingest")[1].split(/\nFROM /)[0];
+  const stage = docker.split("\nFROM runtime AS stream-ingest")[1].split(/\nFROM /)[0];
   assert.match(stage, /\nENV PLAYWRIGHT_BROWSERS_PATH=\/ms-playwright\n/, "the browser where the services' account can read it — not root's home");
-  assert.match(stage, /npx --no-install playwright install --with-deps --only-shell chromium/, "the lockfile's Playwright installs its own browser revision, with its libraries");
+  assert.match(stage, /\nRUN node_modules\/\.bin\/playwright install --with-deps --only-shell chromium/, "the lockfile's Playwright installs its own browser revision, with its libraries");
   assert.ok(stage.indexOf("playwright install") < stage.indexOf("USER 60790:60790"), "installed as root, run as the services' own account");
   const skip = needs(dockerCompose, "docker compose"); if (skip) return t.skip(skip);
   const cfg = composeConfig(path.join(here, ".env.example"), ["tunnel"]);

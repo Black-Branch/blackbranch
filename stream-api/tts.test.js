@@ -13,6 +13,7 @@ const path = require('node:path');
 // A throwaway clip directory, populated with the REAL filenames the build produces.
 // The clips folder (instance key tts.clipsDir) is read from env per clip; set here once.
 const CLIPS = fs.mkdtempSync(path.join(os.tmpdir(), 'gadget-noises-'));
+test.after(() => fs.rmSync(CLIPS, { recursive: true, force: true }));
 for (const name of ['clears_throat2.v0.mp3', 'breaths_out.v1.mp3', 'gadget_burp.v2.mp3']) {
   fs.writeFileSync(path.join(CLIPS, name), Buffer.alloc(32, 1));
 }

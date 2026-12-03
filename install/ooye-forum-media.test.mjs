@@ -52,9 +52,10 @@ test("emoji: the bridge's emoji table is used only when its shape is exactly the
 
 test("emoji: the shape this relay expects is the one the bridge version the image is built from defines (a version bump turns this red until someone looks)", () => {
   const docker = readFileSync(path.join(import.meta.dirname, "ooye", "Dockerfile"), "utf8");
-  assert.match(docker, /ARG OOYE_REF=v3\.7\b/, "the bridge version the expected emoji table was read from");
-  assert.match(docker, /ARG OOYE_COMMIT=2430d60809f6fb914258a64ba07c735831c729b0\b/);
-  // OOYE v3.7, src/db/orm-defs.d.ts: emoji { emoji_id, name, animated, mxc_url }.
+  assert.match(docker, /ARG OOYE_REF=v3\.8\.3\b/, "the bridge version the expected emoji table was read from");
+  assert.match(docker, /ARG OOYE_COMMIT=b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6\b/);
+  // OOYE v3.8.3, src/db/orm-defs.d.ts and a migrated ooye.db's sqlite_master: emoji { emoji_id, name,
+  // animated, mxc_url } (no 3.8 migration touches it).
   assert.deepEqual(m.EMOJI_COLUMNS, ["animated", "emoji_id", "mxc_url", "name"]);
 });
 

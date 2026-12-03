@@ -93,8 +93,12 @@ async function helloed(env, extra = {}, opts = {}) {
   return p;
 }
 
+const clipDirs = [];
+test.after(() => { for (const d of clipDirs) fs.rmSync(d, { recursive: true, force: true }); });
 function clipFile(bytes = Buffer.from('ID3fake-mp3-bytes')) {
-  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rig-test-')), 'clip.mp3');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rig-test-'));
+  clipDirs.push(dir);
+  const f = path.join(dir, 'clip.mp3');
   fs.writeFileSync(f, bytes);
   return f;
 }

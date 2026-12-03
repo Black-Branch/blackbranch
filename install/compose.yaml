@@ -316,7 +316,7 @@ services:
   # The ONE routing table: ./rendered/caddy/Caddyfile, written by `blackbranch render`.
   caddy:
     <<: *app
-    image: caddy:2.10.2-alpine
+    image: caddy:2.11.9-alpine
     volumes:
       # The directory, not the file: render replaces the file atomically, and a single-file bind
       # mount would keep showing the old one. Its OWN directory: rendered/ also holds Synapse's and
@@ -344,7 +344,7 @@ services:
   # install.sh writes under ./cloudflared) or a dashboard token (CLOUDFLARE_TUNNEL_TOKEN).
   cloudflared:
     <<: *app
-    image: cloudflare/cloudflared:2025.9.1
+    image: cloudflare/cloudflared:2026.11.2
     profiles: ["tunnel"]
     command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "--config", "/etc/cloudflared/config.yml", "run"]
     environment:
@@ -369,7 +369,7 @@ services:
   # The pair is the one CI boots on every push (job `matrix`); raise both together, and only after reading the upstream upgrade notes.
   synapse:
     <<: *app
-    image: ghcr.io/element-hq/synapse:v1.162.0
+    image: ghcr.io/element-hq/synapse:v1.166.0
     environment:
       SYNAPSE_CONFIG_PATH: /config/homeserver.yaml
       # The image's start script drops to this user; synapse-data (media, signing key) is its.
@@ -392,7 +392,7 @@ services:
   # image has no shell, so `blackbranch` checks its /health from Synapse's container.
   mas:
     <<: *app
-    image: ghcr.io/element-hq/matrix-authentication-service:1.26.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
     user: "65532:65532"
     command: ["server"]
     environment:

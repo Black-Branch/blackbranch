@@ -182,6 +182,41 @@ test("🔴 the update verdict: the box runs B with B's changed file, its record 
   } finally { rmSync(w, { recursive: true, force: true }); }
 });
 
+// The public runner (Docker 28, the classic image store): B's unchanged images build to A's digests, and
+// removing B's tag there also dropped the name the installed A runs by — its updater then found "this
+// server's stream-api image is not here". The clean-up keeps any digest a release on the box names.
+test("🔴 the clean-up after a push never removes an image a release installed here runs", () => {
+  const w = tmp("forget");
+  try {
+    const box = path.join(w, "box"), bin = path.join(w, "bin"), log = path.join(w, "docker.log");
+    mkdirSync(path.join(box, "releases", "0.0.0-ci.1", "install"), { recursive: true }); mkdirSync(bin);
+    const R = "localhost:5000/blackbranch/stream-api", X = `sha256:${"a".repeat(64)}`, Y = `sha256:${"b".repeat(64)}`;
+    writeFileSync(path.join(box, "releases", "0.0.0-ci.1", "install", "compose.yaml"), `services:\n  stream-api:\n    image: ${R}:0.0.0-ci.1@${X}\n`);
+    writeFileSync(path.join(bin, "docker"), `#!/usr/bin/env bash\necho "$*" >> "${log}"\n`, { mode: 0o755 });
+    const forget = (d) => {
+      rmSync(log, { force: true });
+      const r = spawnSync("bash", ["-c", 'source "$0" "" >/dev/null; forget_image "$@"', SCRIPT, R, "0.0.0-ci.2", d],
+        { encoding: "utf8", env: { ...process.env, RC_BOX: box, RC_SUDO: "", PATH: `${bin}:${process.env.PATH}` } });
+      assert.equal(r.status, 0, r.stderr);
+      return { out: r.stdout, docker: existsSync(log) ? readFileSync(log, "utf8") : "" };
+    };
+    // The installed release runs X: nothing is removed.
+    let f = forget(X);
+    assert.match(f.out, /stream-api: the same image as a release installed here runs/);
+    assert.equal(f.docker, "", "docker was asked to remove something");
+    // The box's own compose.yaml names it (the release in use): kept too.
+    rmSync(path.join(box, "releases"), { recursive: true });
+    writeFileSync(path.join(box, "compose.yaml"), `  stream-api:\n    image: ${R}:0.0.0-ci.1@${X}\n`);
+    assert.equal(forget(X).docker, "");
+    // A digest no release here names: removed by tag and by digest, so the box must pull it.
+    f = forget(Y);
+    assert.match(f.docker, new RegExp(`^image rm ${R}:0\\.0\\.0-ci\\.2\\nimage inspect ${R}@${Y}\\nimage rm ${R}@${Y}\\n$`));
+    // Nothing installed yet (cut A, cut D): removed.
+    rmSync(path.join(box, "compose.yaml"));
+    assert.match(forget(X).docker, /^image rm /);
+  } finally { rmSync(w, { recursive: true, force: true }); }
+});
+
 test("release.mjs digests: every third-party image the tree names by tag, looked up once, as the table cut reads", () => {
   const w = tmp("digests");
   try {
@@ -244,7 +279,7 @@ test("🔴 published: the newest live release, checked with the tree's own key, 
   // A tree as the public cut is: the release tool, the box's verifier, and the project's key (here KEY).
   const tree = path.join(w, "tree");
   for (const d of ["tools", "install/update"]) mkdirSync(path.join(tree, d), { recursive: true });
-  cpSync(path.join(root, "tools", "release.mjs"), path.join(tree, "tools", "release.mjs"));
+  for (const f of ["release.mjs", "release-check-lib.mjs"]) cpSync(path.join(root, "tools", f), path.join(tree, "tools", f));
   cpSync(path.join(root, "install", "update"), path.join(tree, "install", "update"), { recursive: true });
   writeFileSync(path.join(tree, "install", "release-key.pub"), `${KEY.pub}\n`);
   const D = (c) => `sha256:${c.repeat(64)}`;
@@ -333,6 +368,93 @@ test("🔴 the update-from-published verdict: green only when the published rele
   } finally { rmSync(w, { recursive: true, force: true }); }
 });
 
+test("E, the broken release offered to the published install: above the published release and below D; its tree is A's with C's break", () => {
+  const w = tmp("version-e");
+  try {
+    const v = (which, pub, tag) => { mkdirSync(path.join(w, "published"), { recursive: true }); writeFileSync(path.join(w, "published", "version"), `${pub}\n`); return rc(["version", which], { RC_WORK: w, RC_TAG: tag }).stdout.trim(); };
+    for (const [pub, tag] of [["0.1.0-preview.5", "v0.1.0-preview.6"], ["0.1.0-preview.5", ""], ["1.2.3", ""], ["1.2.3", "v1.3.0"]]) {
+      const e = v("E", pub, tag), d = v("D", pub, tag);
+      const cmp = (a, b) => spawnSync(process.execPath, [path.join(root, "install", "update", "release.mjs"), "compare", a, b], { encoding: "utf8" }).stdout.trim();
+      assert.equal(cmp(e, pub), "1", `${e} > ${pub}`); assert.equal(cmp(d, e), "1", `${d} > ${e}`);
+    }
+    assert.equal(v("E", "0.1.0-preview.5", ""), "0.1.0-preview.5.ci.3");
+    // The tree: A's, with the same break as C (and not B's changed file).
+    mkdirSync(path.join(w, "tree-A", "stream-api"), { recursive: true });
+    cpSync(path.join(root, "stream-api", "ws-hub.js"), path.join(w, "tree-A", "stream-api", "ws-hub.js"));
+    const r = rc(["tree", "E"], { RC_WORK: w });
+    assert.equal(r.status, 0, r.stderr);
+    const a = readFileSync(path.join(w, "tree-A", "stream-api", "ws-hub.js"), "utf8").split("\n");
+    const e = readFileSync(path.join(w, "tree-E", "stream-api", "ws-hub.js"), "utf8").split("\n");
+    const at = e.indexOf("    ws.internal = Boolean(req && req.headers && isInternalUpgrade(req.headers));");
+    assert.ok(at > 0);
+    assert.match(e[at + 1], /^ {4}if \(!ws\.internal\) \{ ws\.close\(1011, .*\); return; \}$/);
+    assert.deepEqual([...e.slice(0, at + 1), ...e.slice(at + 2)], a, "nothing else in the file changed");
+    assert.ok(!existsSync(path.join(w, "tree-E", "install", "ci", "RC-MARKER")));
+  } finally { rmSync(w, { recursive: true, force: true }); }
+});
+
+test("🔴 the rollback-to-published verdict: green only when the published updater says it went back, and the box runs the published release's images, its homeserver schema, its admin, its sign-in pages", () => {
+  const w = tmp("rollback-published");
+  try {
+    const PUB = "0.1.0-preview.5", E = "0.1.0-preview.5.ci.3";
+    const s = standIn(w, [PUB, E, "0.1.0-preview.5.ci.4"]);
+    const P = path.join(w, "work", "published");
+    mkdirSync(P, { recursive: true });
+    writeFileSync(path.join(P, "version"), `${PUB}\n`); writeFileSync(path.join(P, "synapse-schema"), "94\n");
+    // The published compose names its images by its release; LEFT: a container still runs E's caddy.
+    writeFileSync(path.join(s.bin, "docker"), `#!/usr/bin/env bash
+a="$*"; v=$(head -1 "$RC_BOX/release/RELEASE")
+case "$a" in
+  *" config --images") printf 'blackbranch/stream-api:%s\\ncaddy:2.10@sha256:%s\\n' "$v" "$(printf 'c%.0s' {1..64})" ;;
+  "ps -q --filter label=com.docker.compose.project=box") echo cid-stream-api; echo cid-caddy; [ "$LEFT" = janitor ] && echo cid-janitor ;;
+  "inspect -f {{.Config.Image}} cid-janitor") echo "localhost:5000/blackbranch/web:${E}@sha256:$(printf 'e%.0s' {1..64})" ;;
+  "inspect -f {{.Config.Image}} cid-stream-api") echo "blackbranch/stream-api:$v" ;;
+  "inspect -f {{.Config.Image}} cid-caddy") if [ "$LEFT" = caddy ]; then echo "caddy:2.11@sha256:$(printf 'e%.0s' {1..64})"; else echo "caddy:2.10@sha256:$(printf 'c%.0s' {1..64})"; fi ;;
+  *"psql -U postgres -d synapse"*) echo "\${SCHEMA:-94}" ;;
+  *) echo "stand-in docker: $*" >&2; exit 9 ;;
+esac
+`, { mode: 0o755 });
+    writeFileSync(path.join(s.bin, "curl"), `#!/usr/bin/env bash
+case "$*" in
+  *versions*) echo '{"versions":["v1.11"]}' ;;
+  *auth_metadata*) echo '{"issuer":"https://matrix.bb.test/auth/"}' ;;
+  *auth/login*) [ "$LOGIN" = down ] && exit 22; exit 0 ;;
+  *) exit 7 ;;
+esac
+`, { mode: 0o755 });
+    const run = (scenario, env = {}) => rc(["rollback-to-published"], {
+      RC_WORK: path.join(w, "work"), RC_BOX: s.box, RC_SUDO: "", RC_TAG: "", SCENARIO: scenario, PATH: `${s.bin}:${process.env.PATH}`, LEFT: "", SCHEMA: "", LOGIN: "", ...env,
+    });
+    s.on(PUB);
+    let r = run("rollback");
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    assert.match(r.stdout, /the update recorded: rolled-back, 0\.1\.0-preview\.5 → 0\.1\.0-preview\.5\.ci\.3/);
+    assert.match(r.stdout, /the box runs 0\.1\.0-preview\.5 /);
+    assert.match(r.stdout, /all 2 running containers run images the release in use names; none is 0\.1\.0-preview\.5\.ci\.3's/);
+    assert.match(r.stdout, /the homeserver's database is back at schema 94/);
+    const fails = [
+      ["rollback-exit0", {}, /must not report success/],
+      ["rollback-still-on-c", {}, /BB_RELEASE is "0\.1\.0-preview\.5\.ci\.3", expected 0\.1\.0-preview\.5/],
+      ["rollback", { LEFT: "caddy" }, /a container runs caddy:2\.11@sha256:e{64}, which this install's compose\.yaml does not name/],
+      // A service only E has (an orphan to the published compose.yaml), still running.
+      ["rollback", { LEFT: "janitor" }, /a container runs localhost:5000\/blackbranch\/web:0\.1\.0-preview\.5\.ci\.3@sha256:e{64}, which this install's compose\.yaml does not name/],
+      ["rollback", { SCHEMA: "95" }, /at schema 95 after the rollback, not 94 as before the update/],
+      ["rollback", { LOGIN: "down" }, /the sign-in page .* does not answer/],
+      ["good", {}, /exited 0/],
+    ];
+    for (const [scenario, env, why] of fails) {
+      s.on(PUB);
+      r = run(scenario, env);
+      assert.notEqual(r.status, 0, `${scenario} ${JSON.stringify(env)} went green`);
+      assert.match(r.stderr, why, `${scenario} ${JSON.stringify(env)}`);
+    }
+    // check-published has not recorded the schema: the step refuses before it updates anything.
+    rmSync(path.join(P, "synapse-schema")); s.on(PUB);
+    r = run("rollback");
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /run check-published first/);
+  } finally { rmSync(w, { recursive: true, force: true }); }
+});
+
 test("the script passes bash -n, and shellcheck with no finding", (t) => {
   assert.equal(spawnSync("bash", ["-n", SCRIPT]).status, 0);
   if (!has("shellcheck")) { if (CI) assert.fail("shellcheck is required in CI"); return t.skip("shellcheck not installed"); }
@@ -360,7 +482,8 @@ test("the release-candidate workflows: not on every push, pinned, and the same s
   }
   assert.match(steps[0], /prepare .*cut A.*install.*check-install.*cut B.*update-good.*cut C.*update-bad.*usage report.*logs/);
   // The fourth stage, its own job: the published release first (before prepare swaps the key), then D.
-  assert.match(steps[0], /logs \| [^|]*published \| [^|]*prepare \| [^|]*cut D \| [^|]*install-published \| [^|]*check-published \| [^|]*update-from-published \| [^|]*usage report \| [^|]*logs$/);
+  // E (broken) is offered and rolled back by the published updater before D is cut and applied.
+  assert.match(steps[0], /logs \| [^|]*published \| [^|]*prepare \| [^|]*cut E \| [^|]*install-published \| [^|]*check-published \| [^|]*rollback-to-published \| [^|]*cut D \| [^|]*update-from-published \| [^|]*usage report \| [^|]*logs$/);
   for (const s of steps) assert.equal(s, steps[0], "the two workflows run different steps");
   assert.match(readFileSync(files[0], "utf8"), existsSync(path.join(root, "public-root")) ? /CHECKS=0 tools\/public-export\.sh/ : /prepare \./);
 });

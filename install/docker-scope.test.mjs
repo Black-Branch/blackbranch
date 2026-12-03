@@ -50,7 +50,9 @@ test("makes things, then ${how}", { timeout: ${how === "times out" ? 30_000 : 12
   const dc = (...a) => must(["compose", "-p", project, "--project-directory", path.join(dir, "p"), "-f", path.join(dir, "p/compose.yaml"), "-f", ov, ...a], { env: { ...process.env, COMPOSE_PROFILES: "" } });
   dc("up", "-d", "--pull", "never", "app");
   dc("--profile", "side", "run", "--rm", "--pull", "never", "side");
-  writeFileSync(path.join(dir, "made.json"), JSON.stringify({ run: s.run, project, anon, container: c }));
+  const tmp = s.tmp("bb-scope-tmp-");
+  writeFileSync(path.join(tmp, "a-file"), "x");
+  writeFileSync(path.join(dir, "made.json"), JSON.stringify({ run: s.run, project, anon, container: c, tmp }));
   ${how === "fails" ? 'throw new Error("this test fails on purpose");' : ""}
   ${how === "times out" || how.startsWith("gets") ? "await new Promise(() => {}); // never ends" : ""}
   ${how === "passes" ? 'dc("down", "-v"); // as the backup test did: no profile, so the profiled service\'s volume stays' : ""}
@@ -73,7 +75,9 @@ function assertNothingLeft(made, what) {
     networks: d(["network", "ls", "-q", "--filter", `label=bb.run=${made.run}`]).stdout.trim(),
     projectNetworks: d(["network", "ls", "-q", "--filter", `label=com.docker.compose.project=${made.project}`]).stdout.trim(),
     anon: d(["volume", "inspect", made.anon]).status === 0 ? made.anon : "",
+    tmp: existsSync(made.tmp) ? made.tmp : "",
   };
+  assert.match(made.tmp, /bb-scope-tmp-/, "vacuity: the child made a temp folder through the scope");
   for (const [k, v] of Object.entries(left)) assert.equal(v, "", `${what}: ${k} left behind: ${v}`);
 }
 // A safety net for this file's own runs: whatever a child left (the assertion above failed) is removed.
@@ -85,6 +89,7 @@ function sweep(made) {
     const n = d(["network", "ls", "-q", "--filter", f]).stdout.trim().split("\n").filter(Boolean); if (n.length) d(["network", "rm", ...n]);
   }
   d(["volume", "rm", "-f", made.anon]);
+  if (made.tmp) rmSync(made.tmp, { recursive: true, force: true });
 }
 
 for (const how of ["fails", "times out", "passes"]) {
@@ -115,6 +120,7 @@ for (const sig of ["SIGTERM", "SIGINT"]) {
       assert.ok(existsSync(path.join(work, "made.json")), "vacuity: the child made its things");
       made = JSON.parse(readFileSync(path.join(work, "made.json"), "utf8"));
       assert.notEqual(d(["ps", "-q", "--filter", `label=bb.run=${made.run}`]).stdout.trim(), "", "vacuity: its container runs");
+      assert.ok(existsSync(path.join(made.tmp, "a-file")), "vacuity: its temp folder is there");
       p.kill(sig);
       const code = await Promise.race([gone, sleep(120_000).then(() => "still running")]);
       if (code === "still running") p.kill("SIGKILL");

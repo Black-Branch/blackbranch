@@ -16,13 +16,20 @@ import { join } from 'node:path';
 
 const empty = mkdtempSync(join(tmpdir(), 'no-browser-'));
 process.env.PLAYWRIGHT_BROWSERS_PATH = empty;
+// Playwright makes its profile and artifacts folders in the temp folder before it looks for the
+// browser, and keeps them when the launch fails: its temp folder is this test's own.
+const ownTmp = mkdtempSync(join(tmpdir(), 'no-browser-tmp-'));
+process.env.TMPDIR = ownTmp;
 process.env.STREAM_API_URL = 'http://stream-api.test';
 
 const { startYouTube } = await import('./youtube.js');
 const { createPlatformStarter } = await import('../lib/platformStarter.js');
 const { launchError } = await import('../lib/browser.js');
 
-test.after(() => rmSync(empty, { recursive: true, force: true }));
+test.after(() => {
+  rmSync(empty, { recursive: true, force: true });
+  rmSync(ownTmp, { recursive: true, force: true });
+});
 
 test('no browser in the image: startYouTube rejects within seconds with one line naming the missing browser', async () => {
   const t0 = Date.now();

@@ -77,11 +77,11 @@ for s in "${suites[@]}"; do
   echo "== suite: $s"
   case "$s" in
     stream-api|stream-ingest)
-      (cd "$tree/$s" && { [ -d node_modules ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error; } && node --test) || failed+=("$s") ;;
+      (cd "$tree/$s" && { [ -d node_modules ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error; } && npm test) || failed+=("$s") ;;
     web)
       (cd "$tree/web" && { [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error; } && with_memory_cap npm test) || failed+=("$s") ;;
     install)
-      (cd "$tree" && node --test install/) || failed+=("$s") ;;
+      (cd "$tree" && node tools/tmp-guard.mjs node --test install/) || failed+=("$s") ;;
     *) echo "public-suites: unknown suite $s" >&2; exit 2 ;;
   esac
 done

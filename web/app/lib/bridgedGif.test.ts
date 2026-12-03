@@ -1,6 +1,6 @@
 // A GIF picked in Discord's GIF picker reaches Matrix through Out Of Your Element as TEXT: body
 // `[GIF] <title> <direct media url>`, formatted_body `<blockquote>➿ <a href="<url>"><title></a></blockquote>`
-// (OOYE 3.7 message-to-event.js, the Klipy branch; no title = the bare url in both). Nothing is
+// (OOYE 3.8.3 message-to-event.js, the Klipy branch, as 3.7; no title = the bare url in both). Nothing is
 // uploaded to Matrix. bridgedGif() recognises exactly that, from a bridge ghost, on an allowlisted
 // host, for a media file — and nothing else — so the row can show the GIF instead of a bare link.
 // Run: node --test app/lib/bridgedGif.test.ts

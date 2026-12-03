@@ -1,7 +1,10 @@
 // The Admin Panel's link calls, made from INSIDE the bridge's container, where its as_token already is.
-// The bridge's link API answers only a page session sealed with that token (OOYE src/web/auth.js:
-// h3 useSession, password reg.as_token); this seals one with OOYE's own iron-webcrypto, for the one
-// call, and the token never leaves the container (the site never holds it). Run by the host
+// The bridge's link API answers only a page session sealed with that token (OOYE 3.8.3
+// src/web/web-utils.js useSession: h3 useSession, password reg.as_token + "2" — 3.7's was the token
+// alone, so a session sealed for one version is refused by the other); this seals one with OOYE's own
+// iron-webcrypto, for the one call, and the token never leaves the container (the site never holds it).
+// Its POSTs pass OOYE's cross-site guard (rejectCrossSiteRequest) because they send no Sec-Fetch-Site
+// or Origin and Node's fetch does not call itself Mozilla. Run by the host
 // (`blackbranch` discord_call), cwd /data beside registration.yaml:
 //
 //   node link.js link-space   <mxid> <guild> <space room>
@@ -55,7 +58,7 @@ async function main() {
   const iron = ooye("iron-webcrypto")
   const guild = args[0]
   const session = { id: randomUUID(), createdAt: Date.now(), data: { mxid, managedGuilds: [guild], userID: "0" } }
-  const sealed = await iron.seal(webcrypto, session, reg.as_token, { ...iron.defaults, ttl: TTL_MS })
+  const sealed = await iron.seal(webcrypto, session, `${reg.as_token}2`, { ...iron.defaults, ttl: TTL_MS })
   const port = Number(reg.socket) || 6693
   let res
   try {

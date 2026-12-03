@@ -1,0 +1,10 @@
+{
+  "exceptions": [
+    {
+      "finding": "osv/GHSA-mrhx-c7xc-m3w5/zod@3.25.76/lock:web/package-lock.json:node_modules/zod",
+      "reason": "zod 3 is installed only under the @atproto libraries (the Bluesky and stream.place sign-in), which accept no zod 4. Every answer those libraries validate comes through one fetch, web/app/lib/atprotoFetch.ts, which refuses JSON holding more than 1000 values before zod sees it; the largest honest answer holds under 200.",
+      "proof": "web/app/lib/atprotoHostileAnswers.test.ts, in the web suite on every push: a stand-in hostile server drives the real OAuth client and agent through the link and a post inside a child with a capped heap; each 512 kB answer that made the unguarded process hold about 1.7 GB is refused, about 17 MB is retained, and the test fails if the guard is removed or if zod stops failing on that shape. First run 2026-12-02 (commit f4ca6f05), then an independent review of every path into the libraries.",
+      "expires": "2027-03-01"
+    }
+  ]
+}

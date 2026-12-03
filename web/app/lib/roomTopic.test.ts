@@ -1,7 +1,7 @@
 // The room header's topic line (ROADMAP 24a slice 2, task 42): the room's own topic, never the
 // Discord bridge's bookkeeping. The defect: a bridged room's header read
 // "— #general Channel ID: … Guild ID: …", because the bridge (OOYE) writes its ids into the topic.
-// Fixtures are OOYE's own shapes (create-room.js convertNameAndTopic, v3.7) with made-up ids; the
+// Fixtures are OOYE's own shapes (create-room.js convertNameAndTopic, unchanged from v3.7 to v3.8.3) with made-up ids; the
 // bridge state is the shape it writes (install/fixtures/community/ooye-linked.json).
 // Run: node --test app/lib/roomTopic.test.ts
 import { test } from "node:test";

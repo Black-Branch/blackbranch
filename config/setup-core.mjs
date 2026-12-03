@@ -139,7 +139,7 @@ export const SETUP_CORE = [
     // The Discord side of Admin Panel → Site → Discord, step 1 (web DiscordBotStep shows these
     // steps). The token is pasted into that page and kept by the server, never a settings key, so
     // the steps fill no field. All three privileged intents, as OOYE's own setup asks ("enable all
-    // switches", scripts/setup.js at v3.7): the bundle's registration sets receive_presences false,
+    // switches", scripts/setup.js at v3.8.3): the bundle's registration sets receive_presences false,
     // so the gateway asks for Server Members and Message Content only (src/d2m/discord-client.js),
     // and those two are what the panel checks.
     id: 'discord', label: 'Discord', release: 'now',

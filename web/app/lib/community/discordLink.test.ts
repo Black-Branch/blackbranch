@@ -1,8 +1,9 @@
 // The panel's link calls to the Discord bridge. Two halves:
 //   • install/ooye/link.js, which runs INSIDE the bridge's container (the only place its as_token is):
 //     run here for real against a stand-in bridge, the session it sends opened with the bridge's own
-//     reader — h3 1.15's unsealSession with OOYE 3.7's config (iron-webcrypto 1.2.1, password
-//     reg.as_token, maxAge 365 days). The real bridge was asked too (the task 2.4 report).
+//     reader — h3 1.15's unsealSession with OOYE 3.8.3's config (src/web/web-utils.js: iron-webcrypto
+//     1.2.1, password reg.as_token + "2", maxAge 365 days; 3.7's password was the token alone). The
+//     real bridge was asked too (the task 2.4 report; again for 3.8.3, the bridge upgrade's report).
 //   • discordLink.ts, the site's side: the verb each call asks the host for, and the bridge's
 //     answers in plain words.
 // Run: env -u DATABASE_URL node --test app/lib/community/discordLink.test.ts
@@ -28,7 +29,7 @@ const CHANNEL = "100000000000000201";
 const MAX_AGE_S = 365 * 24 * 60 * 60;
 
 /** h3 1.15 unsealSession with OOYE's config: what the bridge does with the cookie. */
-async function bridgeReads(sealed: string, password = AS_TOKEN) {
+async function bridgeReads(sealed: string, password = `${AS_TOKEN}2`) {
   const s = await unseal(webcrypto, sealed, password, { ...defaults, ttl: MAX_AGE_S * 1e3 }) as { id: string; createdAt: number; data: Record<string, unknown> };
   if (Date.now() - (s.createdAt || Number.NEGATIVE_INFINITY) > MAX_AGE_S * 1e3) throw new Error("Session expired!");
   return s;
@@ -79,8 +80,10 @@ test("link.js: the session it sends is one the bridge's own reader opens, for th
     const s = await bridgeReads(cookie[1]!);
     assert.deepEqual(s.data, { mxid: MXID, managedGuilds: [GUILD], userID: "0" });
     assert.ok(!("password" in s.data), "never the bridge page's password: it would unlock the add-the-bot buttons");
-    // Sealed with the bridge's token and nothing else: another token cannot open it.
+    // Sealed with the bridge's password and nothing else: another token cannot open it, and neither can
+    // OOYE 3.7's password (the token alone), which this bridge no longer reads.
     await assert.rejects(bridgeReads(cookie[1]!, "b".repeat(64)));
+    await assert.rejects(bridgeReads(cookie[1]!, AS_TOKEN));
     // It lives five minutes, not the bridge's year: the seal's own expiry says so.
     const exp = Number(cookie[1]!.split("*")[5]);
     assert.ok(exp - Date.now() <= 5 * 60_000 + 1000 && exp - Date.now() > 4 * 60_000, String(exp - Date.now()));

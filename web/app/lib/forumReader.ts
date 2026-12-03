@@ -383,7 +383,8 @@ export function parseThread(rootRaw: RawEvent, related: RawEvent[], members: Map
 // <img> or a reaction's key. Reactions are never a source: a reaction-only custom emoji shows its
 // :shortcode: signed out (ReactionPicker MxcReactionKey). Without the homeserver's admin media API (the
 // site holds no admin credential) the site can know an upload's owner for ONE kind of sender: this
-// server's Discord bridge, which uploads every file it sends (OOYE 3.7's d2m, read in task 77's report).
+// server's Discord bridge, which uploads every file it sends (OOYE's d2m: read in 3.7 for task 77's report, and
+// again in 3.8.3, where matrix/file.js still does the upload itself and only how it fetches the file changed).
 // Which accounts are the bridge's is decided by the matcher built FROM the user pattern the bridge's
 // registration reports EXCLUSIVE (bridgeNamespace.ts bridgeTrust: our server AND that pattern; no
 // knowledge → no matcher → nothing served). So Discord-origin pictures and emoji are public, as their

@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -72,12 +72,18 @@ test('a real boot with no STREAM_API_URL exits non-zero and says why', () => {
   // cwd is an empty temp dir so dotenv finds no .env to fill the value in.
   const env = { ...process.env };
   delete env.STREAM_API_URL;
-  const r = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'index.js')], {
-    cwd: mkdtempSync(join(tmpdir(), 'ingest-boot-')),
-    env: { ...env, PLATFORMS: '', GADGET_ENABLED: '0' },
-    encoding: 'utf8',
-    timeout: 20000,
-  });
+  const cwd = mkdtempSync(join(tmpdir(), 'ingest-boot-'));
+  let r;
+  try {
+    r = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'index.js')], {
+      cwd,
+      env: { ...env, PLATFORMS: '', GADGET_ENABLED: '0' },
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
   assert.equal(r.status, 1, `expected exit 1, got ${r.status} (signal ${r.signal})\n${r.stderr}`);
   assert.match(r.stderr, /FATAL: STREAM_API_URL is not set/);
 });

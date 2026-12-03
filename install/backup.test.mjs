@@ -693,7 +693,7 @@ test("the box refuses loopback, link-local, the bundle's network and a rebinding
 test("install verification pass: a bucket that does not exist is said plainly, at once — not retried to the bound as 'does not answer'", () => {
   const tmp = mkdtempSync(path.join(tmpdir(), "bb-nobucket-"));
   try {
-    // restic 0.19.1 against a bucket that is not there (measured on a lab S3 gateway): it retries,
+    // restic 0.19.1 and 0.20.0 against a bucket that is not there (measured on a lab S3 gateway): it retries,
     // each line saying why, for as long as it is let; the box used to wait out its 60 s bound and
     // then report "the backup target does not answer".
     mkdirSync(path.join(tmp, "bin"));

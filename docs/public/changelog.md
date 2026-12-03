@@ -4,14 +4,44 @@ What each release changed. Every release is signed and listed, with its checksum
 <https://blackbranch.app/releases>. Black Branch is in **preview**: every release so far is a preview
 on the beta channel.
 
-## 0.1.0-preview.7, 2026-12-02
+## 0.1.0-preview.8, 2026-12-02
 
 Home becomes a grid you arrange yourself, payments and alerts come through an update, bans made on a
 platform reach your mods, and every piece of the install arrives ready-made and runs under an
-account of its own.
+account of its own. It is also a security release: Node, the WebSocket library and every third-party
+piece are on their current releases, and a server on 0.1.0-preview.5 applies it by itself at its
+quiet hour, never while you are live.
 
-0.1.0-preview.6 was tagged and never released. This release is that one plus a security update to
-the networking library the Bluesky and stream.place sign-in uses.
+0.1.0-preview.6 and 0.1.0-preview.7 were tagged and never released. This release is those plus the
+security updates below.
+
+Security and third-party updates:
+
+- **Node 26.13.1** runs the site, the chat service, the ingest service and the backup tool. The
+  Node in 0.1.0-preview.5 has a flaw in its built-in networking: one malformed reply from a server
+  a service had called could stop that service.
+- **The WebSocket library** in the chat and ingest services is 8.23.1. The one in 0.1.0-preview.5
+  let a flood of pings from one connection use up the service's memory.
+- **Linking stream.place:** a signed-in person who pointed the link at a server of their own could
+  make that server answer in a way that used up the site's memory. The site now refuses such an
+  answer.
+- **The Bluesky and stream.place sign-in** uses a current networking library.
+- **No package manager in what runs:** the site's, the chat service's, the ingest service's and the
+  Discord bridge's images no longer hold npm, npx, corepack or yarn. Nothing used them once the
+  image was built.
+- **Operating-system fixes in the images:** every image the project builds takes its distribution's
+  security updates as of the build, instead of waiting for the base image's next rebuild.
+- **Current releases underneath:** Caddy 2.11.9, cloudflared 2026.11.2, restic 0.20.0, Synapse
+  1.166.0 and the sign-in service 1.30.0. Your settings carry over unchanged. The sign-in service
+  draws its create-account form a new way; someone in the middle of creating an account while the
+  update runs starts that page again.
+- **The Discord bridge** is Out Of Your Element 3.8.3. The first time someone on your site sends,
+  reacts or types in a linked Discord server after the update, the bot sets its own nickname there
+  to "a Matrix user"; a nickname you gave it is replaced. Anyone signed in on the bridge's own page
+  signs in once more.
+- **Fixed in the bridge:** after each start, the first picture, avatar, emoji or sticker the bridge
+  copied from Discord failed, and kept failing until the next restart. Linking a server that has an
+  icon in **Admin Panel > Site > Discord** could fail for that reason.
 
 Install and updates: your server downloads every piece and builds nothing, and an update no longer
 loses a payment or an alert.

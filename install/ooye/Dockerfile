@@ -14,12 +14,12 @@
 #
 # Both base images are pinned by digest here, not at the release cut: the release's pin check reads
 # compose.yaml and install/Dockerfile only, and `node:22-alpine` moves.
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS build
+FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
 ARG OOYE_REPO=https://gitdab.com/cadence/out-of-your-element.git
-# Upstream tags are vX.Y (package.json says 3.7.0; the tag is v3.7).
-ARG OOYE_REF=v3.7
+# Upstream tags are the version with a v (package.json says 3.8.3; the tag is v3.8.3; a .0 is left off: v3.8).
+ARG OOYE_REF=v3.8.3
 # The tag's commit: a tag moved upstream fails the build instead of changing what is built.
-ARG OOYE_COMMIT=2430d60809f6fb914258a64ba07c735831c729b0
+ARG OOYE_COMMIT=b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6
 # git for the clone; the compiler only for a native module with no prebuilt binary for musl.
 RUN apk add --no-cache git python3 make g++
 RUN git clone --depth 1 --branch "$OOYE_REF" "$OOYE_REPO" /opt/ooye \
@@ -30,11 +30,24 @@ WORKDIR /opt/ooye
 # Production dependencies only. test/ stays: src/stdin.js requires test/data at start.
 RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean --force
 
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
+FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+# The image runs node and nothing else of Node's tooling: npm, npx, corepack and yarn stay in the build
+# stage (the bridge and the janitor start with node; the host command's `compose exec` calls node, cat
+# or sh). npm's own dependencies are what scanners would report against the image. apk, Alpine's own
+# package manager, stays. The build fails if any of them is still on the PATH.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-v* \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && for t in npm npx corepack yarn yarnpkg pnpm; do if command -v "$t"; then echo "$t is still in the image" >&2; exit 1; fi; done
+# Alpine's own fixes, as of the build: the pinned Node image is rebuilt less often than Alpine publishes
+# security updates (measured 2026-12-02: its OpenSSL was three fixes behind). The pre-release check
+# scans what was built. BB_BUILD_DAY keeps Docker from reusing an old day's result of this step
+# (tools/release.mjs image passes the day).
+ARG BB_BUILD_DAY=
+RUN : "updates as of ${BB_BUILD_DAY}" && apk upgrade --no-cache
 LABEL org.opencontainers.image.title="Out Of Your Element (Black Branch build)" \
       org.opencontainers.image.source="https://gitdab.com/cadence/out-of-your-element" \
-      org.opencontainers.image.version="3.7.0" \
-      org.opencontainers.image.revision="2430d60809f6fb914258a64ba07c735831c729b0" \
+      org.opencontainers.image.version="3.8.3" \
+      org.opencontainers.image.revision="b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.description="Out Of Your Element with Black Branch's files beside it; what is in it and under which license: /opt/blackbranch-ooye/NOTICE.md"
 COPY --from=build /opt/ooye /opt/ooye

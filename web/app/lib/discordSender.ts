@@ -43,7 +43,7 @@ type BridgeMatchers = {
  *  · `{{.}}` — mautrix-discord's `username_template`: the Discord user's numeric id.
  *  · `{{.Username}}` — Out Of Your Element, which has no template setting: a ghost is its
  *    `namespace_prefix` plus the Discord username lower-cased and cut to a-z 0-9 . _ = -
- *    (OOYE 3.7 user-to-mxid.js; a webhook's "webhook_<name>" and PluralKit's "_pk_<id>" too).
+ *    (OOYE 3.8.3 user-to-mxid.js, as 3.7; a webhook's "webhook_<name>" and PluralKit's "_pk_<id>" too).
  *  Any other placeholder is no template this file knows, so it yields no matcher. The settings
  *  layer (config/instance-schema.mjs, kind localpartTemplate) accepts exactly these two. */
 const PLACEHOLDER_FILLS: Record<string, string> = { "{{.}}": "[0-9]+", "{{.Username}}": "[a-z0-9._=-]+" };

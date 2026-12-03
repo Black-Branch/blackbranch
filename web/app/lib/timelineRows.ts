@@ -32,7 +32,7 @@ export function isVerificationEvent(e: MatrixEvent): boolean {
   return typeof msgtype === "string" && msgtype.startsWith(VERIFICATION);
 }
 
-/** The Discord bridge's own error notice (Out Of Your Element 3.7, m2d/event-dispatcher.js sendError):
+/** The Discord bridge's own error notice (Out Of Your Element 3.8.3, m2d/event-dispatcher.js sendError, as 3.7):
  *  posted into the room by the bridge's bot when it could not deliver a Discord message — above all
  *  when the person's bridged account is banned or timed out in that room — and carrying that message
  *  whole ("Original payload", which the sanitizer unwraps into plain text). Shown, it hands a banned

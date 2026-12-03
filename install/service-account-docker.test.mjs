@@ -17,7 +17,7 @@ const here = import.meta.dirname;
 const CI = process.env.CI === "true";
 const docker = spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
 const skip = docker ? false : CI ? assert.fail("docker is required in CI") : "docker not installed";
-const IMG = "node:26.11.1-trixie-slim";
+const IMG = "node:26.13.1-trixie-slim";
 const ID = `bb-t97-own-${process.pid}`;
 const PROJECT = `bbt97own${process.pid}`;
 const bb = readFileSync(path.join(here, "blackbranch"), "utf8");

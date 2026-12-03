@@ -14,5 +14,7 @@ The repository's own checks, generators and release tool. Run each from the repo
 | `check-migration-commit.mjs` | Fails when anything follows a migration's own `COMMIT`. |
 | `check-migration-numbers.mjs` | Fails on two migrations with one number, a missing number, a name the runner would skip, or a Doctor `SCHEMA_VERSION` that is not the highest. |
 | `release.mjs` | Cuts a signed release: the source tarball, the signed feed and the one-line installer; signs the same release again (`resign`) before its feed expires. |
+| `release-check.mjs` | The pre-release check: what a release ships (lockfiles, pins, alerts; then inside each built image: packages, Node, a Grype scan, behaviour tests) checked for one commit; `release.mjs cut` and `public-update.sh` refuse without its pass. Verdicts in `release-check-lib.mjs`, exceptions in `release-check-exceptions.json`, in-image scripts `release-check-*.cjs`. |
 | `secrets-scan.sh` | Scans a directory for secrets with gitleaks, pinned by version and checksum. |
+| `tmp-guard.mjs` | Runs a test suite in a temp folder of its own and removes it however the run ends; anything left in it fails the run, named. Every package's `npm test` goes through it. |
 | `public-suites.sh` | Runs every package's test suite the way CI does, with no production database in reach. |

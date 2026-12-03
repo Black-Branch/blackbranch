@@ -9,8 +9,10 @@
 #   3. `blackbranch update --apply C` (C's stream-api closes every viewer's socket): its health check fails and
 #      the box goes back to B and its data, and says so.
 #   4. (job from-published, a second fresh runner) the last PUBLISHED release, read from the live feed and
-#      checked with the project's key, installed with its own one-line installer, its first admin made, then
-#      updated to this candidate by its own updater: the jump real installs make. The candidate's images
+#      checked with the project's key, installed with its own one-line installer, its first admin made; offered
+#      E (C's break, above it), its own updater goes back to it by itself — its images, its homeserver schema,
+#      its admin, its sign-in pages; then updated to this candidate (D) by that same updater: the jump real
+#      installs make. The candidate's images
 #      are not published: the old updater pulls them by digest from the runner's own registry.
 # Every step is install/ci/release-candidate.sh, which runs the same way by hand on a throwaway machine.
 #
@@ -82,11 +84,13 @@ jobs:
 
   # The jump real installs make: the last PUBLISHED release (the live feed, its real tarball, its own
   # installer and updater, checked with the project's key) installed on a fresh runner, then updated to
-  # this candidate (D) by that release's own updater — its database to this one's.
+  # this candidate (D) by that release's own updater — its database to this one's. First that updater
+  # meets a release that fails its health check (E) and must go back to the published release by itself:
+  # the one way back the product has (it never moves to an older release after a good update).
   from-published:
     name: update the last published release to this candidate on a fresh runner
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       RC_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
@@ -112,15 +116,21 @@ jobs:
       - name: Prepare — a throwaway key, a local registry and feed, the third-party digests
         timeout-minutes: 10
         run: install/ci/release-candidate.sh prepare .
-      - name: Cut the candidate as D, above the published release (its images to the local registry)
+      - name: Cut E, broken on purpose, above the published release (its images to the local registry)
         timeout-minutes: 40
-        run: install/ci/release-candidate.sh cut D
+        run: install/ci/release-candidate.sh cut E
       - name: Install the published release with its own one-line installer
         timeout-minutes: 20
         run: install/ci/release-candidate.sh install-published
       - name: The published release runs, healthy, with its first admin
         timeout-minutes: 20
         run: install/ci/release-candidate.sh check-published
+      - name: Update the published release → E fails its health check, and its own updater goes back to it
+        timeout-minutes: 30
+        run: install/ci/release-candidate.sh rollback-to-published
+      - name: Cut the candidate as D, above E (its images to the local registry)
+        timeout-minutes: 40
+        run: install/ci/release-candidate.sh cut D
       - name: Update the published release → D, by its own updater
         timeout-minutes: 25
         run: install/ci/release-candidate.sh update-from-published

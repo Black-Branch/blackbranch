@@ -48,7 +48,9 @@ test('no satellite: a connected rig page takes the clip (kind kept); with none, 
   ws.send(JSON.stringify({ type: 'rig.hello', level: 4 }));
   await got('rig.welcome');
   assert.equal(sink.which(), 'rig');
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sink-')), 'x.mp3');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sink-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'x.mp3');
   fs.writeFileSync(file, 'ID3x');
   const p = sink.play(file, { sink: 'some-sink', kind: 'tts' });
   const f = await got('rig.play');

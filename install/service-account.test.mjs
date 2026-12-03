@@ -275,7 +275,7 @@ test("the doctor says which account the services run as, with what the boundary 
 // ── a real run: what a host account can reach (Docker; skipped without it outside CI) ─────────────
 const CI = process.env.CI === "true";
 const dockerOk = spawnSync("docker", ["compose", "version"], { stdio: "ignore" }).status === 0;
-const IMG = "node:26.11.1-trixie-slim";
+const IMG = "node:26.13.1-trixie-slim";
 const imageHere = dockerOk && spawnSync("docker", ["image", "inspect", IMG], { stdio: "ignore" }).status === 0;
 const realSkip = !dockerOk ? (CI ? false : "docker compose not installed") : process.getuid() === 0 ? "run as root: the check needs a host account that is not" : false;
 test("measured: a host account that is not root and not the services' uid cannot read a service's environment or walk into its files", { skip: realSkip }, async (t) => {

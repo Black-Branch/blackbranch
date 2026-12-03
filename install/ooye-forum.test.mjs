@@ -303,7 +303,7 @@ function bridgeDirs(hsPort) {
   db.exec(`CREATE TABLE "sim" ("user_id" TEXT NOT NULL, "username" TEXT NOT NULL, "sim_name" TEXT NOT NULL UNIQUE, "mxid" TEXT NOT NULL UNIQUE, PRIMARY KEY("user_id")) WITHOUT ROWID;`);
   db.prepare("INSERT INTO sim VALUES (?, ?, ?, ?)").run("200000000000000009", "known", "known", "@_ooye_known:example.test");
   db.prepare("INSERT INTO sim VALUES (?, ?, ?, ?)").run("200000000000000077", "casey", "casey", "@_ooye_casey:example.test");
-  // OOYE v3.7's own emoji table (src/db/orm-defs.d.ts), with one emoji the bridge already knows.
+  // OOYE v3.8.3's own emoji table (src/db/orm-defs.d.ts; as v3.7's), with one emoji the bridge already knows.
   db.exec(`CREATE TABLE "emoji" ("emoji_id" TEXT NOT NULL, "name" TEXT NOT NULL, "animated" INTEGER NOT NULL, "mxc_url" TEXT NOT NULL, PRIMARY KEY("emoji_id")) WITHOUT ROWID;`);
   db.prepare("INSERT INTO emoji VALUES (?, ?, ?, ?)").run("300000000000000001", "known", 0, "mxc://example.test/bridge-known");
   db.close();
@@ -343,6 +343,16 @@ const ask = async (base, p, body) => {
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   return { status: r.status, json: await r.json().catch(() => null) };
 };
+
+/** A child that has exited: asked to stop, and killed outright if it has not within 5 s. */
+function gone(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 5000);
+    child.once("exit", () => { clearTimeout(t); resolve(); });
+    try { child.kill("SIGTERM"); } catch { /* gone */ }
+  });
+}
 
 async function world(fn, extraEnv = {}) {
   const d = fakeDiscord(), g = gatewayServer(), h = fakeHomeserver();
@@ -396,7 +406,10 @@ async function world(fn, extraEnv = {}) {
     // already failed, whose own reason is the one to see.
     let stopErr = null;
     if (door) await stopped(door).catch((e) => { stopErr = e; try { door.p.kill("SIGKILL"); } catch { /* gone */ } });
-    for (const j of janitors) { try { j.kill("SIGTERM"); } catch { /* gone */ } }
+    // Each janitor has EXITED before its folder is removed: it removes its own socket as it stops, and
+    // a removal of the folder running at that moment stops part-way without an error (rmSync with
+    // force), leaving the folder behind (seen on CI 2026-12-02; reproduced on one core, 92 of 150).
+    await Promise.all(janitors.map(gone));
     for (const s of [d.srv, g.srv, h.srv]) await close(s);
     rmSync(b.dir, { recursive: true, force: true });
     if (stopErr && !failed) throw stopErr;

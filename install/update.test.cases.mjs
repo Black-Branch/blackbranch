@@ -48,10 +48,10 @@ const KEY = keyPair();
 const OTHER = keyPair();
 
 const IMAGES = {
-  postgres: `pgvector/pgvector:pg18@${D("1")}`, synapse: `ghcr.io/element-hq/synapse:v1.162.0@${D("2")}`,
-  mas: `ghcr.io/element-hq/matrix-authentication-service:1.26.0@${D("3")}`, caddy: `caddy:2.10.2-alpine@${D("4")}`,
-  cloudflared: `cloudflare/cloudflared:2025.9.1@${D("5")}`,
-  restic: `restic/restic:0.19.1@${D("7")}`, node: `node:26.11.1-trixie-slim@${D("8")}`, dockerfile: `docker/dockerfile:1@${D("9")}`,
+  postgres: `pgvector/pgvector:pg18@${D("1")}`, synapse: `ghcr.io/element-hq/synapse:v1.166.0@${D("2")}`,
+  mas: `ghcr.io/element-hq/matrix-authentication-service:1.30.0@${D("3")}`, caddy: `caddy:2.11.9-alpine@${D("4")}`,
+  cloudflared: `cloudflare/cloudflared:2026.11.2@${D("5")}`,
+  restic: `restic/restic:0.20.0@${D("7")}`, node: `node:26.13.1-trixie-slim@${D("8")}`, dockerfile: `docker/dockerfile:1@${D("9")}`,
   // The site's prebuilt image: a test registry's repository, tagged with the release.
   web: `localhost/blackbranch/web:1.2.0@${D("a")}`,
 };
@@ -102,7 +102,7 @@ test("the manifest's schema is strict: every field, and every image pinned by di
     [{ expires: "2026-09-01T00:00:00Z" }, "expires"], [{ security: "yes" }, "security"], [{ notes: "n".repeat(2001) }, "notes"],
     [{ postgresMajor: 18.5 }, "postgresMajor"], [{ source: { url: "../x.tar.gz", sha256: "a".repeat(64), size: 1 } }, "source.url"],
     [{ source: { url: "x.tar.gz", sha256: "A".repeat(64), size: 1 } }, "source.sha256"], [{ source: { url: "x.tar.gz", sha256: "a".repeat(64), size: 0 } }, "source.size"],
-    [{ images: { ...IMAGES, synapse: "ghcr.io/element-hq/synapse:v1.162.0" } }, "images.synapse"],
+    [{ images: { ...IMAGES, synapse: "ghcr.io/element-hq/synapse:v1.166.0" } }, "images.synapse"],
     [{ images: Object.fromEntries(Object.entries(IMAGES).filter(([k]) => k !== "dockerfile")) }, "images: no dockerfile"],
     [{ images: { ...IMAGES, extra: "caddy:2" } }, "images.extra"],
     [{ images: { ...IMAGES, web: `localhost:99999x/blackbranch/web@${D("a")}` } }, "images.web"],
@@ -147,8 +147,8 @@ test("pins: every third-party image in the Compose file and the Dockerfile is th
   }
   assert.deepEqual(pinProblems(compose, docker, { ...IMAGES, ...APP_IMAGES }), [], "the repo's own files, pinned, are consistent (stage names are not images)");
   assert.deepEqual(pinAppImages("services:\n  web:\n    image: blackbranch/web:${BB_RELEASE:-local}\n", APP_IMAGES).missing, ["stream-api", "stream-ingest", "backup", "ooye"], "a file that lacks one says which");
-  assert.match(pinProblems(read("compose.yaml"), docker, IMAGES).join("\n"), /ghcr\.io\/element-hq\/synapse:v1\.162\.0 is not pinned by digest/, "the repo itself pins tags only");
-  assert.match(pinProblems(compose, docker, { ...IMAGES, ...APP_IMAGES, caddy: `caddy:2.10.2-alpine@${D("b")}` }).join("\n"), /is not in the manifest/);
+  assert.match(pinProblems(read("compose.yaml"), docker, IMAGES).join("\n"), /ghcr\.io\/element-hq\/synapse:v1\.166\.0 is not pinned by digest/, "the repo itself pins tags only");
+  assert.match(pinProblems(compose, docker, { ...IMAGES, ...APP_IMAGES, caddy: `caddy:2.11.9-alpine@${D("b")}` }).join("\n"), /is not in the manifest/);
   assert.match(pinProblems(compose, docker.replace(/^# syntax=.*$/m, "# syntax=docker/dockerfile:1"), { ...IMAGES, ...APP_IMAGES }).join("\n"), /docker\/dockerfile:1 is not pinned by digest/, "the build's frontend is pinned too");
   assert.match(pinProblems(pinnedCompose(read("compose.yaml")), docker, IMAGES).join("\n"), /localhost\/blackbranch\/web:1\.2\.0@\S+ \(manifest\) is used by neither file/, "the site's image must be the one compose names");
 });
@@ -244,8 +244,8 @@ test("the release tool refuses a release that lacks one of the project's images:
     // A table without the size of an image the release runs (here Synapse's): refused, unless a test says so.
     writeFileSync(path.join(tree, "install/compose.yaml"), c);
     const sized = Object.fromEntries(Object.entries(digestTable("1.2.0")).map(([k, v]) => [k, typeof v === "object" ? v : { digest: v, size: 7 }]));
-    sized["ghcr.io/element-hq/synapse:v1.162.0"] = sized["ghcr.io/element-hq/synapse:v1.162.0"].digest;
-    assert.throws(() => cut(tree, out, "1.2.0", [], sized), (e) => /no size for ghcr\.io\/element-hq\/synapse:v1\.162\.0@sha256:2{64} \(the --digests table gives none\)/.test(String(e.stderr)));
+    sized["ghcr.io/element-hq/synapse:v1.166.0"] = sized["ghcr.io/element-hq/synapse:v1.166.0"].digest;
+    assert.throws(() => cut(tree, out, "1.2.0", [], sized), (e) => /no size for ghcr\.io\/element-hq\/synapse:v1\.166\.0@sha256:2{64} \(the --digests table gives none\)/.test(String(e.stderr)));
     assert.ok(!existsSync(out) || readdirSync(out).length === 0, "nothing written");
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
@@ -1741,8 +1741,12 @@ test("an interrupted release copy leaves the destination as it was or complete, 
     mkdirSync(fake);
     writeFileSync(path.join(fake, "rsync"), '#!/bin/bash\nPATH=/usr/bin:/bin rsync --exclude=/stream-api/ "$@"\nkill -KILL $PPID\n', { mode: 0o755 });
     writeFileSync(path.join(fake, "mv"), '#!/bin/bash\nPATH=/usr/bin:/bin mv "$@"; rc=$?\n[ "$2" = "$FAKE_MV_AT" ] && kill -"$FAKE_MV_SIG" $PPID\nexit $rc\n', { mode: 0o755 });
+    // A copy killed with SIGKILL cannot remove its own temp file (its change list): its temp folder is
+    // this test's, so the file goes with `work` and not into the machine's /tmp on every run.
+    const tmp = path.join(work, "tmp");
+    mkdirSync(tmp);
     const copy = (env = {}, withFakes = true) => spawnSync("bash", [script, tree, dest], { encoding: "utf8",
-      env: { ...process.env, PATH: withFakes ? `${fake}:/usr/bin:/bin` : process.env.PATH, ...env } });
+      env: { ...process.env, TMPDIR: tmp, PATH: withFakes ? `${fake}:/usr/bin:/bin` : process.env.PATH, ...env } });
     const others = () => readdirSync(releases).filter((f) => f !== "1.1.0");
     // 1. Killed mid-copy (SIGKILL: no trap runs). The release is untouched; a hidden staging folder may remain.
     let r = copy({ FAKE_MV_AT: "-" });

@@ -1,6 +1,8 @@
 // A Discord GIF that the bridge sent as a link.
 //
-// Out Of Your Element (3.7, message-to-event.js, its Klipy branch) never uploads a GIF picked in
+// Out Of Your Element (3.8.3, message-to-event.js, its Klipy branch; the same shape as 3.7, and since
+// 3.8 only while the Discord server's link previews are on in the bridge, its default: with them off
+// the GIF arrives as an ordinary link and is shown as one) never uploads a GIF picked in
 // Discord's picker: it sends an m.text whose body is `[GIF] <title> <direct media url>` and whose
 // formatted_body is `<blockquote>➿ <a href="<url>"><title></a></blockquote>` (no title: the bare
 // url in both). Shown as written that is a bare link, because an .mp4 has no page tags to unfurl.

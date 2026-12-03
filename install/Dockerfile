@@ -4,10 +4,19 @@
 # same image for every install: tools/release.mjs image builds them once and publishes them, a
 # release names each by digest and the box pulls it; only a checkout builds them on the box.
 # Base images are pinned by tag here; a release pins them by digest.
-ARG NODE_IMAGE=node:26.11.1-trixie-slim
+ARG NODE_IMAGE=node:26.13.1-trixie-slim
 
 FROM ${NODE_IMAGE} AS base
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NPM_CONFIG_UPDATE_NOTIFIER=false
+# The distribution's own fixes, as of the build: an upstream image is rebuilt less often than Debian
+# publishes security updates (measured 2026-12-02: every base here was behind on packages with a
+# fix out). The pre-release check scans what was built, so a release says which versions it holds.
+# BB_BUILD_DAY: Docker keeps this step's result for as long as its text is the same, so without it a
+# later release would reuse an old day's updates. tools/release.mjs image passes the day; a build
+# without it (a checkout) takes the updates of the day its cache was made.
+ARG BB_BUILD_DAY=
+RUN : "updates as of ${BB_BUILD_DAY}" \
+ && apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 # The services' own account (task 97): uid and gid 60790, which no login account has (the base image's
 # `node`, uid 1000, is on most servers the first person's account, and an account with a running
 # process's uid can read its environment). Compose runs each service as .env's BB_APP_UID (60790; a
@@ -17,15 +26,35 @@ RUN groupadd -g 60790 blackbranch \
  && mkdir -p /home/blackbranch && chown 60790:60790 /home/blackbranch && chmod 700 /home/blackbranch
 WORKDIR /app
 
+# ── runtime ─────────────────────────────────────────────────────────────────────────────────
+# What the services' images are built on: base without the package manager. Nothing in an install
+# runs npm, npx, corepack or yarn after the build (the services start with node; every compose
+# command, health check and host-command `compose exec`/`run` calls node, sh or a script), and the base
+# image's npm carries its own dependencies, which scanners report against every image holding it. So
+# npm runs only in the stages that install dependencies (FROM base) and the images run FROM here. The
+# build fails if any of the tools is still on the PATH (a newer base image that adds one).
+FROM base AS runtime
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-v* \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && for t in npm npx corepack yarn yarnpkg pnpm; do if command -v "$t"; then echo "$t is still in the image" >&2; exit 1; fi; done
+
 # ── backup ──────────────────────────────────────────────────────────────────────────────────
 # Kept ahead of the app stages: a builder without BuildKit builds every stage before its target.
 # The Postgres image is the database's own, so pg_dump/pg_restore match the server, and its server
 # binaries run the scratch database `restore --verify` loads a snapshot into. restic is one static
 # binary; node (with libatomic, which the official build needs) judges the restored copy; ssh is
 # for an SFTP target. The scripts are not baked in: run.sh is mounted from the release.
-FROM restic/restic:0.19.1 AS restic
+FROM restic/restic:0.20.0 AS restic
 FROM pgvector/pgvector:pg18 AS backup
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-client libatomic1 \
+# The distribution's fixes as of the build (see base), except Postgres's own packages: those stay the
+# database image's, so the tools here are the server's exact version; a fix to Postgres itself
+# arrives with upstream's image.
+ARG BB_BUILD_DAY=
+RUN : "updates as of ${BB_BUILD_DAY}" \
+ && apt-get update \
+ && apt-mark hold $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql*' 'libpq*' | awk '$1 == "ii" { print $2 }') \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends openssh-client libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=base /usr/local/bin/node /usr/local/bin/node
@@ -40,9 +69,12 @@ COPY install/licences/NOTICE.md /usr/share/licenses/blackbranch/NOTICE.md
 ENTRYPOINT ["bash", "/bb-backup/run.sh"]
 
 # ── stream-api ──────────────────────────────────────────────────────────────────────────────
-FROM base AS stream-api
+FROM base AS stream-api-deps
 COPY stream-api/package.json stream-api/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error
+
+FROM runtime AS stream-api
+COPY --from=stream-api-deps /app/node_modules ./node_modules
 COPY stream-api/ ./
 COPY LICENSE /app/LICENSE
 LABEL org.opencontainers.image.source="https://github.com/Black-Branch/blackbranch" \
@@ -60,14 +92,18 @@ CMD ["node", "index.js"]
 # falls back to one (platforms/kick.js): without it YouTube cannot be read at all. So the image
 # carries Playwright's headless Chromium shell — the browser `headless: true` launches — at the
 # revision the lockfile's Playwright names (npm's postinstall download is skipped; this one is
-# explicit, with the system libraries it needs via --with-deps). It lives in /ms-playwright,
-# readable by the account the service runs as.
-FROM base AS stream-ingest
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# explicit, with the system libraries it needs via --with-deps, so it runs in the image itself, with
+# the lockfile's own Playwright command and node — no npx). It lives in /ms-playwright, readable by
+# the account the service runs as.
+FROM base AS stream-ingest-deps
 COPY stream-ingest/package.json stream-ingest/package-lock.json ./
-RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --omit=dev --no-audit --no-fund --loglevel=error \
- && npx --no-install playwright install --with-deps --only-shell chromium \
- && rm -rf /var/lib/apt/lists/* /root/.npm
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --omit=dev --no-audit --no-fund --loglevel=error
+
+FROM runtime AS stream-ingest
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+COPY --from=stream-ingest-deps /app/node_modules ./node_modules
+RUN node_modules/.bin/playwright install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/*
 COPY stream-ingest/ ./
 COPY LICENSE /app/LICENSE
 LABEL org.opencontainers.image.source="https://github.com/Black-Branch/blackbranch" \
@@ -95,7 +131,7 @@ RUN npx --no-install next build \
  && test -f .next/standalone/server.js \
  && rm -rf .next/standalone/.next/cache
 
-FROM base AS web
+FROM runtime AS web
 WORKDIR /app
 COPY --from=web-build /src/web/.next/standalone ./
 COPY --from=web-build /src/web/.next/static ./.next/static

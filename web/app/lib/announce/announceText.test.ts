@@ -10,8 +10,10 @@ import {
 
 const FACTS = { streamer: "Casey", title: "Tuesday news", platforms: ["Twitch", "YouTube"], link: "https://site.test", site: "Casey's place" };
 
-// The bridge's own pattern for a written mention (OOYE 3.7 m2d/converters/event-to-message.js
-// checkWrittenMentions): its first match of "room" is what becomes @everyone on Discord.
+// The bridge's own pattern for a written mention (OOYE 3.8.3 m2d/converters/event-to-message.js
+// checkWrittenMentions, the pattern unchanged since 3.7): its first match of "room" is what becomes
+// @everyone on Discord (the channel's mention role, when a server set one). Since 3.8 a written
+// "@room" is ignored when m.mentions is there without room: the quiet body's `m.mentions: {}`.
 const OOYE_WRITTEN = /(?:^|[^"[<>/A-Za-z0-9])@([A-Za-z][A-Za-z0-9._[\]()-]+):?/;
 const bridgePings = (body: string) => OOYE_WRITTEN.exec(body)?.[1] === "room";
 

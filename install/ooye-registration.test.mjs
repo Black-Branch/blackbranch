@@ -87,6 +87,9 @@ test("the rendered registration is JSON with the two tokens, the bot token, the 
     assert.equal(reg.sender_localpart, "_ooye_bot"); assert.ok(reg.sender_localpart.startsWith(reg.ooye.namespace_prefix));
     assert.equal(reg.ooye.server_name, "example.test"); assert.equal(reg.receive_ephemeral, true);
     assert.ok(reg.ooye.max_file_size > 0); assert.deepEqual(reg.ooye.invite, []);
+    // True: Synapse refuses a streamed upload, and with false OOYE switches it on and saves the file,
+    // which fails on the read-only mount and fails that upload (ooye-upload-docker.test.mjs runs it).
+    assert.equal(reg.ooye.content_length_workaround, true);
     // The bridge page's own "add the bot" actions are locked by a password nobody is shown.
     assert.equal(reg.ooye.web_password, createHash("sha256").update(`ooye web_password\n${env.OOYE_AS_TOKEN}`).digest("hex"));
     // The namespace: the bridge's accounts on this server, a dot a dot.
@@ -106,6 +109,18 @@ test("the rendered registration is JSON with the two tokens, the bot token, the 
     assert.equal(statSync(path.join(h, "rendered/ooye")).mode & 0o777, 0o700);
     assert.match(out, /rendered\/ooye\/registration\.yaml: written · rendered\/synapse\/appservice-ooye\.yaml: written/);
     for (const f of [BRIDGE, SYNAPSE_COPY]) assert.equal(countLiterals(file(h, f), loadConfig()), 0, `${f}: an owner literal`);
+    // An install rendered before the setting was true: its next render rewrites the bridge's file with
+    // the same tokens (a changed token would cut the bridge off the homeserver), Synapse's copy untouched.
+    const synBefore = file(h, SYNAPSE_COPY);
+    writeFileSync(path.join(h, BRIDGE), file(h, BRIDGE).replace('"content_length_workaround":true,', '"content_length_workaround":false,'));
+    assert.match(file(h, BRIDGE), /"content_length_workaround":false,/);
+    const again = runRender(h);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /rendered\/ooye\/registration\.yaml: written · rendered\/synapse\/appservice-ooye\.yaml: unchanged/);
+    const after = JSON.parse(file(h, BRIDGE));
+    assert.equal(after.ooye.content_length_workaround, true);
+    assert.deepEqual(after, reg);
+    assert.equal(file(h, SYNAPSE_COPY), synBefore);
   } finally { rmSync(h, { recursive: true, force: true }); }
 });
 

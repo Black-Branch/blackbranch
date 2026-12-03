@@ -18,15 +18,18 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let importSeq = 0;
 // Module state (tokens, seeded flag) is bound at import — each test gets a
 // fresh instance via a cache-busting specifier.
+const made = [];
+test.after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 async function freshModule({ env, stateFile } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'twtok-'));
+  made.push(dir);
   const statePath = join(dir, 'twitch-token.json');
   if (stateFile) writeFileSync(statePath, JSON.stringify(stateFile));
   process.env.TWITCH_OAUTH_TOKEN = env?.access ?? 'seed-access';

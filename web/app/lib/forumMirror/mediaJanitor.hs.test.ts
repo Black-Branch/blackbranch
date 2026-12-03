@@ -64,7 +64,16 @@ async function janitor(reader: string, token: string, fn: (ask: (b: unknown) => 
     await fn(ask);
     assert.doesNotMatch(out, new RegExp(escape(token)), "its log never carries the token");
   } finally {
-    child.kill("SIGTERM");
+    // The janitor has EXITED before its folder is removed: it removes its own socket as it stops, and a
+    // removal of the folder running at that moment stops part-way without an error (rmSync with force),
+    // leaving the folder behind (seen on CI 2026-12-02).
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(() => child.kill("SIGKILL"), 5000);
+        child.once("exit", () => { clearTimeout(t); resolve(); });
+        child.kill("SIGTERM");
+      });
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 }

@@ -91,6 +91,6 @@ test("W7: CI boots the throwaway homeserver and runs the homeserver suite with H
   const job = ci.slice(at, end);
   assert.match(job, /throwaway\.sh services/);
   assert.match(job, /throwaway\.sh hs-test-env/);
-  assert.match(job, /HS_TEST_REQUIRED=1 node --test --test-force-exit "app\/\*\*\/\*\.hs\.test\.ts"/);
+  assert.match(job, /HS_TEST_REQUIRED=1 node \.\.\/tools\/tmp-guard\.mjs node --test --test-force-exit "app\/\*\*\/\*\.hs\.test\.ts"/);
   assert.ok(readdirSync(dirname(fileURLToPath(import.meta.url))).some((f) => f.endsWith(".hs.test.ts")), "no homeserver suite to run");
 });

@@ -12,7 +12,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test",
+    "test": "node ../tools/tmp-guard.mjs node --test",
     "lint": "eslint --max-warnings 0",
     "check:orphans": "node ../tools/check-orphans.mjs stream-api",
     "check:owner-literals": "node ../tools/check-owner-literals.mjs stream-api",
@@ -25,11 +25,16 @@
     "obs-websocket-js": "^5.0.8",
     "pg": "^8.11.3",
     "socket.io-client": "^4.8.3",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",
     "globals": "^17.10.0"
+  },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "$ws"
+    }
   }
 }

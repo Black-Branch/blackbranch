@@ -38,8 +38,8 @@ The same list is in the images themselves: `/usr/share/licenses/blackbranch/NOTI
 - **License:** GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`).
   Copyright Cadence and its contributors. The license text is the file `COPYING` at the root of its
   source, and it stays in the image at `/opt/ooye/COPYING`.
-- **Source:** <https://gitdab.com/cadence/out-of-your-element>, tag `v3.7`, commit
-  `2430d60809f6fb914258a64ba07c735831c729b0`.
+- **Source:** <https://gitdab.com/cadence/out-of-your-element>, tag `v3.8.3`, commit
+  `b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6`.
   - The bridge's image is built from exactly that commit. `install/ooye/Dockerfile` refuses to build
     if the tag names any other.
   - The image carries that source whole at `/opt/ooye`. It is JavaScript, so what runs is the source.

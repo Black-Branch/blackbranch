@@ -31,15 +31,21 @@
 #                                         install/release-key.pub (the project's key): the newest
 #                                         published release, not expired, and its one-line installer,
 #                                         whose stamp must be that release's (and its .sig, when served)
-#   release-candidate.sh cut D            this tree (A's) as D, a version above the published one
+#   release-candidate.sh cut E            this tree with C's break as E, above the published release and
+#                                         below D
 #   release-candidate.sh install-published   the published installer exactly as a person pipes it, told
 #                                         to trust the throwaway key and to read this feed
 #   release-candidate.sh check-published  the published release runs, healthy, with its first admin
+#   release-candidate.sh rollback-to-published   blackbranch update --apply E, by the PUBLISHED release's
+#                                         own updater: E fails its health check and the box is back on
+#                                         the published release by itself — its images, the homeserver's
+#                                         schema from before, the admin signing in, the sign-in pages
+#   release-candidate.sh cut D            this tree (A's) as D, a version above E
 #   release-candidate.sh update-from-published   blackbranch update --apply D, by the PUBLISHED release's
 #                                         own updater → the box runs D, healthy, the admin signs in
 #   release-candidate.sh usage start|report   peak memory in use and the least disk free, sampled
 #   release-candidate.sh versions         the three versions (from RC_TAG: v1.2.3 → 1.2.3-ci.1 …)
-#   release-candidate.sh version A|B|C|D  one of them (D: once the published step has run)
+#   release-candidate.sh version A|B|C|D|E   one of them (D, E: once the published step has run)
 #   release-candidate.sh logs             what to read when a step failed
 #
 # Everything lives in RC_WORK (default $RUNNER_TEMP/bb-rc): the key, the trees, the feed, the logs.
@@ -71,7 +77,7 @@ ADMIN=rcadmin
 # closed it too failed at "not every service became healthy" (stream-ingest restarting), not at the
 # probe — found on the first full run of this rehearsal.
 WS_ANCHOR="    ws.internal = Boolean(req && req.headers && isInternalUpgrade(req.headers));"
-WS_BREAK="    if (!ws.internal) { ws.close(1011, 'release candidate C: broken on purpose'); return; }"
+WS_BREAK="    if (!ws.internal) { ws.close(1011, 'release candidate C/E: broken on purpose'); return; }"
 MARKER_FILE=install/ci/RC-MARKER
 
 say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -94,24 +100,35 @@ versions() {
 # D — the candidate as the update a published install receives: the tag's fourth pre-release when that
 # is above the published release, else one just above it (a run by hand rehearses 0.0.0, which is not):
 # <published>.ci.4 for a pre-release, X.Y.(Z+1)-ci.4 for a final one.
-version_d() { # version_d <published version>
+version_d() { version_above "$1" 4; } # version_d <published version>
+# E — the broken release the published install is offered first: the same rule with ci.3, so it lies
+# between the published release and D (D must still be newer once the box is back on the published one).
+version_e() { # version_e <published version>
+  local e d cmp; e=$(version_above "$1" 3); d=$(version_d "$1")
+  cmp="$(dirname "${BASH_SOURCE[0]}")/../update/release.mjs"
+  if ! { [ "$(node "$cmp" compare "$e" "$1")" = 1 ] && [ "$(node "$cmp" compare "$d" "$e")" = 1 ]; }; then
+    die "E ($e) is not between the published release ($1) and D ($d)"
+  fi
+  echo "$e"
+}
+version_above() { # version_above <published version> <n>
   local v sep=- tag="${RC_TAG:-}" t x y z
   t="${tag#v}"
   if [ -n "$tag" ] && [ "$tag" != "$t" ] && [[ "$t" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-[0-9a-z-]+(\.[0-9a-z-]+)*)?$ ]]; then
     [[ "$t" == *-* ]] && sep=.
-    v="$t${sep}ci.4"
+    v="$t${sep}ci.$2"
     if [ "$(node "$(dirname "${BASH_SOURCE[0]}")/../update/release.mjs" compare "$v" "$1")" = 1 ]; then echo "$v"; return 0; fi
   fi
-  if [[ "$1" == *-* ]]; then echo "$1.ci.4"
-  else IFS=. read -r x y z <<<"$1"; echo "$x.$y.$((z + 1))-ci.4"; fi
+  if [[ "$1" == *-* ]]; then echo "$1.ci.$2"
+  else IFS=. read -r x y z <<<"$1"; echo "$x.$y.$((z + 1))-ci.$2"; fi
 }
 version_of() { # version_of A|B|C|D
   local a b c; read -r a b c <<<"$(versions)"
   case "$1" in
     A) echo "$a" ;; B) echo "$b" ;; C) echo "$c" ;;
-    D) [ -s "$W/published/version" ] || die "run the published step first: D's version is above the published release's"
-       version_d "$(cat "$W/published/version")" ;;
-    *) die "a release is A, B, C or D" ;;
+    D|E) [ -s "$W/published/version" ] || die "run the published step first: $1's version is above the published release's"
+       if [ "$1" = D ]; then version_d "$(cat "$W/published/version")"; else version_e "$(cat "$W/published/version")"; fi ;;
+    *) die "a release is A, B, C, D or E" ;;
   esac
 }
 
@@ -210,6 +227,10 @@ prepare() {
   rm -rf "$W/tree-A"; mkdir -p "$W/tree-A"
   rsync -a --exclude=.git/ --exclude=node_modules/ --exclude=.next/ "$src/" "$W/tree-A/"
   cp "$W/key/release-key.pub" "$W/tree-A/install/release-key.pub"
+  # The tool that cuts the rehearsal's releases sits in a tree still holding the project's key: a cut
+  # from --tree is refused with the key of the tool's own tree, so the project's key never signs one.
+  rm -rf "$W/tool"; mkdir -p "$W/tool"
+  rsync -a --exclude=node_modules/ "$src/tools" "$src/install" "$W/tool/"
   info "tree: $W/tree-A ($(find "$W/tree-A" -type f | wc -l) files), trusting $(cat "$W/key/release-key.pub")"
 
   say "The test domain resolves to this machine"
@@ -239,9 +260,24 @@ prepare() {
   while IFS= read -r ref; do docker image rm "$ref" >/dev/null 2>&1 || true; done < <(node -e 'for (const [k, v] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")))) console.log(`${k}@${v.digest}`)' "$W/digests.json")
 }
 
+# forget_image <repo> <version> <digest> — a pushed image of ours off this machine, so the box must pull
+# it. Except one a release installed here already runs (its compose.yaml, or one under releases/, names
+# the digest): on Docker's classic image store (Docker 28, the public runner) an unchanged image builds to
+# the same digest, and removing the new tag alone also drops every digest name of that image in the
+# same repository — the very name the box runs it by (…/stream-api:A@sha256:X), and its updater then
+# stops on "this server's stream-api image is not here". Kept, the box finds it present, as a real box
+# does when a release reuses an unchanged image. (The containerd store, Docker 29, gives each build its
+# own digest: nothing is kept there.)
+forget_image() {
+  if box grep -qsF "@$3" "$BOX/compose.yaml" || box grep -rqsF --include=compose.yaml "@$3" "$BOX/releases"; then
+    info "${1##*/}: the same image as a release installed here runs ($3): kept on this machine"; return 0
+  fi
+  docker image rm "$1:$2" >/dev/null 2>&1 || true
+  if docker image inspect "$1@$3" >/dev/null 2>&1; then docker image rm "$1@$3" >/dev/null 2>&1 || true; fi
+}
 # release_images <which> — the release's own images, built from its tree, pushed to the local registry (their
-# digests and sizes added to the digests table cut reads), then removed from this machine: an install
-# or an update here must PULL them, as a real box does.
+# digests and sizes added to the digests table cut reads), then removed from this machine (forget_image):
+# an install or an update here must PULL them, as a real box does.
 release_images() {
   local which="$1" v t0 n r d out
   v=$(version_of "$which")
@@ -260,8 +296,7 @@ release_images() {
     out=$(curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
       "http://127.0.0.1:$REGISTRY_PORT/v2/${r#localhost:"$REGISTRY_PORT"/}/manifests/$v" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p')
     [ "$out" = "$d" ] || die "$r:$v is $out in the registry, not $d"
-    docker image rm "$r:$v" >/dev/null 2>&1 || true
-    if docker image inspect "$r@$d" >/dev/null 2>&1; then docker image rm "$r@$d" >/dev/null 2>&1 || true; fi
+    forget_image "$r" "$v" "$d"
     [ "$n" != web ] || echo "$d" > "$W/web-digest-$which"
   done
   [ "$which" != A ] || cp "$W/web-digest-A" "$W/web-digest"
@@ -269,18 +304,21 @@ release_images() {
 
 # ── cut ──────────────────────────────────────────────────────────────────────────────────────
 # make_tree B|C — B: A's tree and one changed file; C: B's tree with stream-api's socket broken.
+# E: A's tree with C's break, for the published install (its updater runs THIS tree's `blackbranch health`
+# once it has switched — install_files puts the new release's host command in place first — so the
+# same WebSocket probe fails it).
 make_tree() {
   local which="$1" from n
-  case "$which" in A) return 0 ;; B|D) from=A ;; C) from=B ;; *) die "a release is A, B, C or D" ;; esac
+  case "$which" in A) return 0 ;; B|D|E) from=A ;; C) from=B ;; *) die "a release is A, B, C, D or E" ;; esac
   [ -d "$W/tree-$from" ] || make_tree "$from"
   rm -rf "$W/tree-$which"; cp -a "$W/tree-$from" "$W/tree-$which"
   case "$which" in
     B) printf 'release candidate rehearsal: tree B (%s)\n' "$(version_of B)" > "$W/tree-B/$MARKER_FILE" ;;
-    C)
-      n=$(grep -cxF "$WS_ANCHOR" "$W/tree-C/stream-api/ws-hub.js" || true)
-      [ "$n" = 1 ] || die "stream-api/ws-hub.js has $n lines \"$WS_ANCHOR\" (expected 1): release C cannot be broken where the health check looks — update WS_ANCHOR"
-      WS_BREAK="$WS_BREAK" awk -v a="$WS_ANCHOR" '{ print } $0 == a { print ENVIRON["WS_BREAK"] }' "$W/tree-B/stream-api/ws-hub.js" > "$W/tree-C/stream-api/ws-hub.js"
-      [ "$(grep -cxF "$WS_BREAK" "$W/tree-C/stream-api/ws-hub.js")" = 1 ] || die "release C's break did not apply" ;;
+    C|E)
+      n=$(grep -cxF "$WS_ANCHOR" "$W/tree-$which/stream-api/ws-hub.js" || true)
+      [ "$n" = 1 ] || die "stream-api/ws-hub.js has $n lines \"$WS_ANCHOR\" (expected 1): release $which cannot be broken where the health check looks — update WS_ANCHOR"
+      WS_BREAK="$WS_BREAK" awk -v a="$WS_ANCHOR" '{ print } $0 == a { print ENVIRON["WS_BREAK"] }' "$W/tree-$from/stream-api/ws-hub.js" > "$W/tree-$which/stream-api/ws-hub.js"
+      [ "$(grep -cxF "$WS_BREAK" "$W/tree-$which/stream-api/ws-hub.js")" = 1 ] || die "release $which's break did not apply" ;;
   esac
 }
 cut_release() {
@@ -293,7 +331,8 @@ cut_release() {
   prev=$(stat -c %Y "$W/feed/stable.json" 2>/dev/null || echo 0)
   while [ "$(date +%s)" -le "$prev" ]; do sleep 1; done
   say "Cutting release $which ($v)"
-  node "$W/tree-$which/tools/release.mjs" cut --version "$v" --channel stable --key "$W/key/release-signing.key" --out "$W/feed" \
+  [ -f "$W/tool/tools/release.mjs" ] || die "run prepare first (no $W/tool)"
+  node "$W/tool/tools/release.mjs" cut --version "$v" --channel stable --key "$W/key/release-signing.key" --out "$W/feed" \
     --tree "$W/tree-$which" --digests "$W/digests.json" --web-image "$WEB_REPO" --base-url "$FEED" \
     --notes "Release candidate rehearsal: release $which." | sed 's/^/   /'
   node "$W/tree-$which/tools/release.mjs" verify --feed "$W/feed/stable.json" --key "$W/key/release-key.pub" | sed 's/^/   /'
@@ -360,6 +399,13 @@ check_install() {
   [ "$out" = "$WEB_REPO:$a@$(cat "$W/web-digest")" ] || die "web runs $out, not the release's pinned image"
   expect_pinned "$a" A
   info "the site, stream-api and stream-ingest run the release's pinned images, pulled from the registry"
+  for n in stream-api stream-ingest web; do
+    # shellcheck disable=SC2016 # sh inside the container, not this shell
+    out=$(box docker compose --project-directory "$BOX" exec -T "$n" sh -c 'for t in npm npx corepack yarn yarnpkg pnpm; do command -v "$t" || true; done') \
+      || die "could not look inside $n's container"
+    [ -z "$out" ] || die "$n's image holds a package manager: $out"
+  done
+  info "no npm, npx, corepack or yarn in the site's, stream-api's or stream-ingest's image"
 
   say "The setup page and the homeserver answer"
   page_has "https://$DOMAIN/setup" "$SITE_NAME" || die "https://$DOMAIN/setup does not answer with the site's name"
@@ -473,7 +519,7 @@ published() {
 install_published() {
   local pv t0 rc=0
   pv=$(cat "$W/published/version" 2>/dev/null) || die "run the published step first"
-  [ -s "$W/feed/stable.json" ] || die "cut D first: the box reads this feed as soon as it is installed"
+  [ -s "$W/feed/stable.json" ] || die "cut E first: the box reads this feed as soon as it is installed"
   [ ! -e "$BOX/.env" ] || die "$BOX already holds an install: this runs on a fresh machine only"
   say "The published $pv installer, as a person pipes it — trusting the throwaway key, reading this feed"
   t0=$(date +%s)
@@ -495,6 +541,59 @@ check_published() {
   [ "$(env_of BB_UPDATE_CHANNEL)" = stable ] || die ".env BB_UPDATE_CHANNEL is not stable (the channel D is cut on)"
   first_admin
   expect_health admin
+  # The homeserver's schema before any update: after a rollback it must be this again (the snapshot).
+  synapse_schema > "$W/published/synapse-schema" || die "could not read the homeserver's schema version"
+  info "the homeserver's database schema: $(cat "$W/published/synapse-schema")"
+}
+synapse_schema() { # the version Synapse's database is at (its schema_version row)
+  local v
+  v=$(box docker compose --project-directory "$BOX" exec -T postgres psql -U postgres -d synapse -qAt -c 'SELECT version FROM schema_version' 2>/dev/null) || return 1
+  [[ "$v" =~ ^[0-9]{1,4}$ ]] || return 1
+  printf '%s\n' "$v"
+}
+# expect_compose_images <never> — every running container of the install's compose project runs an image
+# its compose.yaml names (with .env's release filled in), and none is release <never>'s. Found by the
+# project's label, not `compose ps`: a service only the newer release has (an orphan to the older
+# compose.yaml) is still seen.
+expect_compose_images() {
+  local want cid img n=0 project
+  want=$(box docker compose --project-directory "$BOX" config --images 2>/dev/null) || die "docker compose config --images failed"
+  project=$(env_of COMPOSE_PROJECT_NAME || true); project="${project:-$(basename "$BOX")}"
+  for cid in $(box docker ps -q --filter "label=com.docker.compose.project=$project"); do
+    img=$(box docker inspect -f '{{.Config.Image}}' "$cid")
+    grep -qxF -- "$img" <<<"$want" || die "a container runs $img, which this install's compose.yaml does not name"
+    case "$img" in *":$1"|*":$1@"*) die "a container still runs release $1's image $img" ;; esac
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || die "no container of the install runs"
+  info "all $n running containers run images the release in use names; none is $1's"
+}
+# The one way back the product has: an update whose health check fails goes back by itself (it never
+# moves to an older release after a good one). Here the PUBLISHED release's own updater meets a release
+# above it that fails (E: C's break), and must put the box back on the published release and its data.
+rollback_to_published() {
+  local pv e rc=0 s0 s1
+  pv=$(cat "$W/published/version" 2>/dev/null) || die "run the published step first"
+  s0=$(cat "$W/published/synapse-schema" 2>/dev/null) || die "run check-published first"
+  e=$(version_of E)
+  say "Update the published $pv → $e (broken on purpose), by $pv's own updater: it must go back to $pv by itself"
+  run_update "$e" "$W/update-E.log" || rc=$?
+  [ "$rc" != 0 ] || die "the update to $e exited 0: a release that fails its health check must not report success"
+  grep -q "ROLLED BACK: $e" "$W/update-E.log" || die "the published updater did not say it rolled back"
+  grep -q 'the socket closed before a frame' "$W/update-E.log" || die "E failed, but not where it was broken (the WebSocket probe)"
+  expect_last rolled-back "$pv" "$e"
+  expect_runs "$pv"
+  expect_compose_images "$e"
+  s1=$(synapse_schema) || die "could not read the homeserver's schema version after the rollback"
+  [ "$s1" = "$s0" ] || die "the homeserver's database is at schema $s1 after the rollback, not $s0 as before the update"
+  info "the homeserver's database is back at schema $s1"
+  expect_status "$pv" "@$ADMIN:$DOMAIN"
+  expect_health admin
+  page_has "https://matrix.$DOMAIN/_matrix/client/versions" '"versions"' || die "the homeserver's versions do not answer"
+  page_has "https://matrix.$DOMAIN/_matrix/client/v1/auth_metadata" "\"issuer\":\"https://matrix.$DOMAIN/auth/\"" \
+    || die "the homeserver's sign-in metadata does not name its account server"
+  curl -fsSk -o /dev/null "https://matrix.$DOMAIN/auth/login" || die "the sign-in page (https://matrix.$DOMAIN/auth/login) does not answer"
+  info "the homeserver, its sign-in metadata and the sign-in page answer"
 }
 update_from_published() {
   local pv d rc=0
@@ -514,7 +613,7 @@ logs() {
   box docker compose --project-directory "$BOX" ps -a 2>&1 || true
   box docker compose --project-directory "$BOX" logs --no-color --tail 150 2>&1 || true
   for f in update-last.json update-state.json update-feed.json; do echo "--- results/$f"; box cat "$BOX/results/$f" 2>/dev/null || true; done
-  for f in install-1.log install-2.log update-B.log update-C.log install-published.log update-D.log image.log feed.log; do
+  for f in install-1.log install-2.log update-B.log update-C.log install-published.log update-E.log update-D.log image.log feed.log; do
     [ -f "$W/$f" ] && { echo "--- $f (last 60 lines)"; grep -v 'setup?token=' "$W/$f" | tail -60; }
   done
   usage report
@@ -525,11 +624,12 @@ case "$step" in
   versions)      versions ;;
   version)       version_of "${1:?version A|B|C|D}" ;;
   prepare)       prepare "$@" ;;
-  cut)           cut_release "${1:?cut A|B|C|D}" ;;
-  tree)          make_tree "${1:?tree B|C|D}" ;;
+  cut)           cut_release "${1:?cut A|B|C|D|E}" ;;
+  tree)          make_tree "${1:?tree B|C|D|E}" ;;
   published)     published "$@" ;;
   install-published) install_published ;;
   check-published)   check_published ;;
+  rollback-to-published) rollback_to_published ;;
   update-from-published) update_from_published ;;
   install)       install_box ;;
   check-install) check_install ;;

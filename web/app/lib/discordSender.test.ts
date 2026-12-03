@@ -131,7 +131,7 @@ test("a template without the expected shape yields NO matcher for that part, nev
 // ── Out Of Your Element (the bundle's bridge) ──
 // OOYE has no username_template setting: a ghost is its registration's `namespace_prefix`
 // (`_ooye_`, install/matrix/render.sh MX_OOYE_PREFIX) followed by the Discord username, lower-cased
-// and cut to a-z 0-9 . _ = - (OOYE 3.7 src/d2m/converters/user-to-mxid.js downcaseUsername; a
+// and cut to a-z 0-9 . _ = - (OOYE 3.8.3 src/d2m/converters/user-to-mxid.js downcaseUsername, as 3.7; a
 // taken name gets a number, a webhook "webhook_<name>", PluralKit "_pk_<id>"). Its display name is
 // the server nickname, else the global name, else the username, with NO tail and no bot marker
 // (src/d2m/actions/register-user.js memberToStateContent). Written in the template language the two

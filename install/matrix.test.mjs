@@ -370,8 +370,8 @@ test("the homeserver is core in Compose: pinned pair, rendered config read-only,
   const src = read("compose.yaml");
   const block = (svc) => src.match(new RegExp(`\\n  ${svc}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|\\nnetworks:)`))?.[1] ?? "";
   const syn = block("synapse"), mas = block("mas");
-  assert.match(syn, /image: ghcr\.io\/element-hq\/synapse:v1\.162\.0\n/);
-  assert.match(mas, /image: ghcr\.io\/element-hq\/matrix-authentication-service:1\.26\.0\n/);
+  assert.match(syn, /image: ghcr\.io\/element-hq\/synapse:v1\.166\.0\n/);
+  assert.match(mas, /image: ghcr\.io\/element-hq\/matrix-authentication-service:1\.30\.0\n/);
   assert.match(syn, /- \.\/rendered\/synapse:\/config:ro\n/); assert.match(syn, /- synapse-data:\/data\n/);
   assert.match(syn, /SYNAPSE_CONFIG_PATH: \/config\/homeserver\.yaml\n/);
   assert.match(mas, /- \.\/rendered\/mas:\/config:ro\n/); assert.match(mas, /MAS_CONFIG: \/config\/config\.yaml\n/);

@@ -200,7 +200,7 @@ const UA = "DiscordBot (https://blackbranch.app, 1)"
 const snowTime = (id) => Number((BigInt(id) >> 22n) + DISCORD_EPOCH)
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "")
 
-/** OOYE 3.7's localpart from a Discord username (src/d2m/converters/user-to-mxid.js downcaseUsername):
+/** OOYE 3.8.3's localpart from a Discord username (src/d2m/converters/user-to-mxid.js downcaseUsername):
  *  the same rule, so a person claimed here gets the account OOYE itself would give them. */
 function downcaseUsername(user, includeId) {
   let d = String(user.username || "").toLowerCase().replace(/[ /]/g, "_").replace(/[^a-z0-9._=-]*/g, "").replace(/(?:^[_-]*|[_-]*$)/g, "")
@@ -209,7 +209,7 @@ function downcaseUsername(user, includeId) {
   return d
 }
 
-/** OOYE 3.7's sim name choice (userToSimName): the downcased name, else the old 4-digit tag, else
+/** OOYE 3.8.3's sim name choice (userToSimName, unchanged since 3.7): the downcased name, else the old 4-digit tag, else
  *  the name with 2, 3, … — never one already in OOYE's `sim` table. */
 function simNameFor(user, taken, includeId) {
   const best = downcaseUsername(user, includeId)

@@ -71,7 +71,16 @@ async function janitorWorld(fn, { tokenMode = 0o600, adminUrl, hourlyMax = 50, a
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
   try { return await fn({ ask, syn: syn.state, tokenFile, config, sock, out: () => out, err: () => err, exited: () => exited }); } finally {
-    child.kill("SIGTERM");
+    // The janitor has EXITED before its folder is removed: it removes its own socket as it stops, and a
+    // removal of the folder running at that moment stops part-way without an error (rmSync with force),
+    // leaving the folder behind (seen on CI 2026-12-02 in the forum and homeserver suites).
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((r) => {
+        const t = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 5000);
+        child.once("exit", () => { clearTimeout(t); r(); });
+        child.kill("SIGTERM");
+      });
+    }
     await new Promise((r) => syn.srv.close(r));
     rmSync(dir, { recursive: true, force: true });
   }

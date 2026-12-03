@@ -58,7 +58,7 @@ function cdnAllowed(url, cdnBase) {
     && u.port === "" && u.username === "" && u.password === ""
 }
 
-/** The bridge's (OOYE v3.7) emoji table, src/db/orm-defs.d.ts: emoji { emoji_id, name, animated,
+/** The bridge's (OOYE v3.8.3, as v3.7) emoji table, src/db/orm-defs.d.ts: emoji { emoji_id, name, animated,
  *  mxc_url }. The relay writes there ONLY when the table has exactly these columns (a bridge
  *  upgrade that changes it fails closed: no write, a reason on the card), and only INSERT OR IGNORE. */
 const EMOJI_COLUMNS = ["animated", "emoji_id", "mxc_url", "name"]

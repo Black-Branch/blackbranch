@@ -26,6 +26,9 @@ const ADDRESSES = { origin: "https://site.test", apiOrigin: "https://api.site.te
 const ORDER = ["recovery", "site", "points", "modules", "module:youtube", "community", "finish"];
 const CHANNEL = "platform.youtube.channelId";
 const KEY = "youtube.apiKey";
+// A made-up value of the shape the wizard accepts, put together here: written out whole it reads as a
+// real key to a secret scanner (GitHub raised an alert on the public repository, 2026-12-02).
+const TYPED_KEY = `AIza${"0".repeat(35)}`;
 
 test("a field the server sets: the lock mark and its value, no box; the page saves without sending it", async () => {
   const page = moduleSetupPage("youtube", ADDRESSES);
@@ -48,7 +51,7 @@ test("a field the server sets: the lock mark and its value, no box; the page sav
     // Type the key (the one change) and continue.
     const input = keyField!.querySelector("input") as HTMLInputElement;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "AIzaSyA-typed-key-000000000000000000000");
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, TYPED_KEY);
       input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
     posts.length = 0;
@@ -56,7 +59,7 @@ test("a field the server sets: the lock mark and its value, no box; the page sav
     const step = posts.find((p) => p.url === "/api/setup/step");
     assert.ok(step, `the page saved (posted: ${posts.map((p) => p.url).join(", ")}; page says: ${(host.textContent ?? "").slice(-300)})`);
     const values = ((step!.body as { data: { values: Record<string, string> } }).data.values);
-    assert.deepEqual(values, { [KEY]: "AIzaSyA-typed-key-000000000000000000000" }, "only the value the person typed; never the locked one");
+    assert.deepEqual(values, { [KEY]: TYPED_KEY }, "only the value the person typed; never the locked one");
   } finally { act(() => root.unmount()); host.remove(); }
 });
 
@@ -82,7 +85,7 @@ test("a refused save: the sentence on the page, the typed value kept, Continue a
   const submit = () => act(async () => { host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
   try {
     await type(CHANNEL, "UCabcdefghijklmnopqrstuv");
-    await type(KEY, "AIzaSyA-typed-key-000000000000000000000");
+    await type(KEY, TYPED_KEY);
     const unasked = "Could not check this setting on every service. Try again in a moment.";
     answer = { status: 502, body: { error: unasked } };
     posts.length = 0;
@@ -91,7 +94,7 @@ test("a refused save: the sentence on the page, the typed value kept, Continue a
     const text = host.textContent ?? "";
     assert.ok(text.includes(unasked), "the sentence itself");
     assert.doesNotMatch(text, /\{"error"/, "never raw");
-    assert.equal((host.querySelector(`[data-setup-field="${KEY}"] input`) as HTMLInputElement).value, "AIzaSyA-typed-key-000000000000000000000", "what was typed is kept");
+    assert.equal((host.querySelector(`[data-setup-field="${KEY}"] input`) as HTMLInputElement).value, TYPED_KEY, "what was typed is kept");
     // Continue again (the window has passed): it posts again.
     answer = { status: 200, body: {} };
     await submit();

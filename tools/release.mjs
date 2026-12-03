@@ -18,8 +18,10 @@
 //       Built for this machine's architecture (amd64, the bundle's one: docs/public requirements).
 //       The pushes run one after another, so a push that fails part-way leaves the images before it in
 //       the registry under this version's tags, and --digests is not written. Run the SAME command
-//       again from the SAME tree: it builds the same images (Docker's cache) and pushes every tag again,
-//       then writes the table. Never cut between a failed and a finished push, and never cut a version
+//       again from the SAME tree: it builds the images again (from Docker's cache on the same day; a
+//       new day, or a newer base image, makes new ones) and pushes every tag again, then writes the
+//       table. Each build asks the registry for its base images (--pull) and names the day, so the
+//       images hold their distribution's updates as of that day (install/Dockerfile). Never cut between a failed and a finished push, and never cut a version
 //       from a changed tree without a fresh `image --push` and a fresh digests table: the registry's
 //       tags would then mix two builds, each with a valid digest.
 //   node tools/release.mjs cut --version 1.2.3 --channel stable|beta --key <signing key> --out <dir>
@@ -28,6 +30,14 @@
 //       [--base-url <url where <dir> is served>]
 //       --key must be the private half of the release's own install/release-key.pub (the key its
 //       fresh installs trust); any other is refused before anything is written.
+//       The pre-release check must have passed for the commit cut (--ref, default HEAD) within the
+//       day: `node tools/release-check.mjs source` before anything is staged, and
+//       `node tools/release-check.mjs images --version <version>` (after `image --push`), naming the
+//       very digests this cut pins, before anything is written or signed. The records are read from
+//       --records <dir> (else BB_RELEASE_CHECK_RECORDS, else ~/.local/state/blackbranch/release-check).
+//       A cut from --tree has no commit: a rehearsal, never signed with the key in install/release-key.pub
+//       of the tree this tool sits in (refused when that file cannot be read). `resign` is not gated:
+//       the published feed must stay alive whatever the check says today. `image` labels each image io.blackbranch.commit=<commit>.
 //       → <dir>/blackbranch-<version>.tar.gz   the release's source, in the public cut's shape
 //                                              (install/release-copy.sh), every image pinned by
 //                                              digest in install/compose.yaml and install/Dockerfile
@@ -92,6 +102,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_IMAGE_NAMES, IMAGE_NAMES, isVersion, manifestProblems, openFeed, pinAppImages, pinProblems, publicKeyString, resignProblems, signFeed } from "../install/update/release.mjs";
 import { allowedSignersLine, sha256Line, signInstaller, sshFingerprint, verifyInstaller } from "../install/update/sshsig.mjs";
+import { THIRD_PARTY_IMAGES, gateProblems, pinnedImageRefs, recordsDir } from "./release-check-lib.mjs";
 
 // Where the site's image is published — the ONE place: the project's GitHub container registry. A
 // test or a pilot names its own with --web-image.
@@ -119,20 +130,38 @@ const flag = (name) => args.includes(`--${name}`);
 const die = (msg) => { process.stderr.write(`release: ${msg}\n`); process.exit(1); };
 
 // Where each pinned name is written in the repo: [manifest name, how the repo writes the reference].
+// The reading is tools/release-check-lib.mjs's: the pre-release check compares the same list with upstream.
 function repoImageRefs(tree) {
-  const compose = readFileSync(path.join(tree, "install/compose.yaml"), "utf8");
-  const docker = readFileSync(path.join(tree, "install/Dockerfile"), "utf8");
-  const find = (re, text, what) => { const m = re.exec(text); if (!m) die(`no ${what} image in the bundle`); return m[1]; };
-  return {
-    postgres: find(/^\s+image:\s*(pgvector\/pgvector:[^\s@]+)\s*$/m, compose, "postgres"),
-    synapse: find(/^\s+image:\s*(ghcr\.io\/element-hq\/synapse:[^\s@]+)\s*$/m, compose, "synapse"),
-    mas: find(/^\s+image:\s*(ghcr\.io\/element-hq\/matrix-authentication-service:[^\s@]+)\s*$/m, compose, "mas"),
-    caddy: find(/^\s+image:\s*(caddy:[^\s@]+)\s*$/m, compose, "caddy"),
-    cloudflared: find(/^\s+image:\s*(cloudflare\/cloudflared:[^\s@]+)\s*$/m, compose, "cloudflared"),
-    restic: find(/^FROM\s+(restic\/restic:[^\s@]+)/m, docker, "restic"),
-    node: find(/^ARG NODE_IMAGE=([^\s@]+)$/m, docker, "node"),
-    dockerfile: find(/^# syntax=([^\s@]+)$/m, docker, "the Dockerfile frontend (# syntax=)"),
-  };
+  try {
+    return pinnedImageRefs(readFileSync(path.join(tree, "install/compose.yaml"), "utf8"), readFileSync(path.join(tree, "install/Dockerfile"), "utf8"));
+  } catch (e) { die(e.message); }
+}
+
+// The pre-release check (tools/release-check.mjs) per commit: a cut of a commit needs its passing
+// source record before anything is staged, and its passing image record, naming the very digests
+// the release pins, before anything is written or signed. A cut from --tree has no commit: it is a
+// rehearsal, and the project's own key (install/release-key.pub as this checkout's HEAD commits it)
+// never signs one.
+function releaseCommit() {
+  if (opt("tree")) return null;
+  try { return execFileSync("git", ["-C", repo, "rev-parse", "--verify", `${opt("ref") ?? "HEAD"}^{commit}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+  catch { die(`${opt("ref") ?? "HEAD"} is not a commit of ${repo} — nothing was written`); }
+}
+function refuseUnchecked(phase, commit, digests = null) {
+  const p = gateProblems({ phase, commit, dir: recordsDir(opt("records")), digests });
+  if (p.length) die(`the pre-release check has not passed for what this release ships — nothing was written or signed:\n  ${p.join("\n  ")}`);
+}
+// The project's key is the one this tool's own tree holds (install/release-key.pub beside tools/), read
+// as a file, so a copy outside any checkout guards it the same. A rehearsal runs a tool whose tree
+// holds the project's key against a --tree trusting a throwaway one (install/ci/release-candidate.sh).
+function refuseProjectKeyOnRehearsal(key) {
+  const file = path.join(repo, "install/release-key.pub");
+  let project;
+  try { project = readFileSync(file, "utf8").split("\n")[0].trim(); } catch { project = ""; }
+  if (!project) die(`a cut from --tree is a rehearsal, and the project's key it must never be signed with cannot be read (${file}) — nothing was written`);
+  let signer;
+  try { signer = publicKeyString(key); } catch { return; } // the key check below says what is wrong with it
+  if (signer === project) die("a cut from --tree is a rehearsal: it has no commit for the pre-release check to have passed, and the project's key never signs one — cut the commit (--ref, or HEAD) — nothing was written");
 }
 
 // Names an older box's verifier requires that this release no longer pins, each written as an image
@@ -222,6 +251,13 @@ function image() {
   if (spawnSync("docker", ["buildx", "version"], { stdio: "ignore" }).status !== 0) {
     die("the image step builds with BuildKit: this docker has no buildx plugin (install docker-buildx, or Docker's docker-buildx-plugin) — nothing was built");
   }
+  // The commit each image is built from, as a label the pre-release check reads (none from --tree).
+  const commit = releaseCommit();
+  const label = commit ? ["--label", `io.blackbranch.commit=${commit}`] : [];
+  // The images take their distribution's updates when they are built (install/Dockerfile, BB_BUILD_DAY).
+  // The day is part of that step, so Docker's cache cannot hand a release an earlier day's updates, and
+  // --pull asks the registry for each base image's tag instead of trusting the copy on this machine.
+  const fresh = ["--pull", "--build-arg", `BB_BUILD_DAY=${new Date().toISOString().slice(0, 10)}`];
   const work = mkdtempSync(path.join(tmpdir(), "bb-image-"));
   // die() ends the process inside the try below, past its finally (task 106: 90 left in one day's /tmp).
   process.once("exit", () => rmSync(work, { recursive: true, force: true }));
@@ -232,7 +268,7 @@ function image() {
       const [file, target, context] = buildArgs(name, stage);
       process.stdout.write(`building ${tags[name]}\n`);
       // --load: a builder of buildx's docker-container driver keeps what it builds in its own cache unless told to.
-      try { execFileSync("docker", ["build", "--load", "-f", file, ...(target ? ["--target", target] : []), "-t", tags[name], context], { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, DOCKER_BUILDKIT: "1" } }); }
+      try { execFileSync("docker", ["build", "--load", ...fresh, "-f", file, ...(target ? ["--target", target] : []), ...label, "-t", tags[name], context], { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, DOCKER_BUILDKIT: "1" } }); }
       catch { die(`${tags[name]} did not build (docker says why above) — nothing was pushed`); }
     }
     const ids = {};
@@ -270,6 +306,9 @@ function cut() {
   const days = Number(opt("expires-days") ?? 30);
   if (!(days >= 1 && days <= 365)) die("--expires-days must be 1–365");
   const table = opt("digests") ? JSON.parse(readFileSync(opt("digests"), "utf8")) : null;
+  const commit = releaseCommit();
+  if (commit) refuseUnchecked("source", commit);
+  else refuseProjectKeyOnRehearsal(key);
 
   const base = opt("base-url") ?? DEFAULT_BASE_URL;
   if (!/^https?:\/\/[A-Za-z0-9._~:/%-]+$/.test(base)) die("--base-url must be the http(s) address the release's files are served at");
@@ -294,6 +333,8 @@ function cut() {
     const images = {};
     for (const name of [...new Set([...IMAGE_NAMES, ...APP_IMAGE_NAMES])]) images[name] = `${refs[name]}@${resolveDigest(refs[name], table)}`;
     for (const [legacy, name] of Object.entries(LEGACY_IMAGE_NAMES)) images[legacy] = images[name];
+    // Every image the box runs: the project's own and the third-party ones, each as the check saw it.
+    if (commit) refuseUnchecked("images", commit, Object.fromEntries([...APP_IMAGE_NAMES, ...THIRD_PARTY_IMAGES].map((n) => [n, images[n].split("@")[1]])));
     const pinned = pinAppImages(readFileSync(path.join(stage, "install/compose.yaml"), "utf8"), images);
     if (pinned.missing.length) die(`install/compose.yaml does not run ${pinned.missing.join(", ")} in the shape the release pins (image: blackbranch/<name>:\${BB_RELEASE:-local} beside its build line) — every image of ours must be pinned`);
     let compose = pinned.text;
