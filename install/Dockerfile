@@ -56,6 +56,10 @@ RUN : "updates as of ${BB_BUILD_DAY}" \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends openssh-client libatomic1 \
  && rm -rf /var/lib/apt/lists/*
+# gosu is the database image's own start-up helper; nothing here runs it (run.sh changes user with
+# su). It is removed so the image does not carry a program it never uses, with that program's flaws
+# (GHSA-mjcv-p78q-w5fw, 2026-12-02: the pre-release check refused the image over it).
+RUN rm -f /usr/local/bin/gosu
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY --from=base /usr/local/bin/node /usr/local/bin/node
 # The notices the binaries copied in must travel with (restic's BSD-2-Clause, Node.js's licence);

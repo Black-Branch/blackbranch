@@ -4,7 +4,7 @@ What each release changed. Every release is signed and listed, with its checksum
 <https://blackbranch.app/releases>. Black Branch is in **preview**: every release so far is a preview
 on the beta channel.
 
-## 0.1.0-preview.8, 2026-12-02
+## 0.1.0-preview.9, 2026-12-02
 
 Home becomes a grid you arrange yourself, payments and alerts come through an update, bans made on a
 platform reach your mods, and every piece of the install arrives ready-made and runs under an
@@ -12,8 +12,8 @@ account of its own. It is also a security release: Node, the WebSocket library a
 piece are on their current releases, and a server on 0.1.0-preview.5 applies it by itself at its
 quiet hour, never while you are live.
 
-0.1.0-preview.6 and 0.1.0-preview.7 were tagged and never released. This release is those plus the
-security updates below.
+0.1.0-preview.6, 0.1.0-preview.7 and 0.1.0-preview.8 were tagged and never released. This release
+is those together.
 
 Security and third-party updates:
 
@@ -31,6 +31,8 @@ Security and third-party updates:
   image was built.
 - **Operating-system fixes in the images:** every image the project builds takes its distribution's
   security updates as of the build, instead of waiting for the base image's next rebuild.
+- **The backup image** no longer holds the database image's start-up helper (gosu), which it never
+  ran.
 - **Current releases underneath:** Caddy 2.11.9, cloudflared 2026.11.2, restic 0.20.0, Synapse
   1.166.0 and the sign-in service 1.30.0. Your settings carry over unchanged. The sign-in service
   draws its create-account form a new way; someone in the middle of creating an account while the
