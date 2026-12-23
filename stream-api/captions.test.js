@@ -283,7 +283,7 @@ test('a source is any key the transcriber chooses, shown with its label; at most
   const bad = ['Mic', 'co host', 'a'.repeat(17), '', 'constructor', '__proto__'];
   r = await post(bad.map((src, i) => add(10 + i, `b${i}`, 'x', 0, { src })));
   assert.deepEqual(r.body, { ok: true, applied: 0, dropped: bad.length });
-  assert.deepEqual(r = await post([{ seq: 20, t: T0, kind: 'sources', list: [{ src: 'Mic', label: '' }] }]), { status: 200, body: { ok: true, applied: 0, dropped: 1 } });
+  assert.deepEqual(await post([{ seq: 20, t: T0, kind: 'sources', list: [{ src: 'Mic', label: '' }] }]), { status: 200, body: { ok: true, applied: 0, dropped: 1 } });
 
   // Six more makes eight; the ninth source at once is dropped, its neighbours in the same POST kept.
   const six = ['s3', 's4', 's5', 's6', 's7', 's8'];

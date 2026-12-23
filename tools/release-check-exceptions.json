@@ -7,19 +7,19 @@
       "expires": "2027-03-01"
     },
     {
-      "finding": "alert/Black-Branch/blackbranch/code-quality/28",
+      "finding": "alert/Black-Branch/blackbranch/code-quality/58",
       "reason": "install/matrix/mas-templates/pages/consent.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
       "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
       "expires": "2027-03-01"
     },
     {
-      "finding": "alert/Black-Branch/blackbranch/code-quality/29",
+      "finding": "alert/Black-Branch/blackbranch/code-quality/59",
       "reason": "install/matrix/mas-templates/pages/device_consent.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
       "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
       "expires": "2027-03-01"
     },
     {
-      "finding": "alert/Black-Branch/blackbranch/code-quality/30",
+      "finding": "alert/Black-Branch/blackbranch/code-quality/60",
       "reason": "install/matrix/mas-templates/pages/sso.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
       "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
       "expires": "2027-03-01"

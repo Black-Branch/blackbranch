@@ -114,7 +114,7 @@
 // The verifier the box runs is the same module (install/update/release.mjs).
 import { execFileSync, spawnSync } from "node:child_process";
 import { createCipheriv, createHash, createPrivateKey, generateKeyPairSync, randomBytes, scryptSync } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, statSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ReadStream } from "node:tty";
