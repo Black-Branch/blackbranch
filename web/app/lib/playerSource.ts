@@ -276,21 +276,25 @@ export const KICK_EMBED_CAPTION = "Kick decides the quality this embed plays; op
  *     including a configured playlist, which keeps `primaryOn` true while they
  *     is offline and would otherwise hide this edge entirely.
  *   - Something else coming on (a featured stream, the playlist) with the streamer
- *     offline → the community player, the tab that has content.
+ *     offline → the community player, the tab that has content; with nothing featured and the
+ *     site's own last stream to play (`next.lastStream`), its Replay.
  *   - Everything going off → the offline tab: the first registered fallback, else Live (which
  *     then shows the offline card).
  *   - The streamer ending while a community stream or the playlist stays on is NOT
  *     an edge here: his sources leave the row and StreamView's source
  *     fallback moves the viewer.
- * No edge → null: leave the tab alone.
+ * No edge → null: leave the tab alone. A replay the viewer picked is never taken: the Live icon
+ * lights, and the tab stays (`current`).
  */
 export function edgeTab(
   prev: { live: boolean; primaryOn: boolean },
-  next: { live: boolean; primaryOn: boolean },
+  next: { live: boolean; primaryOn: boolean; lastStream?: boolean },
   offlineTab: PlayerState["tab"],
+  current?: PlayerState["tab"],
 ): PlayerState["tab"] | null {
+  if (current === "replay") return null;
   if (next.live && !prev.live) return "live";
-  if (next.primaryOn && !prev.primaryOn) return "community";
+  if (next.primaryOn && !prev.primaryOn) return next.lastStream ? "replay" : "community";
   if (!next.primaryOn && prev.primaryOn) return offlineTab;
   return null;
 }

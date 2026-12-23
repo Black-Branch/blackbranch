@@ -5,7 +5,9 @@
 //   (a) a provider event handler, after that provider's verification — in S1, the Stripe webhook
 //       through its reconciler (subscriptionSync.ts), which reads the state from Stripe under the
 //       viewer's lock;
-//   (b) a re-check job, with state just read from the provider (S2, S3);
+//       and Kick's webhook after its signature check (platformSubs.ts);
+//   (b) a re-check job, with state just read from the provider (S2, S3), or for YouTube from the
+//       member badge Google put on a linked account's chat lines;
 //   (c) a link callback, with state read from the provider (Patreon OAuth, S2);
 //   (d) the owner's manual actions, owner-authenticated and logged (S4);
 //   (e) a viewer's own Unlink, which can only detach and so only remove access (S2).

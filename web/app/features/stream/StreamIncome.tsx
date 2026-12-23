@@ -5,33 +5,31 @@ import { platformLabel } from "@/app/lib/platforms";
 import { siteName } from "@/app/lib/siteName";
 import { isNativePlatform } from "@/app/lib/nativePlatform";
 import { fmtMoney, type StreamIncome } from "@/app/lib/streamStats";
-import { card, cardTitle } from "./StreamCharts";
+import { Card } from "@/app/components/chrome";
 
 const sourceWord = (p: string) => (isNativePlatform(p) ? siteName() : p === "kofi" ? "Ko-fi" : p === "streamlabs" ? "Streamlabs" : p === "patreon" ? "Patreon" : platformLabel(p));
 
 export function IncomeCard({ income }: { income: StreamIncome }) {
   const platforms = Object.entries(income.byPlatform).sort((a, b) => b[1] - a[1]);
   return (
-    <section className={card} data-income>
-      <div className={cardTitle}><span>Income · take-home</span><span className="tabular-nums">{fmtMoney(income.earnedCents)}</span></div>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
+    <Card size="compact" title="Income · take-home" action={<span className="tabular-nums">{fmtMoney(income.earnedCents)}</span>} data-income>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
         {platforms.length === 0 ? <span>Nothing this stream.</span> : platforms.map(([p, cents]) => <span key={p}>{sourceWord(p)} {fmtMoney(cents)}</span>)}
       </div>
       <p className="mt-1.5 text-2xs text-muted tabular-nums" data-off-stream>
         Off-stream since the stream before: {fmtMoney(income.offStreamCents)} (renewals and tips with no stream attached)
       </p>
-    </section>
+    </Card>
   );
 }
 
 export function SupportEventsList({ income }: { income: StreamIncome }) {
   return (
-    <section className={card}>
-      <div className={cardTitle}><span>Support · this stream</span><span className="tabular-nums">{income.events.length}</span></div>
+    <Card size="compact" title="Support · this stream" action={<span className="tabular-nums">{income.events.length}</span>}>
       {income.events.length === 0 ? (
-        <p className="mt-2 text-xs text-muted">No support events this stream.</p>
+        <p className="text-xs text-muted">No support events this stream.</p>
       ) : (
-        <ul className="mt-2 space-y-1">
+        <ul className="space-y-1">
           {income.events.slice(0, 25).map((e) => (
             <li key={e.id} className="flex items-baseline justify-between gap-2 text-xs">
               <span className="min-w-0 truncate text-body">
@@ -43,6 +41,6 @@ export function SupportEventsList({ income }: { income: StreamIncome }) {
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }

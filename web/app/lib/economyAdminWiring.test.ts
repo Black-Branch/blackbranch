@@ -57,15 +57,14 @@ test("balances come from the ledger, never a cached column", () => {
   assert.doesNotMatch(server, /coin_wallets/);
 });
 
-test("the place: Payments → Points and store, between Payment history and Connections, at its own address", () => {
+test("the place: Payments → Points and store, after Payment history, at its own address", () => {
   const pay = adminRail().filter((x) => x.section === "payments");
-  assert.deepEqual(pay.map((x) => [x.sub, x.label, x.address]), [
-    ["history", "Payment history", "payment-history"],
-    ["economy", "Points and store", "points-economy"],
-    ["connections", "Connections", "payment-connections"],
+  assert.deepEqual(pay.map((x) => [x.id, x.label]).slice(-2), [
+    ["payment-history", "Payment history"],
+    ["points-economy", "Points and store"],
   ]);
   const admin = read("features/instance/AdminPanel.tsx");
-  assert.match(admin, /if \(section === "payments" && sub === "economy"\) return <EconomyPanel \/>;/);
+  assert.match(admin, /if \(id === "points-economy"\) return <EconomyPanel \/>;/);
   // vacuity: the panel reads the one route, all three parts.
   for (const part of ["totals", "balances", "store"]) assert.match(panel, new RegExp(`part[=:][^\\n]*${part}`));
 });

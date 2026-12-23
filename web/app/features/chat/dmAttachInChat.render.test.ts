@@ -52,7 +52,7 @@ function reset() {
     status: "ready", startClient: async () => {},
   } as never);
 }
-const bindDm = (attach?: { roomId: string; onSent?: () => void }) => act(async () => {
+const bindDm = (attach?: { roomId: string; onSent?: () => void; reply?: () => { eventId: string; senderUserId: string } | undefined }) => act(async () => {
   bindComposer({ kind: "sendTo", windowId: "dm:1", send: async () => {}, face: { label: "casey" }, onRelease: noop, ...(attach ? { attach } : {}) });
 });
 const settle = () => act(async () => { for (let i = 0; i < 25; i++) await new Promise((r) => setTimeout(r, 0)); });
@@ -161,7 +161,18 @@ test("one implementation: both composers use composerAttachments, and the DM win
     assert.match(s, /attachments=\{stagedFilesSlot\(att\)\}/);
     assert.doesNotMatch(s, /uploadContent|encryptAttachment/, "a second upload path");
   }
-  const host = read("../dm/DmHost.tsx");
-  assert.match(host, /\.\.\.\(c\.roomId \? \{ attach: \{ roomId: c\.roomId, onSent: \(\) => pingDm\(c\.person\.matrixId\) \} \} : \{\}\),/);
-  assert.match(host, /\}\s*$/, "vacuity anchor: DmHost.tsx read to its end");
+});
+
+test("a reply on the DM's strip: the file answers that message, and the window hears the files went", async () => {
+  reset();
+  const m = await mount();
+  let sent = 0;
+  await bindDm({ roomId: encrypted.roomId, onSent: () => { sent++; }, reply: () => ({ eventId: "$asked:site.test", senderUserId: "@casey:site.test" }) });
+  await m.pick(png());
+  await m.enter();
+  assert.equal(stub.sent.length, 1);
+  assert.deepEqual(stub.sent[0]!.content["m.relates_to"], { "m.in_reply_to": { event_id: "$asked:site.test" } }, "the file is a reply");
+  assert.deepEqual(stub.sent[0]!.content["m.mentions"], { user_ids: ["@casey:site.test"] });
+  assert.equal(sent, 1, "the window clears its strip on this");
+  await m.unmount();
 });

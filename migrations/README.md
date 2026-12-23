@@ -27,7 +27,7 @@ baseline — [`baseline/README.md`](baseline/README.md) has the rules and the ch
   `stream-api/baseline-gate.test.mjs` (Docker; fails, never skips, in CI) diffs chain against
   baseline and stays red until you do. The migration must apply to both.
 - **Prove it rebuilds** (maintainers, full history): replay the bootstrap + every migration into a throwaway
-  `pgvector/pgvector:pg18` container and diff `information_schema.columns` against the live
+  `pgvector/pgvector:pg18` container (the digest `install/compose.yaml` pins) and diff `information_schema.columns` against the live
   database. That is how a migration's lost columns and another's silent failure were found. A
   column diff says WHICH columns differ, not why — anti-join `schema_migrations` before calling
   anything drift.
@@ -53,3 +53,8 @@ that changed after it shipped. The current truth for each:
   person is no longer banned, and the feed carries no `unbanned` list. The table is an audit log of
   lifted permanent bans (who lifted whom, when), written by `LIFT_BAN_SQL`
   (`web/app/lib/community/unbans.ts`) and pruned there after 30 days. Nothing reads it to act.
+- **v202 `stream.subtitle_tracks`.** Its header says a track is written again only when the clock
+  places the recording differently or the transcript is posted again. Since v207 a failed upload is
+  also tried again by itself: `stream-api/recording-subtitles.js` `retime()` retries that one piece
+  when `failed_tries` is 1 or 2 and its last try (`written_at`) is at least six hours old, three
+  tries in all.

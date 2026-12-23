@@ -1,4 +1,4 @@
-// Twitch automod-held queue — process-lifetime EventSub WebSocket singleton,
+// Twitch automod-held queue — a process-lifetime EventSub session (twitchEventSub.ts),
 // started from instrumentation.ts (the web app is the only holder of
 // TOKEN_ENC_KEY, so this can't live in stream-api/stream-ingest).
 //
@@ -17,26 +17,11 @@
 import pool from "@/lib/db";
 import { getBroadcasterToken } from "@/app/lib/platformMod/shared";
 import { twitchClientId } from "@/app/lib/twitch";
-import { EVENTSUB_WS_URL, isEventSubReconnectUrl } from "@/app/lib/twitchEventSubUrl";
+import { createTwitchEventSub } from "@/app/lib/twitchEventSub";
 
 const SCOPE_AUTOMOD = "moderator:manage:automod";
 
 let started = false;
-let ws: WebSocket | null = null;
-let keepaliveTimer: ReturnType<typeof setTimeout> | null = null;
-let keepaliveMs = 30_000;
-let backoffMs = 1_000;
-let dormantLogged = false;
-let badReconnectLogged = false;
-
-type EventSubFrame = {
-  metadata?: { message_type?: string };
-  payload?: {
-    session?: { id?: string; keepalive_timeout_seconds?: number; reconnect_url?: string };
-    subscription?: { type?: string };
-    event?: AutomodEvent;
-  };
-};
 
 type AutomodEvent = {
   message_id?: string;
@@ -56,150 +41,28 @@ export function startAutomodEventSub(): void {
     console.error("[automod] global WebSocket unavailable on this Node — automod queue disabled");
     return;
   }
-  void ensure();
+  const asBroadcaster = (id: string) => ({ broadcaster_user_id: id, moderator_user_id: id });
+  const session = createTwitchEventSub<AutomodEvent>({
+    name: "automod",
+    token: () => getBroadcasterToken("twitch", SCOPE_AUTOMOD),
+    clientId: twitchClientId,
+    subscriptions: [
+      { type: "automod.message.hold", version: "2", condition: asBroadcaster },
+      { type: "automod.message.update", version: "2", condition: asBroadcaster },
+    ],
+    onEvent: (type, ev) => void handleNotification(type, ev),
+    words: {
+      dormant: "dormant: Twitch link lacks moderator:manage:automod",
+      connected: "EventSub connected — automod queue live",
+    },
+  });
+  void session.ensure();
   // Hourly: dormant → active once the relink lands; also a safety net if a
   // failed reconnect chain ever gave up.
-  setInterval(() => void ensure(), 60 * 60 * 1000);
+  setInterval(() => void session.ensure(), 60 * 60 * 1000);
 }
 
-async function ensure(): Promise<void> {
-  if (ws) return;
-  const cap = await getBroadcasterToken("twitch", SCOPE_AUTOMOD).catch(() => null);
-  if (!cap) {
-    if (!dormantLogged) {
-      console.log("[automod] dormant — broadcaster Twitch link lacks moderator:manage:automod (relink activates it)");
-      dormantLogged = true;
-    }
-    return;
-  }
-  dormantLogged = false;
-  connect(EVENTSUB_WS_URL, false);
-}
-
-function connect(url: string, isReconnect: boolean): void {
-  let socket: WebSocket;
-  try {
-    socket = new WebSocket(url);
-  } catch (e) {
-    console.error("[automod] WebSocket construction failed:", e);
-    scheduleReconnect();
-    return;
-  }
-  ws = socket;
-
-  socket.addEventListener("message", (ev) => {
-    armKeepalive(socket);
-    let frame: EventSubFrame;
-    try {
-      frame = JSON.parse(String(ev.data));
-    } catch {
-      return;
-    }
-    const type = frame.metadata?.message_type;
-
-    if (type === "session_welcome") {
-      backoffMs = 1_000;
-      const s = frame.payload?.session;
-      if (s?.keepalive_timeout_seconds) keepaliveMs = (s.keepalive_timeout_seconds + 10) * 1000;
-      armKeepalive(socket);
-      // Subscriptions carry over across a session_reconnect handoff; only a
-      // fresh session needs them created.
-      if (!isReconnect && s?.id) void subscribe(s.id, socket);
-    } else if (type === "session_reconnect") {
-      const next = frame.payload?.session?.reconnect_url;
-      if (isEventSubReconnectUrl(next)) {
-        // Twitch keeps delivering on the old socket until the new one gets its
-        // welcome; it then closes the old one — our close handler ignores
-        // sockets that are no longer current.
-        connect(next, true);
-      } else if (next) {
-        // Not Twitch's EventSub host: never dial it. Start a fresh session on the
-        // fixed address instead (it subscribes again) and drop the old socket.
-        if (!badReconnectLogged) {
-          console.warn("[automod] session_reconnect named an address off Twitch's EventSub host — starting a fresh session instead");
-          badReconnectLogged = true;
-        }
-        connect(EVENTSUB_WS_URL, false);
-        try { socket.close(); } catch { /* already closing */ }
-      }
-    } else if (type === "notification") {
-      void handleNotification(frame);
-    } else if (type === "revocation") {
-      console.warn("[automod] subscription revoked — going dormant until the hourly recheck");
-      try { socket.close(); } catch { /* already closing */ }
-    }
-    // session_keepalive needs no handling beyond the watchdog reset above.
-  });
-
-  socket.addEventListener("close", () => {
-    if (ws !== socket) return; // superseded by a session_reconnect handoff
-    ws = null;
-    clearKeepalive();
-    scheduleReconnect();
-  });
-
-  socket.addEventListener("error", () => {
-    // close always follows error; reconnect is handled there.
-  });
-}
-
-function armKeepalive(socket: WebSocket): void {
-  if (ws !== socket) return;
-  clearKeepalive();
-  keepaliveTimer = setTimeout(() => {
-    console.warn("[automod] keepalive timeout — recycling EventSub socket");
-    try { socket.close(); } catch { /* already closed */ }
-  }, keepaliveMs);
-}
-
-function clearKeepalive(): void {
-  if (keepaliveTimer) { clearTimeout(keepaliveTimer); keepaliveTimer = null; }
-}
-
-function scheduleReconnect(): void {
-  const delay = backoffMs;
-  backoffMs = Math.min(backoffMs * 2, 60_000);
-  setTimeout(() => void ensure(), delay);
-}
-
-async function subscribe(sessionId: string, socket: WebSocket): Promise<void> {
-  const cap = await getBroadcasterToken("twitch", SCOPE_AUTOMOD).catch(() => null);
-  if (!cap) { try { socket.close(); } catch { /* noop */ } return; }
-
-  for (const type of ["automod.message.hold", "automod.message.update"]) {
-    try {
-      const res = await fetch("https://api.twitch.tv/helix/eventsub/subscriptions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${cap.token}`,
-          "Client-Id": twitchClientId(),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          type,
-          version: "2",
-          condition: {
-            broadcaster_user_id: cap.actorPlatformId,
-            moderator_user_id: cap.actorPlatformId,
-          },
-          transport: { method: "websocket", session_id: sessionId },
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      // 409 = already subscribed on this session — fine.
-      if (!res.ok && res.status !== 409) {
-        console.error(`[automod] subscribe ${type} failed:`, res.status, (await res.text().catch(() => "")).slice(0, 300));
-      }
-    } catch (e) {
-      console.error(`[automod] subscribe ${type} threw:`, e);
-    }
-  }
-  console.log("[automod] EventSub connected — automod queue live");
-}
-
-async function handleNotification(frame: EventSubFrame): Promise<void> {
-  const subType = frame.payload?.subscription?.type;
-  const ev = frame.payload?.event;
+async function handleNotification(subType: string | undefined, ev: AutomodEvent | undefined): Promise<void> {
   if (!ev?.message_id) return;
 
   if (subType === "automod.message.hold") {

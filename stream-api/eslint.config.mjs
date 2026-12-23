@@ -46,6 +46,11 @@ export default [
           caughtErrorsIgnorePattern: "^_",
         },
       ],
+      // eslint 10 added `no-useless-assignment` to `recommended`. It is off until its findings
+      // (16 here, 14 in stream-ingest, two of them in generated files) are read and fixed as their
+      // own change: the eslint 10 upgrade moved the tool, not the rule set. eslint 10's other two
+      // additions, `no-unassigned-vars` and `preserve-caught-error`, stay on: they find nothing.
+      "no-useless-assignment": "off",
     },
   },
 ];

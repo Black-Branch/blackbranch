@@ -43,6 +43,9 @@
    which PanelWindow's lift-follow turns into a compositor translate. Registered
    so the max()/calc() computes to a length at the layer and inherits as one. */
 @property --pane-ceiling { syntax: "<length>"; inherits: true; initial-value: 0px; }
+/* The replay band's height (`[data-band]` below): registered so it transitions as a length, which
+   an unregistered custom property never does. */
+@property --replay-band-h { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
 :root {
   /* The app is unconditionally dark (the body gradient + the html canvas pin
@@ -136,6 +139,11 @@
   --anim-slow:    300ms;
   --anim-slower:  500ms; /* deliberate slow: progress fills (poll) and a resolved held line fading out (LEAVE_MS in useAutomodQueue.ts, ticket #262) */
   --anim-ease:    ease-out;
+  /* How deep a pressed button dips (.press, below). */
+  --press-scale:  .92;
+  /* …and a clickable Card or Tile (chrome.css): a button's .92 on a 400 px card would move its
+     edges 16 px; .988 moves them 2.4 px. */
+  --press-scale-wide: .988;
 
   /* Z-index scale — the app's floating-chrome stacking order, in one place.
      In-layout stacking inside a panel/page keeps the standard z-10…z-50
@@ -285,10 +293,15 @@
   to { background-color: var(--color-surface-2); border-radius: 4px; }
 }
 
+/* The accent is NOT inline: inline writes var(--accent) into every accent utility, so a surface's
+   own accent (--color-accent, re-pointed per ink scope below) never reached text-accent, bg-accent
+   or border-accent, and the page's pale blue sat unchanged on a light page or a light card. */
+@theme {
+  --color-accent: var(--accent);
+}
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-accent: var(--accent);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -570,7 +583,9 @@ html.window-font-on .chrome-window, html.window-font-on [role="menu"], html.wind
    backdrop is a stream the site cannot see, and whose canvas stays see-through. A surface is marked
    where it is painted: Bar sets data-ink from its background token, ChatSidebar's message area and
    Community pane carry data-ink="panel". The fills and edges are the ink at the site's own alphas,
-   so on a dark surface (white ink) they are exactly the @theme values. */
+   so on a dark surface (white ink) they are exactly the @theme values. --light-ink is the ink of a
+   LIGHT surface only (textInk.ts writes --ink-<scope>-light where it picked black); on a dark one,
+   the fixed and raised fills included, it is unset ("Choice chips and fields" below). */
 html.ink-on {
   --color-strong: var(--ink-page-strong);
   --color-heading: var(--ink-page-heading);
@@ -590,6 +605,7 @@ html.ink-on {
   --color-edge: color-mix(in srgb, var(--ink-page) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-page) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-page) 40%, transparent);
+  --light-ink: var(--ink-page-light);
   --pc-twitch: var(--ink-page-pc-twitch); --pc-youtube: var(--ink-page-pc-youtube); --pc-tiktok: var(--ink-page-pc-tiktok); --pc-discord: var(--ink-page-pc-discord); --pc-kick: var(--ink-page-pc-kick); --pc-native: var(--ink-page-pc-native); --pc-kofi: var(--ink-page-pc-kofi); --pc-patreon: var(--ink-page-pc-patreon); --pc-streamlabs: var(--ink-page-pc-streamlabs);
   --color-red-100: var(--ink-page-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-page-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-page-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-page-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-page-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-page-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-page-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-page-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-page-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-page-rose-500, oklch(64.5% 0.246 16.439));
@@ -618,6 +634,7 @@ html.ink-on [data-ink="bar"] {
   --color-edge: color-mix(in srgb, var(--ink-bar) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-bar) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-bar) 40%, transparent);
+  --light-ink: var(--ink-bar-light);
   --pc-twitch: var(--ink-bar-pc-twitch); --pc-youtube: var(--ink-bar-pc-youtube); --pc-tiktok: var(--ink-bar-pc-tiktok); --pc-discord: var(--ink-bar-pc-discord); --pc-kick: var(--ink-bar-pc-kick); --pc-native: var(--ink-bar-pc-native); --pc-kofi: var(--ink-bar-pc-kofi); --pc-patreon: var(--ink-bar-pc-patreon); --pc-streamlabs: var(--ink-bar-pc-streamlabs);
   --color-red-100: var(--ink-bar-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-bar-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-bar-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-bar-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-bar-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-bar-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-bar-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-bar-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-bar-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-bar-rose-500, oklch(64.5% 0.246 16.439));
@@ -646,6 +663,7 @@ html.ink-on [data-ink="panel"] {
   --color-edge: color-mix(in srgb, var(--ink-panel) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-panel) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-panel) 40%, transparent);
+  --light-ink: var(--ink-panel-light);
   --pc-twitch: var(--ink-panel-pc-twitch); --pc-youtube: var(--ink-panel-pc-youtube); --pc-tiktok: var(--ink-panel-pc-tiktok); --pc-discord: var(--ink-panel-pc-discord); --pc-kick: var(--ink-panel-pc-kick); --pc-native: var(--ink-panel-pc-native); --pc-kofi: var(--ink-panel-pc-kofi); --pc-patreon: var(--ink-panel-pc-patreon); --pc-streamlabs: var(--ink-panel-pc-streamlabs);
   --color-red-100: var(--ink-panel-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-panel-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-panel-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-panel-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-panel-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-panel-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-panel-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-panel-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-panel-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-panel-rose-500, oklch(64.5% 0.246 16.439));
@@ -674,6 +692,7 @@ html.ink-on :is(.glass, .chrome-window-panel, [data-ink="glass"]) {
   --color-edge: color-mix(in srgb, var(--ink-glass) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-glass) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-glass) 40%, transparent);
+  --light-ink: var(--ink-glass-light);
   --pc-twitch: var(--ink-glass-pc-twitch); --pc-youtube: var(--ink-glass-pc-youtube); --pc-tiktok: var(--ink-glass-pc-tiktok); --pc-discord: var(--ink-glass-pc-discord); --pc-kick: var(--ink-glass-pc-kick); --pc-native: var(--ink-glass-pc-native); --pc-kofi: var(--ink-glass-pc-kofi); --pc-patreon: var(--ink-glass-pc-patreon); --pc-streamlabs: var(--ink-glass-pc-streamlabs);
   --color-red-100: var(--ink-glass-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-glass-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-glass-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-glass-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-glass-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-glass-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-glass-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-glass-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-glass-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-glass-rose-500, oklch(64.5% 0.246 16.439));
@@ -702,6 +721,7 @@ html.ink-on :is(.bg-canvas, .bg-panel, .chrome-window-page, .chrome-window-sheet
   --color-edge: color-mix(in srgb, var(--ink-fixed) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-fixed) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-fixed) 40%, transparent);
+  --light-ink: var(--ink-fixed-light);
   --pc-twitch: var(--ink-fixed-pc-twitch); --pc-youtube: var(--ink-fixed-pc-youtube); --pc-tiktok: var(--ink-fixed-pc-tiktok); --pc-discord: var(--ink-fixed-pc-discord); --pc-kick: var(--ink-fixed-pc-kick); --pc-native: var(--ink-fixed-pc-native); --pc-kofi: var(--ink-fixed-pc-kofi); --pc-patreon: var(--ink-fixed-pc-patreon); --pc-streamlabs: var(--ink-fixed-pc-streamlabs);
   --color-red-100: var(--ink-fixed-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-fixed-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-fixed-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-fixed-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-fixed-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-fixed-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-fixed-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-fixed-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-fixed-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-fixed-rose-500, oklch(64.5% 0.246 16.439));
@@ -730,6 +750,7 @@ html.ink-on .bg-raised {
   --color-edge: color-mix(in srgb, var(--ink-raised) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-raised) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-raised) 40%, transparent);
+  --light-ink: var(--ink-raised-light);
   --pc-twitch: var(--ink-raised-pc-twitch); --pc-youtube: var(--ink-raised-pc-youtube); --pc-tiktok: var(--ink-raised-pc-tiktok); --pc-discord: var(--ink-raised-pc-discord); --pc-kick: var(--ink-raised-pc-kick); --pc-native: var(--ink-raised-pc-native); --pc-kofi: var(--ink-raised-pc-kofi); --pc-patreon: var(--ink-raised-pc-patreon); --pc-streamlabs: var(--ink-raised-pc-streamlabs);
   --color-red-100: var(--ink-raised-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-raised-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-raised-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-raised-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-raised-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-raised-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-raised-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-raised-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-raised-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-raised-rose-500, oklch(64.5% 0.246 16.439));
@@ -779,10 +800,13 @@ html.ink-on .bg-raised {
 /* A card with its title switched off has no title line to hold its fold arrow (and its choices
    button): its first line keeps their room, the title line's own reserve (Widget.tsx CARET_ROOM
    pr-7, TOOLS_ROOM pr-14), so nothing of that line sits under them (second review). */
-[data-widget][data-head-room="caret"] > [data-card-body] > :first-child:not(.home-lines),
-[data-widget][data-head-room="caret"] > [data-card-body] > .home-lines > :first-child { padding-right: 1.75rem; }
-[data-widget][data-head-room="tools"] > [data-card-body] > :first-child:not(.home-lines),
-[data-widget][data-head-room="tools"] > [data-card-body] > .home-lines > :first-child { padding-right: 3.5rem; }
+[data-widget][data-head-room="caret"] [data-card-body] > :first-child:not(.home-lines),
+[data-widget][data-head-room="caret"] [data-card-body] > .home-lines > :first-child { padding-right: 1.75rem; }
+[data-widget][data-head-room="tools"] [data-card-body] > :first-child:not(.home-lines),
+[data-widget][data-head-room="tools"] [data-card-body] > .home-lines > :first-child { padding-right: 3.5rem; }
+/* A Home card's look is the Card inside its grid item (Widget.tsx); the fold arrow, the choices
+   button and the resize corner are placed in that Card's padding box, inside its edge. */
+[data-widget] > .chrome-card { position: relative; }
 /* The own card spanning the whole line (2+ columns; data-whole, written by the server from the
    same places): its stats and status sit side by side under the banner (cardRows.ts meRows wide). */
 [data-me-row] { display: var(--me-row, block); align-items: flex-start; }
@@ -811,8 +835,8 @@ html.ink-on .bg-raised {
 /* In Edit layout a card is as opaque as outside it: its own fill laid over the canvas (the card
    surfaces are see-through, and the cells drawn behind them showed through as bands across the
    text — the pair's look, 2026-11-21). The cells show only in the gaps and in empty cells. */
-[data-home-grid][data-editing] > [data-widget] { background: linear-gradient(var(--color-surface-2), var(--color-surface-2)), var(--color-canvas); }
-html.card-custom [data-home-grid][data-editing] > .bb-card { background: linear-gradient(var(--card-bg), var(--card-bg)), var(--color-canvas); }
+[data-home-grid][data-editing] > [data-widget] > .bb-card { background: linear-gradient(var(--color-surface-1), var(--color-surface-1)), var(--color-canvas); }
+html.card-custom [data-home-grid][data-editing] > [data-widget] > .bb-card { background: linear-gradient(var(--card-bg), var(--card-bg)), var(--color-canvas); }
 /* A list shows whole lines only: its lines wrap into a second column that is clipped off (clip, not
    hidden: a clipped box cannot be scrolled, so focus never brings a hidden line into view). Exact
    counts come from cardRows.ts; this only guarantees no line is ever cut at another text size. */
@@ -820,12 +844,13 @@ html.card-custom [data-home-grid][data-editing] > .bb-card { background: linear-
 .home-lines > * { width: 100%; }
 
 /* ─── Cards (Colours › Cards, #256) ──────────────────────────────────────────
-   Home's cards and the forum's posts carry .bb-card. Untouched, each keeps its own translucent fill
+   Every Card (chrome Card) and the forum's posts carry .bb-card. Untouched, each keeps its own translucent fill
    (the utilities on it). With a colour picked (html.card-custom), the card is that colour, its text is
    the card scope of the rule above, and canvas (the Leaderboard's chip is bg-strong + text-canvas; a
-   status dot's cutout is border-canvas) is the card's own fill. */
+   status dot's cutout is border-canvas) is the card's own fill. A bg-canvas field inside the card is
+   that fill too, so it takes the card's ink back from the canvas rule above. */
 html.card-custom .bb-card { background-color: var(--card-bg); }
-html.ink-on.card-custom .bb-card {
+html.ink-on.card-custom :is(.bb-card, .bb-card .bg-canvas) {
   --color-canvas: var(--card-bg);
   --color-strong: var(--ink-card-strong);
   --color-heading: var(--ink-card-heading);
@@ -845,6 +870,7 @@ html.ink-on.card-custom .bb-card {
   --color-edge: color-mix(in srgb, var(--ink-card) 8%, transparent);
   --color-edge-strong: color-mix(in srgb, var(--ink-card) 22%, transparent);
   --color-edge-bright: color-mix(in srgb, var(--ink-card) 40%, transparent);
+  --light-ink: var(--ink-card-light);
   --pc-twitch: var(--ink-card-pc-twitch); --pc-youtube: var(--ink-card-pc-youtube); --pc-tiktok: var(--ink-card-pc-tiktok); --pc-discord: var(--ink-card-pc-discord); --pc-kick: var(--ink-card-pc-kick); --pc-native: var(--ink-card-pc-native); --pc-kofi: var(--ink-card-pc-kofi); --pc-patreon: var(--ink-card-pc-patreon); --pc-streamlabs: var(--ink-card-pc-streamlabs);
   --color-red-100: var(--ink-card-red-100, oklch(93.6% 0.032 17.717)); --color-red-200: var(--ink-card-red-200, oklch(88.5% 0.062 18.334)); --color-red-300: var(--ink-card-red-300, oklch(80.8% 0.114 19.571)); --color-red-400: var(--ink-card-red-400, oklch(70.4% 0.191 22.216)); --color-red-500: var(--ink-card-red-500, oklch(63.7% 0.237 25.331));
   --color-rose-100: var(--ink-card-rose-100, oklch(94.1% 0.03 12.58)); --color-rose-200: var(--ink-card-rose-200, oklch(89.2% 0.058 10.001)); --color-rose-300: var(--ink-card-rose-300, oklch(81% 0.117 11.638)); --color-rose-400: var(--ink-card-rose-400, oklch(71.2% 0.194 13.428)); --color-rose-500: var(--ink-card-rose-500, oklch(64.5% 0.246 16.439));
@@ -861,6 +887,45 @@ html.ink-on.card-custom .bb-card {
 @layer base {
   html.ink-on :is([data-ink], .glass, .chrome-window-panel, .bg-canvas, .bg-panel, .bg-raised, .chrome-window-page, .chrome-window-sheet),
   html.ink-on.card-custom .bb-card { color: var(--color-foreground); }
+}
+
+/* ─── Choice chips and fields (PayControls ChoiceChip; the tip, gift and status fields) ─────────
+   On a dark surface they keep the site's fixed fills: an unpicked chip is the raised fill (control
+   on hover), a field is the canvas (a picked card colour inside a card) and the sign in it keeps the
+   muted that holds there. On a light surface (--light-ink set, "Readable text" above) the chip is a
+   9 % tint of the surface's ink (15 % on hover) and a field is the surface's own fill inside its
+   outline, both in the surface's ink; a field's placeholder is the surface's muted, because the
+   browser's half-strength text reads 3.2-3.4:1 there and muted holds 4.5:1. Every light value is a
+   color-mix() of --light-ink, which is invalid where --light-ink is unset, so var() falls back to
+   today's value on every dark surface. In the components layer: the picked chip's own utilities
+   (bg-strong, text-on-accent) win over it. */
+@layer components {
+  .choice-chip {
+    --chip-fill: color-mix(in srgb, var(--light-ink) 9%, transparent);
+    background-color: var(--chip-fill, var(--color-raised));
+    color: var(--color-body);
+  }
+  @media (hover: hover) {
+    .choice-chip:hover {
+      --chip-fill: color-mix(in srgb, var(--light-ink) 15%, transparent);
+      background-color: var(--chip-fill, var(--color-control));
+    }
+  }
+  .form-field {
+    --field-fill: color-mix(in srgb, var(--light-ink) 0%, transparent);
+    --field-light-muted: color-mix(in srgb, var(--light-ink) 0%, var(--color-muted));
+    --field-muted: var(--field-light-muted, var(--field-dark-muted, var(--color-muted)));
+    background-color: var(--field-fill, var(--color-canvas));
+  }
+  html.ink-on .form-field { --field-dark-muted: var(--ink-fixed-muted); }
+  html.ink-on.card-custom .bb-card .form-field { --field-dark-muted: var(--ink-card-muted); }
+  .form-field > * { --color-muted: var(--field-muted); }
+  /* The same support test as Tailwind's own placeholder colour (preflight), whose value is the fallback. */
+  @supports (not (-webkit-appearance: -apple-pay-button)) or (contain-intrinsic-size: 1px) {
+    .form-field::placeholder, .form-field ::placeholder {
+      color: var(--field-light-muted, color-mix(in oklab, currentcolor 50%, transparent));
+    }
+  }
 }
 
 /* Edge to edge: no gap and no frame. !important because a viewer's own gap or frame width
@@ -949,12 +1014,12 @@ body {
   object-fit: cover;
 }
 
-/* Alternating message backgrounds (the "Alternating rows" toggle → `alt-rows`
-   on <html>). Parity is a STABLE per-message flag from useChatMessages, not
-   :nth-child — position parity would re-stripe the whole list every time the
-   capped buffer trims. Subtle by design; row highlights (reply/selected/score)
-   and hover paint over it. */
-.alt-rows .chat-msg-alt { background: rgba(255, 255, 255, 0.03); }
+/* Alternating message backgrounds (the "Alternating rows" slider → `alt-rows`
+   on <html> while above zero, its strength in `--chat-alt-rows`). Parity is a
+   STABLE per-message flag from useChatMessages, not :nth-child — position parity
+   would re-stripe the whole list every time the capped buffer trims. Row
+   highlights (reply/selected/score) and hover paint over it. */
+.alt-rows .chat-msg-alt { background: rgba(255, 255, 255, var(--chat-alt-rows, 0.03)); }
 
 /* Behavior row tints. Each is
    painted only while its switch is on (the class on <html> comes from the
@@ -1075,6 +1140,8 @@ html:not(.mx-compact):not(.mx-bubbles) .mx-row:not([data-head]) { padding-top: c
 .mx-scroll {
   --mx-bar-h: calc(2rem + 2 * 0.25rem + 2 * 1px);
   padding-top: var(--mx-bar-h);
+  /* The last message keeps a line's room above the typing bar (rooms, threads and DMs). */
+  padding-bottom: calc(var(--spacing, 0.25rem) * 4);
 }
 .mx-avatars-off .mx-row { --mx-gutter-avatar: 0px; --mx-gutter: 0px; }
 .mx-row .mx-gutter-time { display: none; }
@@ -1112,6 +1179,9 @@ html:not(.mx-compact):not(.mx-bubbles) .mx-row:has(:focus-visible) .mx-gutter-ti
 .mx-avatars-off .mx-avatar { display: none !important; }
 .mx-times-off .mx-time { display: none !important; }
 .alt-rows .mx-row.chat-msg-alt:hover { background: var(--color-surface-1); }
+/* A room while files are dragged over it (composerAttachments): the drop attaches them. The
+   keyboard focus ring's outline, drawn inside the room's edge. */
+[data-file-drop] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chat-pron-plain .mx-row .chat-pron { color: #c3cddb !important; }
 .mx-compact .mx-row[data-head] { --mx-head-pad: 0.25rem; }
 .mx-compact .mx-row:not([data-head]) { padding-top: 0; padding-bottom: 0; }
@@ -1830,8 +1900,52 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
    region's height passes straight through its 1fr row to `.player-area`. */
 .player-area { position: relative; }
 .player-box  { position: relative; width: 100%; aspect-ratio: 16 / 9; }
+/* WHOLE PIXELS, ONE RULE. Each layout names the room its box may fill (--fit-w / --fit-h, the
+   area's own box: the column less the frame on a computer, the area's own width on a phone), and
+   one pair of lines sizes the box from it in the same pass: the width is the largest that fits,
+   on a whole pixel, and the height is that width × 9/16 rounded to the nearest whole pixel. In the
+   axis that decides, the box fills the room exactly (no black edge); off 16:9 by at most half a
+   pixel of height, as every 16:9 box on whole pixels is. Why whole pixels: the frame's bottom edge
+   is the bottom bar's top edge, and an embed that checks it is not covered (Twitch's player
+   watches itself with an IntersectionObserver that tracks visibility) reads a bar that starts
+   mid-pixel as lying over the video; Twitch's embed rules say features may be turned off then.
+   @supports keeps the plain fit wherever round() is not understood. The pair itself sits after
+   the desktop layouts (below), so it wins over their plain fallback. */
+/* A phone has no size container, so the area becomes one for its own width, which decides. */
+@media (max-width: 767px) {
+  @supports (width: round(1px, 1px)) {
+    .player-area { container-type: inline-size; }
+    .player-box  { --fit-w: 100cqw; --fit-h: 100cqw; }
+  }
+}
 /* Folded: the frame is exactly its top bar. */
 .bb-panel.player-folded { flex: none; }
+/* A past stream's band under the bottom bar (ReplayBand.tsx). Its body is as tall as what it
+   shows, up to the cap (236 px on a computer; 268 px on a phone, never over 45 % of the screen);
+   the band measures the body (a ResizeObserver: once per content change, never per frame) into
+   --replay-band-content on the video panel. Unfolded, --replay-band-h is that height, else 0. The
+   band's own height and the attached video's fit both read --replay-band-h, and it is registered
+   (top of this file) so it TRANSITIONS: the band unfolds and the video's edges follow on one curve,
+   with no script per frame. Why not the site's Fold (FoldRegion, a 0fr ⇄ 1fr grid row): the
+   attached video is sized by a calc() over lengths (--fit-h), and a grid row gives no length
+   anything else can read, so the video would jump at the start or end of the band's move. Its
+   timing is Fold's, read from the same variables: open --anim-default, close --anim-fast, easing
+   --anim-ease; none under reduced motion or with the phone keyboard open (chrome.css "Fold").
+   Set on the video panel (StreamView's data-band, present while the band can unfold), not the
+   column, whose `transition` belongs to the keyboard ramp and the resize snap; by attribute, not
+   .bb-panel, which the chat panel shares with a snap transition of its own (check-layering). */
+[data-band] {
+  transition: --replay-band-h var(--anim-fast) var(--anim-ease);
+}
+[data-band="open"] { --replay-band-h: var(--replay-band-content, 0px); transition-duration: var(--anim-default); }
+.replay-band-body { max-height: 236px; }
+@media (max-width: 767px) {
+  .replay-band-body { max-height: min(268px, 45dvh); }
+}
+html.kb-open [data-band] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-band] { transition: none; }
+}
 @media (min-width: 768px) {
   .bb-video-col {
     container-type: size;
@@ -1845,32 +1959,62 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
        to the frame borders alone, so the video grows by the two bar heights
        while the dock keeps its space. */
     --video-chrome: calc(var(--chrome-top-h) + var(--chrome-bottom-h) + 2 * var(--frame-width, 2px));
+    /* The attached video's width room: the area's own width (the column less the frame's two
+       borders). Custom properties keep their units as written, so the descendants that read them
+       resolve 100cq* against this column, their size container. */
+    --fit-w: calc(100cqw - 2 * var(--frame-width, 2px));
   }
   /* Desktop compact with the dock kept: the bars are
      overlays, so the attached video's chrome allowance is the frame alone —
-     the video is the largest 16:9 in the column minus the dock's reserved
-     height, and the dock keeps its space. A custom property only (this file is
-     unlayered; check-layering). */
+     the video is the largest 16:9 in the column, and the dock keeps its space.
+     A custom property only (this file is unlayered; check-layering). */
   .bb-video-col.bars-parked { --video-chrome: calc(2 * var(--frame-width, 2px)); }
+
+  /* The attached video's height room, on the video panel because the band's animated height
+     (--replay-band-h) lives there: the column's height less the chrome and the band, capped by the
+     height the viewer dragged the video's bottom edge to (--video-pref-h, useVideoHeight; unset =
+     none). So the band takes only what it needs beyond the room already free under the video.
+     THE AREA UNDER THE VIDEO (BottomDock) gets what the panel leaves: --dock-room. Its tab row
+     shows when that fits (the row is the top-bar token, nothing when parked); when it does not,
+     the panel takes the room itself, as space at its bottom, so its bottom edge is the column's,
+     level with the side panel's, the band open or folded. A clamp, not a measurement: the room
+     times a large number, clamped to [0, room], is the room once it reaches the row and 0 below
+     it, so the decision is made in the same pass as the layout and never feeds back. The dock
+     reads its own height, the same number. */
+  .player-attached {
+    --fit-h: min(calc(100cqh - var(--video-chrome) - var(--replay-band-h)), var(--video-pref-h, 100cqh));
+    --video-h: min(var(--fit-h), calc(var(--fit-w) * 9 / 16));
+    --dock-row: var(--chrome-top-h);
+    --dock-room: max(0px, calc(100cqh - var(--video-chrome) - var(--video-h) - var(--replay-band-h)));
+    --dock-keep: clamp(0px, calc((var(--dock-room) - var(--dock-row) + 0.01px) * 100000), var(--dock-room));
+  }
+  @supports (width: round(1px, 1px)) {
+    .player-attached {
+      /* On a whole pixel while the band's height moves, as at rest, so every frame keeps the
+         height round(width × 9/16). */
+      --fit-h: round(down, min(calc(100cqh - var(--video-chrome) - var(--replay-band-h)), var(--video-pref-h, 100cqh)), 1px);
+      --video-w: round(min(var(--fit-w), calc(var(--fit-h) * 16 / 9)), 1px);
+      --video-h: round(min(var(--fit-h), calc(var(--video-w) * 9 / 16)), 1px);
+    }
+  }
+  .bars-parked .player-attached { --dock-row: 0px; }
+  .player-attached:not(.player-folded) { padding-bottom: calc(var(--dock-room) - var(--dock-keep)); }
 
   /* The space beside (attached) or around (fill) the 16:9 box is the video's letterbox: black,
      never the page background showing through (white on a light background theme). */
   .player-attached .player-area,
   .player-fill .player-area { background: #000; }
 
-  /* Attached: bars hug the video; sized from the column minus the bar chrome. */
+  /* Attached: bars hug the video; the room is the column's (.bb-video-col above). */
   .player-attached .player-fold-region { flex: none; }
   .player-attached .player-area {
     display: flex;
     justify-content: center;
   }
   .player-attached .player-box {
-    /* Available height = column minus the bar chrome and the feed's reserved
-       minimum (--feed-height, set by the desktop drag handle; 0 = pure responsive). */
-    --video-avail: calc(100cqh - var(--video-chrome) - var(--feed-height, 0px));
     aspect-ratio: auto;
-    width:  min(100cqw, calc(var(--video-avail) * 16 / 9));
-    height: min(var(--video-avail), calc(100cqw * 9 / 16));
+    width: min(var(--fit-w), calc(var(--fit-h) * 16 / 9));
+    height: min(var(--fit-h), calc(var(--fit-w) * 9 / 16));
   }
 
   /* Fill: video centered in the whole frame (theatre, or bars hidden). */
@@ -1881,11 +2025,38 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
   .player-fill .player-area {
     display: flex;
   }
+  /* The column (the size container) holds the panel's two borders as well: the room inside the
+     frame is the column less them. Measured against the whole column, a short wide window
+     (theatre at 1400×790) made the video 4px taller than its panel, past the edge where the
+     bottom bar parks, so the parked bar lay over the frame. */
   .player-fill .player-box {
+    --fit-w: calc(100cqw - 2 * var(--frame-width, 2px));
+    --fit-h: calc(100cqh - 2 * var(--frame-width, 2px));
     aspect-ratio: auto;
     margin: auto;
-    width:  min(100cqw, calc(100cqh * 16 / 9));
-    height: min(100cqh, calc(100cqw * 9 / 16));
+    width:  min(var(--fit-w), calc(var(--fit-h) * 16 / 9));
+    height: min(var(--fit-h), calc(var(--fit-w) * 9 / 16));
+  }
+  /* Centered on whole pixels: the room on either side is rounded, never split into halves. */
+  @supports (width: round(1px, 1px)) {
+    .player-attached .player-area { justify-content: flex-start; }
+    .player-attached .player-box { margin-inline-start: round(down, calc((var(--fit-w) - var(--video-w)) / 2), 1px); }
+    .player-fill .player-box {
+      margin: 0;
+      margin-inline-start: round(down, calc((var(--fit-w) - var(--video-w)) / 2), 1px);
+      margin-top: round(down, calc((var(--fit-h) - var(--video-h)) / 2), 1px);
+    }
+  }
+}
+/* The whole-pixel pair (see "WHOLE PIXELS, ONE RULE" above), for every layout that names its room. */
+@supports (width: round(1px, 1px)) {
+  .player-attached .player-box,
+  .player-fill .player-box {
+    --video-w: round(min(var(--fit-w), calc(var(--fit-h) * 16 / 9)), 1px);
+    --video-h: round(min(var(--fit-h), calc(var(--video-w) * 9 / 16)), 1px);
+    aspect-ratio: auto;
+    width: var(--video-w);
+    height: var(--video-h);
   }
 }
 
@@ -1941,18 +2112,23 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
   .skeleton { animation: none; background-image: none; }
 }
 
-/* Touch press feedback — a quick tactile dip for primary tap
-   targets, which otherwise have hover-only affordances that never fire on
-   touch. Deliberately no `transition` so it composes with each button's own
-   transition-colors/filter (which it would otherwise override) — the dip snaps
-   in/out on press, which reads as crisp native tap feedback. Transform is
-   dropped under reduced-motion; the opacity dip stays. */
-.tap-press:active {
-  transform: translateY(0.5px) scale(0.98);
-  opacity: 0.85;
+/* The press — ONE for every button on the site (bar buttons, the rail's items,
+   the money circles, the composer's controls and send buttons). The dip lands
+   at once (no duration while held) and only the return is animated, so a 40 ms
+   click and a long hold look the same: a transition both ways reversed from
+   wherever a short click had got to, so the depth followed the hold.
+   It moves `scale`, never a size: nothing around the button re-lays out.
+   It owns the button's whole transition (colour, fill, filter and the dip):
+   a button carrying it sets no transition of its own (check-layering). */
+.press {
+  transition-property: color, background-color, border-color, opacity, filter, scale;
+  transition-duration: var(--anim-fast);
+  transition-timing-function: var(--anim-ease);
 }
+.press:active:not(:disabled) { scale: var(--press-scale); transition-duration: 0s; }
 @media (prefers-reduced-motion: reduce) {
-  .tap-press:active { transform: none; }
+  .press { transition: none; }
+  .press:active:not(:disabled) { scale: none; }
 }
 
 /* Extracted full-article body (FeedPanel reader, sanitized server-side). */
@@ -1991,21 +2167,46 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 .chat-pi-none .chat-pi-bar-el { display: none !important; }
 .chat-pi-none .chat-msg-row   { padding-left: 0.5rem !important; }
 
-/* Cross-post indicator color cycle — chat-pi-cycle-N is set per message by
-   ChatMessage together with --pi-c1..--pi-cN (the site's blue first, then the
-   destination platforms' colors; single routed destinations cycle too). One
-   keyframe family animates both background-color (bar/dot) and color (icon).
-   Evenly spaced stops with no holds = a smooth, constantly-morphing blend
-   (~0.6s per color leg). html.chat-pi-nocycle (the "Animate multi-platform"
-   toggle, default on) freezes it at the inline first color (the site's blue). */
-.chat-pi-cycle-2 { animation: chat-pi-cycle-2 1.2s linear infinite; }
-.chat-pi-cycle-3 { animation: chat-pi-cycle-3 1.8s linear infinite; }
-.chat-pi-cycle-4 { animation: chat-pi-cycle-4 2.4s linear infinite; }
-.chat-pi-cycle-5 { animation: chat-pi-cycle-5 3s linear infinite; }
-.chat-pi-nocycle .chat-pi-cycle-2,
-.chat-pi-nocycle .chat-pi-cycle-3,
-.chat-pi-nocycle .chat-pi-cycle-4,
-.chat-pi-nocycle .chat-pi-cycle-5 { animation: none; }
+/* Cross-post indicator colour cycle (bar and dot). chat-pi-cycle-N is set per
+   message by ChatMessage (the site's blue first, then the destination
+   platforms' colours; single routed destinations cycle too); it sets the period,
+   0.6s per colour leg. The bar and the dot keep the first colour as their own
+   background and hold N .chat-pi-layer children: layer k is painted in colour
+   k+1 (the last in the site's colour again) and its opacity rises 0 → 1 over leg
+   k, then holds to the end of the period. Opaque B over A at opacity t is
+   A(1−t)+B·t, the same as a linear colour blend, so the stack shows the
+   constantly-morphing cycle on the compositor (no repaint per frame). At the
+   wrap every layer drops to 0 at once: the top layer was the site's colour, the
+   base under it is too. Each layer names its keyframes inline (--pi-fade).
+   html.chat-pi-nocycle (the "Animate multi-platform" toggle, Low power) and
+   reduced motion stop the layers at opacity 0, leaving the first colour. */
+.chat-pi-cycle-2 { --pi-period: 1.2s; }
+.chat-pi-cycle-3 { --pi-period: 1.8s; }
+.chat-pi-cycle-4 { --pi-period: 2.4s; }
+.chat-pi-cycle-5 { --pi-period: 3s; }
+.chat-pi-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: var(--pi-fade) var(--pi-period) linear infinite;
+}
+.chat-pi-nocycle .chat-pi-layer { animation: none; }
+@keyframes chat-pi-fade-2-1 { 0% { opacity: 0; } 50%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-2-2 { 0%, 50% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes chat-pi-fade-3-1 { 0% { opacity: 0; } 33.333%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-3-2 { 0%, 33.333% { opacity: 0; } 66.667%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-3-3 { 0%, 66.667% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes chat-pi-fade-4-1 { 0% { opacity: 0; } 25%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-4-2 { 0%, 25% { opacity: 0; } 50%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-4-3 { 0%, 50% { opacity: 0; } 75%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-4-4 { 0%, 75% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes chat-pi-fade-5-1 { 0% { opacity: 0; } 20%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-5-2 { 0%, 20% { opacity: 0; } 40%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-5-3 { 0%, 40% { opacity: 0; } 60%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-5-4 { 0%, 60% { opacity: 0; } 80%, 100% { opacity: 1; } }
+@keyframes chat-pi-fade-5-5 { 0%, 80% { opacity: 0; } 100% { opacity: 1; } }
 
 /* Off-screen fence (animFence.ts): rows outside the viewport carry
    data-anim-off, pausing every per-row INFINITE animation — the indicator
@@ -2020,6 +2221,7 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 [data-anim-off] .chat-pi-cycle-3,
 [data-anim-off] .chat-pi-cycle-4,
 [data-anim-off] .chat-pi-cycle-5,
+[data-anim-off] .chat-pi-layer,
 [data-anim-off] .un-anim,
 [data-anim-off].un-anim { animation-play-state: paused !important; }
 /* The Pulse glow animates on its layers, which the element's play-state does not reach. Stopped,
@@ -2029,45 +2231,13 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 [data-anim-off] .un-pulse::after,
 [data-anim-off].un-pulse::before,
 [data-anim-off].un-pulse::after { animation: none; }
-@keyframes chat-pi-cycle-2 {
-  0%    { background-color: var(--pi-c1); color: var(--pi-c1); }
-  50%   { background-color: var(--pi-c2); color: var(--pi-c2); }
-  100%  { background-color: var(--pi-c1); color: var(--pi-c1); }
-}
-@keyframes chat-pi-cycle-3 {
-  0%     { background-color: var(--pi-c1); color: var(--pi-c1); }
-  33.3%  { background-color: var(--pi-c2); color: var(--pi-c2); }
-  66.7%  { background-color: var(--pi-c3); color: var(--pi-c3); }
-  100%   { background-color: var(--pi-c1); color: var(--pi-c1); }
-}
-@keyframes chat-pi-cycle-4 {
-  0%    { background-color: var(--pi-c1); color: var(--pi-c1); }
-  25%   { background-color: var(--pi-c2); color: var(--pi-c2); }
-  50%   { background-color: var(--pi-c3); color: var(--pi-c3); }
-  75%   { background-color: var(--pi-c4); color: var(--pi-c4); }
-  100%  { background-color: var(--pi-c1); color: var(--pi-c1); }
-}
-@keyframes chat-pi-cycle-5 {
-  0%    { background-color: var(--pi-c1); color: var(--pi-c1); }
-  20%   { background-color: var(--pi-c2); color: var(--pi-c2); }
-  40%   { background-color: var(--pi-c3); color: var(--pi-c3); }
-  60%   { background-color: var(--pi-c4); color: var(--pi-c4); }
-  80%   { background-color: var(--pi-c5); color: var(--pi-c5); }
-  100%  { background-color: var(--pi-c1); color: var(--pi-c1); }
-}
 
 /* The avatar RING cycles the same cross-post colours for multi-platform
    messages — ring mode hides the marker, so the ring is the only place left to
-   show it. The ring element
-   carries the row's chat-pi-cycle-N class, so the off-screen fence above
-   already pauses it; the marker's own keyframes (background + colour) must
-   never run on an avatar, so outside ring mode it has no animation, and in
-   ring mode it animates only the registered --ring-c. */
+   show it. The ring element carries the row's chat-pi-cycle-N class, so the
+   off-screen fence above already pauses it; it animates only in ring mode, and
+   only the registered --ring-c. */
 @property --ring-c { syntax: "<color>"; inherits: false; initial-value: transparent; }
-.chat-pfp-ring-el.chat-pi-cycle-2,
-.chat-pfp-ring-el.chat-pi-cycle-3,
-.chat-pfp-ring-el.chat-pi-cycle-4,
-.chat-pfp-ring-el.chat-pi-cycle-5 { animation: none; }
 .chat-pfp-ring-on .chat-pfp-ring-el.chat-pi-cycle-2 { animation: chat-ring-cycle-2 1.2s linear infinite; }
 .chat-pfp-ring-on .chat-pfp-ring-el.chat-pi-cycle-3 { animation: chat-ring-cycle-3 1.8s linear infinite; }
 .chat-pfp-ring-on .chat-pfp-ring-el.chat-pi-cycle-4 { animation: chat-ring-cycle-4 2.4s linear infinite; }
@@ -2359,9 +2529,13 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
   overflow: hidden;
   max-width: 6rem;
   opacity: 1;
+  /* `scale` is the press's return: this list replaces `.press`'s on the
+     controls that carry both (a later rule of the same weight), and without it
+     their press would snap back instead of easing like every other button. */
   transition: max-width var(--anim-default) var(--anim-ease),
               opacity var(--anim-fast) var(--anim-ease),
-              margin var(--anim-default) var(--anim-ease);
+              margin var(--anim-default) var(--anim-ease),
+              scale var(--anim-fast) var(--anim-ease);
 }
 .composer-collapsible[data-collapsed="true"] {
   max-width: 0;
@@ -2484,6 +2658,14 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* A thin scrollbar, for the pickers' lists (emoji, emotes, GIFs): a list of
+   hundreds with nothing to grab was reported twice by a mouse user (tickets
+   278 and 279). The rest of the site keeps its scrollbars hidden. */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-4) transparent;
 }
 
 /* Touch devices: suppress text selection + iOS callout on chat rows — the
@@ -2856,14 +3038,9 @@ html.panels-square .bb-panel { border-radius: 0 !important; }
   .sticker-grow {
     transition-duration: 0.01ms;
   }
-  /* Indicator color cycle: no end-listeners involved — stop it outright and
-     let the inline first-destination color stand. */
-  .chat-pi-cycle-2,
-  .chat-pi-cycle-3,
-  .chat-pi-cycle-4,
-  .chat-pi-cycle-5 {
-    animation: none;
-  }
+  /* Indicator colour cycle: no end-listeners involved — stop the layers
+     outright (opacity 0) and let the inline first colour stand. */
+  .chat-pi-layer { animation: none; }
   .chat-pfp-ring-el { animation: none !important; }
   @keyframes panel-in {
     from { opacity: 0; transform: none; }

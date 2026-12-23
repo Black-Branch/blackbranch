@@ -24,7 +24,7 @@ import { instanceConfig } from '../instanceConfig.js';
 import { ai } from '../ai.js';
 import { postChatNative, screenText, searchMemory } from '../api.js';
 import { embedText } from '../embeddings.js';
-import { getAccessToken } from '../twitchToken.js';
+import { botLogin, getAccessToken } from '../twitchToken.js';
 import { parseBotBehavior } from '../instanceSchema.generated.js';
 import { createRing, ringWorthy } from './ring.js';
 import { NATIVE_PLATFORM, isNativePlatform } from '../native-platform.js';
@@ -53,7 +53,7 @@ function hostOf(origin) { try { return new URL(origin).host; } catch { return ''
 export function createBot({
   cfg = instanceConfig, wrapper = ai, twitch = () => null,
   api = { postChatNative, screenText, searchMemory }, embed = embedText,
-  twitchLogin = () => (process.env.TWITCH_BOT_USERNAME || '').toLowerCase(),
+  twitchLogin = botLogin,
   twitchSignedIn = () => !!getAccessToken(),
   now = () => Date.now(), log = console,
 } = {}) {

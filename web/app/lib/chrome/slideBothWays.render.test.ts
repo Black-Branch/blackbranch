@@ -231,7 +231,9 @@ test("a parked release flushes the held height BEFORE it hands the transition ba
 
 test("restart: a size pulled by hand does not outlive the window — reopened, it comes back at its own size", async () => {
   const f = topFixture();
-  let { panel, pointer, settleAt } = f.wire();
+  const first = f.wire();
+  const { settleAt } = first;
+  let { panel, pointer } = first;
   try {
     await sleep(300);
     pointer("pointerdown", 300);
@@ -244,7 +246,7 @@ test("restart: a size pulled by hand does not outlive the window — reopened, i
       // eslint-disable-next-line react/no-children-prop -- createElement in a .ts file; WindowProps.children is required
       React.createElement(Window, { presentation: "panel", kind: "peek", name: "bram", onClose: () => {}, children: React.createElement("div") }),
     ));
-    ({ panel, pointer, settleAt } = f.wire());
+    ({ panel, pointer } = f.wire());
     assert.equal(panel.dataset.size, undefined, "a fresh window: no remembered size");
     await sleep(300);
     assert.equal(panel.style.height, "", "its own size, the stylesheet's");

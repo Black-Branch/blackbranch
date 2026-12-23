@@ -66,7 +66,7 @@ test("compose runs the three services as .env's BB_APP_UID (required), and no ot
   assert.match(read("install.sh"), /\nBB_APP_UID=60790\n/);
   const mig = read("migrations/008-app-uid.sh");
   assert.match(mig, /\nenvm_add BB_APP_UID 1000\n/);
-  assert.equal(read(".env.example").match(/^BB_ENV_VERSION=(\d+)$/m)?.[1], "9");
+  assert.equal(read(".env.example").match(/^BB_ENV_VERSION=(\d+)$/m)?.[1], "11");
 });
 
 test("the images make the account, own their writable folders by it, and run as it by default", () => {
@@ -275,7 +275,7 @@ test("the doctor says which account the services run as, with what the boundary 
 // ── a real run: what a host account can reach (Docker; skipped without it outside CI) ─────────────
 const CI = process.env.CI === "true";
 const dockerOk = spawnSync("docker", ["compose", "version"], { stdio: "ignore" }).status === 0;
-const IMG = "node:26.13.1-trixie-slim";
+const IMG = "node:26.15.1-trixie-slim";
 const imageHere = dockerOk && spawnSync("docker", ["image", "inspect", IMG], { stdio: "ignore" }).status === 0;
 const realSkip = !dockerOk ? (CI ? false : "docker compose not installed") : process.getuid() === 0 ? "run as root: the check needs a host account that is not" : false;
 test("measured: a host account that is not root and not the services' uid cannot read a service's environment or walk into its files", { skip: realSkip }, async (t) => {
@@ -334,7 +334,7 @@ test("🔴 task 107 item 6: the bridge runs as .env's BB_BRIDGE_UID, its own acc
   assert.match(read(".env.example"), /\nBB_BRIDGE_UID=60793\n/);
   assert.match(read("install.sh"), /\nBB_BRIDGE_UID=60793\n/);
   assert.match(read("migrations/009-bridge-uid.sh"), /\nenvm_add BB_BRIDGE_UID 1000\n/);
-  assert.equal(read(".env.example").match(/^BB_ENV_VERSION=(\d+)$/m)?.[1], "9");
+  assert.equal(read(".env.example").match(/^BB_ENV_VERSION=(\d+)$/m)?.[1], "11");
   assert.doesNotMatch(bb, /^OOYE_UID=/m, "one source for the bridge's uid: .env");
 });
 

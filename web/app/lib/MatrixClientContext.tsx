@@ -19,16 +19,17 @@ import { clearDeviceId } from "@/app/lib/deviceId";
 import { fetchServerDeviceKeys, ownDeviceKeyState, bootKeyVerdict, readKeysOnServer, markKeysOnServer, forgetKeysOnServer, type ServerDeviceKeys } from "@/app/lib/matrixDeviceKeys";
 import { syncIgnoredBots } from "@/app/lib/ignoredBots";
 import { verificationSlot } from "@/app/lib/verificationKind";
-import { installSyncCryptoDoor, markTrackedDevicesStale, refusedKeyUploadFetch } from "@/app/lib/matrixSyncCrypto";
+import { holdIdleSyncs, markTrackedDevicesStale } from "@/app/lib/matrixSyncCrypto";
 import { registerReadiness } from "./readiness";
 import { COMMUNITY } from "./communityName";
 import { bootWatchStart, bootWatchStep, bootWatchSay, type BootStageId } from "./matrixBootWatch";
-import { SERVER_HELD_REFRESH_TOKEN, serverTokenRefresher } from "./matrixTokenRefresh";
+import { createRenewingClient, type FreshToken } from "./matrixTokenRefresh";
 import { statusToMatrix, isSelfStatus } from "./presenceState";
 import { MATRIX_READINESS_KEY, setMatrixHandle } from "./matrixHandle";
 import { runSignOutHooks } from "./plugins/session";
 import { setSyncState } from "./syncHealth";
 import { sessionEndFrom, cryptoStorePrefix, userStorePrefix } from "./matrixSessionEnd";
+import { takeStoreLock, type StoreLock } from "./matrixTabLock";
 import { SESSION_END_EVENT, takePendingSessionEnd } from "./sessionEndSignal";
 import { claimEvent } from "./claimableEvent";
 
@@ -263,7 +264,7 @@ async function fetchFreshToken(): Promise<TokenData | null> {
   if (inFlightToken) return inFlightToken;
   inFlightToken = (async () => {
     try {
-      const res = await fetch("/api/matrix/token");
+      const res = await fetch("/api/matrix/token", { cache: "no-store" });
       if (!res.ok) {
         if (res.status === 401) await applySessionEnd(res.status, await res.json().catch(() => null));
         return null;
@@ -373,10 +374,10 @@ async function setupCrypto(mxClient: MatrixClient, userId: string, deviceId: str
     }
     throw e;
   }
-  // Before the first sync: each /sync's engine work cut to what changed (matrixSyncCrypto.ts).
-  if (!installSyncCryptoDoor(mxClient.getCrypto())) console.warn("[Matrix] sync crypto door not installed — the SDK's crypto backend changed shape");
   const crypto = mxClient.getCrypto();
   if (!crypto) return;
+  // Before the first sync: an idle sync is not handed to the engine (matrixSyncCrypto.ts).
+  holdIdleSyncs(crypto);
 
   // The store opened, but is it the store the SERVER knows this device by?
   // Fresh OlmMachines running under one live device id each re-upload new
@@ -420,6 +421,8 @@ async function setupCrypto(mxClient: MatrixClient, userId: string, deviceId: str
 export function MatrixClientProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<MxStatus>("idle");
   const [client, setClient] = useState<MatrixClient | null>(null);
+  // Another tab holds this account's store and this run waits for it (matrixTabLock.ts).
+  const [elsewhere, setElsewhere] = useState(false);
   // One pending verification request per kind: your own device's (Settings) and another
   // person's (the prompt). A request of one kind never replaces a waiting one of the other.
   const [pending, setPending] = useState<{ self: unknown | null; user: unknown | null }>({ self: null, user: null });
@@ -442,6 +445,8 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
   // whatever replaced it. Held from createClient onward, cleared the instant
   // clientRef takes ownership: exactly one ref holds it, never both.
   const bootingRef = useRef<MatrixClient | null>(null);
+  // The current run's hold on its crypto store (matrixTabLock.ts), released wherever its client is stopped.
+  const lockRef = useRef<StoreLock | null>(null);
   const tokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startedRef = useRef(false);
   const runRef = useRef(0);
@@ -482,9 +487,11 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
     // the run.
     let watch = bootWatchStart();
     let settled = false;
+    let waitingTab = false; // another tab holds the store: its label stands, no clock note over it
     let stallLogged: BootStageId | null = null;
     const ticker = setInterval(() => {
       if (stale() || settled) { clearInterval(ticker); return; }
+      if (waitingTab) return;
       const stage = watch.stage;
       if (!stage) return;
       const say = bootWatchSay(watch, Date.now());
@@ -501,6 +508,7 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
       watch = bootWatchStep(watch, { type: "enter", stage, at: Date.now() });
     };
     setStatus("loading");
+    setElsewhere(false);
     matrixReadiness.reset();
     enter("token");
 
@@ -560,26 +568,35 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (stale()) return;
-    const [{ createClient, ClientEvent, TokenRefreshLogoutError }, { CryptoEvent }] = sdk;
+    const [{ createClient, ClientEvent }, { CryptoEvent }] = sdk;
     matrixReadiness.advance("sdk", "done");
 
-    const mxClient = createClient({
+    // One crypto engine per stored account across tabs (matrixTabLock.ts): held from here until this
+    // run's client is stopped (retry, unmount) or the page goes. Another tab holding it → wait.
+    enter("crypto");
+    const lock = await takeStoreLock(cryptoStorePrefix(userId, deviceId), {
+      stale,
+      onWaiting: () => { waitingTab = true; setElsewhere(true); matrixReadiness.note("crypto", "Open in another tab"); },
+    });
+    if (waitingTab && !stale()) setElsewhere(false);
+    waitingTab = false;
+    if (!lock || stale()) { lock?.release(); return; }
+    lockRef.current = lock;
+
+    // A refused token is renewed by the site and the request resent, uploads
+    // included (matrixTokenRefresh.ts); without this the SDK ends the session
+    // on the first expired or rotated token. No refresh token is given: it
+    // stays on the server.
+    const renewal = {
+      fetchFresh: fetchFreshToken,
+      onFresh: (fresh: FreshToken) => { if (!stale()) scheduleRefresh(fresh.expiresAt); },
+    };
+    const mxClient = createRenewingClient(createClient, {
       baseUrl: tokenData.homeserver,
       accessToken: tokenData.accessToken,
       userId,
       deviceId,
       timelineSupport: true,
-      fetchFn: refusedKeyUploadFetch(),
-      // A refused token is renewed by the site and the request retried
-      // (matrixTokenRefresh.ts); without this the SDK stops its sync loop on
-      // the first expired or rotated token, for good.
-      refreshToken: SERVER_HELD_REFRESH_TOKEN,
-      tokenRefreshFunction: serverTokenRefresher({
-        fetchFresh: fetchFreshToken,
-        current: () => mxClient.getAccessToken(),
-        onFresh: (fresh) => { if (!stale()) scheduleRefresh(fresh.expiresAt); },
-        LogoutError: TokenRefreshLogoutError,
-      }),
       cryptoCallbacks: {
         // Called whenever the SDK needs to decrypt something from 4S (secret storage).
         // Returns the pending recovery key when one has been set by setPendingSecretStorageKey.
@@ -590,13 +607,13 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
           return [keyId, _pendingSecretStorageKey as Uint8Array<ArrayBuffer>];
         },
       },
-    });
+    }, renewal);
     // A live client exists from this line on, even though `clientRef` is still
     // null — see bootingRef's declaration. This is what makes a retry or an
     // unmount during `Preparing encryption` able to stop it.
     bootingRef.current = mxClient;
 
-    enter("crypto");
+    enter("crypto"); // again: clears the waiting label and restarts the stage's clock
     let cryptoOk = true;
     await setupCrypto(mxClient, userId, deviceId).catch(e => {
       // The .catch callback settles BEFORE the `await` above resumes this
@@ -607,6 +624,9 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
       if (e instanceof CryptoStoreResetError) {
         cryptoOk = false;
         settle();
+        // The run ends here without a client; a later start in this tab must not wait on itself.
+        lockRef.current?.release();
+        lockRef.current = null;
         matrixReadiness.advance("crypto", "error", "Encryption needs a fresh start — open Devices & Security");
         setStatus("notoken");
         startedRef.current = false;
@@ -729,6 +749,8 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
     setClient(null);
     try { old?.stopClient(); } catch { /* a client that never started has nothing to stop */ }
     try { booting?.stopClient(); } catch { /* mid-boot: same, and it may never have started */ }
+    lockRef.current?.release();
+    lockRef.current = null;
     startedRef.current = false;
     setStatus("idle");
     void startClient();
@@ -805,6 +827,8 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
       startedRef.current = false;
       clientRef.current?.stopClient();
       bootingRef.current?.stopClient();
+      lockRef.current?.release();
+      lockRef.current = null;
     };
   }, []);
 
@@ -823,7 +847,7 @@ export function MatrixClientProvider({ children }: { children: ReactNode }) {
 
   // The context-free handle: the lazy-loaded terminal reads the client through
   // app/lib/matrixHandle.ts instead of importing this module.
-  useEffect(() => { setMatrixHandle({ client, status, startClient }); }, [client, status, startClient]);
+  useEffect(() => { setMatrixHandle({ client, status, startClient, elsewhere }); }, [client, status, startClient, elsewhere]);
 
   return (
     <Ctx.Provider value={{

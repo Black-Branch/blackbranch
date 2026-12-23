@@ -189,7 +189,7 @@ function Conversation({ client, room, me, peerName, accepted, typed, onReply, on
         // Anchored: native scroll anchoring off — it would fight the bottom lock. Paused: on — it
         // keeps the reading position through image loads above the viewport (Timeline.tsx).
         // mx-scroll: its top padding is the head row's hover-bar reach (globals.css).
-        className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar ${
+        className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar ${
           atBottom ? "[overflow-anchor:none]" : "[overflow-anchor:auto]"
         } min-h-0`}
       >

@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { getJson } from "@/app/lib/http";
 import type { UpdatesView } from "@/app/lib/updates/updatesServer";
+import { Notice } from "@/app/components/chrome";
 import { btn } from "./parts";
 
 type Last = NonNullable<UpdatesView["last"]>;
@@ -46,11 +47,12 @@ export default function UpdateNotice({ onOpen }: { onOpen: () => void }) {
   const n = updateNoticeText(last);
   if (!n) return null;
   return (
-    <div role="status" data-update-notice={n.tone}
-      className={`rounded-xl border p-3 text-sm flex flex-wrap items-start gap-2 ${n.tone === "red" ? "border-red-500/40 text-red-200" : "border-amber-500/40 text-amber-200"}`}>
-      <p className="min-w-0 flex-1 basis-60">{n.text}</p>
-      {/* "Open it", as beside every Doctor fix line: it opens the Updates place by its address. */}
-      <button type="button" className={btn} onClick={onOpen} aria-label="Open it: Updates" data-open-place="updates">Open it</button>
-    </div>
+    <Notice tone={n.tone === "red" ? "bad" : "warn"} data-update-notice={n.tone}>
+      <div className={`text-sm flex flex-wrap items-start gap-2 ${n.tone === "red" ? "text-red-200" : "text-amber-200"}`}>
+        <p className="min-w-0 flex-1 basis-60">{n.text}</p>
+        {/* "Open it", as beside every Doctor fix line: it opens the Updates place by its address. */}
+        <button type="button" className={btn} onClick={onOpen} aria-label="Open it: Updates" data-open-place="updates">Open it</button>
+      </div>
+    </Notice>
   );
 }

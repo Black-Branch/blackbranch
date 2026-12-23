@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
-import { card, h2, btn, timeAgo, shortName, timeLeft } from "../shared";
+import { Card, Notice, Tile } from "@/app/components/chrome";
+import { btn, timeAgo, shortName, timeLeft } from "../shared";
 import { distinctNames } from "@/app/lib/modWho";
 import { matrixServerName } from "@/app/lib/matrixConfig";
 import { platformLabel } from "@/app/lib/platforms";
@@ -155,8 +156,7 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2} data-repeats-place="">Bans</h2>
+    <Card title="Bans" data-repeats-place="">
 
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <input
@@ -223,20 +223,23 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
         )}
       </div>
       {result && (
-        <div data-ban-result="" role={result.failed ? "alert" : "status"}
-          className={`mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${result.failed ? "border-red-500/40 text-red-200" : "border-edge text-body"}`}>
-          <span className="flex-1 min-w-40">{result.text}</span>
-          {result.choices?.map((c) => (
-            <button key={c.id} aria-pressed={picked?.id === c.id}
-              className={`${btn} ${picked?.id === c.id ? "!border-red-500/40 !bg-red-900/60 !text-red-100" : ""}`}
-              disabled={busy} onClick={() => void applyBan(c)}>{c.label}</button>
-          ))}
-          <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong"
-            onClick={() => {
-              setResult(null);
-              // A pick waiting on the confirm goes with its choices: nothing the screen no longer shows is sent.
-              if (pickedId) { setPicked(null); setArmed(false); }
-            }}>✕</button>
+        <div className="mb-4">
+          <Notice tone={result.failed ? "bad" : "plain"} data-ban-result="">
+            <div className={`flex flex-wrap items-center gap-2 text-sm ${result.failed ? "text-red-200" : "text-body"}`}>
+              <span className="flex-1 min-w-40">{result.text}</span>
+              {result.choices?.map((c) => (
+                <button key={c.id} aria-pressed={picked?.id === c.id}
+                  className={`${btn} ${picked?.id === c.id ? "!border-red-500/40 !bg-red-900/60 !text-red-100" : ""}`}
+                  disabled={busy} onClick={() => void applyBan(c)}>{c.label}</button>
+              ))}
+              <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong"
+                onClick={() => {
+                  setResult(null);
+                  // A pick waiting on the confirm goes with its choices: nothing the screen no longer shows is sent.
+                  if (pickedId) { setPicked(null); setArmed(false); }
+                }}>✕</button>
+            </div>
+          </Notice>
         </div>
       )}
 
@@ -247,8 +250,13 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
       ) : (
         <ul className="space-y-1.5">
           {(() => { const names = distinctNames(bans.map((x) => ({ id: x.matrixId, name: shortName(x.matrixId, x.targetName) }))); return bans.map((b) => (
-            <li key={b.matrixId} className="flex items-center gap-3 rounded-lg bg-surface-1 px-3 py-2 text-sm">
-              <div className="flex-1 min-w-0">
+            <Tile as="li" key={b.matrixId} trailing={
+              <button className={`${btn} hover:!bg-emerald-900/50`} disabled={busy} onClick={() => unban(b.matrixId)}>
+                Unban
+              </button>
+            }>
+              {/* A long name or reason wraps inside the row's own space; Unban keeps its place. */}
+              <div className="text-sm break-words">
                 <span className="text-body font-medium">{names.get(b.matrixId)}</span>
                 <span className={`ml-2 text-xs ${b.expiresAt ? "text-yellow-400/90" : "text-red-400/90"}`}>
                   {b.expiresAt ? `timeout · ${timeLeft(b.expiresAt)}` : "permanent"}
@@ -258,13 +266,10 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
                     ✗ {b.failedPlatforms.map(platformLabel).join(", ")} · retry in Mod history
                   </span>
                 )}
-                {b.reason && <span className="ml-2 text-xs text-muted truncate">“{b.reason}”</span>}
+                {b.reason && <span className="ml-2 text-xs text-muted">“{b.reason}”</span>}
                 <span className="ml-2 text-xs text-muted">by {shortName(b.bannedBy, b.modName)} · {timeAgo(b.createdAt)}</span>
               </div>
-              <button className={`${btn} hover:!bg-emerald-900/50 shrink-0`} disabled={busy} onClick={() => unban(b.matrixId)}>
-                Unban
-              </button>
-            </li>
+            </Tile>
           )); })()}
         </ul>
       )}
@@ -273,15 +278,17 @@ export default function BanSection({ note, initialTarget }: { note: (m: string) 
           <h3 className="text-xs font-medium text-secondary">Community bans</h3>
           <ul className="mt-1.5 space-y-1.5">
             {roomBans.map((b) => (
-              <li key={b.userId} className="rounded-lg bg-surface-1 px-3 py-2 text-sm">
-                <span className="text-body font-medium break-all">{shortName(b.userId, null)}</span>
-                <span className="ml-2 text-xs text-red-400/90">permanent</span>
-                <span className="ml-2 text-xs text-muted">in {b.rooms.map((r) => r.label).join(", ")}</span>
-              </li>
+              <Tile as="li" key={b.userId}>
+                <div className="text-sm">
+                  <span className="text-body font-medium break-all">{shortName(b.userId, null)}</span>
+                  <span className="ml-2 text-xs text-red-400/90">permanent</span>
+                  <span className="ml-2 text-xs text-muted">in {b.rooms.map((r) => r.label).join(", ")}</span>
+                </div>
+              </Tile>
             ))}
           </ul>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

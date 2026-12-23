@@ -45,12 +45,12 @@ test("005 adds COMMUNITY_AS_TOKEN and COMMUNITY_HS_TOKEN as 64 hex chars and nev
   try {
     const r = migrate(f);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout.trim(), "5", "005 and the four after it (006 the Discord bridge's token, 007 its registration's tokens, 008 the services' account, 009 the bridge's account) ran");
+    assert.equal(r.stdout.trim(), "7", "005 and the six after it (006 the Discord bridge's token, 007 its registration's tokens, 008 the services' account, 009 the bridge's account, 010 the subtitles' token, 011 the stream.place key) ran");
     const env = readFileSync(f, "utf8");
     const as = keyOf(env, "COMMUNITY_AS_TOKEN"), hs = keyOf(env, "COMMUNITY_HS_TOKEN");
     assert.match(as, /^[0-9a-f]{64}$/); assert.match(hs, /^[0-9a-f]{64}$/);
     assert.notEqual(as, hs, "two tokens, not one twice");
-    assert.match(env, /^BB_ENV_VERSION="?9"?$/m);
+    assert.match(env, /^BB_ENV_VERSION="?11"?$/m);
     // The account's name, and the community keeper off: an install made before it keeps its rooms as they are.
     assert.equal(keyOf(env, "COMMUNITY_LOCALPART"), "blackbranch");
     assert.equal(keyOf(env, "COMMUNITY_RECONCILER"), "false");
@@ -81,7 +81,7 @@ test("a new install's .env holds the same keys: install.sh makes both tokens wit
   assert.match(inst, /^COMMUNITY_AS_TOKEN=\$SECRET_COMMUNITY_AS_TOKEN$/m); assert.match(inst, /^COMMUNITY_HS_TOKEN=\$SECRET_COMMUNITY_HS_TOKEN$/m);
   assert.match(inst, /^COMMUNITY_LOCALPART=blackbranch$/m); assert.match(inst, /^COMMUNITY_RECONCILER=true$/m);
   assert.match(example, /^COMMUNITY_AS_TOKEN=change-me$/m); assert.match(example, /^COMMUNITY_HS_TOKEN=change-me$/m);
-  assert.match(example, /^BB_ENV_VERSION=9$/m);
+  assert.match(example, /^BB_ENV_VERSION=11$/m);
   // Only the host reads the tokens (render, and the profile job's stdin): no service's environment holds them.
   assert.doesNotMatch(read("compose.yaml"), /COMMUNITY_(AS|HS)_TOKEN/);
 });

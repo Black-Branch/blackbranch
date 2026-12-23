@@ -21,6 +21,19 @@ test("the Stripe webhook step names the API version the installed SDK sends", ()
   assert.equal(pasted, Stripe.API_VERSION);
 });
 
+test("the site's own Stripe client asks for that same API version", async () => {
+  // What every request's Stripe-Version header carries, read from the client getStripe() builds
+  // (no request is made). A literal apiVersion added to stripe.ts, or an SDK whose default moved
+  // without the setup line, fails here.
+  process.env.STRIPE_SECRET_KEY = "sk_test_api_version_0000000000";
+  try {
+    const { getStripe } = await import("./stripe.ts");
+    assert.equal(getStripe().getApiField("version"), pasted);
+  } finally {
+    delete process.env.STRIPE_SECRET_KEY;
+  }
+});
+
 test("the installed Stripe SDK is the one the lock file pins (so the version above is the release's)", {
   skip: existsSync(LOCK) ? false : "web/package-lock.json is absent (a tree without the lock file pins no SDK version)",
 }, () => {

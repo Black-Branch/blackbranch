@@ -52,7 +52,8 @@ export async function POST(req: NextRequest) {
   // it keys belong to that server. Still checked: https only, one origin — the authorize URL is
   // where the sign-in page sends the browser next, and a `javascript:` one ran script on this origin.
   const found = await discoverServer(serverName, (url, init) => safeFetch(url, init));
-  if (!found.ok) return Response.json({ error: found.error }, { status: found.error === "no_oidc" ? 422 : 502 });
+  // An outside server's fault is a 422, never 5xx: Cloudflare replaces a 502's body with its own page.
+  if (!found.ok) return Response.json({ error: found.error }, { status: 422 });
   const homeserver = found.homeserver;
   const { authorizationEndpoint, tokenEndpoint, registrationEndpoint } = found.metadata;
   if (!registrationEndpoint) {
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
   try {
     clientId = await federatedClientId({ query: (sql, params) => pool.query(sql, params), register }, registrationEndpoint, REDIRECT_URI);
   } catch (e) {
-    return Response.json({ error: "registration_failed", detail: String(e) }, { status: 502 });
+    return Response.json({ error: "registration_failed", detail: String(e) }, { status: 422 });
   }
 
   const { codeVerifier, codeChallenge } = pkcePair();

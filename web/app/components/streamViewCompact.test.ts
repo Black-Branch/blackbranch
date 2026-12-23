@@ -20,9 +20,6 @@ test("desktop compact parks the bars but keeps the dock; only theatre fills the 
 
 test("the dock's tab row becomes an overlay Bar and stops counting against the content", () => {
   assert.match(dock, /barsOverlay: boolean;/);
-  assert.match(dock, /const rowPx = barsOverlay \? 0 : tabRowPx;/);
-  assert.match(dock, /const avail = contentAvail\(leftoverPx, rowPx\);/);
-  assert.match(dock, /const visible = dockShown\(openTab, leftoverPx, rowPx, view === "hidden"\);/);
   assert.match(dock, /<Bar\s+slot="top"\s+name="dock"\s+band\s+overlay=\{barsOverlay\}\s+background=\{barsOverlay \? "var\(--glass-bg\)" : undefined\}/);
   // The drag handle stays ABOVE the overlay bar (z-30), or the revealed row
   // covers it and the video/dock split can no longer be dragged.

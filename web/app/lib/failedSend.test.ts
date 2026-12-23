@@ -34,7 +34,8 @@ test("ChatInput asks the helper with the composer as it is NOW, and offers the r
   assert.doesNotMatch(c, /PartialDeliveryError/);
   // The live draft and the live reply, read through refs — never the send's own closure.
   assert.match(c, /failedSendAction\(\{ draft: inputRef\.current\?\.value \?\? "", replyArmed: replyNow\.current != null \}\) === "restore"/);
-  assert.match(c, /setFailedLine\(\{ text, reply: replyToRestore, spend: capturedSpend, clientMsgId \}\)/);
+  // Its spend: the captured one, or a new id when the route refunded it (composerSpendRefund.render.test.ts).
+  assert.match(c, /setFailedLine\(\{ text, reply: replyToRestore, spend: spendToKeep, clientMsgId \}\)/);
   // The unconditional overwrite is gone.
   assert.doesNotMatch(c, /showError\(msg, ERROR_MS_FAILED_SEND\);\s*setInput\(text\);/);
   // The retry sends the failed line without touching the composer.

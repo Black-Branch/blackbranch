@@ -36,14 +36,8 @@ function readWhole(): string {
   return stripComments(src);
 }
 
-test("the rendition menu opens on click, so Enter/Space open it too", () => {
-  const src = readWhole();
-  assert.doesNotMatch(src, /onMouseDown={\(e\) => \{ e\.stopPropagation\(\); setMenuOpen/,
-    "the Quality toggle is back on onMouseDown — keyboard activation fires click, never mousedown, " +
-    "so Enter/Space on the focused button do nothing");
-  assert.match(src, /onClick={\(\) => setMenuOpen\(\(v\) => !v\)}/,
-    "no click toggle on the Quality button");
-});
+// That the rendition menu opens on a click (so Enter/Space open it too) is run in
+// streamplaceReconnect.render.test.ts, which opens it with the button's own click().
 
 test("the menu's outside-close is the shared hook, with Escape", () => {
   const src = readWhole();

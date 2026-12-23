@@ -78,3 +78,25 @@ test('which errors are "the database is unavailable"', () => {
   assert.equal(isDbUnavailable(new Error('x is not a function')), false);
   assert.equal(isDbUnavailable(null), false);
 });
+
+test('a body past the JSON reader\'s limit answers 413, not 500; other errors keep their answer', async (t) => {
+  const app = express();
+  app.use(express.json({ limit: '1kb' }));
+  app.post('/x', (_req, res) => res.json({ ok: true }));
+  app.get('/boom', () => { throw new Error('a bug'); });
+  const saved = console.error;
+  console.error = () => {};
+  app.use(apiErrorHandler);
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(async () => { console.error = saved; await new Promise((r) => server.close(r)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const big = await fetch(`${base}/x`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v: 'f'.repeat(4096) }) });
+  assert.equal(big.status, 413);
+  assert.deepEqual(await big.json(), { error: 'too large' });
+  const small = await fetch(`${base}/x`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(small.status, 200);
+  const bug = await fetch(`${base}/boom`);
+  assert.equal(bug.status, 500);
+  assert.deepEqual(await bug.json(), { error: 'internal error' });
+});

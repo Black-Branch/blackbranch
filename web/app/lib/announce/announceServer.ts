@@ -20,6 +20,7 @@ import { announceMode } from "./announceMode.ts";
 import { authorize, type Snapshot } from "./announceAuth.ts";
 import { keptIdentity, meRefusalFor, snapshot } from "./announceSnapshot.ts";
 import { leftOutLine, wordsFor, type LeftOut } from "./announceWords.ts";
+import { recordDelivery } from "../deliveries.ts";
 
 function announceSettings(): AnnounceSettings {
   return {
@@ -83,6 +84,7 @@ export function announcer() {
     query, settings: announceSettings, credential,
     streamLive: streamLiveNow,
     send: (roomId, txnId, content, token) => matrix.send(roomId, txnId, content, token),
+    record: recordDelivery,
   });
   return g[HOLDER];
 }

@@ -51,7 +51,7 @@ const probe: { v: ReturnType<typeof useChatSplitView> | null } = { v: null };
 
 function Harness({ rowKeys, folded }: { rowKeys: Key[]; folded?: boolean }) {
   const [contentTab, setContentTab] = React.useState<SiteKey | null>(null);
-  const v = useChatSplitView(rowKeys, contentTab);
+  const v = useChatSplitView(rowKeys, contentTab, () => {});
   React.useEffect(() => { probe.v = v; });
   const activePane: Key = contentTab ?? v.tab;
   usePublishActivePane(activePane);
@@ -347,11 +347,10 @@ test("a refused tab's menu item is drawn disabled with the reason, and does noth
 
 test("ChatSidebar wires the same pieces this harness mounts", () => {
   const src = stripComments(readFileSync(join(process.cwd(), "app", "features", "chat", "ChatSidebar.tsx"), "utf8"));
-  assert.match(src, /useChatSplitView\(rowKeys, contentTab\)/, "the hook is not fed the bar's row and the page tab on screen");
   assert.match(src, /usePublishActivePane\(activePane\)/);
   // The page tabs render IN the row, by key, from the hook's on-screen list (so joining never remounts one).
   assert.match(src, /!pagerOn && deskContent\.map\(\(k\) => \(\s*<div key=\{k\}/);
-  assert.match(src, /const deskContent = onScreen\.filter\(isSiteTabKey\);/);
+  assert.match(src, /const deskContent = onScreen\.filter\(\(k\): k is ContentKey => k === REPLAY_TAB \|\| isSiteTabKey\(k\)\);/);
   for (const k of ["live", "matrix"]) assert.match(src, new RegExp(`touchProps\\("${k}", selectPane\\)`), `${k} does not take a touch`);
   assert.match(src, /touchProps\(k, selectPane\)/, "a page tab's half does not take a touch");
   assert.match(src, /besideItem\(k, selectPane\)/, "the tab menu has no Open beside");

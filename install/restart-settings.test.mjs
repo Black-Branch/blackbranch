@@ -82,7 +82,7 @@ test("blackbranch help prints the generator's list, read from the release's tsv"
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.endsWith(`\n\n${text()}`), `help does not end with the list:\n${r.stdout.slice(-600)}`);
   assert.match(r.stdout, /blackbranch status/, "the usage comes first");
-  assert.match(text(), /^Settings that apply only when their service restarts \(30\):$/m);
+  assert.match(text(), /^Settings that apply only when their service restarts \(32\):$/m);
   assert.match(text(), /^ {4}modules\.obs {19} stream-api {17}OBS control$/m);
 });
 
@@ -105,7 +105,7 @@ test("status: a restart-only setting changed in the Admin Panel after its servic
     h.started("stream-api", "2026-10-20T10:00:00Z"); h.started("web", "2026-10-20T10:00:00Z");
     h.changed([`modules.obs ${epoch("2026-10-19T09:00:00Z")}`]);
     let r = h.status();
-    assert.deepEqual(r.lines, ["  restart      nothing waiting (30 settings apply only at a restart: blackbranch help lists them)"]);
+    assert.deepEqual(r.lines, ["  restart      nothing waiting (32 settings apply only at a restart: blackbranch help lists them)"]);
     // Two settings written after stream-api started: one line for the service, with its command.
     h.changed([`modules.obs ${epoch("2026-10-20T11:00:00Z")}`, `tts.enabled ${epoch("2026-10-20T11:05:00Z")}`]);
     r = h.status();
@@ -122,7 +122,7 @@ test("status: a restart-only setting changed in the Admin Panel after its servic
     assert.match(h.status().lines[0], /nothing waiting/);
     // The database down: said, not guessed.
     assert.deepEqual(h.status({ FAKE_STATE: "exited" }).lines,
-      ["  restart      not checked: the database is not running (30 settings apply only at a restart: blackbranch help lists them)"]);
+      ["  restart      not checked: the database is not running (32 settings apply only at a restart: blackbranch help lists them)"]);
   } finally { rmSync(h.home, { recursive: true, force: true }); }
 });
 

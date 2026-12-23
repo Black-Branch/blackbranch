@@ -11,6 +11,7 @@ import { resolveChatter } from "@/app/lib/hideTarget";
 import { liveDirectory, liveViewer } from "@/app/lib/liveDirectory";
 import { useMatrixIdentity } from "@/app/lib/MatrixClientContext";
 import { FIELD } from "./SettingsControls";
+import { Tile } from "@/app/components/chrome";
 
 /** What the + field says for each outcome (nothing = it worked). */
 const HIDE_NOTE: Partial<Record<HideResult, string>> = {
@@ -24,12 +25,13 @@ const ICON_BTN = "h-6 w-6 shrink-0 inline-flex items-center justify-center round
 
 function Chip({ label, onRemove, removeLabel }: { label: string; onRemove: () => void; removeLabel: string }) {
   return (
-    <li className="flex items-center gap-2 min-h-7 pl-2 rounded-md bg-surface-1">
-      <span className="flex-1 min-w-0 truncate text-xs text-body" title={label}>{label}</span>
+    <Tile as="li" size="compact" trailing={
       <button type="button" className={ICON_BTN} onClick={onRemove} aria-label={removeLabel} title={removeLabel}>
         <X size={12} weight="bold" />
       </button>
-    </li>
+    }>
+      <span className="block truncate text-xs text-body" title={label}>{label}</span>
+    </Tile>
   );
 }
 

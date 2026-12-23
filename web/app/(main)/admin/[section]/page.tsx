@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 // here on the server (signed out: "Sign in to see this"; signed in without the role: sent home, before
 // anything renders), and again by every API route
 // the panel calls. Switching places inside it uses history.pushState and does not come back here.
-// The old address form, kept so every link made before addresses (/admin?at=…) still lands.
+// The old address form, kept so every link made before addresses (/admin?at=…) still lands: a
+// group's name, or a section name from before the regroup (adminMoves.ts says where each opens).
 export default async function AdminSectionPage({ params, searchParams }: {
   params: Promise<{ section: string }>;
   searchParams: Promise<{ sub?: string | string[]; at?: string | string[] }>;

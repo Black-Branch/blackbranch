@@ -186,7 +186,7 @@ test("every scroller that hosts rows keeps the head row's bar reach clear at its
   // Every row scroller wears it, with no padding-top utility of their own to fight it.
   for (const f of ["../features/community/Timeline.tsx", "../features/community/ThreadPanel.tsx", "../features/dm/DmConversation.tsx"]) {
     const src = readFileSync(new URL(f, import.meta.url), "utf8");
-    assert.match(src, /className=\{`flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar \$\{/, `${f} scroller`);
+    assert.match(src, /className=\{`flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar \$\{/, `${f} scroller`);
   }
 });
 

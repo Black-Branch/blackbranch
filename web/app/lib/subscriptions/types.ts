@@ -2,7 +2,7 @@
 // entitlement readers (entitlement.ts) and the provider adapters (stripeRecords.ts). Types only.
 import type { TierSlug } from "../tiers.ts";
 
-export type Provider = "stripe" | "paypal" | "patreon" | "kofi" | "twitch" | "kick";
+export type Provider = "stripe" | "paypal" | "patreon" | "kofi" | "twitch" | "kick" | "youtube";
 /** The spec's §3.3 status words. `active` and `past_due` entitle; the rest never do. */
 export type NormalStatus = "pending" | "active" | "past_due" | "paused" | "ended";
 

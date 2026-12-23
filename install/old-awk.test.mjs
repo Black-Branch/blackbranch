@@ -4,9 +4,9 @@
 // in anon_volumes_retire, and the same class in update_pull_list (an update would fetch no image).
 //
 // Two gates. (1) A source scan: every awk program in the host scripts, read the way the shell reads it,
-// refused when it holds an interval or anything else old mawk lacks. (2) When this machine has Docker and
-// the local pgvector/pgvector:pg18 image (bookworm, whose awk IS that mawk), every program is compiled by
-// it, and the two that count a 64-hex name are fed a real line and must match.
+// refused when it holds an interval or anything else old mawk lacks. (2) In CI (which pulls it), or when
+// this machine has Docker and the local debian:bookworm-slim image (whose awk IS that mawk),
+// every program is compiled by it, and the two that count a 64-hex name are fed a real line and must match.
 //
 // What neither sees: a program built at run time (in a variable, or double-quoted), a host script not in
 // HOST_SCRIPTS, length() of an array (indistinguishable from length of a string here), and a program that
@@ -129,12 +129,33 @@ test("the scan reads what it refuses (vacuity)", () => {
   assert.deepEqual(one(`awk -F'\\t' '{ n = split($4, s, ","); print length($2) == 64 }'`), []);
 });
 
-// The real thing: bookworm's own awk.
-const IMAGE = "pgvector/pgvector:pg18";
-const docker = spawnSync("docker", ["image", "inspect", "-f", "{{.Os}}", IMAGE], { encoding: "utf8" });
-const skip = docker.status !== 0 ? `Docker or the local ${IMAGE} image is not here (it is never pulled for this)` : false;
+// The real thing: bookworm's own awk, from Debian 12's own image. Until 2026-12-08 this borrowed the
+// database image, which was built on bookworm; its tag then moved to a newer Debian with a newer mawk.
+const IMAGE = "debian:bookworm-slim";
+/** Whether the real-mawk test runs, pulls its image first, or skips. In CI the test owns its image (a
+ *  failed pull fails it): it must not depend on another file having pulled it first. Elsewhere an
+ *  absent image skips, so a machine without it is never made to fetch it. */
+export function realMawkGate({ ci, imageHere }) {
+  if (imageHere) return { pull: false, skip: false };
+  if (ci) return { pull: true, skip: false };
+  return { pull: false, skip: `Docker or the local ${IMAGE} image is not here (pulled for this only in CI)` };
+}
+
+test("the real-mawk gate: in CI an absent image is pulled, never skipped; elsewhere an absent image skips", () => {
+  assert.deepEqual(realMawkGate({ ci: true, imageHere: false }), { pull: true, skip: false });
+  assert.deepEqual(realMawkGate({ ci: true, imageHere: true }), { pull: false, skip: false });
+  assert.deepEqual(realMawkGate({ ci: false, imageHere: true }), { pull: false, skip: false });
+  const away = realMawkGate({ ci: false, imageHere: false });
+  assert.equal(away.pull, false);
+  assert.match(away.skip, /not here/);
+});
+
+const imageHere = spawnSync("docker", ["image", "inspect", "-f", "{{.Os}}", IMAGE], { encoding: "utf8" }).status === 0;
+const gate = realMawkGate({ ci: process.env.CI === "true", imageHere });
+const skip = gate.skip;
 
 test("real old mawk: bookworm's awk compiles every program, and the two that count a 64-hex name match", { skip, timeout: 300_000 }, (t) => {
+  if (gate.pull) assert.equal(spawnSync("docker", ["pull", "-q", IMAGE]).status, 0, `could not fetch ${IMAGE}`);
   const scope = dockerScope(t);
   const run = (args, input) => spawnSync("docker", ["run", "--rm", "-i", "--network", "none", ...scope.labels, ...args], { encoding: "utf8", input });
   const ver = run([IMAGE, "sh", "-c", "awk -W version 2>&1 | head -1"]).stdout.trim();

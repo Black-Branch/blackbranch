@@ -2,6 +2,8 @@
 // client, so the same formatting lives in one place instead of being repeated
 // inline in each component.
 
+import { tweetIdFromUrl } from "./tweetId.ts";
+
 /** How many link previews a single message may produce. */
 const MAX_PREVIEWS = 3;
 
@@ -32,8 +34,11 @@ function trimTrailingPunctuation(url: string): string {
   }
 }
 
-/** The identity two URLs are considered the same under, for dedup only. */
+/** The identity two URLs are considered the same under, for dedup only. Every address of one
+ *  tweet (x.com, twitter.com, the fix-up mirrors) is one: one card, counted once in the limit. */
 function previewKey(raw: string): string | null {
+  const tweet = tweetIdFromUrl(raw);
+  if (tweet) return `tweet:${tweet}`;
   try {
     const u = new URL(raw);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;

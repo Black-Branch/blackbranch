@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { paypalConfigured, capturePaypalOrder, paypalRefusalOf } from "@/app/lib/paypalClient";
 import { createSlidingWindowLimiter, ipKey } from "@/app/lib/rateLimit";
-import { logPaypalRefusal } from "@/app/lib/paypalTrace";
+import { logPaypalRefusal, logPaypalCapture } from "@/app/lib/paypalTrace";
 
 export const runtime = "nodejs";
 
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 // actually limit anything.
 const isPaypalCaptureLimited = createSlidingWindowLimiter(10 * 60_000, 10);
 
-// POST /api/billing/paypal/capture { orderId } → { ok: true }
+// POST /api/billing/paypal/capture { orderId } → { ok: true } | { ok: true, held: "echeck" | "review" }
 //
 // createPaypalOrder mints an order with intent:"CAPTURE", but approving it in
 // the browser does NOT capture it — PayPal requires a separate, credentialed
@@ -54,8 +54,9 @@ export async function POST(req: NextRequest) {
     return new Response("Too many attempts — try again in a few minutes.", { status: 429 });
   }
 
+  let result: Awaited<ReturnType<typeof capturePaypalOrder>>;
   try {
-    await capturePaypalOrder(orderId);
+    result = await capturePaypalOrder(orderId);
   } catch (e) {
     // Never the caught error's message, and never the response body
     // capturePaypalOrder read — both can carry payer fields. Only the order
@@ -66,5 +67,15 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "capture_failed", charged: r.charged }, { status: 502 });
   }
 
+  // A 2xx can still be a refusal or a hold (task 124): PayPal answered, so its capture status says
+  // what happened. DECLINED/FAILED: no money moved. PENDING: PayPal holds it; the webhook completes
+  // it when PayPal releases it. COMPLETED, or a status we cannot read, answers as before.
+  const fields = { order: orderId, capture_status: result.status, reason: result.reason };
+  if (result.status === "DECLINED" || result.status === "FAILED") {
+    logPaypalRefusal("capture", "capture_declined", { ...fields, charged: "no" });
+    return Response.json({ error: "capture_failed", charged: "no" }, { status: 502 });
+  }
+  logPaypalCapture(fields);
+  if (result.status === "PENDING") return Response.json({ ok: true, held: result.reason === "ECHECK" ? "echeck" : "review" });
   return Response.json({ ok: true });
 }

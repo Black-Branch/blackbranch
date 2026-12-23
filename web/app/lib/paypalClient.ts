@@ -9,7 +9,8 @@ import { paypalCurrencyCode } from "./moneyFormat.ts";
 // A payer's real name is NEVER read here. PayPal's order/capture bodies and
 // webhook payloads can carry `payer.name` and `payer.email_address`; this
 // module parses response bodies for exactly the fields named below
-// (access_token/expires_in, order id, verification_status) and nothing else.
+// (access_token/expires_in, order id, verification_status, and a capture's
+// status and status_details.reason as UPPER_CASE tokens) and nothing else.
 // Pinned by the source scan at the end of paypalClient.test.ts; the webhook
 // tests run the same rule across the routes built on top of this.
 //
@@ -250,11 +251,17 @@ export async function verifyPaypalWebhook(
  *
  * The response body is read AT MOST ONCE and never logged — it can carry
  * payer fields (see the module header).
+ *
+ * A 2xx is not always money taken (task 124): PayPal can accept the capture and
+ * hold it — `PENDING`, with a reason such as `ECHECK` (a bank payment that clears
+ * in days). So from a 2xx body this reads ONLY the first capture's `status` and
+ * `status_details.reason`, each shape-checked as an UPPER_CASE token (null
+ * otherwise), and keeps nothing else of it.
  */
 export async function capturePaypalOrder(
   orderId: string,
   f: typeof fetch = fetch,
-): Promise<{ captured: boolean; alreadyCaptured: boolean }> {
+): Promise<{ captured: boolean; alreadyCaptured: boolean; status: string | null; reason: string | null }> {
   const token = await paypalAccessToken(f);
   const res = await f(`${paypalApiBase()}/v2/checkout/orders/${orderId}/capture`, {
     method: "POST",
@@ -264,7 +271,7 @@ export async function capturePaypalOrder(
     },
     signal: AbortSignal.timeout(10_000),
   });
-  if (res.ok) return { captured: true, alreadyCaptured: false };
+  if (res.ok) return { captured: true, alreadyCaptured: false, ...captureStatusOf(await res.text().catch(() => "")) };
 
   // A double-submit or a retry lands here on the SECOND capture attempt —
   // the money is already taken and the webhook has already been told, so
@@ -272,9 +279,22 @@ export async function capturePaypalOrder(
   // falls through to the same throw createPaypalOrder uses for a non-2xx.
   const bodyText = await res.text().catch(() => "");
   if (res.status === 422 && isOrderAlreadyCaptured(bodyText)) {
-    return { captured: true, alreadyCaptured: true };
+    return { captured: true, alreadyCaptured: true, status: null, reason: null };
   }
   throw new PaypalCallError("capture", res.status, bodyText);
+}
+
+/** An UPPER_CASE token from PayPal's answer, or null. */
+function upperToken(v: unknown): string | null {
+  return typeof v === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(v) ? v : null;
+}
+
+/** The first capture's status and reason from a 2xx capture body — those two tokens, nothing else. */
+function captureStatusOf(bodyText: string): { status: string | null; reason: string | null } {
+  let parsed: { purchase_units?: Array<{ payments?: { captures?: Array<{ status?: unknown; status_details?: { reason?: unknown } }> } }> } | null;
+  try { parsed = JSON.parse(bodyText); } catch { parsed = null; }
+  const capture = Array.isArray(parsed?.purchase_units) ? parsed.purchase_units[0]?.payments?.captures?.[0] : undefined;
+  return { status: upperToken(capture?.status), reason: upperToken(capture?.status_details?.reason) };
 }
 
 /** Which of our calls to PayPal refused. */

@@ -368,7 +368,7 @@ test("captures an order with a bearer token, the right URL, and a 10s deadline",
   fresh();
   const f = stubCaptureFlow(() => json({ id: "ORDER-1", status: "COMPLETED" }));
   const result = await capturePaypalOrder("ORDER-1", f);
-  assert.deepEqual(result, { captured: true, alreadyCaptured: false });
+  assert.deepEqual(result, { captured: true, alreadyCaptured: false, status: null, reason: null });
   assert.equal(calls.length, 2, "token fetch, then the capture call");
   const captureCall = calls[1]!;
   assert.match(captureCall.url, /^https:\/\/api-m\.sandbox\.paypal\.com\/v2\/checkout\/orders\/ORDER-1\/capture$/);
@@ -381,7 +381,7 @@ test("the real ORDER_ALREADY_CAPTURED 422 fixture reads as already-captured, not
   fresh();
   const f = stubCaptureFlow(() => json422(alreadyCapturedFixtureText));
   const result = await capturePaypalOrder("ORDER-1", f);
-  assert.deepEqual(result, { captured: true, alreadyCaptured: true });
+  assert.deepEqual(result, { captured: true, alreadyCaptured: true, status: null, reason: null });
 });
 
 test("the real ORDER_NOT_APPROVED 422 fixture still throws — the order was never paid, this is a real failure", async () => {
@@ -432,7 +432,7 @@ test("a body that does not parse as JSON falls back to the substring match rathe
     url.endsWith("/v1/oauth2/token") ? json({ access_token: "tok-once", expires_in: 3600 }) : Promise.resolve(fakeRes),
   );
   const result = await capturePaypalOrder("ORDER-1", f);
-  assert.deepEqual(result, { captured: true, alreadyCaptured: true }, "the fallback substring match must still run when JSON.parse fails");
+  assert.deepEqual(result, { captured: true, alreadyCaptured: true, status: null, reason: null }, "the fallback substring match must still run when JSON.parse fails");
   // Read at most once — it can carry payer fields and must never be logged —
   // and in particular the fallback must reuse the SAME text already read,
   // not call res.text() a second time.
@@ -609,4 +609,48 @@ test("an issue code or debug id of the wrong shape is dropped, never passed thro
   const f = stubCaptureFlow(() => json422(JSON.stringify({ debug_id: "x y <b>", details: [{ issue: "not a code; drop table" }] })));
   const r = paypalRefusalOf(await capturePaypalOrder("ORDER-1", f).then(() => null, (e: unknown) => e));
   assert.deepEqual([r.issue, r.debugId], [null, null]);
+});
+
+// ─── a capture PayPal accepts but holds (task 124) ───────────────────────────
+// 2026-12-04: a tip's order came back COMPLETED with its capture PENDING (reason ECHECK — a bank
+// payment that clears in days). The client said "captured" on any 2xx without reading the answer,
+// so the button said it worked and the payer paid again. The client now reads ONLY the first
+// capture's status and status_details.reason, each an UPPER_CASE token, and nothing else of the body.
+
+/** A 2xx capture answer in PayPal's v2 shape, carrying payer fields like the real one. */
+function captureBody(status: unknown, reason?: unknown): string {
+  return JSON.stringify({
+    id: "5O190127TN364715T", status: "COMPLETED",
+    payer: { name: { given_name: "Robin", surname: "Example" }, email_address: "robin.payer@example.test" },
+    purchase_units: [{ payments: { captures: [{ id: "3C679366HH908993F", status, ...(reason !== undefined ? { status_details: { reason } } : {}) }] } }],
+  });
+}
+const ok2xx = (text: string) => Promise.resolve(new Response(text, { status: 201, headers: { "content-type": "application/json" } }));
+
+test("a 2xx whose capture is PENDING for ECHECK reads as held: status and reason come back", async () => {
+  fresh();
+  const result = await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx(captureBody("PENDING", "ECHECK"))));
+  assert.deepEqual(result, { captured: true, alreadyCaptured: false, status: "PENDING", reason: "ECHECK" });
+});
+
+test("a COMPLETED capture comes back COMPLETED with no reason; a DECLINED one comes back DECLINED", async () => {
+  fresh();
+  assert.deepEqual(await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx(captureBody("COMPLETED")))), { captured: true, alreadyCaptured: false, status: "COMPLETED", reason: null });
+  fresh();
+  assert.equal((await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx(captureBody("DECLINED"))))).status, "DECLINED");
+});
+
+test("the held answer keeps no payer field: the return value carries neither the payer's name nor email", async () => {
+  fresh();
+  const result = await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx(captureBody("PENDING", "ECHECK"))));
+  assert.doesNotMatch(JSON.stringify(result), /Robin|Example|example\.test|3C679366HH908993F/);
+});
+
+test("a status or reason of the wrong shape, or an unreadable body, is null — never passed through", async () => {
+  fresh();
+  const odd = await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx(captureBody("pending; Robin", { text: "x" }))));
+  assert.deepEqual([odd.status, odd.reason], [null, null]);
+  fresh();
+  const junk = await capturePaypalOrder("ORDER-1", stubCaptureFlow(() => ok2xx("not json")));
+  assert.deepEqual(junk, { captured: true, alreadyCaptured: false, status: null, reason: null });
 });

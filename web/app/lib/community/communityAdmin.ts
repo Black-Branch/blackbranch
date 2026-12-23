@@ -12,6 +12,7 @@ import { orderKeyBetween, readDesired, validateRoomInput, type DesiredState, typ
 import { RUN_LIMIT_MS } from "./runLimit.ts";
 import { outsideNow } from "./outsideChangesServer.ts";
 import type { OutsideView } from "./outsideChanges.ts";
+import type { TierName } from "./communityWords.ts";
 
 type Rows<R> = Promise<{ rows: R[] }>;
 type Queryable = { query: <R extends object>(sql: string, params?: unknown[]) => Rows<R> };
@@ -25,6 +26,8 @@ export type CommunityDeps = {
   ask: () => Promise<AskResult>;
   /** The install's longest per-channel retention (community.retentionCapDays; 0 = no limit). */
   retentionCapDays: () => number;
+  /** The install's tiers now, lowest first (billing.tiers): what a supporters rule can name. */
+  tiers: () => TierName[];
   /** The host's last answer to an apply request (a run it started may still be going). */
   hostAnswer?: () => Promise<{ ok: boolean; at: string; message: string } | null>;
   now?: () => number;
@@ -139,18 +142,21 @@ async function roomKeys(db: Queryable, spaceId: number) {
 
 const ROOM_INSERT = `
   INSERT INTO site.community_rooms (space_id, kind, name, topic, avatar_mxc, order_key, see_rule, post_rule,
-                                    retention_days, encrypted, published, archived)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                    retention_days, encrypted, published, archived, see_tier, post_tier)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
   RETURNING id`;
 
 /** The channel a POST or PATCH asks for, as validateRoomInput reads it. `published` always follows
- *  who can see (spec §4.7: every channel everyone can see is listed). */
+ *  who can see (spec §4.7: every channel everyone can see is listed); a tier goes with the
+ *  supporters rule it narrows, so a change to another rule drops it. */
 function asInput(r: Partial<RoomRow> & Record<string, unknown>): Record<string, unknown> {
   const name = typeof r.name === "string" ? r.name.trim().replace(/^#+/, "") : r.name;
   const topic = typeof r.topic === "string" ? (r.topic.trim() || null) : (r.topic ?? null);
   return {
     id: r.id ?? 0, spaceId: r.spaceId, kind: r.kind, name, topic, avatarMxc: r.avatarMxc ?? null, orderKey: r.orderKey ?? "a0",
-    see: r.see, post: r.post, retentionDays: r.retentionDays === undefined ? null : r.retentionDays,
+    see: r.see, post: r.post,
+    seeTier: r.see === "supporters" ? r.seeTier ?? null : null, postTier: r.post === "supporters" ? r.postTier ?? null : null,
+    retentionDays: r.retentionDays === undefined ? null : r.retentionDays,
     encrypted: r.encrypted ?? false, published: r.see === "everyone", archived: r.archived ?? false,
     matrixRoomId: r.matrixRoomId ?? null, discordChannelId: r.discordChannelId ?? null,
   };
@@ -165,7 +171,7 @@ export async function createRoomResponse(req: Request, deps: CommunityDeps): Pro
   if (typeof b.topic === "string" && b.topic.length > MAX_TOPIC) return refuse(400, `A topic is at most ${MAX_TOPIC} characters.`);
   // A new row has no id yet (validateRoomInput reads 0 as unsaved); its place comes from the list.
   const checked = validateRoomInput(asInput({ ...b, id: 0, orderKey: "a0", archived: false, matrixRoomId: null, discordChannelId: null }),
-    { retentionCapDays: capFor(deps.retentionCapDays()) });
+    { retentionCapDays: capFor(deps.retentionCapDays()), tierIds: deps.tiers().map((t) => t.id) });
   if ("error" in checked) return refuse(400, checked.error);
   return save(deps, `made #${checked.name}`, async (db) => {
     const space = await lockSpace(db, checked.spaceId);
@@ -173,7 +179,7 @@ export async function createRoomResponse(req: Request, deps: CommunityDeps): Pro
     const orderKey = await keyAfterLast(db, "rooms", await roomKeys(db, space.id));
     const { rows } = await db.query<{ id: number }>(ROOM_INSERT, [
       checked.spaceId, checked.kind, checked.name, checked.topic, checked.avatarMxc, orderKey, checked.see, checked.post,
-      checked.retentionDays, checked.encrypted, checked.published, false,
+      checked.retentionDays, checked.encrypted, checked.published, false, checked.seeTier, checked.postTier,
     ]);
     return { id: Number(rows[0]!.id) };
   });
@@ -181,7 +187,8 @@ export async function createRoomResponse(req: Request, deps: CommunityDeps): Pro
 
 const ROOM_ROW_SQL = `
   SELECT id, space_id AS "spaceId", kind, name, topic, avatar_mxc AS "avatarMxc", order_key AS "orderKey",
-         see_rule AS see, post_rule AS post, retention_days AS "retentionDays", encrypted, published, archived,
+         see_rule AS see, post_rule AS post, see_tier AS "seeTier", post_tier AS "postTier",
+         retention_days AS "retentionDays", encrypted, published, archived,
          matrix_room_id AS "matrixRoomId", discord_channel_id AS "discordChannelId"
     FROM site.community_rooms WHERE id = $1 FOR UPDATE`;
 
@@ -191,10 +198,10 @@ async function lockRoom(db: Queryable, id: number): Promise<RoomRow> {
   return rows[0];
 }
 
-const PATCHABLE = ["name", "topic", "avatarMxc", "orderKey", "spaceId", "see", "post", "retentionDays"] as const;
+const PATCHABLE = ["name", "topic", "avatarMxc", "orderKey", "spaceId", "see", "post", "seeTier", "postTier", "retentionDays"] as const;
 
 /** PATCH /api/admin/community/rooms/:id — any of name, topic, avatarMxc, orderKey, spaceId, see,
- *  post, retentionDays. Encryption and the kind are set when a channel is made. */
+ *  post, seeTier, postTier, retentionDays. Encryption and the kind are set when a channel is made. */
 export async function patchRoomResponse(req: Request, id: string, deps: CommunityDeps): Promise<Response> {
   const b = await body(req);
   if (b && "encrypted" in b) return refuse(409, "Encryption is set when a channel is made and cannot be changed.");
@@ -209,7 +216,9 @@ export async function patchRoomResponse(req: Request, id: string, deps: Communit
     const row = await lockRoom(db, rid);
     // A lowered cap does not stop a rename: the cap is checked only when the days change.
     const cap = "retentionDays" in patch ? capFor(deps.retentionCapDays()) : null;
-    const checked = validateRoomInput(asInput({ ...row, ...patch, id: row.id }), { retentionCapDays: cap });
+    // Nor does a tier that has gone stop one: only a tier being chosen must exist.
+    const tierIds = [...deps.tiers().map((t) => t.id), ...[row.seeTier, row.postTier].filter((x) => x !== null)];
+    const checked = validateRoomInput(asInput({ ...row, ...patch, id: row.id }), { retentionCapDays: cap, tierIds });
     if ("error" in checked) throw new Refusal(400, checked.error);
     // The Discord bridge keeps a linked room open to the whole community (its join rule), whatever
     // the panel says: a narrower rule would read as kept while it is not.
@@ -227,10 +236,10 @@ export async function patchRoomResponse(req: Request, id: string, deps: Communit
     await db.query(`
       UPDATE site.community_rooms
          SET name = $2, topic = $3, avatar_mxc = $4, order_key = $5, space_id = $6, see_rule = $7, post_rule = $8,
-             retention_days = $9, published = $10, updated_at = now()
+             retention_days = $9, published = $10, see_tier = $11, post_tier = $12, updated_at = now()
        WHERE id = $1`,
     [rid, checked.name, checked.topic, checked.avatarMxc, checked.orderKey, checked.spaceId, checked.see, checked.post,
-      checked.retentionDays, checked.published]);
+      checked.retentionDays, checked.published, checked.seeTier, checked.postTier]);
   });
 }
 
@@ -482,6 +491,8 @@ export type CommunityView = DesiredState & {
   host: { ok: boolean; at: string; message: string } | null;
   hostReport: { ok: boolean; at: string; message: string } | null;
   retentionCapDays: number;
+  /** The install's tiers, lowest first. */
+  tiers: TierName[];
   /** Made outside the site (task 85): the newest finished run's bans and rooms the site did not make,
    *  open or decided; null when the decisions could not be read. */
   outside: OutsideView | null;
@@ -496,7 +507,7 @@ type RunRow = { id: number; mode: string; started_at: Date | string; finished_at
 
 /** GET /api/admin/community. A normal read, not READ ONLY: readDesired fills the default roles
  *  into an empty table on its first read. */
-export async function communityViewResponse(deps: Pick<CommunityDeps, "pool" | "retentionCapDays" | "log"> & {
+export async function communityViewResponse(deps: Pick<CommunityDeps, "pool" | "retentionCapDays" | "tiers" | "log"> & {
   reconciler: boolean; canAsk: boolean; host: () => Promise<CommunityView["host"]>; hostReport?: () => Promise<CommunityView["hostReport"]>;
 }): Promise<Response> {
   try {
@@ -513,6 +524,7 @@ export async function communityViewResponse(deps: Pick<CommunityDeps, "pool" | "
     const out: CommunityView = {
       ...desired, lastApply: view("apply"), lastReport: view("report"), latestStartedAt: iso(latest?.started_at ?? null),
       reconciler: deps.reconciler, canAsk: deps.canAsk, host: await deps.host(), hostReport: deps.hostReport ? await deps.hostReport() : null, retentionCapDays: deps.retentionCapDays(),
+      tiers: deps.tiers(),
       outside: await outsideNow(deps.pool).then((o) => o.view, (e: unknown) => {
         (deps.log ?? console).error("[community] the Made outside the site list could not be read:", e instanceof Error ? e.message : e);
         return null;

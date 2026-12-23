@@ -26,7 +26,7 @@ export const OPEN_HOME_EVENT = "bb:open-home";
 export const OPEN_LIVE_EVENT = "bb:open-live";
 
 type VisitFold = {
-  /** "fold" writes player_mode "none"; "unfold" writes the current tab's mode; null = leave it. */
+  /** "fold" writes player_mode "none" (off: no player); "unfold" writes the current tab's mode; null = leave it. */
   player: "fold" | "unfold" | null;
   /** Desktop only. null = leave the stored panel mode alone. */
   chat: "chatFolded" | "normal" | null;
@@ -41,13 +41,17 @@ type VisitFold = {
  * nor the visit rule changes the shape after the first paint. A playlist alone keeps the player
  * folded (the visit rule's default) but is still what the Featured tab plays.
  */
-export function firstPaintFor<T extends string>(a: { live: boolean; community: boolean; playlist: boolean; offlineTab: T }): {
-  tab: T | "live" | "community";
+export function firstPaintFor<T extends string>(a: { live: boolean; community: boolean; playlist: boolean; offlineTab: T; replay?: boolean; lastStream?: boolean }): {
+  tab: T | "live" | "community" | "replay";
   playerMode: null | "none";
 } {
+  // A past stream's address (?stream=): its replay, open, whatever else is on.
+  if (a.replay) return { tab: "replay", playerMode: null };
   if (a.live) return { tab: "live", playerMode: null };
   if (a.community) return { tab: "community", playerMode: null };
-  return { tab: a.playlist ? "community" : a.offlineTab, playerMode: "none" };
+  // The site's own last stream (offline, nothing featured) is a Replay; the player stays folded as
+  // for the playlist.
+  return { tab: a.lastStream ? "replay" : a.playlist ? "community" : a.offlineTab, playerMode: "none" };
 }
 
 export function foldForVisit(a: {
@@ -57,8 +61,19 @@ export function foldForVisit(a: {
   narrow: boolean;
   storedPlayerMode: string | null;
   storedPanelMode: string | null;
+  /** The address names a past stream: the player opens on it; the chat stays as left. */
+  replay?: boolean;
 }): VisitFold {
-  const folded = a.storedPlayerMode === "none";
+  const v = visitRule(a);
+  // A fold the SITE makes is off ("none"), never folded-and-playing: a visit never leaves a hidden
+  // player running that this visitor did not start, so a fold left from last time ("folded") that
+  // the rule would keep becomes off.
+  return v.player === null && a.storedPlayerMode === "folded" ? { ...v, player: "fold" } : v;
+}
+
+function visitRule(a: Parameters<typeof foldForVisit>[0]): VisitFold {
+  const folded = a.storedPlayerMode === "none" || a.storedPlayerMode === "folded";
+  if (a.replay) return { player: folded ? "unfold" : null, chat: null, openHome: false };
   const deliberate = a.storedPanelMode === "theatre" || a.storedPanelMode === "full";
   if (a.live) {
     return {

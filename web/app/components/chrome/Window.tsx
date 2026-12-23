@@ -33,7 +33,7 @@
 // interactive is not a drag — rather than a stopPropagation on every
 // control, which is one forgotten copy away from a control that drags.
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowSquareOut, CaretLeft, PictureInPicture, SquareHalfBottom, X } from "@phosphor-icons/react/dist/ssr";
 import { fitMaxHeight, clampGeom, displayBox, type StoredGeom } from "@/app/lib/chrome/panelGeometry";
@@ -94,11 +94,20 @@ export type WindowProps<K extends string = string> = {
   fitHeight?: boolean;
   /** floating: floor for the width, raised by whichever page is showing. */
   minWidth?: number;
+  /** floating: the smallest box a corner drag or a restore leaves it (default 260 × 200). The
+   *  subtitles' window, which needs a row of text and its band, goes smaller. */
+  minSize?: { w: number; h: number };
+  /** floating: the window's own fill in place of the glass, with no blur under it (the subtitles'
+   *  Background, which the Transparency switch does not govern). */
+  surface?: string;
   /** floating: page stack (cardStack.ts). Depth > 1 shows the back control. */
   stack?: readonly CardPage[];
   onBack?: () => void;
   /** floating: a ⧉ control opens this URL as a sized window and closes. */
   popoutUrl?: string;
+  /** Called instead of `onClose` once the pop-out window is open: for a host whose content moves
+   *  to the new window and must not come back where it was (the subtitles). Omit: the window closes. */
+  onPoppedOut?: () => void;
   /** floating / panel on a computer: the float ⇄ slide-in switch, beside
    *  pop-out (windowDock.ts). The host swaps `presentation` when it flips. */
   dock?: WindowDock;
@@ -255,6 +264,7 @@ type DragHandle = {
   onPointerMove: (e: ReactPointerEvent) => void;
   onPointerUp: (e: ReactPointerEvent) => void;
   onPointerCancel: (e: ReactPointerEvent) => void;
+  onLostPointerCapture: () => void;
 };
 
 function WindowBand<K extends string>({
@@ -348,7 +358,7 @@ function WindowBand<K extends string>({
 
 function FloatingWindow<K extends string>({
   name, mark, title, onTitle, tabs, activeTab, onTab, actions, onClose,
-  storageKey, defaultSize, initialBox, fitHeight, minWidth, stack, onBack, popoutUrl, dock, loading, autoDismissMs, closeRef, children,
+  storageKey, defaultSize, initialBox, fitHeight, minWidth, minSize = MIN, surface, stack, onBack, popoutUrl, onPoppedOut, dock, loading, autoDismissMs, closeRef, children,
 }: WindowProps<K>) {
   const [initial] = useState<Box>(() => {
     const vw = typeof window === "undefined" ? 1280 : window.innerWidth;
@@ -359,7 +369,7 @@ function FloatingWindow<K extends string>({
     // outside the visible area with no way back. The clamp is easy to orphan
     // while a green suite says it works — check that it is still WIRED UP.
     if (saved) {
-      return clampGeom({ x: saved.x, y: saved.y, w: saved.w, h: saved.h }, vw, vh, MIN, { w: vw, h: vh });
+      return clampGeom({ x: saved.x, y: saved.y, w: saved.w, h: saved.h }, vw, vh, minSize, { w: vw, h: vh });
     }
     if (initialBox) return initialBox;
     return centeredBox(null, defaultSize?.w ?? DEFAULT_W, defaultSize?.h ?? DEFAULT_H, {
@@ -380,8 +390,8 @@ function FloatingWindow<K extends string>({
 
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const { box, setBox, dragHandleProps, resizeHandleProps, explicitH } = useDragResize(initial, {
-    minW: MIN.w,
-    minH: MIN.h,
+    minW: minSize.w,
+    minH: minSize.h,
     autoHeight,
     measureH: () => panel?.offsetHeight ?? null,
     adopt: (corner) =>
@@ -511,7 +521,9 @@ function FloatingWindow<K extends string>({
         // Content-fit: height follows the children, clamped so a card dragged
         // low can never grow past the viewport bottom.
         ...(explicitH ? { height: box.h } : { maxHeight: fitMaxHeight(box.y) }),
-      }}
+        // .glass paints var(--glass-bg) through var(--glass-filter): an own fill overrides both here.
+        ...(surface !== undefined ? { "--glass-bg": surface, "--glass-filter": "none" } : {}),
+      } as CSSProperties}
     >
       <WindowBand
         name={name}
@@ -534,7 +546,7 @@ function FloatingWindow<K extends string>({
                   `bb-panel-${popoutUrl}`,
                   `popup=yes,width=${Math.round(box.w)},height=${Math.round(box.h)}`
                 );
-                onClose();
+                (onPoppedOut ?? onClose)();
               }
             : undefined
         }
@@ -1005,7 +1017,7 @@ function PanelWindow<K extends string>(props: WindowProps<K>) {
                 `bb-panel-${popoutUrl}`,
                 d ? `popup=yes,width=${Math.round(d.w)},height=${Math.round(d.h)}` : "popup=yes"
               );
-              requestClose();
+              if (props.onPoppedOut) props.onPoppedOut(); else requestClose();
             }
           : undefined
       }

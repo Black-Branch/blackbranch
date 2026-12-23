@@ -277,7 +277,8 @@ export async function confirmImportResponse(req: Request, deps: ImportDeps): Pro
     }
     let updated = 0;
     for (const u of plan.updates) {
-      const up = await db.query<{ id: number }>(`UPDATE site.community_rooms SET name = $3, see_rule = $4, post_rule = $5, published = $6, updated_at = now()
+      const up = await db.query<{ id: number }>(`UPDATE site.community_rooms SET name = $3, see_rule = $4, post_rule = $5, published = $6,
+          see_tier = CASE WHEN $4 = 'supporters' THEN see_tier END, post_tier = CASE WHEN $5 = 'supporters' THEN post_tier END, updated_at = now()
         WHERE id = $1 AND discord_import_id = $2 AND NOT (encrypted AND $4 = 'everyone') RETURNING id`, [u.rowId, u.discordId, u.name, u.see, u.post, u.published]);
       updated += up.rows.length;
     }

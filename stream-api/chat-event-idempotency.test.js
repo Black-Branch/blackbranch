@@ -88,6 +88,30 @@ test('a re-delivered spendId replays the original outcome and credits ONCE', asy
   assert.equal(second.body.id, first.body.id, 'the replay must carry the original card id');
 });
 
+test('a money kind keeps its key: a spendAttempt on a donation never makes a second credit', async () => {
+  const h = harness();
+  await h.post({ ...DONATION, spendId: 'spend-abc-2', spendAttempt: '1' });
+  const creditsAfterFirst = h.credits().length;
+  const second = await h.post({ ...DONATION, spendId: 'spend-abc-2', spendAttempt: '2' });
+  assert.equal(h.credits().length, creditsAfterFirst, 'a second attempt id credited the same payment twice');
+  assert.equal(second.body.deduped, true);
+});
+
+test('a coin spend refunded and debited again (a new spendAttempt) runs its effect again; the same attempt replays', async () => {
+  let plays = 0;
+  const h = harness({ sounds: { play: async () => { plays += 1; return plays > 1; }, manifest: () => ({}) } });
+  const body = { kind: 'sound', username: 'U', soundId: 's1', coins: 100, spendId: 'spend-snd-2' };
+  const first = await h.post({ ...body, spendAttempt: '11' });
+  assert.equal(first.body.played, false, 'precondition: the first try could not play');
+  const second = await h.post({ ...body, spendAttempt: '12' });
+  assert.equal(second.body.ok, true, 'the new debit was answered with the first try\'s refusal');
+  assert.notEqual(second.body.played, false);
+  assert.equal(second.body.deduped, undefined);
+  const third = await h.post({ ...body, spendAttempt: '12' });
+  assert.equal(third.body.deduped, true);
+  assert.equal(plays, 2, 'one play per debit, none for the retry');
+});
+
 test('a refund-flag outcome is replayed VERBATIM — `played` drives a web refund', async () => {
   let plays = 0;
   const h = harness({ sounds: { play: async () => { plays += 1; return false; }, manifest: () => ({}) } });

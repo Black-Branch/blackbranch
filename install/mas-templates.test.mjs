@@ -1,10 +1,10 @@
 // The sign-in service's (MAS) page templates the bundle ships (install/matrix/mas-templates): MAS
-// 1.30.0's own folder (TEMPLATES_FROM), with a few lines Black Branch adds, each marked {#bb#}.
+// 1.31.1's own folder (TEMPLATES_FROM), with a few lines Black Branch adds, each marked {#bb#}.
 //   • the upstream "make a new account" page offers "Already have an account here? Sign in to it" —
 //     MAS's own link mode (/login?kind=link_upstream&id=<link>), which signs the person in and links
 //     the provider to THAT account (the 2026-11-19 second-account trap);
 //   • its taken-name answer says the same;
-//   • the sign-in page's link mode names its provider (MAS's own page, unchanged 1.26.0 → 1.30.0, answers 500 there: it reads
+//   • the sign-in page's link mode names its provider (MAS's own page, unchanged 1.26.0 → 1.31.1, answers 500 there: it reads
 //     `provider`, which MAS passes as `next.provider`);
 //   • the site's "add a way to sign in" sign-in (marked bb_purpose=add_sign_in by the site) offers a
 //     password only, never "Continue with <a provider not linked yet>" nor "Create account".
@@ -12,6 +12,8 @@
 // round7/task-90-mas/research*.log): link mode signs in and links, the add sign-in hides the buttons.
 // On 1.30.0 the throwaway pair ran the bundle's copy (2026-12-02): sign-in, sign-up on the script-drawn
 // form, the site's round trip, and `mas-cli templates check` exit 0; the two provider pages were not re-run.
+// On 1.31.1 (2026-12-22): the same, and the two provider pages with a stand-in provider (new account, taken
+// name, "sign in to it", the link made, the next sign-in landing in the same account).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
@@ -33,7 +35,7 @@ const MANIFEST = Object.fromEntries(readFileSync(path.join(here, "matrix/mas-tem
 /** A template with Black Branch's marked lines taken out — what MAS shipped. */
 const upstreamOf = (text) => text.split("\n").filter((l) => !l.includes("{#bb#}")).join("\n");
 const EDITED = ["base.html", "pages/login.html", "pages/upstream_oauth2/do_register.html"];
-const TEMPLATES_FROM = "1.30.0";
+const TEMPLATES_FROM = "1.31.1";
 
 test("the folder is MAS's own templates of the image the bundle runs: every file listed, nothing else, unmarked lines untouched", () => {
   assert.match(readFileSync(path.join(here, "compose.yaml"), "utf8"), new RegExp(`matrix-authentication-service:${TEMPLATES_FROM.replaceAll(".", "\\.")}\\n`),
@@ -171,5 +173,5 @@ test("retry: the copy step refuses a release without its templates, writes nothi
 // Vacuity anchor: the scans above read these exact files; a move fails here, not silently.
 test("vacuity anchor: the files scanned exist", () => {
   for (const f of EDITED) assert.ok(existsSync(path.join(DIR, f)), f);
-  assert.ok(Object.keys(MANIFEST).length >= 49); // MAS 1.30.0 ships 49 (1.28.0 dropped register/password.html and captcha.html)
+  assert.ok(Object.keys(MANIFEST).length >= 49); // MAS 1.31.1 ships 49 (1.28.0 dropped register/password.html and captcha.html)
 });

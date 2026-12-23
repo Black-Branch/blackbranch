@@ -328,8 +328,10 @@ test("a vote stream-api could not store says so", async () => {
 test("the route builds the report on every path that posts before the platform answers", () => {
   const route = stripComments(readFileSync(new URL("../api/chat/send/route.ts", import.meta.url), "utf8"));
   // Fan-out: every platform that did not take it is in `failed`.
-  assert.match(route, /const failed = results\.flatMap\(\(x\) => \(x\.r\.ok \? \[\] : \[failureOf\(x\.p, x\.r\)\]\)\);/);
-  assert.match(route, /return Response\.json\(\{ sentTo: "all", platforms: sent, \.\.\.report \}\);/);
+  // (`answered`: the platforms the server sent to; a Twitch copy handed to the browser is reported
+  // by the browser, twitchHandOff.test.ts.)
+  assert.match(route, /const failed = answered\.flatMap\(\(x\) => \(x\.r\.ok \? \[\] : \[failureOf\(x\.p, x\.r\)\]\)\);/);
+  assert.match(route, /return Response\.json\(\{ sentTo: "all", platforms: sent, \.\.\.report, \.\.\.\(twitchSend \? \{ twitchSend \} : \{\}\) \}\);/);
   assert.match(route, /\{ error: "send_failed", platform: "all", \.\.\.report \}, \{ status: 409 \}/);
   // Single target: posted + failed on the explicit 409 and on the reply fallback.
   assert.match(route, /const singleReport = \{ posted: singlePosted, failed: \[failureOf\(platformTarget, result\)\], \.\.\.singleNative \};/);
@@ -360,8 +362,10 @@ test("the route honours skip_platforms on all three outbound paths — and only 
 
 test("the platform senders treat is_sent:false as a refusal", () => {
   const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
-  assert.equal((chat.match(/if \(!outcome\.sent\) return \{ ok: false, error: "refused"/g) ?? []).length, 2,
-    "both Twitch and Kick map a dropped message to `refused`");
+  assert.equal((chat.match(/if \(!outcome\.sent\) return \{ ok: false, error: "refused"/g) ?? []).length, 1,
+    "Kick maps a dropped message to `refused`");
+  // Twitch's is sendDelivery.ts twitchAnswer, run in twitchCopy.test.ts and copyFailureLog.test.ts.
+  assert.match(chat, /const out = twitchAnswer\(res\.status, text\);/);
   assert.match(chat, /const refusal = refusalByClass\(res\.status, body\);/);
   // END anchor.
   assert.match(chat.trimEnd(), /\n\}$/);

@@ -10,12 +10,13 @@ import LiveFavicon from "./components/LiveFavicon";
 import EmoteNameBubble from "./components/EmoteNameBubble";
 import { BackDebugOverlay } from "./components/chrome";
 import { BadgesProvider } from "./lib/BadgesContext";
-import { SponsorClockProvider } from "./lib/SponsorClockContext";
 import { siteName } from "@/app/lib/siteName";
 import { siteIcon, siteIconLinks } from "@/app/lib/siteIcons";
 import { installValue } from "@/app/lib/installValues";
 import { installValuesAttribute } from "@/app/lib/installValuesServer";
 import { INSTALL_ATTRIBUTE } from "@/app/lib/installValues";
+import { NAME_COLOR_ATTRIBUTE } from "@/app/lib/nameColorPolicy";
+import { nameColorPolicyAttribute } from "@/app/lib/nameColorPolicyServer";
 import { connection } from "next/server";
 import { carryLegacyStorageScript } from "@/app/lib/legacyStorage";
 import { inkScript } from "@/app/lib/textInk";
@@ -137,8 +138,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     // before first paint, which differs from the server-rendered attribute.
     // data-bb-install: this install's public values for the browser (installValues.ts). On the
     // <html> start tag, so they are in the document before any script — every client module reads
-    // them from its first line on.
-    <html lang="en" suppressHydrationWarning {...{ [INSTALL_ATTRIBUTE]: installValuesAttribute() }} className={[
+    // them from its first line on. data-bb-name-colors: whose own name color each platform's chat
+    // lines show (nameColorPolicy.ts), read from the settings at this request.
+    <html lang="en" suppressHydrationWarning {...{ [INSTALL_ATTRIBUTE]: installValuesAttribute() }} {...{ [NAME_COLOR_ATTRIBUTE]: nameColorPolicyAttribute() }} className={[
       geistLatin.variable, geistMonoLatin.variable, atkinson.variable, mplusRounded.variable,
       "h-app overflow-hidden antialiased",
     ].join(" ")}>
@@ -187,7 +189,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             var _OV=false; try{ _OV=location.pathname==='/chat'||location.pathname==='/overlay/chat'; }catch(e){}
             var _SC=_OV?'ov:':'', _rLS=window.localStorage;
             // Behavior settings these pages never offer follow the SITE live (registry SITE_SCOPED_LS).
-            var _SITE={'chatStyle_mentionSound':1,'chatStyle_mentionHl':1,'chatStyle_upvoteHl':1,'chatStyle_eventHl':1,'chatStyle_spotlight':1,'chatStyle_ownTint':1,'chatStyle_profanityFilter':1,'chatStyle_hideBots':1,'chatStyle_firstMark':1,'chatStyle_unreadDots':1,'chatStyle_dmTabs':1,'chatStyle_dmTabRequests':1,'chatStyle_dmTabDots':1,'chatStyle_dmTabMax':1,'chatStyle_mxDeleted':1,'chatStyle_mxEditedTag':1,'chatStyle_mxUnread':1,'chatStyle_mxHideMuted':1,'chatStyle_mxReceipts':1,'chatStyle_mxTyping':1,'chatStyle_mxReturnKey':1,'home_grid':1,'home_layout':1};
+            var _SITE={'chatStyle_mentionSound':1,'chatStyle_mentionHl':1,'chatStyle_upvoteHl':1,'chatStyle_eventHl':1,'chatStyle_spotlight':1,'chatStyle_ownTint':1,'chatStyle_profanityFilter':1,'chatStyle_gifs':1,'chatStyle_hideBots':1,'chatStyle_firstMark':1,'chatStyle_unreadDots':1,'chatStyle_dmTabs':1,'chatStyle_dmTabRequests':1,'chatStyle_dmTabDots':1,'chatStyle_dmTabMax':1,'chatStyle_mxDeleted':1,'chatStyle_mxEditedTag':1,'chatStyle_mxUnread':1,'chatStyle_mxHideMuted':1,'chatStyle_mxReceipts':1,'chatStyle_mxTyping':1,'chatStyle_mxReturnKey':1,'home_grid':1,'home_layout':1,'chatStyle_captionsOn':1,'chatStyle_captionsDelay':1,'chatStyle_captionsLang':1,'chatStyle_captionsFont':1,'chatStyle_captionsWeight':1,'chatStyle_captionsAlign':1,'chatStyle_captionsColor':1,'chatStyle_captionsShadow':1,'chatStyle_captionsBox':1,'chatStyle_captionsRows':1,'chatStyle_captionsTintBrowser':1,'chatStyle_captionsTintDiscord':1,'chatStyle_captionsTintVm':1,'chatStyle_captionsBg':1,'chatStyle_replayBand':1,'chatStyle_replaySource':1};
             // /chat window + /overlay/chat OBS source = isolated "ov:" keyspace (mirrors
             // settingsRegistry.settingGet): a read falls back to the site value and
             // lazily seeds the scoped key, so first paint doesn't flash and the
@@ -308,6 +310,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             if (_es > 0) document.documentElement.style.setProperty('--chat-emote-size', _es + 'em'); // guard mirrors registry flt(_, n>0)
             var _eo = parseInt(localStorage.getItem('chatStyle_emoteOverlap'), 10);
             if (!isNaN(_eo)) document.documentElement.style.setProperty('--chat-emote-overlap', _eo + 'px');
+            var _gsc = parseFloat(localStorage.getItem('chatStyle_gifScale'));
+            if (_gsc > 0) document.documentElement.style.setProperty('--chat-gif-scale', String(_gsc));
             var _mg = parseFloat(localStorage.getItem('chatStyle_msgGap'));
             if (!isNaN(_mg)) document.documentElement.style.setProperty('--chat-msg-gap', _mg + 'px');
             var _wp = parseFloat(localStorage.getItem('chatStyle_wrapPadding'));
@@ -449,7 +453,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             if (localStorage.getItem('chatStyle_pronouns') !== '1') document.documentElement.classList.add('chat-pron-off');
             if (localStorage.getItem('chatStyle_groupConsecutive') === '1') document.documentElement.classList.add('chat-group-on');
             if (localStorage.getItem('chatStyle_groupIndent') === '0') document.documentElement.classList.add('chat-group-flush');
-            if (localStorage.getItem('chatStyle_altRows') === '1') document.documentElement.classList.add('alt-rows');
+            // Alternating rows: strength in percent white, 0..12 (registry ALT_ROWS_MAX). LEGACY
+            // FALLBACK: the old switch reads as 3 until settingsMigrate converts this browser.
+            var _ar = localStorage.getItem('chatStyle_altRowsStrength');
+            if (_ar == null && localStorage.getItem('chatStyle_altRows') === '1') _ar = '3';
+            var _arn = parseInt(_ar, 10);
+            if (_arn > 0 && _arn <= 12) {
+              document.documentElement.classList.add('alt-rows');
+              document.documentElement.style.setProperty('--chat-alt-rows', String(_arn / 100));
+            }
             if (localStorage.getItem('chatStyle_nameStyles')==='0') document.documentElement.classList.add('chat-namestyles-off');
             if (localStorage.getItem('chatStyle_badges')==='0') document.documentElement.classList.add('chat-badges-off');
             if (localStorage.getItem('chatStyle_spotlight')!=='1') document.documentElement.classList.add('chat-spotlight-off');
@@ -612,9 +624,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             element to disable. Portals (chrome windows, menus) mount on
             <body>, OUTSIDE this wrapper, and stay live. */}
         <div id="app-shell" className="contents">
-          <BadgesProvider>
-            <SponsorClockProvider>{children}</SponsorClockProvider>
-          </BadgesProvider>
+          <BadgesProvider>{children}</BadgesProvider>
         </div>
       </body>
     </html>

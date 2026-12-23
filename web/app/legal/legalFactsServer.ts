@@ -24,6 +24,7 @@ import { PRUNE_AFTER_DAYS } from "@/app/api/client-error/route";
 import { homeserverRetentionFrom, type GeneralRow } from "./homeserverRetention";
 import { retentionCapDays } from "@/app/lib/community/communityAdminServer";
 import { legalFactsFrom, type LegalFacts } from "./legalFacts";
+import { readGifSettings } from "@/app/lib/chatGifSettings";
 
 const ROUTES_MS = 60_000;
 const TIMEOUT_MS = 1_500;
@@ -99,10 +100,26 @@ async function homeserverRetention(): Promise<LegalFacts["homeserverRetention"]>
   return homeserverRetentionFrom(await hostFile("retention-cap.json").catch(() => null), retentionCapDays(), await generalRow());
 }
 
+/** Whether chat draws GIFs (the room's GIF mode is not off). A failed read says yes: naming a service
+ *  the browser does not reach is the smaller error. */
+async function gifsShown(): Promise<boolean> {
+  return readGifSettings(pool).then((s) => s.gifMode !== "off", () => true);
+}
+
+/** Whether any stream's transcript is kept (the past stream's search serves it with the module off).
+ *  A failed read says yes: naming a record the site does not keep is the smaller error. */
+async function transcriptsKept(): Promise<boolean> {
+  // The live lines a stream keeps until its after-stream transcript lands are kept words too.
+  return pool.query("SELECT 1 FROM stream.transcripts UNION ALL SELECT 1 FROM stream.live_lines LIMIT 1")
+    .then((r) => (r.rowCount ?? 0) > 0, () => true);
+}
+
 export async function legalFacts(): Promise<LegalFacts> {
-  const [cfg, routes, youtube, cloudflare, news] = await Promise.all([
-    servingSnapshot(), aiRoutes(), youtubeUse(), throughCloudflare(), newsFeedOn(),
+  const [cfg, routes, youtube, cloudflare, news, gifs, kept] = await Promise.all([
+    servingSnapshot(), aiRoutes(), youtubeUse(), throughCloudflare(), newsFeedOn(), gifsShown(), transcriptsKept(),
   ]);
+  // The one GIF search service (gifs.provider): its search words are the ones named.
+  const klipy = instanceString("gifs.provider") === "klipy";
   return legalFactsFrom({
     cfg, routes,
     saved: (key) => instanceResolve(key).value,
@@ -116,9 +133,12 @@ export async function legalFacts(): Promise<LegalFacts> {
     twitch: chatPlatformsSetUp().twitch,
     liabilityCapUsd: liabilityCapUsd(),
     thirdPartyImages: { vods: !!vodPlaylist(), news },
+    giphy: { shown: gifs, search: !klipy && !!instanceString("giphy.apiKey") },
+    klipy: { shown: gifs && klipy, search: klipy && !!instanceString("klipy.apiKey") },
     cloudflare,
     homeserverRetention: await homeserverRetention(),
     errorLogDays: PRUNE_AFTER_DAYS,
+    transcriptsKept: kept,
     // A failed read gives the fuller sentence, as the news feed's does: naming a copy the site does
     // not make is the smaller error.
     plugin: pluginPrivacy(),

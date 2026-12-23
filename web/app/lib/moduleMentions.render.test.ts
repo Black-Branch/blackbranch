@@ -26,9 +26,11 @@ const NAMES: Record<string, RegExp> = {
   // A popout chat used as an OBS browser source needs no module; the module is OBS CONTROL.
   obs: /OBS control|rig page|scene/i,
   webhooks: /\bwebhooks?\b/i,
+  captions: /\bsubtitles?\b|closed caption/i,
   announce: /go-live announcement/i,
   push: /notifications? (on|to) (your|this|people.s) (phones?|devices?|computers?)|turn on notifications|web push/i,
   youtube: /YouTube/,
+  peertube: /PeerTube/,
   stripe: /\bStripe\b|subscri|gift sub/i,
   paypal: /PayPal|Venmo/,
 };

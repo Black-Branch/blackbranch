@@ -1,5 +1,7 @@
 "use client";
 
+import { Notice } from "@/app/components/chrome";
+
 // Shown in place of Stripe's embedded checkout when js.stripe.com never loaded.
 //
 // Without it, a viewer whose browser blocks the script presses Donate and gets
@@ -18,7 +20,8 @@ export default function StripeUnavailable({
   retrying: boolean;
 }) {
   return (
-    <div className="flex flex-col items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+    <Notice tone="warn">
+    <div className="flex flex-col items-start gap-3">
       <p className="text-sm text-body">
         We couldn’t load the secure payment form.
       </p>
@@ -36,5 +39,6 @@ export default function StripeUnavailable({
         {retrying ? "Trying…" : "Try again"}
       </button>
     </div>
+    </Notice>
   );
 }

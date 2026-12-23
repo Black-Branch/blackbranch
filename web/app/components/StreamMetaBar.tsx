@@ -1,50 +1,45 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { dispatchClaimable } from "@/app/lib/claimableEvent";
-import { CurrencyDollar, Gift, Bell, SealCheck, Check } from "@phosphor-icons/react/dist/ssr";
+import type { ReactNode } from "react";
+import { Heart, SealCheck, CaretDown, CaretUp } from "@phosphor-icons/react/dist/ssr";
+import type { PastStream } from "@/app/lib/pastStreams";
+import type { PlaylistVideo } from "@/app/features/player";
+import { useReplayT } from "@/app/lib/replayState";
+import { clock } from "@/app/lib/pastStreamTimeline";
 import PlatformIcon, { PLATFORM_COLORS } from "./PlatformIcon";
-import PointsIcon from "./PointsIcon";
 import { initials, formatCount, type CommunityStatus } from "@/app/lib/streamView";
-import { currencyTitle } from "@/app/lib/currency";
 import { type Vod } from "@/app/lib/vods";
-import { Bar } from "@/app/components/chrome";
+import { Bar, BarButton } from "@/app/components/chrome";
 import { siteName } from "@/app/lib/siteName";
 import { usePlayerFallbacks } from "@/app/lib/plugins/player";
 import { CommunityChooser } from "./CommunityChooser";
 import type { PlayerState } from "@/app/lib/playerSource";
 import { useImgFallback, checkImgFailed } from "@/app/lib/useImgFallback";
 import { avatarStyle } from "@/app/lib/avatarSize";
+import { useClientValue } from "@/app/lib/useClientState";
 
-/** Three 30px circles in flow, 6px gaps (the actions row's own `gap-1.5`); a
- *  hovered or focused one grows IN FLOW to its labelled pill, the others
- *  shift left, the title truncates to pay for it — the buttons never overlap.
+/** A 28px circle in flow (Support, or the featured Visit channel).
  *  Resting geometry: `pad` + 13 (the icon every caller renders) + `pad` = 28
- *  wide, 28 tall, icon centred — 7.5 + 13 + 7.5 for every circle (no gloss,
- *  no border anywhere). No `gap-`
- *  inside this template: a gap sits
- *  between the icon and the label span, which is a real flex item even at
- *  zero width, so `gap-1.5` here would add 6px to every RESTING circle. The
- *  icon-to-label spacing lives inside the label's own clip instead
- *  (moneyLabel). */
-// One flat shape for all four — 28px, no gloss, no border, the shared press
-// dip; `money-hit` gives touch a 44px-tall tap area that reaches only half-way
-// into the 6px gap (globals.css), so two neighbours' areas meet but never
-// overlap.
+ *  wide, 28 tall, icon centred — 7.5 + 13 + 7.5 (no gloss, no border). A
+ *  circle never changes size: its label is laid over the bar (moneyPill). */
+// One flat shape — 28px, no gloss, no border, the site's one press (`.press`);
+// `money-hit` gives touch a 44px-tall tap area (globals.css).
 const moneyCircle = (skin: string) =>
-  `group/money relative inline-flex items-center justify-center h-[28px] min-w-[28px] rounded-full font-semibold text-xs whitespace-nowrap shrink-0 money-hit transition-[filter,transform] duration-(--anim-fast) active:scale-[.92] ${skin}`;
-/** The clip: zero-width at rest, and the hovered/focused circle's label unrolls
- *  out of it as the circle itself grows in flow. `max-w-[7rem]` (112px) is the
- *  cap the label unrolls into — it must clear the widest label ("Subscribe",
- *  9 chars) at `text-xs font-semibold` plus the label's own `pl-1.5` (6px);
- *  112px comfortably clears that against every 30px circle's icon-plus-pad. */
-const moneyClip =
-  "max-w-0 overflow-hidden opacity-0 transition-[max-width,opacity] duration-(--anim-default) group-hover/money:max-w-[7rem] group-hover/money:opacity-100 group-focus-visible/money:max-w-[7rem] group-focus-visible/money:opacity-100";
-/** The word, INSIDE that clip — which is where its `pl-1.5` spacing has to be.
- *  Padding on the clip itself would survive `max-w-0` (border-box floors the
- *  CONTENT box at zero, never the padding) and put those 6px back into every
- *  resting circle; clipped, it contributes nothing until the label unrolls. */
-const moneyLabel = "block pl-1.5";
+  `group/money press relative inline-flex items-center justify-center h-[28px] min-w-[28px] rounded-full font-semibold text-xs whitespace-nowrap shrink-0 money-hit ${skin}`;
+/** The label: a pill laid over the circle and the bar to its left — the word,
+ *  then the circle's own icon at the circle's own place, so at rest the pill's
+ *  right 28px are exactly the circle. Hover or keyboard focus opens a clip
+ *  from the circle leftward and fades it in: a clip and an opacity, never a
+ *  size in the flow, so nothing beside the circle moves. It takes no pointer:
+ *  the pointer always hits the circle under it, and that circle's label is the
+ *  one showing. Its fill must be opaque — it covers the title's end — so the
+ *  circle's own fill is carried over (`inherit`). */
+const moneyPill =
+  "absolute inset-y-0 right-0 flex items-center gap-1.5 pl-2.5 pr-[7.5px] rounded-full pointer-events-none opacity-0 [clip-path:inset(0_0_0_calc(100%-28px)_round_14px)] transition-[opacity,clip-path] duration-(--anim-default) group-hover/money:opacity-100 group-hover/money:[clip-path:inset(0_round_14px)] group-focus-visible/money:opacity-100 group-focus-visible/money:[clip-path:inset(0_round_14px)] [background:inherit]";
+
+function MoneyLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return <span className={moneyPill} aria-hidden="true"><span>{children}</span>{icon}</span>;
+}
 // The bar's picture (streamer, featured channel, playlist): the avatar scale's md step.
 const BAR_PIC = avatarStyle("md");
 
@@ -79,37 +74,44 @@ type StreamMetaBarProps = {
   selectedVod: Vod | null;
   followerCount: number | null;
   liveViewers: number | null;
-  /** What the Subscribe button says (subscribeButton): Subscribe, Gift, or Subscribed (a subscriber
-   *  where gifts cannot be sold — it opens their subscription). */
-  subscribeLabel: "subscribe" | "gift" | "subscribed";
-  openSupport: (section: "donation" | "subscribe", fallbackUrl: string) => void;
-  /** null = this install has nowhere to donate (no provider, no outside link): no button. */
-  donateUrl: string | null;
-  /** null = this install has nowhere to subscribe (no Stripe, no outside link): no button. */
-  subscribeUrl: string | null;
+  /** The Support button: opens the Support window (useSupportEntry); null = nowhere to go, no button. */
+  onSupport: (() => void) | null;
+  /** The site's own past stream playing in the Replay tab (loaded), else null. */
+  replayStream?: PastStream | null;
+  /** The playlist's video as YouTube's player names it; null until it answers. */
+  playlistVideo?: PlaylistVideo | null;
+  /** The band under this bar (ReplayBand): its state and toggle; null = no past stream plays here. */
+  band?: { open: boolean; onToggle: () => void } | null;
 };
 
+/** A past stream's line: its date · its length · the chapter playing now. */
+function ReplayLine({ stream }: { stream: PastStream }) {
+  const t = useReplayT();
+  const chapter = stream.chapters.reduce<string | null>((at, c) => (c.t <= t ? c.title : at), null);
+  // The viewer's own date; the server render (no viewer clock) says UTC until hydration.
+  const dayIn = (timeZone?: string) => new Date(stream.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone });
+  const day = useClientValue(() => dayIn(), dayIn("UTC"));
+  return <span>{[day, stream.length > 0 ? clock(stream.length) : null, chapter ? `now: ${chapter}` : null].filter(Boolean).join(" · ")}</span>;
+}
+
 // The player's bottom Bar — ONE ROW, always: avatar · title (truncates) · meta
-// line (truncates) · the currency / Donate / Gift actions. A second row would be
-// dead space, and would keep the two panels' bottom bars from lining up.
+// line (truncates) · the Support button. A second row would be dead space, and
+// would keep the two panels' bottom bars from lining up.
 //
-// Width behaviour: the money actions are three 30px circles in a
-// normal in-flow flex row (gap-1.5, shrink-0) — there is no fixed box and no
-// absolute positioning. The title block gets every other pixel in the row
-// (flex-1, min-w-0) and truncates. A hovered or focused circle grows IN FLOW
-// into its labelled pill: the circles to its left shift left to make room,
-// and the title yields the space by truncating further — a grown circle
-// never overlays its neighbour.
+// Width behaviour: the action is a 28px circle in a normal in-flow flex row
+// (gap-1.5, shrink-0) — there is no fixed box. The title block gets every
+// other pixel in the row (flex-1, min-w-0) and truncates. A hovered or focused
+// circle's label opens OVER the bar to its left (moneyPill): no size in the
+// row changes, so nothing moves on a hover.
 //
-// Colours come from the viewer (settingsRegistry donateColor/giftColor), with
+// The colour comes from the viewer (settingsRegistry donateColor), with
 // inkOn() picking a readable label: --color-on-accent is a fixed near-black, so
 // a viewer choosing a dark fill would otherwise get an unreadable button.
 export function StreamMetaBar({
   overlay, hidden, live, community, communities, onPickCommunity, tab, streamerAvatar, streamerName, pfpFailed, setPfpFailed, streamTitle,
-  selectedVod, followerCount, liveViewers, subscribeLabel, openSupport, donateUrl, subscribeUrl,
+  selectedVod, followerCount, liveViewers, onSupport,
+  replayStream = null, playlistVideo = null, band = null,
 }: StreamMetaBarProps) {
-  const router = useRouter();
-
   // The community block keys on the SELECTED source, not on the streamer being offline:
   // the status endpoint never supplies a community while they are live, so for that
   // case the two are the same — but gating on `!live` put the featured
@@ -129,11 +131,14 @@ export function StreamMetaBar({
   const homeTitle = streamerName.trim() && !sameName ? `${streamerName} · ${site}` : site;
   const title =
     fallback ? fallback.title
-    : tab === "replay" ? (selectedVod?.title ?? homeTitle)
+    : tab === "replay" ? (replayStream?.title ?? selectedVod?.title ?? homeTitle)
     : featured ? (featured.stream_title || featured.display_name)
-    : playlist ? "Featured playlist"
+    : playlist ? (playlistVideo?.title ?? "")
     : live && streamTitle ? streamTitle
     : homeTitle;
+  // Each circle's icon is drawn twice: in the circle, and at the same place in its label.
+  const visitIcon = featured?.youtube_channel_id ? <YoutubeGlyph /> : <PlatformIcon platform="twitch" size="13px" />;
+  const supportIcon = <Heart size={13} weight="fill" />;
 
   return (
     <Bar
@@ -183,7 +188,11 @@ export function StreamMetaBar({
               {featured ? (
                 <span className="font-semibold text-body mr-1.5">{featured.display_name}</span>
               ) : playlist ? (
-                <span className="mr-1.5">While the stream is offline</span>
+                playlistVideo?.channel ? <span className="font-semibold text-body">{playlistVideo.channel}</span> : null
+              ) : tab === "replay" && replayStream ? (
+                <ReplayLine stream={replayStream} />
+              ) : tab === "replay" && selectedVod ? (
+                <span className="tabular-nums">{[selectedVod.duration, selectedVod.when].filter(Boolean).join(" · ")}</span>
               ) : (
                 <>
                   <span className="font-semibold text-body mr-1.5">{streamerName || siteName()}</span>
@@ -195,12 +204,9 @@ export function StreamMetaBar({
             </div>
           </div>
 
-          {/* The money actions: three 30px circles in
-              a normal in-flow flex row. Hover or keyboard focus grows ONE
-              circle in flow into its labelled pill — the circles to its left
-              shift left, and the title block above yields the space by
-              truncating further. Phones have no hover: circles only, which is
-              the compact form. */}
+          {/* The action: a 28px circle in a normal in-flow flex row. Hover or
+              keyboard focus opens its label over the bar to its left; nothing
+              moves. Phones have no hover: the circle only. */}
           {featured && <CommunityChooser communities={communities} shownKey={featured.key} onPick={onPickCommunity} />}
           <div className="flex items-center gap-1.5 shrink-0 h-[28px]">
             {featured ? (
@@ -216,55 +222,38 @@ export function StreamMetaBar({
                 title="Visit channel"
                 aria-label="Visit channel"
               >
-                {featured.youtube_channel_id ? <YoutubeGlyph /> : <PlatformIcon platform="twitch" size="13px" />}
-                <span className={moneyClip}><span className={moneyLabel}>Visit channel</span></span>
+                {visitIcon}
+                <MoneyLabel icon={visitIcon}>Visit channel</MoneyLabel>
               </a>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  // Claimable: signed out there is no store host
-                  // (UserMenu withholds the handler without a matrixId), and the
-                  // plain dispatch this replaces went to nobody — a dead click on
-                  // a money surface. Unclaimed → sign in first; `push`, so Back
-                  // returns to the stream.
-                  onClick={() => { if (!dispatchClaimable("bb:open-store", { tab: "topup" })) router.push("/auth/signin"); }}
-                  title={`${currencyTitle()} store`}
-                  aria-label={`${currencyTitle()} store`}
-                  className={moneyCircle("px-[7.5px] bg-surface-2 text-body-dim hover:text-strong hover:bg-surface-3")}
-                >
-                  <PointsIcon size={13} />
-                  <span className={moneyClip}><span className={moneyLabel}>{currencyTitle()}</span></span>
-                </button>
-                {donateUrl !== null && <button
-                  type="button"
-                  onClick={() => openSupport("donation", donateUrl)}
-                  title="Donate"
-                  aria-label="Donate"
-                  className={moneyCircle("px-[7.5px] hover:brightness-110")}
-                  style={{ backgroundColor: "var(--donate-color)", color: "var(--donate-ink, var(--color-on-accent))" }}
-                >
-                  <CurrencyDollar size={13} weight="bold" />
-                  <span className={moneyClip}><span className={moneyLabel}>Donate</span></span>
-                </button>}
-                {subscribeUrl !== null && <button
-                  type="button"
-                  onClick={() => openSupport("subscribe", subscribeUrl)}
-                  title={subscribeLabel === "gift" ? "Gift Supporter to someone" : subscribeLabel === "subscribed" ? "Your Supporter subscription" : "Become a Supporter"}
-                  aria-label={subscribeLabel === "gift" ? "Gift" : subscribeLabel === "subscribed" ? "Subscribed" : "Subscribe"}
-                  className={moneyCircle("px-[7.5px] hover:brightness-110")}
-                  // The LABEL tracks subscription; the COLOUR does not (a hue
-                  // readout the viewer couldn't theme, in Twitch's brand purple).
-                  style={{ backgroundColor: "var(--gift-color)", color: "var(--gift-ink, var(--color-on-accent))" }}
-                >
-                  {subscribeLabel === "gift" ? <Gift size={13} weight="bold" /> : subscribeLabel === "subscribed" ? <Check size={13} weight="bold" /> : <Bell size={13} weight="bold" />}
-                  <span className={moneyClip}><span className={moneyLabel}>{subscribeLabel === "gift" ? "Gift" : subscribeLabel === "subscribed" ? "Subscribed" : "Subscribe"}</span></span>
-                </button>}
-              </>
+            ) : onSupport && (
+              // One Support button (k, 2026-12-13): the Support window holds the subscription, the
+              // tip, the gift, the currency's top-up and any outside link (useSupportEntry).
+              <button
+                type="button"
+                onClick={onSupport}
+                title="Support"
+                aria-label="Support"
+                className={moneyCircle("px-[7.5px] hover:brightness-110")}
+                style={{ backgroundColor: "var(--donate-color)", color: "var(--donate-ink, var(--color-on-accent))" }}
+              >
+                {supportIcon}
+                <MoneyLabel icon={supportIcon}>Support</MoneyLabel>
+              </button>
             )}
           </div>
         </div>
       }
+      // The band under this bar (a past stream's position bar, chapters, search and sources).
+      trailing={band && (
+        <BarButton
+          size="touch"
+          icon={band.open ? <CaretUp size={13} weight="bold" /> : <CaretDown size={13} weight="bold" />}
+          label={band.open ? "Fold panel" : "Unfold panel"}
+          active={band.open}
+          expanded={band.open}
+          onClick={band.onToggle}
+        />
+      )}
     />
   );
 }

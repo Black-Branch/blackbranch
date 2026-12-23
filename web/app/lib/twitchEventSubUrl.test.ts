@@ -1,7 +1,6 @@
 // Run: node --test app/lib/twitchEventSubUrl.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { EVENTSUB_WS_URL, isEventSubReconnectUrl } from "./twitchEventSubUrl.ts";
 
 test("a reconnect_url on Twitch's EventSub host is followed", () => {
@@ -25,19 +24,4 @@ test("any other address is refused", () => {
   ]) {
     assert.equal(isEventSubReconnectUrl(bad), false, String(bad));
   }
-});
-
-test("automodEventSub follows a reconnect_url only through the check, and otherwise starts fresh", () => {
-  const src = readFileSync(new URL("./automodEventSub.ts", import.meta.url), "utf8");
-  // Anchor on the end of the file: a short read must not pass.
-  assert.match(src, /\n\}\s*$/, "automodEventSub.ts read whole");
-  const from = src.indexOf('type === "session_reconnect"');
-  const to = src.indexOf('type === "notification"');
-  assert.ok(from > 0 && to > from, "the session_reconnect branch was found");
-  const branch = src.slice(from, to);
-  assert.match(branch, /if \(isEventSubReconnectUrl\(next\)\) \{[^}]*connect\(next, true\);/, "a checked URL is followed as a handoff");
-  assert.match(branch, /connect\(EVENTSUB_WS_URL, false\)/, "an unchecked one is replaced by a fresh session");
-  // Every connect() call in the file dials the checked URL or the fixed one (plus the definition).
-  const args = [...src.matchAll(/\bconnect\(([^,)]+),/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(args)].sort(), ["EVENTSUB_WS_URL", "next", "url: string"]);
 });

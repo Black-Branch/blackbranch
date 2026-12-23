@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripComments } from "../../../lib/testSource.ts";
-import { desiredFeedResponse, madePostResponse, runPostResponse, type DesiredFeed, type FeedEnv } from "../../../lib/community/desiredServer.ts";
+import { desiredFeedResponse, madePostResponse, runPostResponse, settledFeedEnv, type DesiredFeed, type FeedEnv } from "../../../lib/community/desiredServer.ts";
 import { internalBearerOk } from "../../../lib/internalSecret.ts";
 import { SITE_BAN_REASON } from "../../../lib/siteBanReason.ts";
 
@@ -81,7 +81,7 @@ test("with bearer → 200 and a DesiredFeed", async () => {
     serverName: "example.test", hubRoomId: "!hub:example.test", serviceUserId: "@blackbranch:example.test",
     hiddenUserIds: ["@blackbranch:example.test"],
     spaces: [], rooms: [], roles: [{ key: "member", label: "Member", level: 0, colour: null, hoist: false, orderKey: "a5", builtin: true }],
-    people: [], supporters: [], banned: [], timedOut: [], putBack: true, retentionCapDays: 365,
+    people: [], supporters: [], tierSupporters: {}, banned: [], timedOut: [], putBack: true, retentionCapDays: 365,
     siteBanReason: SITE_BAN_REASON, bridgeBots: [], bridgeUserPatterns: [], discordBot: null, discordSpaceLinked: false,
     liftBans: [], adoptRooms: [],
   });
@@ -114,6 +114,13 @@ test("the route reads the Discord bridge's accounts from the host's results fold
     if (was === undefined) delete process.env.BB_RESULTS_DIR; else process.env.BB_RESULTS_DIR = was;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("before the settings are read → 503, and nothing is read: the built-in tier list would empty a tier's channel", async () => {
+  const db = fakeDb();
+  const res = await desiredFeedResponse(get(`Bearer ${SECRET}`), { db, secret: SECRET, env: settledFeedEnv, log: quiet });
+  assert.equal(res.status, 503);
+  assert.equal(db.calls.length, 0);
 });
 
 test("retry: a failed database read answers 503 with no detail, and the next request succeeds", async () => {
@@ -283,7 +290,7 @@ const runsRoute = stripComments(readFileSync(join(import.meta.dirname, "runs", "
 const madeRoute = stripComments(readFileSync(join(import.meta.dirname, "made", "route.ts"), "utf8"));
 
 test("each route.ts is one call into the handler tested above, with the pool and the internal secret", () => {
-  assert.match(desiredRoute, /export async function GET\(req: Request\) \{\s*return desiredFeedResponse\(req, \{ db: pool, secret: process\.env\.STREAM_API_SECRET, env: feedEnv \}\);\s*\}\s*$/);
+  assert.match(desiredRoute, /export async function GET\(req: Request\) \{\s*return desiredFeedResponse\(req, \{ db: pool, secret: process\.env\.STREAM_API_SECRET, env: settledFeedEnv \}\);\s*\}\s*$/);
   assert.match(runsRoute, /export async function POST\(req: Request\) \{\s*return runPostResponse\(req, \{ db: pool, secret: process\.env\.STREAM_API_SECRET \}\);\s*\}\s*$/);
   assert.match(madeRoute, /export async function POST\(req: Request\) \{\s*return madePostResponse\(req, \{ db: pool, secret: process\.env\.STREAM_API_SECRET \}\);\s*\}\s*$/);
   for (const src of [desiredRoute, runsRoute, madeRoute]) {
@@ -297,7 +304,7 @@ test("each route.ts is one call into the handler tested above, with the pool and
 });
 
 test("END anchors — the route files were read to their last line", () => {
-  assert.match(desiredRoute, /env: feedEnv \}\);\s*\}\s*$/);
+  assert.match(desiredRoute, /env: settledFeedEnv \}\);\s*\}\s*$/);
   assert.match(runsRoute, /secret: process\.env\.STREAM_API_SECRET \}\);\s*\}\s*$/);
   assert.match(madeRoute, /return madePostResponse\(req, \{ db: pool, secret: process\.env\.STREAM_API_SECRET \}\);\s*\}\s*$/);
 });

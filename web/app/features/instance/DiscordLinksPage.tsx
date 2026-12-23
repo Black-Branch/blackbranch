@@ -13,7 +13,8 @@ import { getJson, postJson } from "@/app/lib/http";
 import type { DiscordRoomView, DiscordView } from "@/app/lib/community/discordAdmin";
 import type { BotView } from "@/app/lib/community/discordImportAdmin";
 import type { SetupPage } from "@/app/lib/setup/setupPages";
-import { ago, btn, card, h2, input } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { ago, btn, h2, input } from "./parts";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
 import DiscordBotStep from "./DiscordBotStep";
 import DiscordImportStep from "./DiscordImportStep";
@@ -83,7 +84,9 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
 
   return (
     <>
-      <section className={`${card} space-y-1`} aria-label="Discord bridge" data-discord-bridge={view.bridge.state}>
+      {/* The bridge's and the links' title lines are the cards' own: a state dot or labels sit
+          beside the title, or the line wraps under a narrow window. */}
+      <Card aria-label="Discord bridge" data-discord-bridge={view.bridge.state}><div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span aria-hidden className={`size-2 rounded-full ${STATE_DOT[view.bridge.state]}`} />
           <h2 className={h2}>Discord bridge: {STATE_WORDS[view.bridge.state]}</h2>
@@ -94,12 +97,12 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
         {!view.canCall && (
           <p className="text-xs text-amber-300">A bridge on another machine: set its address and key in the Bridge card below.</p>
         )}
-      </section>
+      </div></Card>
 
       {view.remote ? (
-        <section className={card} aria-label="Bridge on another machine" data-discord-remote>
+        <Card aria-label="Bridge on another machine" data-discord-remote="">
           <SettingRow layout="line" title name="1–2. The bot and the import" state={<StateLabel>On the bridge&apos;s machine</StateLabel>} />
-        </section>
+        </Card>
       ) : (
         <>
           <DiscordBotStep key={botKey} note={note} onBot={setBot} guide={guide} />
@@ -107,8 +110,7 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
         </>
       )}
 
-      <section className={`${card} space-y-2`} aria-label="Discord server">
-        <h2 className={h2}>3. Link the Discord server</h2>
+      <Card title="3. Link the Discord server" aria-label="Discord server">
         {view.guildId ? (
           <SettingRow layout="line" name={<span className="font-mono">{view.guildId}</span>} state={<StateLabel tone="good">Linked</StateLabel>} control={
             <button type="button" className={btn} disabled={!ready || !!busy}
@@ -130,17 +132,16 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
             </form>
           </>
         )}
-      </section>
+      </Card>
 
-      <section className={`${card} space-y-2`} aria-label="Links">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className={`${h2} mr-auto`}>4. Links</h2>
-          {/* Unknown: the table then shows only what this site asked for, and Check again reads it. */}
-          {!view.linksKnown && view.canCall && view.bridge.state !== "off"
-            ? <span role="status" className="inline-flex"><StateLabel tone="warn">Not read from the bridge</StateLabel></span>
-            : <span className="text-2xs text-muted">Read from the bridge {ago(view.linksAt)}</span>}
-          <button type="button" className={btn} disabled={!ready || !!busy} onClick={() => void act("refresh", "/api/admin/community/discord/refresh", "POST")}>Check again</button>
-        </div>
+      <Card title="4. Links" aria-label="Links" action={<>
+        {/* Unknown: the table then shows only what this site asked for, and Check again reads it. */}
+        {!view.linksKnown && view.canCall && view.bridge.state !== "off"
+          ? <span role="status" className="inline-flex"><StateLabel tone="warn">Not read from the bridge</StateLabel></span>
+          : <span className="text-2xs text-muted">Read from the bridge {ago(view.linksAt)}</span>}
+        <button type="button" className={btn} disabled={!ready || !!busy} onClick={() => void act("refresh", "/api/admin/community/discord/refresh", "POST")}>Check again</button>
+      </>}>
+        <div className="space-y-2">
         {view.restricted.length > 0 && (
           <p role="status" className="text-xs text-amber-300" data-discord-restricted>
             {view.restricted.map((n) => `#${n}`).join(", ")}: linked on the bridge, not open to everyone. Open {view.restricted.length === 1 ? "it" : "them"} to everyone in Community, or unlink {view.restricted.length === 1 ? "it" : "them"} on the bridge.
@@ -183,7 +184,7 @@ export default function DiscordLinksPage({ note, guide }: { note: (m: string) =>
             );
           })}
         </ul>
-      </section>
+      </div></Card>
 
       <DiscordForumCard note={note} />
     </>

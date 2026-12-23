@@ -67,14 +67,17 @@ jobs:
   suites:
     name: suite (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The install suite runs as three shards side by side (tools/public-suites.sh install:<n>/<of>;
+    # tools/install-shards.mjs names each one's files). Each holds about 9 minutes of tests: its limit
+    # is about twice that. The other suites keep 30.
+    timeout-minutes: ${{ startsWith(matrix.suite, 'install:') && 20 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [stream-api, stream-ingest, web, install]
+        suite: [stream-api, stream-ingest, web, "install:1/3", "install:2/3", "install:3/3"]
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_PASSWORD: probe
           POSTGRES_DB: stream
@@ -92,7 +95,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-      - run: tools/public-suites.sh . ${{ matrix.suite }}
+      - run: tools/public-suites.sh . "${{ matrix.suite }}"
         env:
           SUITES_DB_URL: postgres://postgres:probe@localhost:5432/stream
 

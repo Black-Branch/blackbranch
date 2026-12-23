@@ -57,13 +57,6 @@ test("NO AUTOMATIC DEMOTION: an error never switches source or writes a source p
   assert.doesNotMatch(src, /setSource\(/, "an error path must not move the viewer");
   assert.doesNotMatch(src, /player_live_source|LIVE_SOURCE_KEY/,
     "a source preference must never be written here");
-  // The hook DOES persist one thing — this source's own volume — and nothing else.
-  const sets = [...src.matchAll(/lsSet\(\s*([A-Za-z_$][\w$]*)/g)];
-  assert.ok(sets.length >= 1, "no volume write found — the loop below would pass vacuously");
-  for (const m of sets) {
-    assert.equal(m[1], "volumeKey", `the hook persists something other than volume: ${m[1]}`);
-  }
-  assert.match(src, /const volumeKey = volumeKeyFor\(source\)/, "the key must be this source's own");
 });
 
 test("a player event never writes app-wide live state", () => {

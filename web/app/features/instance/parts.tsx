@@ -7,7 +7,6 @@
 import { useState, type ReactNode } from "react";
 import { lsGetJSON, lsSetJSON } from "@/app/lib/safeLocalStorage";
 
-export const card = "rounded-xl border border-edge bg-surface-1 p-4";
 export const h2 = "text-sm font-semibold text-body";
 export const h3 = "text-xs font-semibold text-body-dim";
 // The button and field classes are the setting rows' own (app/components/SettingRows.tsx), so the

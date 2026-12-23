@@ -38,7 +38,18 @@ export async function req(method, path, body, { timeoutMs = 8000 } = {}) {
 }
 
 /**
+ * One outward action's result (stream-api deliveries.js, POST /deliveries/record): `path` like
+ * `token/twitch-bot`, `outcome` ok | refused | unexplained. Never rejects: a lost record is one log line.
+ * `d`: { code, error, ref, noRetry } — never a person's name, never message text.
+ */
+export function recordDelivery(path, outcome, d = {}) {
+  return req('POST', '/deliveries/record', { path, outcome, ...d }, { timeoutMs: 4000 })
+    .then(() => undefined, (e) => { console.warn(`[deliveries] record failed path=${path}: ${e.message}`); });
+}
+
+/**
  * Log a chat message.
+ * `gifs` ({placeholder:{id,url}}, a Twitch GIF's map) rides beside `emotes`.
  * `emotes` ({name:url}) and `replyTo*` are the NEW optional fields added to
  * stream-api's /chat so the two-POST emote/reply-cache dance isn't needed.
  * @returns {Promise<{id:number, canonicalId:string, karma:number, activity:number, streams:number}>}

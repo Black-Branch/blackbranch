@@ -15,11 +15,11 @@ const { LegalDocument } = await import("../legal/LegalDocument.tsx");
 // What a fresh install runs: nothing optional (legalFacts.ts; the page's own test covers the rest).
 const NOTHING = {
   botName: null,
-  ai: { bot: false, memory: false, automod: false, helpdesk: false, plugin: false, providers: [], memoryRetentionDays: null },
+  ai: { bot: false, memory: false, automod: false, helpdesk: false, plugin: false, captions: false, providers: [], memoryRetentionDays: null },
   youtube: { publicData: false, linking: false },
   payments: { stripe: false, paypal: false, kofi: false, patreon: false, streamlabs: false, subscriptions: false, points: false },
-  currencyName: "points", twitch: false, liabilityCapUsd: 50, thirdPartyImages: { vods: false, news: false },
-  cloudflare: false, homeserverRetention: null, errorLogDays: 30, plugin: null,
+  currencyName: "points", twitch: false, liabilityCapUsd: 50, thirdPartyImages: { vods: false, news: false }, giphy: { shown: false, search: false }, klipy: { shown: false, search: false },
+  cloudflare: false, homeserverRetention: null, errorLogDays: 30, plugin: null, transcripts: false,
 };
 const manifest = (await import("../manifest.ts")).default;
 const { siteIcon, productFavicon, PRODUCT_MARK } = await import("./siteIcons.ts");

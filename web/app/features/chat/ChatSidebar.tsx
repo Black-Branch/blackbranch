@@ -8,6 +8,7 @@ import { useLocalStorageString } from "@/app/lib/useClientState";
 import ChatMessage from "./ChatMessage";
 import ReplyPreview from "./ReplyPreview";
 import { useSetting, useMinuteTick } from "@/app/lib/useSetting";
+import { useShowGifs } from "@/app/lib/chatGifs";
 import type { TsFormat } from "@/app/lib/chatTime";
 import { useReplyJump } from "@/app/lib/useReplyJump";
 import { useChatNoticeText } from "@/app/lib/useChatNoticeText";
@@ -44,8 +45,10 @@ import { type Vod } from "@/app/lib/vods";
 import { armFlagKey, isSiteTabKey, type SiteTabKey } from "@/app/lib/tabRegistry";
 import {
   armOnceIn, canPlace, closeIn, groupOf, isFixedTab, isTabKey, nudgeTab, placeTab, scopeOf, shownIn,
-  unarmedIn,
+  unarmedIn, withReplay, REPLAY_TAB, type ContentKey,
 } from "@/app/lib/tabLayout";
+import type { PastStream } from "@/app/lib/pastStreams";
+import { ReplayChat } from "./ReplayChat";
 import { useTabLayout, tabHostFor, OPEN_NEWS_STORY_EVENT } from "@/app/lib/useTabLayout";
 import type { SectionsArrange } from "@/app/components/chrome";
 import { HomeTab } from "@/app/features/home";
@@ -65,7 +68,7 @@ import { useBadges, badgesForMatrixId } from "@/app/lib/BadgesContext";
 import { dispatchClaimable, claimEvent } from "@/app/lib/claimableEvent";
 import { useEmotes, type EmoteMap } from "@/app/lib/useEmotes";
 import { useChatMessages } from "@/app/lib/useChatMessages";
-import { useChatSplitView } from "@/app/lib/useChatSplitView";
+import { LIVE_COL_W, useChatSplitView } from "@/app/lib/useChatSplitView";
 import { useBanStatus } from "@/app/lib/useBanStatus";
 import { postJson, postJsonOrThrow, getJson } from "@/app/lib/http";
 import { noticeOnFailure } from "@/app/lib/chatNotice";
@@ -125,7 +128,7 @@ function formatRemaining(ms: number): string {
   return `${sec}s`;
 }
 
-export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, isAdmin = false, isPopout, onToggleFull, isFull, fullKind, onFoldChat, compact, narrow, onToggleCompact, vods = [], homeInitial = null, selectedVodId = null, onPickVod, onWatchCommunity, communityKey = null, initialMessages, initialEmotes }: { isSignedIn: boolean; userId?: string | null; canonicalId?: string | null; isMod: boolean;
+export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, isAdmin = false, isPopout, onToggleFull, isFull, fullKind, onFoldChat, compact, narrow, onToggleCompact, vods = [], homeInitial = null, selectedVodId = null, onPickVod, onWatchCommunity, communityKey = null, replayStream = null, initialMessages, initialEmotes }: { isSignedIn: boolean; userId?: string | null; canonicalId?: string | null; isMod: boolean;
   /** The owner (site.users.is_admin, from the server render): the one account
    *  whose click sets the highlighted message (chatSpotlight.ts). */
   isAdmin?: boolean; isPopout?: boolean; onToggleFull?: () => void; isFull?: boolean; fullKind?: "community" | "fold"; onFoldChat?: () => void; compact?: boolean; narrow?: boolean; onToggleCompact?: () => void; vods?: Vod[]; homeInitial?: HomePayload | null; selectedVodId?: string | null; onPickVod?: (v: Vod) => void;
@@ -134,6 +137,8 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   /** The community entry the host's player shows (its key): a cross-post goes to the streamer the
    *  viewer watches, which the server resolves against its own list. */
   communityKey?: string | null;
+  /** The site's past stream the player plays now, else null: its chat is the Replay tab. */
+  replayStream?: PastStream | null;
   /** The newest page of history, read by the server page so the rows are in
    *  the HTML before hydration (useChatMessages seeds from it). */
   initialMessages?: ChatMsg[];
@@ -253,14 +258,17 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   // THE single ordered key list of this bar — the pager's panes and the bar's
   // tabs are both built from it, so pane index and tab index agree by
   // construction (`progress` is a fractional index read against both).
-  const rowKeys: ChatTabKey[] = shownIn(layout, group, ready);
-  const shownContent = rowKeys.filter(isSiteTabKey);
+  // The layout's own tabs (what a move or a close works on), and the bar's: those, with the Replay
+  // tab after Live while a past stream plays.
+  const layoutKeys = shownIn(layout, group, ready);
+  const rowKeys: ChatTabKey[] = withReplay(layoutKeys, !!replayStream);
+  const shownContent = rowKeys.filter((k): k is ContentKey => k === REPLAY_TAB || isSiteTabKey(k));
   // The + offers what is armed nowhere in this scope. The side panel never
   // empties (Live and Matrix are fixed), so unlike the row under the video it
   // does not list the other row's tabs: a computer's side bar keeps today's
   // look until a tab is closed somewhere.
   const unarmedTabs = unarmedIn(layout, scope, ready).map((t) => ({ key: t.key, label: t.label }));
-  const [contentTab, setContentTab] = useState<SiteTabKey | null>(null);
+  const [contentTab, setContentTab] = useState<ContentKey | null>(null);
   // A selection whose tab was closed, moved away or lost its data would strand
   // the panel. Render-time adjust (no effect pass).
   if (contentTab !== null && !shownContent.includes(contentTab)) setContentTab(null);
@@ -272,9 +280,9 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     matrixVisible, liveVisible, matrixOpened, setMatrixOpened,
     liveUnseen, matrixUnseen, markLiveUnseen,
     liveColW, dividerHandlers,
-  } = useChatSplitView(rowKeys, contentTab);
+  } = useChatSplitView(rowKeys, contentTab, setContentTab);
   // The page tabs on screen off the pager: the one picked, or the page-tab halves of the split.
-  const deskContent = onScreen.filter(isSiteTabKey);
+  const deskContent = onScreen.filter((k): k is ContentKey => k === REPLAY_TAB || isSiteTabKey(k));
 
   // ── Pager: on narrow the middle is ONE snap row and this
   // hook is its brain. Committed state (tab/contentTab) is the source of truth
@@ -572,14 +580,18 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     accepts: (k, from) => isTabKey(k) && canPlace(k, group) && (from === "phone") === !!narrow,
     onDrop: (k, from, before) => {
       if (!isTabKey(k)) return;
-      updateLayout((l) => placeTab(l, k, group, before));
+      // Before Replay is before the tab after Live: the Replay tab is not in the layout.
+      const at = before === REPLAY_TAB ? layoutKeys[layoutKeys.indexOf("live") + 1] ?? null : before;
+      updateLayout((l) => placeTab(l, k, group, at));
       if (from !== group && isSiteTabKey(k)) setContentTab(k);
     },
     menu: (k) => {
-      const i = rowKeys.indexOf(k);
+      // The Replay tab is no layout's: nothing moves it.
+      if (!isTabKey(k)) return [];
+      const i = layoutKeys.indexOf(k);
       return [
-        ...(i > 0 ? [{ label: "Move left", run: () => updateLayout((l) => nudgeTab(l, k, -1, group, rowKeys)) }] : []),
-        ...(i >= 0 && i < rowKeys.length - 1 ? [{ label: "Move right", run: () => updateLayout((l) => nudgeTab(l, k, 1, group, rowKeys)) }] : []),
+        ...(i > 0 ? [{ label: "Move left", run: () => updateLayout((l) => nudgeTab(l, k, -1, group, layoutKeys)) }] : []),
+        ...(i >= 0 && i < layoutKeys.length - 1 ? [{ label: "Move right", run: () => updateLayout((l) => nudgeTab(l, k, 1, group, layoutKeys)) }] : []),
         ...(!narrow && canPlace(k, "under") ? [{ label: "Move under the video", run: () => updateLayout((l) => placeTab(l, k, "under", null)) }] : []),
         // "Open beside <the tab on screen>" (a computer's side panel wide enough to split).
         ...(() => { const b = narrow ? null : besideItem(k, selectPane); return b ? [b] : []; })(),
@@ -759,6 +771,8 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   const stillEmotes = useSetting("chatStyle_animEmotes") === "0";
   // Behavior › Hide swear words — read once here and passed down, like stillEmotes.
   const maskSwears = useSetting("chatStyle_profanityFilter") === "1";
+  // GIFs drawn in the rows: the room's mode and the person's Show GIFs, read once here.
+  const showGifs = useShowGifs();
   // SSR-safe default; the mount `sync()` effect below restores it from
   // localStorage (avoids a hydration mismatch — see the tab comment in the hook).
   const [showMatrixName, setShowMatrixName] = useState(false);
@@ -1153,6 +1167,7 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
                   directory={directory}
                   spotlight={spotlightKey !== null && spotlightKey === chatKey(msg)}
                   onSpotlight={canSpotlight ? handleSpotlight : undefined}
+                  showGifs={showGifs}
                 />
                 {heldAfter.map((h) => <HeldLine key={`held-${h.rowId}`} line={h} onDismiss={dismissHeld} />)}
                 </Fragment>
@@ -1391,6 +1406,10 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
       <FeedPanel view="list" active openStory={pendingStory} onStoryConsumed={consumeStory} />
     </div>
   );
+  const replayPaneEl = replayStream && (
+    <ReplayChat stream={replayStream} emotes={emotes} stillEmotes={stillEmotes} userId={userId} ownColor={ownColor}
+      showMatrixName={showMatrixName} onLiveChat={() => selectPane("live")} />
+  );
   const vodsPaneEl = (
     <div className="relative flex flex-col flex-1 min-h-0 min-w-0">
       <VodList vods={vods} activeId={selectedVodId} onPick={onPickVod ?? (() => {})} />
@@ -1423,12 +1442,13 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
   );
 
   return (
-    // `--live-col-w` is the COMMITTED live-column width, published so the top
-    // bar's split header can put its split line on the real divider. The drag
-    // itself rewrites this same property on this same element (useChatSplitView)
-    // so the header follows a finger without a re-render; this is what a render
-    // triggered by anything else restores it to. Unsplit it is absent — and
-    // `Panes` is not rendered then either.
+    // `--live-col-w` is the live column's DRAWN width (LIVE_COL_W: the stored
+    // `--live-col-set`, clamped against this aside, the size container), read by
+    // the left half and by the top bar's split header, so its split line sits on
+    // the real divider. The drag rewrites `--live-col-set` on this same element
+    // (useChatSplitView) so both follow a finger without a re-render; this is
+    // what a render restores it to. Unsplit both are absent — and `Panes` is
+    // not rendered then either.
     // --pane-chrome-above: what this pane host puts, IN FLOW, between the
     // lifted element's top and its window layers — the tab bar, and nothing
     // else (the layer's own box already starts below it). A window layer
@@ -1443,7 +1463,7 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
     // Zero the moment the bar stops occupying flow: hidden on mobile compact
     // (same boolean ChatTabBar gets), or lifted OUT of flow by desktop
     // compact's overlay state.
-    <aside ref={asideRef} className="relative flex-1 flex flex-col overflow-hidden" style={split ? ({ "--live-col-w": `${liveColW}px` } as React.CSSProperties) : undefined}>
+    <aside ref={asideRef} className="@container relative flex-1 flex flex-col overflow-hidden" style={split ? ({ "--live-col-set": `${liveColW}px`, "--live-col-w": LIVE_COL_W } as React.CSSProperties) : undefined}>
       {/* A timeout or ban from the ⋯ menu acts at once; this offers its Undo. */}
       {isMod && <ModUndoToast />}
       <ChatTabBar
@@ -1576,6 +1596,7 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
             {k === "news" && paneMounted("news") && newsPaneEl}
             {k === "vods" && paneMounted("vods") && vodsPaneEl}
             {k === "stream" && paneMounted("stream") && isAdmin && streamPaneEl}
+            {k === REPLAY_TAB && paneMounted(REPLAY_TAB) && replayPaneEl}
             <WindowLayerTarget pane={k} />
           </div>
         ))}
@@ -1595,6 +1616,7 @@ export default function ChatSidebar({ isSignedIn, userId, canonicalId, isMod, is
             {k === "news" && newsPaneEl}
             {k === "vods" && vodsPaneEl}
             {k === "stream" && isAdmin && streamPaneEl}
+            {k === REPLAY_TAB && replayPaneEl}
           </div>
         ))}
       </div>

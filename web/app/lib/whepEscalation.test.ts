@@ -20,7 +20,7 @@ const HLS_CONFIG = hlsConfigFor(false); // the ordinary config — hlsConfig.tes
 import {
   escalationFor, escalationAfterGrace, playbackIsAdvancing, reconnectDelayMs, retryBudgetSpent, offerChoicesWhileReconnecting,
   watchdogVerdict, DISCONNECT_GRACE_MS, MAX_RECONNECTS, CONNECT_TIMEOUT_MS, SIGNAL_DEADLINE_MS, ICE_CHECK_MS, ICE_GATHER_CAP_MS,
-  WHEP_RELAY_TIMEOUT_MS, BUSY_RETRY_S, busyRetryMs,
+  WHEP_RELAY_TIMEOUT_MS, BUSY_RETRY_S, busyRetryMs, shortLivedVerdict,
 } from "./whepEscalation.ts";
 
 const base = { everConnected: true, aborted: false };
@@ -233,16 +233,17 @@ test("no stop in StreamplaceThinPlayer bypasses the playback guard", () => {
   // declareStop() — declareStop probes the playlist and resolves to
   // setStatus(hlsFailureKind(...)) ("ended" or "failed"), so that inner call
   // is the RESOLUTION of an already-guarded path, not a second, unguarded one.
-  // There are exactly two declarations: the WebRTC failIfStalled and the HLS
-  // giveUp's declareStop; any other is a path that can paint an error over
-  // working video. (A relay 429 is "busy" and declares nothing.)
+  // There are exactly three declarations: the WebRTC failIfStalled, the HLS
+  // giveUp's declareStop, and a browser with no WebRTC at all whose viewer chose
+  // low latency; any other is a path that can paint an error over working
+  // video. (A relay 429 is "busy" and declares nothing.)
   const failed = src.match(/setStatus\("failed"\)/g) ?? [];
   const declareStopCalls = src.match(/void declareStop\(\)/g) ?? [];
-  assert.equal(failed.length + declareStopCalls.length, 2,
-    `expected 2 guarded failure declarations (setStatus("failed") or declareStop()), found ${failed.length + declareStopCalls.length} — a new ` +
+  assert.equal(failed.length + declareStopCalls.length, 3,
+    `expected 3 guarded failure declarations (setStatus("failed") or declareStop()), found ${failed.length + declareStopCalls.length} — a new ` +
     'failure path was added; route it through failIfStalled()/giveUp()');
   const guardedFailed = src.match(/if \(!playbackHealthy\(\)\) \{[^}]*(?:setStatus\("failed"\)|void declareStop\(\))/g) ?? [];
-  assert.equal(guardedFailed.length, 2,
+  assert.equal(guardedFailed.length, 3,
     'a failure declaration (setStatus("failed") or declareStop()) is no longer behind !playbackHealthy()');
 
   // "ended" has no WebRTC writer at all: a track the node ends is a reconnect
@@ -275,8 +276,9 @@ test("a track the node ends reconnects once the picture has stopped — the end 
   assert.match(src, /if \(endRechecks >= MAX_END_RECHECKS\) \{ endRechecks = 0; return; \}/,
     "fifteen seconds of moving picture after a track end is not a stop: the hold stands down");
   assert.doesNotMatch(src, /endedRef/, "the sticky end gate is back — it cancelled the reconnect a live stream needed");
-  assert.match(src, /const scheduleReconnect = \(reason: string\) => \{\s*if \(aborted \|\| retryRef\.current\) return;/,
-    "an armed reconnect absorbs a second track's end (one row per drop)");
+  // "An armed reconnect absorbs a second track's end (one row per drop)" is run, not scanned:
+  // streamplaceReconnect.render.test.ts, "grace-expired after a drop reconnects, and the second
+  // track of the same end adds no second row".
 });
 
 test("recovery cancels the stall loops", () => {
@@ -431,4 +433,37 @@ test("watchdog: an attempt the page was hidden for is retried, never handed the 
   assert.deepEqual(watchdogVerdict({ ...late, hiddenDuringAttempt: true }), { kind: "reconnect" });
   assert.deepEqual(watchdogVerdict({ ...late, elapsedMs: 3000, hiddenDuringAttempt: true }), { kind: "wait", ms: CONNECT_TIMEOUT_MS - 3000 },
     "hidden changes the verdict at the deadline, not the deadline");
+});
+
+// ── Connections that play and fail again and again: the move to Compatibility mode ──
+// The verdict has no picture input: the connections it exists for are declared `failed` while frames
+// still arrive (2026-12-17), so nothing about the picture may hold the move back.
+const ended = (prevRun: number, connectedForMs: number, over: Partial<Parameters<typeof shortLivedVerdict>[0]> = {}) =>
+  shortLivedVerdict({ prevRun, connectedForMs, hidden: false, chosenTransport: false, alreadyMoved: false, ...over });
+
+test("short-lived: three short connections in a row on a visible page move the player", () => {
+  const a = ended(0, 58_000);
+  assert.deepEqual(a, { run: 1, action: "none" });
+  const b = ended(a.run, 61_000);
+  assert.deepEqual(b, { run: 2, action: "none" });
+  assert.deepEqual(ended(b.run, 57_000), { run: 3, action: "move" });
+});
+
+test("short-lived: a connection that held (90 s or more) ends the run", () => {
+  assert.deepEqual(ended(2, 90_000), { run: 0, action: "none" });
+  assert.deepEqual(ended(2, 89_999), { run: 3, action: "move" });
+});
+
+test("short-lived: a transport the viewer chose is kept and the escapes are offered; a move already made is not repeated", () => {
+  assert.deepEqual(ended(1, 58_000, { chosenTransport: true }), { run: 2, action: "none" }, "two: nothing yet");
+  assert.deepEqual(ended(2, 58_000, { chosenTransport: true }), { run: 3, action: "offer" });
+  assert.deepEqual(ended(3, 58_000, { chosenTransport: true }), { run: 4, action: "offer" }, "and on every short ending after");
+  assert.deepEqual(ended(3, 95_000, { chosenTransport: true }), { run: 0, action: "none" }, "a connection that held ends the run and the offer");
+  assert.deepEqual(ended(2, 58_000, { alreadyMoved: true }), { run: 3, action: "none" });
+});
+
+test("short-lived: on a hidden page a short connection counts for nothing and one that held still ends the run", () => {
+  assert.deepEqual(ended(2, 58_000, { hidden: true }), { run: 2, action: "none" });
+  assert.deepEqual(ended(2, 120_000, { hidden: true }), { run: 0, action: "none" });
+  assert.deepEqual(ended(3, 58_000, { hidden: true, chosenTransport: true }), { run: 3, action: "none" }, "nothing offered on a hidden page");
 });

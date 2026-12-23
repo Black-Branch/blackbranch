@@ -21,7 +21,7 @@ const unsafe = !DB_URL || DB_URL === process.env.DATABASE_URL || !/@(?:localhost
 const skip = unsafe ? (process.env.CI ? false : "SQL_PARSE_DATABASE_URL unset or unsafe") : false;
 
 const RUN = `subdel${process.pid}x${Date.now().toString(36)}`;
-const PROVIDERS = ["stripe", "paypal", "patreon", "kofi", "twitch", "kick"] as const;
+const PROVIDERS = ["stripe", "paypal", "patreon", "kofi", "twitch", "kick", "youtube"] as const;
 
 test("a deletion erases the records of services the site does not bill, and keeps the billed ones", { skip }, async (t) => {
   assert.ok(!unsafe, "SQL_PARSE_DATABASE_URL must point at a local throwaway database in CI");
@@ -47,6 +47,7 @@ test("a deletion erases the records of services the site does not bill, and keep
       // by the erase (paypal.test.ts covers that), and this test makes no network call.
       const id = (await pool.query(`INSERT INTO site.subscription_records (provider, external_id, matrix_id, tier, status, provider_status, source_event_at, renews)
         VALUES ($1, $2, $3, 'supporter', 'active', 'x', now(), $4) RETURNING id`, [p, ext, who, p !== "paypal"])).rows[0].id;
+      if (p === "youtube") continue; // its records have no payments and no events (the tables refuse them)
       await pool.query(`INSERT INTO site.subscription_payments (provider, payment_id, record_id, amount_cents, currency, paid_at) VALUES ($1, $2, $3, 500, 'usd', now())`, [p, `${ext}_pay`, id]);
       await pool.query(`INSERT INTO site.subscription_events (provider, event_id, event_type, external_id, body) VALUES ($1, $2, 'x', $3, '{"name":"someone"}')`, [p, `${ext}_evt`, ext]);
     }
@@ -71,7 +72,7 @@ test("a deletion erases the records of services the site does not bill, and keep
   }
 
   assert.deepEqual(await providersOf(me), ["paypal", "stripe"], "only the records of services the site bills stay on the tombstone");
-  assert.equal(n.subscriptionRecords, 4);
+  assert.equal(n.subscriptionRecords, 5);
   assert.equal(await count(`SELECT count(*)::int AS n FROM site.subscription_payments p JOIN site.subscription_records r ON r.id = p.record_id WHERE r.matrix_id = $1`, me), 2,
     "the kept records keep their payments");
   const events = (await pool.query(`SELECT provider FROM site.subscription_events WHERE event_id LIKE $1 ORDER BY provider`, [`${RUN}_me_%`])).rows.map((r) => r.provider);

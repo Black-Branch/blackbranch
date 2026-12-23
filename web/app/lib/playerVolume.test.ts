@@ -7,9 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  clampVolume, parseSavedVolume, isSilent, sliderPercent, unmuteVolume, LEGACY_VOLUME_KEY,
-  volumeKeyFor, restorableVolume, shouldPersistAdapterRead, levelToApplyAtReady, migrateLegacyVolume,
-  MIN_RESTORE_VOLUME, DEFAULT_VOLUME,
+  clampVolume, parseSavedVolume, isSilent, sliderPercent, unmuteVolume, VOLUME_KEY, RETIRED_VOLUME_KEYS,
+  restorableVolume, shouldPersistAdapterRead, migrateVolume, MIN_RESTORE_VOLUME,
 } from "./playerVolume.ts";
 
 test("clamp keeps the element's range and survives garbage", () => {
@@ -67,30 +66,7 @@ test("unmuting always lands somewhere audible", () => {
   assert.equal(unmuteVolume(0, 0), 1, "no history → full, never 0 (that's a no-op button)");
 });
 
-test("the player uses this module's policy rather than its own copy", () => {
-  // The point of extracting it. If the component re-inlines the parse/clamp/
-  // slider maths, these tests keep passing while pinning nothing that ships —
-  // which is the duplication trap the audit spent this whole sweep closing.
-  assert.equal(LEGACY_VOLUME_KEY, "player_volume", "the one-time migration's source");
-  const player = readFileSync(
-    join(process.cwd(), "app", "features", "player", "StreamplaceThinPlayer.tsx"), "utf8"
-  );
-  for (const fn of ["restorableVolume", "isSilent", "sliderPercent", "unmuteVolume", "clampVolume", "volumeKeyFor", "migrateLegacyVolume"]) {
-    assert.match(player, new RegExp(`\\b${fn}\\b`), `the player no longer uses ${fn}`);
-  }
-  assert.doesNotMatch(player, /"player_volume"/,
-    "the storage key is hardcoded again — it must come from volumeKeyFor");
-  assert.doesNotMatch(player, /Math\.max\(0, Math\.min\(1,/,
-    "the clamp was re-inlined");
-});
-
-// ── one volume per player ───────────────────────────────────────────────────
-
-test("one key per player, spelled in one place", () => {
-  assert.equal(volumeKeyFor("native"), "player_volume_native");
-  assert.equal(volumeKeyFor("youtube"), "player_volume_youtube");
-  assert.equal(volumeKeyFor("twitch"), "player_volume_twitch");
-});
+// ── one level on the device ─────────────────────────────────────────────────
 
 test("a level below the floor restores as ABSENT — never clamped up to the floor", () => {
   assert.equal(MIN_RESTORE_VOLUME, 0.05);
@@ -114,44 +90,36 @@ test("an adapter read is persisted only when the viewer changed it, unmuted, abo
   assert.equal(shouldPersistAdapterRead({ volume: 0.4, muted: false }, null), false, "no ready baseline, no write");
 });
 
-test("at ready: a saved level wins; with none, a poisoned or unreadable embed level is repaired to the default; a sane one is left alone", () => {
-  assert.equal(DEFAULT_VOLUME, 1);
-  assert.equal(levelToApplyAtReady(0.6, { volume: 0.03, muted: true }), 0.6);
-  assert.equal(levelToApplyAtReady(null, { volume: 0.03, muted: true }), 1, "the embed kept a poisoned level of its own");
-  assert.equal(levelToApplyAtReady(null, { volume: 0, muted: false }), 1);
-  assert.equal(levelToApplyAtReady(null, null), 1, "unreadable → set a sane level");
-  assert.equal(levelToApplyAtReady(null, { volume: NaN, muted: false }), 1);
-  assert.equal(levelToApplyAtReady(null, { volume: 0.4, muted: false }), null, "the embed's own sane level is the viewer's");
-});
-
 const store = (init: Record<string, string>) => {
   const s = new Map(Object.entries(init));
   return { s, get: (k: string) => s.get(k) ?? null, set: (k: string, v: string) => { s.set(k, v); }, remove: (k: string) => { s.delete(k); } };
 };
 
-test("a near-zero legacy level is carried nowhere, and the legacy key is gone", () => {
-  const st = store({ player_volume: "0.03" });
-  migrateLegacyVolume(st.get, st.set, st.remove);
-  assert.deepEqual([...st.s.keys()], []);
+test("the one level starts as the level last set on our own player; an embed's key and the old single key are dropped", () => {
+  assert.equal(VOLUME_KEY, "player_volume_device");
+  const st = store({
+    player_volume_native: "0.4", player_volume_youtube: "0.9", player_volume_twitch: "0.2", player_volume_peertube: "0.7", player_volume: "0.6",
+  });
+  migrateVolume(st.get, st.set, st.remove);
+  assert.deepEqual(Object.fromEntries(st.s), { player_volume_device: "0.4" }, "an embed's own level may be the poison: never carried");
 });
 
-test("an audible legacy level goes to the in-house key only, never over a newer one", () => {
-  const a = store({ player_volume: "0.6" });
-  migrateLegacyVolume(a.get, a.set, a.remove);
-  assert.deepEqual(Object.fromEntries(a.s), { player_volume_native: "0.6" }, "never copied to youtube/twitch");
-  const b = store({ player_volume: "0.6", player_volume_native: "0.3" });
-  migrateLegacyVolume(b.get, b.set, b.remove);
-  assert.deepEqual(Object.fromEntries(b.s), { player_volume_native: "0.3" });
+test("the one level is never overwritten by the move, and a near-silent level of ours is not carried", () => {
+  const a = store({ player_volume_device: "0.3", player_volume_native: "0.8" });
+  migrateVolume(a.get, a.set, a.remove);
+  assert.deepEqual(Object.fromEntries(a.s), { player_volume_device: "0.3" });
+  const b = store({ player_volume_native: "0.03", player_volume: "0.6" });
+  migrateVolume(b.get, b.set, b.remove);
+  assert.deepEqual([...b.s.keys()], []);
 });
 
-test("migration removes the legacy key in every branch and a second run is a no-op", () => {
+test("the move empties every retired key in every branch, and a second run is a no-op", () => {
   for (const v of ["0.6", "0.01", "junk", ""]) {
-    const st = store({ player_volume: v, player_volume_youtube: "0.7" });
-    migrateLegacyVolume(st.get, st.set, st.remove);
-    assert.equal(st.s.has("player_volume"), false, v);
+    const st = store(Object.fromEntries(RETIRED_VOLUME_KEYS.map((k) => [k, v])));
+    migrateVolume(st.get, st.set, st.remove);
+    for (const k of RETIRED_VOLUME_KEYS) assert.equal(st.s.has(k), false, `${k}=${v}`);
     const once = JSON.stringify([...st.s]);
-    migrateLegacyVolume(st.get, st.set, st.remove);
+    migrateVolume(st.get, st.set, st.remove);
     assert.equal(JSON.stringify([...st.s]), once, "idempotent");
-    assert.equal(st.s.get("player_volume_youtube"), "0.7", "another player's key is never touched");
   }
 });

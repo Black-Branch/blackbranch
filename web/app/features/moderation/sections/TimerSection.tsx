@@ -20,8 +20,8 @@ import { useId, useState } from "react";
 import { HttpError, postJson, postJsonOrThrow } from "@/app/lib/http";
 import { useStreamTimer } from "@/app/lib/useStreamTimer";
 import { formatTimer } from "@/app/lib/timerLowState";
-import { SettingRow, CardSave, CardTitle, StateLabel, boxClass, btn } from "@/app/components/SettingRows";
-import { card } from "../shared";
+import { SettingRow, CardSave, StateLabel, boxClass, btn } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
 
 /** "1h30m" | "90m" | "45s" | "90" (bare = seconds) — sent verbatim, stream-api parses. */
 const DURATION_HINT = "1h30m";
@@ -134,9 +134,8 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
 
   return (
     <>
-      <section className={card} aria-label="Timer">
-        <CardTitle title="Timer" />
-        <form className="mt-2" onSubmit={(e) => { e.preventDefault(); void saveSettings(); }}>
+      <Card title="Timer" aria-label="Timer">
+        <form onSubmit={(e) => { e.preventDefault(); void saveSettings(); }}>
           <SettingRow layout="line" name={<span className="font-mono tabular-nums">{formatTimer(timer.remainingSec)}</span>} control={
             <>
               <StateLabel>{!timer.known ? "Connecting…" : timer.running ? "Running" : "Paused"}</StateLabel>
@@ -163,7 +162,7 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
           } />
           <CardSave changes={changes} busy={busy} what="Timer" />
         </form>
-      </section>
+      </Card>
 
       {/* Fund the Night. The night is opened as an END TIME in the
           broadcaster's own words ("11pm") and converted to a streamed duration
@@ -176,9 +175,8 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
           target" re-prices the RUNNING night — same curve, new total — for when
           a big donation would otherwise add insultingly little time.
           Every control here is an action, so the card has no Save. */}
-      <section className={card} aria-label="Fund the Night">
-        <CardTitle title="Fund the Night" />
-        <div className="mt-2">
+      <Card title="Fund the Night" aria-label="Fund the Night">
+        <div>
           <SettingRow layout="line" name="Ends at" labelFor={box("end")} control={
             <input id={box("end")} className={boxClass("short")} value={nightEnd} placeholder="11pm" onChange={(e) => setNightEnd(e.target.value)} />
           } />
@@ -212,7 +210,7 @@ export default function TimerSection({ note }: { note: (m: string) => void }) {
             </>
           } />
         </div>
-      </section>
+      </Card>
     </>
   );
 }

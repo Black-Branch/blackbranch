@@ -19,7 +19,7 @@ const docker = spawnSync("docker", ["compose", "version"], { stdio: "ignore" }).
 const skip = docker ? false : CI ? assert.fail("docker compose is required in CI") : "docker compose not installed";
 const compose = readFileSync(path.join(here, "compose.yaml"), "utf8");
 const block = (svc) => compose.split(`\n  ${svc}:\n`)[1]?.split(/\n {2}[a-z#]/)[0] ?? "";
-// The VOLUMEs each image declares: our bridge image's from its Dockerfile; pgvector/pgvector:pg18 declares
+// The VOLUMEs each image declares: our bridge image's from its Dockerfile; the pinned pgvector/pgvector:pg18 declares
 // /var/lib/postgresql (docker image inspect, 2026-11-24).
 const OOYE = [...readFileSync(path.join(here, "ooye/Dockerfile"), "utf8").matchAll(/^VOLUME (\S+)$/gm)].map((m) => m[1]);
 const PGVECTOR = ["/var/lib/postgresql"];

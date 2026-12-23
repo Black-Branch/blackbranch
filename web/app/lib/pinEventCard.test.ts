@@ -36,7 +36,7 @@ function routeSource(path: string): string {
 function nativeSnapshotSql(src: string, path: string): string {
   const m = /`(SELECT [^`]*FROM site\.chat_messages m[^`]*)`/.exec(src);
   assert.ok(m?.[1], `${path}: no site.chat_messages snapshot query found — the extractor is broken`);
-  return m[1].replace('${messageVisibleSql("m")}', messageVisibleSql("m"));
+  return m[1].replace(`\${messageVisibleSql("m")}`, messageVisibleSql("m"));
 }
 
 /** The pin INSERT, as the route runs it. */

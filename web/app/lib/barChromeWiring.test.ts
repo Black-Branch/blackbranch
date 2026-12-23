@@ -105,8 +105,8 @@ test("every mode-rail icon is declared at the same size — the built-ins and a 
   const block = src.slice(start, src.indexOf("const modeLabel", start));
   assert.equal(/0\.95em/.test(block), false, "the em-sized community icon must be gone");
   const sizes = [...block.matchAll(/size=\{(\d+)\}/g)].map((m) => m[1]);
-  assert.equal(sizes.length, 3, "both built-in icons and the fallback's must declare a numeric size");
-  assert.deepEqual(new Set(sizes), new Set(["14"]), "all three must be the SAME size");
+  assert.equal(sizes.length, 4, "the three built-in icons and the fallback's must declare a numeric size");
+  assert.deepEqual(new Set(sizes), new Set(["14"]), "all four must be the SAME size");
 });
 
 test("ModWindow passes popoutUrl", () => {
@@ -157,17 +157,15 @@ test("all five scanned sources were read to their END", () => {
 // buttons beside the rail, in the chat tab bar and in the folded pill
 // wear it through BarButton. ──────────────────────────────────────────────────
 
-test(".chrome-bar-btn is the mode rail's geometry with a hover fill, an on-state fill and press motion", () => {
+test(".chrome-bar-btn is the mode rail's geometry with a hover fill and an on-state fill", () => {
   const css = stripCssComments(readFileSync(chromeCssPath, "utf8"));
   const rule = /\.chrome-bar-btn \{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(rule, /height: 1\.625rem/, "the rail item's height");
   assert.match(rule, /min-width: 1\.625rem/, "a square hit area at minimum");
   assert.match(rule, /border-radius: \.4375rem/, "the rail item's radius");
   assert.match(rule, /justify-content: center/);
-  assert.match(rule, /transition: color var\(--anim-fast\)[^;]*background-color var\(--anim-fast\)[^;]*transform var\(--anim-fast\)/, "colour, fill and press all move");
   assert.match(css, /\.chrome-bar-btn:hover \{[^}]*background: var\(--color-surface-2\)/, "hover = the shared hover fill");
   assert.match(css, /\.chrome-bar-btn\[data-active\] \{[^}]*background: var\(--color-surface-3\)/, "on = the rail's selected fill");
-  assert.match(css, /\.chrome-bar-btn:active \{[^}]*transform: scale\(/, "press dips");
   const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n  \}/.exec(css)?.[1] ?? "";
   assert.match(reduced, /\.chrome-bar-btn/, "reduced motion covers the button");
   assert.match(css.trimEnd(), /\}\s*$/);

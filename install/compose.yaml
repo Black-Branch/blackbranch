@@ -62,7 +62,10 @@ x-app: &app
 services:
   postgres:
     <<: *app
-    image: pgvector/pgvector:pg18
+    # Held at pgvector 0.8.7 on Debian 12 (0.8.7-pg18-bookworm), the image every install runs: the pg18 tag moved
+    # to pgvector 1.0 on Debian 13, a new C library under the same data folder. That move is its own job, walked
+    # on a copy of an installed box. The tag stays pg18 because installed boxes read the Postgres major from it.
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     command: ["postgres", "-c", "shared_buffers=256MB"]
     environment:
       POSTGRES_USER: postgres
@@ -83,7 +86,7 @@ services:
   # One-shot: baseline on an empty database, then any newer migration; "up to date" otherwise.
   # Every platform service waits for it to finish successfully.
   migrate:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     restart: "no"
     entrypoint: ["bash", "/install/migrate.sh"]
     # Its image declares VOLUME /var/lib/postgresql, which the migrations never use (they talk to postgres): a tmpfs
@@ -118,6 +121,10 @@ services:
       STREAM_API_PORT: "3001"
       STREAM_API_SECRET: ${STREAM_API_SECRET:?}
       STREAM_API_ENFORCE: "1"
+      # The live subtitles' ingest token (.env; unset = the route refuses every POST).
+      CAPTIONS_INGEST_TOKEN: ${CAPTIONS_INGEST_TOKEN:-}
+      # The site as stream-api reaches it: after-stream subtitles go to YouTube through web.
+      WEB_INTERNAL_URL: http://web:3000
       INSTANCE_MASTER_KEY: ${INSTANCE_MASTER_KEY:?}
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -196,6 +203,8 @@ services:
     # No PLATFORMS: unset = read no platform until the setup pages switch one on.
     environment:
       STREAM_API_URL: http://stream-api:3001
+      # The site as the chat reader reaches it: it asks for the bot's Twitch access token there.
+      WEB_INTERNAL_URL: http://web:3000
       # The reader-state endpoint (lib/health.js) binds to localhost by default; inside the bundle the
       # website reads it across the private network, so it listens on the container's interface here.
       INGEST_HEALTH_BIND: 0.0.0.0
@@ -237,6 +246,8 @@ services:
       DATABASE_URL: postgresql://stream:${STREAM_DB_PASSWORD:?}@postgres:5432/stream
       AUTH_SECRET: ${AUTH_SECRET:?}
       TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?}
+      # The stream.place client key: empty = the site derives its own from TOKEN_ENC_KEY.
+      ATPROTO_PRIVATE_JWK: ${ATPROTO_PRIVATE_JWK:-}
       STREAM_API_URL: http://stream-api:3001
       # The chat readers' state for the Stream tab (stream-ingest's GET /health).
       STREAM_INGEST_URL: http://stream-ingest:3010
@@ -369,7 +380,7 @@ services:
   # The pair is the one CI boots on every push (job `matrix`); raise both together, and only after reading the upstream upgrade notes.
   synapse:
     <<: *app
-    image: ghcr.io/element-hq/synapse:v1.166.0
+    image: ghcr.io/element-hq/synapse:v1.167.1
     environment:
       SYNAPSE_CONFIG_PATH: /config/homeserver.yaml
       # The image's start script drops to this user; synapse-data (media, signing key) is its.
@@ -392,7 +403,7 @@ services:
   # image has no shell, so `blackbranch` checks its /health from Synapse's container.
   mas:
     <<: *app
-    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.31.1
     user: "65532:65532"
     command: ["server"]
     environment:

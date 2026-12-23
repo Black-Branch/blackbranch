@@ -16,6 +16,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createTwitchAdapter } from "./adapters/twitch";
 import { usePlayerAdapter } from "./usePlayerAdapter";
 import { PlayerFailurePanel } from "./PlayerFailurePanel";
+import { useUnknownDelay } from "@/app/lib/playerDelay";
 
 type TwitchPlayerProps = {
   /** The plain-iframe URL we already build — the no-script path. */
@@ -122,15 +123,20 @@ export function TwitchPlayer({
   }, [useAdapter, allow, create]);
 
   const { blocked, failure, playerLiveHint, dismissFailure, play } = usePlayerAdapter({
-    source: "twitch", key: channel, create: useAdapter ? create : null,
+    source: "twitch", key: channel, create: useAdapter ? create : null, reportDelay: scope === "live",
   });
+  // Without Twitch's script (an ad blocker) the plain frame tells us nothing: unknown.
+  useUnknownDelay(scope === "live" && !useAdapter ? "twitch" : null);
 
   // Reported up for the rail's colour and nothing else. In an effect because
   // calling a parent's setter during render is a side effect in render.
   useEffect(() => { onPlayerLive(playerLiveHint, scope); }, [playerLiveHint, onPlayerLive, scope]);
 
+  // One box React owns around whatever plays, and the box is what React removes: the frame inside
+  // is not React's alone (a click-to-load blocker swaps it for a placeholder), and React removing a
+  // frame someone else already moved took the player down (playerSwapSurvives.render.test.ts).
   return (
-    <>
+    <div className="absolute inset-0">
       {useAdapter ? (
         <div id={containerId} ref={containerRef} className={className} />
       ) : (
@@ -144,6 +150,6 @@ export function TwitchPlayer({
         />
       )}
       <PlayerFailurePanel blocked={blocked} failure={failure} onPlay={play} onDismiss={dismissFailure} />
-    </>
+    </div>
   );
 }

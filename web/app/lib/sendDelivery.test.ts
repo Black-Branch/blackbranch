@@ -15,8 +15,15 @@ test("Twitch: is_sent:false is a refusal, with the drop reason as a phrase", () 
   assert.deepEqual(twitchSendOutcome(followers), { sent: false, reason: "followers-only" });
   const dup = { data: [{ message_id: "", is_sent: false, drop_reason: { code: "msg_duplicate", message: "x" } }] };
   assert.deepEqual(twitchSendOutcome(dup), { sent: false, reason: "duplicate message" });
-  const automod = { data: [{ message_id: "", is_sent: false, drop_reason: { code: "msg_rejected", message: "x" } }] };
+  const automod = { data: [{ message_id: "", is_sent: false, drop_reason: { code: "automod_held", message: "x" } }] };
   assert.deepEqual(twitchSendOutcome(automod), { sent: false, reason: "held by AutoMod" });
+});
+
+test("Twitch: a general rejection is not called an AutoMod hold; the person reads Twitch's own sentence", () => {
+  // 2026-11-25 to 11-30: every non-moderator's copy was refused with this code and nothing was held
+  // for the moderators, while the site told each sender "held by AutoMod".
+  const rejected = { data: [{ message_id: "", is_sent: false, drop_reason: { code: "msg_rejected", message: "Your message could not be sent, please try again later." } }] };
+  assert.deepEqual(twitchSendOutcome(rejected), { sent: false, reason: "Your message could not be sent, please try again later." });
 });
 
 test("Twitch: an unknown drop code falls back to the platform's own sentence, tidied", () => {

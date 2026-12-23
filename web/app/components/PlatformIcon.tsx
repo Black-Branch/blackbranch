@@ -75,6 +75,11 @@ const PATHS: Record<string, string> = {
     "M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22ZM6.25 7h5.5a1.25 1.25 0 0 1 0 2.5h-5.5a1.25 1.25 0 0 1 0-2.5Zm9.5-1.5a1.25 1.25 0 0 1 1.25 1.25v5.5a1.25 1.25 0 0 1-2.5 0v-5.5a1.25 1.25 0 0 1 1.25-1.25Zm-3.5 9h5.5a1.25 1.25 0 0 1 0 2.5h-5.5a1.25 1.25 0 0 1 0-2.5ZM8.25 10.5a1.25 1.25 0 0 1 1.25 1.25v5.5a1.25 1.25 0 0 1-2.5 0v-5.5a1.25 1.25 0 0 1 1.25-1.25Z",
 };
 
+/** Whether the site draws a mark for this platform (PlatformIcon draws nothing for one it does not). */
+export function hasPlatformIcon(platform: string): boolean {
+  return platform === "streamplace" || String(normalizePlatform(platform)) in PATHS;
+}
+
 export default function PlatformIcon({
   platform,
   size = "1em",

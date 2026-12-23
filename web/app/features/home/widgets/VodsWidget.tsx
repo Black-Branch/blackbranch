@@ -1,8 +1,8 @@
 import type { Vod } from "@/app/lib/vods";
+import { vodStill } from "@/app/lib/vodRow";
 import { HomeLines } from "./HomeLines";
 
-// Rows with YouTube's own still for the video id — no API call, no scrape; i.ytimg.com serves
-// mqdefault (320×180) for any public video. The row count is the bound.
+// Rows with the row's still (vodRow.ts: YouTube's own, no API call). The row count is the bound.
 // `count` null is the widget's own shape (no height chosen): on one column (Home narrower than
 // two 17rem columns) the first row alone, its still across the card, under the title "Last stream";
 // on more columns three rows. Container classes (`@min-[34.75rem]:`, Home's own two-column step),
@@ -24,10 +24,15 @@ export function VodsWidget({ vods, loading, selectedVodId, onPickVod, count = nu
   const big = (i: number) => i === 0 && (own || count === 1);
   // The big row fills the card (its still takes what the title leaves); on the own shape only on
   // one column — on more it is an ordinary row.
+  const stillBox = (i: number) => `rounded shrink-0 bg-surface-3 ${
+    big(i) ? (own ? `w-full flex-1 min-h-0 ${WIDE}w-16 ${WIDE}h-9 ${WIDE}flex-none` : "w-full flex-1 min-h-0") : "w-16 h-9"
+  }`;
   const fill = (i: number) => (big(i) ? (own ? `h-full ${WIDE}h-auto` : "h-full") : "");
   return (
     <HomeLines className="flex flex-col gap-2">
-      {vods.slice(0, own ? 3 : count).map((v, i) => (
+      {vods.slice(0, own ? 3 : count).map((v, i) => {
+        const still = vodStill(v);
+        return (
         <li key={v.id} className={`min-w-0 ${big(i) ? (own ? `${WIDE}min-h-14 ` : "") : "min-h-14 "}${i === 0 || !own ? "" : `hidden ${WIDE}block `}${fill(i)}`}>
           <button
             type="button"
@@ -36,17 +41,15 @@ export function VodsWidget({ vods, loading, selectedVodId, onPickVod, count = nu
               big(i) ? (own ? `h-full flex-col gap-1.5 ${WIDE}h-auto ${WIDE}flex-row ${WIDE}gap-2.5` : "h-full flex-col gap-1.5") : "gap-2.5"
             } ${v.id === selectedVodId ? "text-strong" : ""}`}
           >
-            {pictures && (
+            {pictures && (still ? (
               <img
-                src={`https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`}
+                src={still}
                 alt=""
                 aria-hidden
                 loading="lazy"
-                className={`object-cover rounded shrink-0 bg-surface-3 ${
-                  big(i) ? (own ? `w-full flex-1 min-h-0 ${WIDE}w-16 ${WIDE}h-9 ${WIDE}flex-none` : "w-full flex-1 min-h-0") : "w-16 h-9"
-                }`}
+                className={`object-cover ${stillBox(i)}`}
               />
-            )}
+            ) : <span aria-hidden className={stillBox(i)} />)}
             <span className="min-w-0 flex-1">
               <span className="block line-clamp-2">{v.title}</span>
               <span className="block text-xs text-muted">
@@ -55,7 +58,8 @@ export function VodsWidget({ vods, loading, selectedVodId, onPickVod, count = nu
             </span>
           </button>
         </li>
-      ))}
+        );
+      })}
     </HomeLines>
   );
 }

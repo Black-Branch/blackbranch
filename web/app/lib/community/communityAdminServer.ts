@@ -4,6 +4,7 @@ import pool from "@/lib/db";
 import { hostResult } from "../hostRequests";
 import { instanceBool, instanceList, instanceResolve } from "../instanceConfigServer";
 import { instanceEntry } from "../instanceSchema.generated.mjs";
+import { tierList } from "../tiers";
 import type { AskResult, CommunityDeps } from "./communityAdmin";
 import { decodeSetupChannels } from "./setupChannels";
 import { askRun, canAskRun } from "./reconcileRun";
@@ -15,6 +16,9 @@ export function retentionCapDays(): number {
   const v = instanceResolve(CAP_KEY).value;
   return typeof v === "number" ? v : Number(instanceEntry(CAP_KEY)?.default);
 }
+
+/** The install's tiers as a channel's rule names them. */
+const tierNames = () => tierList().map((t) => ({ id: t.slug, name: t.name, rooms: t.perks.includes("rooms") }));
 
 /** The channels the setup pages listed, with the cap their days stay within: the hub's first
  *  import turns them into rows (adoptServer.ts). Read per request. */
@@ -30,7 +34,7 @@ async function askApply(): Promise<AskResult> {
 
 /** The deps every save uses: the pool, an apply request, the retention cap. */
 export function communityDeps(admin: string): CommunityDeps {
-  return { pool, ask: askApply, retentionCapDays, admin, hostAnswer: () => hostResult("community-reconcile") };
+  return { pool, ask: askApply, retentionCapDays, tiers: tierNames, admin, hostAnswer: () => hostResult("community-reconcile") };
 }
 
 /** The Run now buttons: an apply (only while the reconciler is on) or a report. */
@@ -43,7 +47,7 @@ export function askMode(mode: "report" | "apply"): Promise<AskResult> {
 /** The read: settings and the host's last answer beside the rows. */
 export function communityViewDeps() {
   return {
-    pool, retentionCapDays,
+    pool, retentionCapDays, tiers: tierNames,
     reconciler: instanceBool("community.reconciler"),
     canAsk: canAskRun(),
     host: () => hostResult("community-reconcile"),

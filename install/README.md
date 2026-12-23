@@ -165,11 +165,11 @@ service at `https://matrix.example.com/auth/`.
 - **Sign-up is closed until setup is finished.** The setup pages make your account through the
   sign-in service's admin API, so nobody needs sign-up before then, and keeping it shut means no one
   can claim the community's room names first. Once setup is finished it follows the Admin Panel's
-  switch (Site → Community, card Federation and sign-up, *Let people make accounts*): unset means **closed**.
+  switch (Community → Channels and roles, card Federation and sign-up, *Let people make accounts*): unset means **closed**.
   Set it to Yes when you want viewers to make accounts. The site re-renders the config when it
   changes. With the database down a render keeps
   what the last one wrote. No email address is required unless a mail server is set (`MAIL_SMTP_HOST`, or the Admin
-  Panel's Site → Site, card Mail): without one nothing can verify an address, and requiring one would
+  Panel's System → Server settings, card Mail): without one nothing can verify an address, and requiring one would
   lock everyone out. With one, password recovery is on and sign-up asks for a verified address. The site's raid switch closes sign-ups too.
   Uploads to the homeserver are capped at 20 MB (`max_upload_size`, from the generator's `MX_MAX_UPLOAD`).
 - **The sign-in service's admin API is not on the internet.** It answers only on the service's
@@ -275,7 +275,7 @@ for another channel, a feed whose publisher has not signed it again before it ex
 that would move the database to another Postgres major version. That is always its own announced step.
 
 **When:** the timer `blackbranch-update.timer` reads the feed every night at the quiet hour (Admin Panel
-→ Site → Site, card Running the site) plus up to ten minutes. A **security release** applies itself then, but
+→ System → Server settings, card Running the site) plus up to ten minutes. A **security release** applies itself then, but
 never while the stream is live: it waits, checking every minute, until the stream ends (for up to six
 hours; after that, the next night). A **feature release** waits for you: the Admin Panel's Updates
 section shows it with an Apply button, or run `blackbranch update`. A box that cannot read its feed
@@ -339,7 +339,7 @@ again) and the chat service's sound scratch files.
 
 **Where:** [restic](https://restic.net) snapshots, encrypted with the **backup passphrase** on the
 recovery sheet (`BACKUP_PASSPHRASE` in `.env`). The target is a setting (setup's last page, or Admin
-Panel → Site → Site, card Backups): `local` (default, `/opt/blackbranch/backups/restic`), `s3`
+Panel → System → Server settings, card Backups): `local` (default, `/opt/blackbranch/backups/restic`), `s3`
 (`s3:https://<endpoint>/<bucket>[/<folder>]` with an access key id and secret key: Backblaze B2,
 Cloudflare R2, …) or `sftp` (`sftp:<user>@<host>:<folder>`; put the key `blackbranch backup key`
 prints into that account's `authorized_keys`). Kept: 7 daily and 4 weekly snapshots (settings
@@ -383,6 +383,8 @@ The box tells whoever runs it about the problems only it can see:
 - the nightly backup or the weekly restore check failed. Only the timers' runs alert
   (`blackbranch backup --scheduled`, `restore latest --verify --scheduled`); a run by hand does not;
 - an update went back, could not go back cleanly, or stopped before it finished (`u_record`);
+- an update was refused before it changed anything, for lack of room or any other reason
+  (`alert_refused`): once per release and reason, kept in `state/update-refused`;
 - the daily check found a problem. `blackbranch alerts check` runs from `blackbranch-check.timer` at
   09:00, plus up to 30 minutes. It looks for less than 15 % free disk where the install or Docker's
   data lives, a certificate within 14 days of its end in direct mode (or none read), and no good
@@ -391,7 +393,8 @@ The box tells whoever runs it about the problems only it can see:
 **One channel, in `.env` or the site's.** `BB_ALERT_NTFY_URL` is an ntfy topic address. Unset, the
 site's own alerts topic (`ntfy.wakeUrl` / `ntfy.quietUrl`) is used: `install/alerts/topic.cjs` reads it
 inside the stream-api image as stream-api resolves it, priority 4 and up to the urgent topic, and the
-host keeps the last one read root-only (`state/alert-topic.env`) for when the database is down. Either
+host keeps the last one read root-only (`state/alert-topic.env`) for when the database is down. The
+card's switch, Send alerts to your phone (`ops.notifyEnabled`), off = no topic is used. Either
 address reaches curl through a config file on a descriptor, never on a command line. `BB_ALERT_EMAIL_COMMAND` is a command run by
 `bash -c`. It gets the whole message on its input, headers first, so `sendmail you@example.com`
 works. The subject is also in `$BB_ALERT_SUBJECT`. Write the command in single quotes, so Compose does

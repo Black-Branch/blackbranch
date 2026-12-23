@@ -36,7 +36,7 @@ test("the top bar is wordmark · IconRail · cluster; the removed things are gon
 });
 
 test("the rail's items are derived, not hand-built: one per rail mode (built-ins + registered fallbacks), tone from railTone", () => {
-  assert.match(bar, /railModes\(fallbackIds\)\.map\(/);
+  assert.match(bar, /railModes\(fallbackIds, active === "replay"\)\.map\(/);
   assert.match(bar, /tone: tones\[m\] \?\? "off"/);
   assert.match(bar, /hasMenu: modeHasMenu\(m, \{ communityPlatforms:/);
   assert.match(bar, /<StreamModeMenu/);
@@ -57,16 +57,8 @@ test("the rail's items are derived, not hand-built: one per rail mode (built-ins
   assert.match(bar, /<IconRail[\s\S]{0,200}\bvalue=\{active\}/);
 });
 
-test("fold = player_mode 'none': player and bottom bar unmount, the top bar stays", () => {
-  assert.match(view, /useLocalStorageString\(PLAYER_MODE_KEY\)/);
-  assert.match(view, /const folded = parsePlayerMode\(storedMode\) === "none";/);
-  // The player does not unmount in the same commit as the fold —
-  // it collapses over a transition and stays mounted until that transition
-  // ends. The REGION is unconditional (an element that remounts on unfold has
-  // no prior value to transition FROM); the player is what comes and goes, from
-  // inside it. foldAnimation.test.ts pins that nesting and
-  // usePlayerFold.render.test.ts runs the lifecycle.
-  assert.match(view, /<div\s+className="player-fold-region"[\s\S]{0,200}\{\(!folded \|\| playerMounted\) && \(\s*<ErrorBoundary>\s*<StreamPlayerArea/);
+// What a fold and the close do to the player is RUN in app/components/playerFold.render.test.ts.
+test("folded, the bottom bar unmounts and the top bar stays", () => {
   assert.match(view, /\{!folded && \(\s*<ErrorBoundary>\s*<StreamMetaBar/);
   assert.match(view, /playerPanelClass\(\{ folded, fallbackClass: currentFallback\?\.panelClass \?\? null, fillMode \}\)/, "the folded class comes from the helper, which KEEPS the mode class (playerPanelClass.test.ts)");
   // A folded frame is exactly its top bar, so that bar must stay IN FLOW —
@@ -77,7 +69,7 @@ test("fold = player_mode 'none': player and bottom bar unmount, the top bar stay
   assert.match(view, /onToggleFull=\{narrow \? toggleFold : \(\) => applyMode\(panelMode === "full" \? "normal" : "full"\)\}/);
   assert.match(view, /isFull=\{narrow \? folded : panelMode === "full"\}/);
   // The streamer going live unfolds.
-  assert.match(view, /if \(folded && live && !prevLiveRef\.current\) setStoredMode\(modeForTab\(tab\)\);/);
+  assert.match(view, /if \(folded && live && !prevLiveRef\.current && tab !== "replay"\) setStoredMode\(modeForTab\(tab\)\);/);
   assert.match(view, /\}\);\s*$/);
 });
 

@@ -7,6 +7,9 @@
 // shown a second time, and recorded in site.chat_message_platform_copies so a later site delete
 // reaches it. Built from the held ROW, so it works however long the hold sat and across a restart
 // of either process. A Deny never arms; an Allow Twitch did not accept takes the arm back.
+//
+// The same arm announces a copy the sender's own browser is about to send (twitchSend.ts): it too
+// comes back under an id the server was never handed.
 
 import { streamApiFetch } from "./streamApi.ts";
 
@@ -33,17 +36,26 @@ function heldCopyBody(row: HeldCopyRow, cancel = false): string | null {
  *  arm the copy still goes out on Twitch; only the site's record of it is lost. */
 export async function armHeldCopy(row: HeldCopyRow, cancel = false, fetcher: Fetcher = streamApiFetch): Promise<boolean> {
   const body = heldCopyBody(row, cancel);
-  if (!body) return false;
+  return body ? tell(body, cancel ? "cancel" : "arm", fetcher) : false;
+}
+
+/** The sender's browser reported this line's copy failed: another line's copy with the same words
+ *  that lands now is not this line's (stream-api chat.js heldCopies). Best-effort, as the arm is. */
+export async function heldCopyFailed(siteMsgId: number, fetcher: Fetcher = streamApiFetch): Promise<boolean> {
+  return tell(JSON.stringify({ nativeMsgId: siteMsgId, heldCopyFailed: true }), "failure", fetcher);
+}
+
+async function tell(body: string, what: "arm" | "cancel" | "failure", fetcher: Fetcher): Promise<boolean> {
   try {
     const res = await fetcher("/chat/echo-copies", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
     }, 3_000);
-    if (!res.ok) console.warn(`[automod/resolve] held-copy ${cancel ? "cancel" : "arm"} refused:`, res.status);
+    if (!res.ok) console.warn(`[heldCopyArm] held-copy ${what} refused:`, res.status);
     return res.ok;
   } catch {
-    console.warn(`[automod/resolve] held-copy ${cancel ? "cancel" : "arm"} unreachable`);
+    console.warn(`[heldCopyArm] held-copy ${what} unreachable`);
     return false;
   }
 }

@@ -34,7 +34,7 @@ import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
 import { localpart } from "@/app/lib/matrixDisplay";
 import { findExistingDm } from "@/app/lib/matrixDm";
 import {
-  acceptInvite, encryptionCaution, ensureMatrix, onPartnerChange, openThenSend, partnerLeftCaution,
+  acceptInvite, encryptionCaution, ensureMatrix, unreachable, onPartnerChange, openThenSend, partnerLeftCaution,
   recentArrivals, retryDmLine, sendDmLine, watchArrivals, type Arrival,
 } from "./dmMatrix";
 import { arriveInto, isBindable, keepsLine, keepWaiting, switchTo, switchToWaiting, type DmState } from "./dmQueue";
@@ -153,7 +153,7 @@ export default function DmHost({ onOpenCard }: {
     });
     const ready = await ensureMatrix();
     if (!ready.ok) {
-      patch(seq, { phase: "error", error: ready.reason === "signin" ? "Messages need you to sign in again." : "Messages aren't reachable right now — try again in a moment." });
+      patch(seq, { phase: "error", error: ready.reason === "signin" ? "Messages need you to sign in again." : unreachable(ready.reason, "Messages aren't reachable right now — try again in a moment.") });
       return;
     }
     try {
@@ -248,7 +248,7 @@ export default function DmHost({ onOpenCard }: {
   const accept = useCallback(async (c: Convo) => {
     if (!c.roomId) { patch(c.seq, { accepted: true }); return; }
     const ready = await ensureMatrix();
-    if (!ready.ok) { patch(c.seq, { error: "Messages aren't reachable right now — try again." }); return; }
+    if (!ready.ok) { patch(c.seq, { error: unreachable(ready.reason, "Messages aren't reachable right now — try again.") }); return; }
     try {
       if (c.invite) await acceptInvite(ready.client, c.roomId);
       const room = ready.client.getRoom(c.roomId);
@@ -261,7 +261,7 @@ export default function DmHost({ onOpenCard }: {
 
   const decline = useCallback(async (c: Convo) => {
     const ready = await ensureMatrix();
-    if (!ready.ok || !c.roomId) { patch(c.seq, { error: "Messages aren't reachable right now — try again." }); return; }
+    if (!ready.ok || !c.roomId) { patch(c.seq, { error: unreachable(ready.ok ? "down" : ready.reason, "Messages aren't reachable right now — try again.") }); return; }
     try {
       await declineInvite(ready.client, c.roomId);
       updateTabs((x) => removeTab(x, c.person.matrixId));
@@ -275,7 +275,7 @@ export default function DmHost({ onOpenCard }: {
   // "Send message request" on a conversation with no room yet: the room and the invite, no line.
   const request = useCallback(async (c: Convo) => {
     const ready = await ensureMatrix();
-    if (!ready.ok) { patch(c.seq, { error: "Messages aren't reachable right now — try again." }); return; }
+    if (!ready.ok) { patch(c.seq, { error: unreachable(ready.reason, "Messages aren't reachable right now — try again.") }); return; }
     try {
       const room = await roomForSending(ready.client, c.person.matrixId);
       patch(c.seq, { roomId: room.roomId, draft: false, error: undefined, notPrivate: false });
@@ -418,7 +418,18 @@ export default function DmHost({ onOpenCard }: {
       onText: (text) => setTyped({ seq: c.seq, text }),
       // A file from the live chat's box (k 2026-11-17): the Community's attach flow into this room,
       // once there is one; the other person is nudged as after a typed line.
-      ...(c.roomId ? { attach: { roomId: c.roomId, onSent: () => pingDm(c.person.matrixId) } } : {}),
+      // A file sent while the strip shows a reply answers that message, as a typed line does.
+      ...(c.roomId ? { attach: {
+        roomId: c.roomId,
+        reply: () => {
+          const now = currentRef.current;
+          return now?.seq === c.seq && now.replyTo?.roomId === c.roomId ? now.replyTo : undefined;
+        },
+        onSent: () => {
+          if (currentRef.current?.seq === c.seq && currentRef.current.replyTo) patch(c.seq, { replyTo: undefined });
+          pingDm(c.person.matrixId);
+        },
+      } } : {}),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-declare only when the bound conversation, its room, its colour or a kept line changes; `current` itself changes on every patch
   }, [bindable, current?.seq, current?.roomId, encrypted, hasKept]);

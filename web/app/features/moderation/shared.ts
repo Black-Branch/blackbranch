@@ -1,8 +1,8 @@
-// Shared helpers for the mod-panel sections. The visual grammar (card, h2, input, btn, timeAgo)
-// lives in app/components/modPanelKit.ts, which a plugin's mod-panel tabs share; re-exported
-// here so the sections keep one import.
+// Shared helpers for the mod-panel sections. The field and button classes and timeAgo live in
+// app/components/modPanelKit.ts, which a plugin's mod-panel tabs share; re-exported here so the
+// sections keep one import. A section's card is the chrome Card.
 
-export { card, h2, input, btn, timeAgo } from "@/app/components/modPanelKit";
+export { input, btn, timeAgo } from "@/app/components/modPanelKit";
 
 export function shortName(matrixId: string, display?: string | null): string {
   if (display) return display;

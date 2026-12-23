@@ -113,12 +113,12 @@ const { createRoot } = await import("react-dom/client");
 // next/link's prefetch observer reaches for `self` (a browser global jsdom does not install).
 (globalThis as unknown as { self: unknown }).self ??= globalThis;
 
-async function mountAt(search: string, federated: "off" | "on" = "off") {
+async function mountAt(search: string, federated: "off" | "on" = "off", signup: "open" | "closed" | "paused" | "unknown" = "open") {
   dom.reconfigure({ url: `https://example.org/auth/signin${search}` });
   const container = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => { root.render(React.createElement(SignInForm, { options: { federated, signup: "open" } })); });
+  await act(async () => { root.render(React.createElement(SignInForm, { options: { federated, signup } })); });
   await act(async () => { await Promise.resolve(); });
   const red = () => [...container.querySelectorAll("p.text-red-400")].map((p) => p.textContent);
   return { container, root, red };
@@ -139,6 +139,55 @@ test("?error=signups_disabled / unavailable → the sentence, under the main but
   const plain = await mountAt("");
   assert.deepEqual(plain.red(), [], "no ?error: nothing said");
   await act(async () => plain.root.unmount());
+});
+
+// Sign-up paused and the callback refused a new account: the red sentence and the grey line are the
+// same words, so the page says them once (the red one). Any other refusal keeps the grey line.
+test("sign-up paused + ?error=signups_disabled: the sentence once; another refusal keeps the grey line", async () => {
+  const PAUSED_LINE = "New accounts are paused on this site right now.";
+  const said = (c: Element) => [...c.querySelectorAll("p")].map((p) => p.textContent).filter((t) => t === PAUSED_LINE);
+  const paused = await mountAt("?error=signups_disabled", "off", "paused");
+  assert.deepEqual(paused.red(), [PAUSED_LINE]);
+  assert.equal(said(paused.container).length, 1, "said once");
+  assert.equal(paused.container.querySelector("[data-signup-line]"), null, "no grey line under it");
+  await act(async () => paused.root.unmount());
+  const cancelled = await mountAt("?error=cancelled", "off", "paused");
+  assert.deepEqual(cancelled.red(), ["Sign-in was canceled."]);
+  assert.equal(cancelled.container.querySelector('[data-signup-line="paused"]')?.textContent, PAUSED_LINE, "a different refusal: the grey line stays");
+  await act(async () => cancelled.root.unmount());
+  const plain = await mountAt("", "off", "paused");
+  assert.equal(plain.container.querySelector('[data-signup-line="paused"]')?.textContent, PAUSED_LINE, "no refusal: the grey line stays");
+  await act(async () => plain.root.unmount());
+});
+
+// Every code the two callbacks send (app/api/auth/mas-callback, matrix-callback and the
+// federatedSignIn.ts outcomes they pass on) says one sentence; a code named nowhere says one too.
+const CALLBACK_CODES = [
+  "cancelled", "invalid_callback", "session_expired", "invalid_state", "state_mismatch", "signin_unavailable",
+  "token_exchange_failed", "whoami_failed", "device_mismatch", "unavailable", "signups_disabled", "rate_limited",
+  "own_server", "issuer_mismatch", "homeserver_mismatch", "invalid_mxid", "server_mismatch", "federated_signin_disabled",
+  "a_code_not_known",
+];
+test("?error=<every code a callback sends> → one sentence; cancelled, expired and device mismatch in their own words", async () => {
+  for (const code of CALLBACK_CODES) {
+    const m = await mountAt(`?error=${code}`);
+    const said = m.red();
+    assert.equal(said.length, 1, `${code}: ${JSON.stringify(said)}`);
+    assert.ok((said[0] ?? "").length > 0, code);
+    await act(async () => m.root.unmount());
+  }
+  const words: Array<[string, string]> = [
+    ["cancelled", "Sign-in was canceled."],
+    ["session_expired", "Sign-in took too long — try again."],
+    ["device_mismatch", "The account server signed in another device — try again."],
+    ["state_mismatch", "Sign-in didn't finish — try again."],
+  ];
+  for (const [code, line] of words) {
+    const m = await mountAt(`?error=${code}`, "on");
+    const main = [...m.container.querySelectorAll("button")].find((b) => b.textContent === "Sign in")!.parentElement!;
+    assert.equal(main.querySelector("p.text-red-400")?.textContent, line, `${code}: under the main button`);
+    await act(async () => m.root.unmount());
+  }
 });
 
 test("restart: a fresh load of the same refused URL says it again; a load without ?error says nothing", async () => {
@@ -166,6 +215,42 @@ test("retry: pressing Sign in again clears the old sentence; a failed retry show
     assert.equal(said.length, 1, `one line, not two: ${JSON.stringify(said)}`);
     assert.doesNotMatch(said[0] ?? "", /New accounts are paused/);
     await act(async () => m.root.unmount());
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// An outside server's fault comes back as a 4xx JSON body (a 502's body is replaced by the proxy's
+// own page), and the box says what went wrong in its own words, not "try again".
+test("another server's discovery refusals show the page's own line for each code", async () => {
+  const realFetch = globalThis.fetch;
+  const cases: Array<[string, string]> = [
+    ["oidc_invalid", "Unsupported sign-in setup."],
+    ["oidc_discovery_failed", "Server sign-in unavailable."],
+    ["no_homeserver_url", "No homeserver published."],
+    ["well_known_unreachable", "Couldn't reach that Matrix server."],
+  ];
+  try {
+    for (const [code, line] of cases) {
+      const asked: string[] = [];
+      globalThis.fetch = ((url: string) => {
+        asked.push(String(url));
+        return Promise.resolve(new Response(JSON.stringify({ error: code }), { status: 422, headers: { "content-type": "application/json" } }));
+      }) as typeof fetch;
+      const m = await mountAt("", "on");
+      const input = m.container.querySelector<HTMLInputElement>('input[placeholder="@you:matrix.org"]')!;
+      const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setValue.call(input, "@casey:example.org");
+        input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+      const go = [...m.container.querySelectorAll("button")].find((b) => b.textContent === "Continue")!;
+      await act(async () => { go.click(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      assert.deepEqual(asked, ["/api/auth/matrix-discover?mxid=%40casey%3Aexample.org"], code);
+      assert.deepEqual(m.red(), [line], code);
+      await act(async () => m.root.unmount());
+    }
   } finally {
     globalThis.fetch = realFetch;
   }

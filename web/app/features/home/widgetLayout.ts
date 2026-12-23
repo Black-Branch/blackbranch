@@ -91,7 +91,7 @@ export const WIDGETS: readonly HomeWidgetDef[] = [
   { id: "vods", title: "Latest VODs", narrowTitle: "Last stream", defW: 1, defH: null, minH: 3, list: true, sized: true, defLines: 3, ownShape: true, choices: [],
     options: [TITLE, { key: "p", label: "Pictures", on: true }] },
   { id: "threads", title: "Active threads", defW: 1, defH: null, minH: 2, list: true, sized: true, defLines: 4,
-    options: [TITLE, { key: "d", label: "Replies, room and time", on: true }],
+    options: [TITLE, { key: "p", label: "Pictures", on: true }, { key: "d", label: "Replies, room and time", on: true }],
     choices: [
       { key: "o", label: "Sort", def: "a", values: [{ v: "a", label: "Latest activity" }, { v: "n", label: "Newest" }, { v: "r", label: "Most replies" }] },
       { key: "f", label: "Forum", def: "all", values: [ALL], free: true },

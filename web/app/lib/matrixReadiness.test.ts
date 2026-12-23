@@ -91,7 +91,7 @@ test("ONE boot clock, ticking from before the first await, speaks for the RUNNIN
 
 test("the in-flight client is held from createClient onward, so retry and unmount can stop it", () => {
   const src = CTX();
-  const created = src.indexOf("const mxClient = createClient({");
+  const created = src.indexOf("const mxClient = createRenewingClient(createClient, {");
   const held = src.indexOf("bootingRef.current = mxClient;");
   const crypto = src.indexOf("await setupCrypto(");
   assert.ok(created !== -1 && held > created,

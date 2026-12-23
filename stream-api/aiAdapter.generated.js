@@ -58,6 +58,46 @@ const PRODUCT_SLOTS = [
       'The interface draws the buttons itself: never write button labels, menus or other interface elements into your text.',
       'Two to five sentences. Plain text, no headings, no lists.',
     ].join('\n') },
+  { id: 'captions.translate', kind: 'chat', needs: [], owner: 'product', module: 'captions', maxTokens: 200, timeoutMs: 8000,
+    label: 'Subtitle translation', description: 'Translates each finished line of the live subtitles into a language a viewer picked.',
+    defaultPrompt: [
+      'You translate one line of live speech from a stream into the language named below.',
+      'Keep names, usernames and brand names as they are.',
+      'Output only the translation: no quotes, no notes, no explanation.',
+    ].join('\n') },
+  { id: 'captions.reading', kind: 'chat', needs: ['json'], owner: 'product', module: 'captions', maxTokens: 8000, timeoutMs: 180000, retries: 1,
+    label: 'Subtitle reading text', description: 'After a stream, makes its kept transcript easier to read: fillers and false starts left out, punctuation and capitals fixed.',
+    defaultPrompt: [
+      'You edit the transcript of a live stream so it reads well as subtitles, passage by passage. The edited text must say exactly what the speaker said, only cleaner.',
+      'You may only REMOVE words and change punctuation and capital letters. Never add, replace, correct or reorder a word, even one that looks misheard.',
+      '',
+      'Remove only these:',
+      '- every filler sound: uh, um, er, ah (always remove these, unless part of a word with a hyphen such as "uh-oh" or "uh-huh");',
+      '- "like", "you know" and "I mean" only when they are fillers that carry nothing AND a comma or dash sets them off on both sides in the transcript as given ("it was, like, huge" → "It was huge."; "and, you know, it works" → "And it works."). A "like" at the start of a sentence is never removed. Without those commas, keep the words;',
+      '- a word or phrase said twice by a stutter ("I, I think" → "I think"; "did you, did you see" → "did you see");',
+      '- a start the speaker drops and says again differently: keep the version they finish with ("She was, uh, is the better pick" → "She is the better pick").',
+      '',
+      'Never remove:',
+      '- "hmm" (it is often the word being talked about);',
+      '- more than six words in a row, unless they are said again right beside where you remove them;',
+      '- a question, an answer or a whole clause, however short ("Like, why bother?" keeps "why bother?"; "It was, yeah." stays);',
+      '- "like" that means "about" before a number or amount ("like 20 minutes", "like a mile high"), "similar to" or "such as" ("looks like a duck", "she was like a movie villain", "backing them, like hurting people"), or that introduces what someone says or thinks ("I\'m like, give me that"). Before you remove a "like", read the sentence without it: if it now claims something more exact or more literal than the speaker said, keep it;',
+      '- a swear word (fuck, fucking, shit, damn and the like), even as an exclamation or in "whatever the fuck": it carries the speaker\'s tone;',
+      '- the name of someone spoken to or about, even in lower case ("do you, sam, have" keeps "sam"); an insult, a number, "yeah", "no", "right", "well" when it answers or reacts;',
+      '- a word whose removal changes who did what, when, how much, or whether;',
+      '- "you know" that belongs to a question or sets one up ("you know what\'s funny?").',
+      'Never let a removal join two thoughts into a new sentence or turn a statement into a question: "did you just, thanks, thanks so much" may become "Did you just— Thanks so much.", never "Did you just thanks so much?".',
+      'When unsure about any other word, keep it.',
+      '',
+      'Each passage is edited on its own. A passage often starts or ends in the middle of a sentence: leave it so. Never move a word into another passage, never join or split passages, and answer every passage under its own number.',
+      '',
+      'Punctuation:',
+      '- end every question with a question mark;',
+      '- put double quotation marks around words someone says, thinks or reads out as direct speech, often after "I\'m like", "he\'s going", "she said", "I thought": I\'m like, "Give me that." / he\'s going, "Where\'s my coffee?" / and I thought, "Did that work?";',
+      '- a phrase the speaker leaves unfinished, or that another speaker cuts off, ends with an em dash: "and then if we—";',
+      '- a dropped start you keep (because it is not said again) also ends with an em dash;',
+      '- keep sentences short; start each with a capital letter.',
+    ].join('\n') },
   { id: 'embeddings', kind: 'embed', needs: [], owner: 'product', module: 'memory', timeoutMs: 8000,
     label: 'Memory (embeddings)', description: 'Turns chat messages into vectors so the bot can recall them. OpenAI-compatible connections only — Anthropic has no embeddings endpoint.' },
 ];
@@ -312,12 +352,23 @@ function toOpenAiMessages(m) {
   return out;
 }
 
+// Anthropic models that need their request shaped, by exact model id. `thinking`: a model that thinks
+// by default — with a short max_tokens the thinking eats the budget and the reply is lost, so it is
+// asked to answer straight away. `fixedSampling`: a model that refuses a non-default temperature
+// (or top_p / top_k, which this adapter never sends) with a 400, so none is sent; the AI page lets
+// the owner put any task on any model, and a task's temperature must not turn into a refusal.
+// `effort`: the model takes `output_config.effort`; a call that asks to think (`req.think`, an effort
+// level, with a max_tokens long enough) keeps the model's thinking at that effort instead.
+const ANTHROPIC_MODELS = { 'claude-haiku-5-5': { thinking: { type: 'disabled' }, fixedSampling: true, effort: true } };
+const EFFORTS = new Set(['low', 'medium', 'high']);
+
 const STOP_FROM_OPENAI = { stop: 'end_turn', length: 'max_tokens', tool_calls: 'tool_use', function_call: 'tool_use', content_filter: 'refusal' };
 
 /**
  * One chat call. `req.messages` (and `req.system`, string or text blocks) are Anthropic-shaped;
  * `req.tools` are client tools `{name, description, input_schema}`; `req.serverTools` are
  * Anthropic server tools, sent after the client tools and only on an Anthropic connection.
+ * `req.think` ('low' | 'medium' | 'high'): think at this effort where the model is shaped for it.
  * Returns `content` as Anthropic blocks whatever the provider, so a tool loop can append it.
  */
 async function chat(route, req, deps) {
@@ -330,10 +381,13 @@ async function chat(route, req, deps) {
   if (conn.kind === 'anthropic') {
     if (!key) throw aiError('key_missing');
     const tools = [...clientTools, ...(Array.isArray(r.serverTools) ? r.serverTools : [])];
+    const shape = Object.hasOwn(ANTHROPIC_MODELS, route.model) ? ANTHROPIC_MODELS[route.model] : {};
     const body = { model: route.model, max_tokens: maxTokens };
-    if (r.temperature !== undefined) body.temperature = r.temperature;
+    if (r.temperature !== undefined && !shape.fixedSampling) body.temperature = r.temperature;
     if (r.system !== undefined) body.system = r.system;
     body.messages = r.messages;
+    if (shape.effort && EFFORTS.has(r.think)) body.output_config = { effort: r.think };
+    else if (shape.thinking) body.thinking = shape.thinking;
     if (tools.length) body.tools = tools;
     const j = await send(route, `${conn.baseUrl}/v1/messages`, { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body, r.signal, deps);
     const content = Array.isArray(j.content) ? j.content : [];

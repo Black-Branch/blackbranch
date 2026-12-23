@@ -102,6 +102,10 @@ export async function register() {
     // Patreon: the webhook inbox's drain, the daily membership sweep (subscriptions/patreon.ts).
     const { startPatreon } = await import("@/app/lib/subscriptions/patreon");
     startPatreon();
+    // Twitch, Kick and YouTube subscriptions through linked accounts, while one of their levels counts
+    // as a tier (subscriptions/platformSubs.ts).
+    const { startPlatformSubs } = await import("@/app/lib/subscriptions/platformSubs");
+    await startPlatformSubs();
     const { startAutomodEventSub } = await import("@/app/lib/automodEventSub");
     startAutomodEventSub();
     // Keeps the mod-curated blocklist re-grades (migrate-v87) current in this

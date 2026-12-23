@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { requireUser } from "@/app/lib/authGuard";
 import { createSlidingWindowLimiter } from "@/app/lib/rateLimit";
-import { TIERS, type TierSlug } from "@/app/lib/tiers";
+import { SUPPORTER_ID } from "@/app/lib/tierList";
 import { paypalSubscriptionsConfigured } from "@/app/lib/paypalSubscriptions";
 import { paypalSubscriptionOffer, startPaypalSubscription } from "@/app/lib/subscriptions/paypal";
 
@@ -42,8 +42,9 @@ export async function POST(req: NextRequest) {
   if (typeof matrixId !== "string") return matrixId;
 
   const body = await req.json().catch(() => null);
-  const slug = body?.tier as TierSlug | undefined;
-  if (!slug || !Object.hasOwn(TIERS, slug)) return new Response("Bad tier", { status: 400 });
+  // PayPal sells Supporter only (the tier design, 2026-12-20).
+  const slug = body?.tier;
+  if (slug !== SUPPORTER_ID) return new Response("Bad tier", { status: 400 });
   const alsoElsewhere = body?.alsoElsewhere === true;
 
   // After every input refusal (a typo is not a hit), before anything reaches PayPal.

@@ -7,58 +7,37 @@ const RAW = readFileSync(new URL("../components/StreamMetaBar.tsx", import.meta.
 assert.match(RAW.slice(-300), /\/>\s*\);\s*\}\s*$/, "vacuity anchor: StreamMetaBar ends with the Bar's close");
 const src = stripComments(RAW);
 
-test("the money actions are three in-flow circles plus the featured Visit-channel link; the title yields the space", () => {
+// That the bar draws one Support button (and nothing beside it) is run in
+// components/supportButton.render.test.ts.
+test("the action is an in-flow circle; the title yields the space", () => {
   assert.doesNotMatch(src, /ACTIONS_W/, "the fixed-width box constant is gone — the actions row sizes itself in flow");
-  assert.equal((src.match(/className=\{moneyCircle\(/g) ?? []).length, 4);
   assert.match(src, /className="flex items-center gap-1\.5 shrink-0 h-\[28px\]"/,
     "the actions container is a normal in-flow flex row, not a fixed-width absolutely-positioned box");
   assert.doesNotMatch(src, /@container\/bar|@\[780px\]|--bar-actions|flex-2|flex-3|metaBarLayout/);
   assert.doesNotMatch(src, /className="pill/);
 });
 
-test("a resting circle is 28 wide: no gap- inside moneyCircle, the label's spacing inside its clip", () => {
-  // `gap-1.5` on the circle applied to the label span, which is a flex item at
-  // zero width too — so every RESTING circle came out 8+13+6+8 = 35 wide. The
-  // spacing moved inside the label's own overflow-hidden clip, where max-w-0
-  // actually suppresses it (padding on the clip would not have been:
-  // border-box floors the CONTENT box at 0, not the padding).
+test("a resting circle is 28 wide: no gap- inside moneyCircle", () => {
+  // `gap-1.5` on the circle once applied to an in-flow label span, a flex item
+  // at zero width too — so every RESTING circle came out 8+13+6+8 = 35 wide.
   const box = src.match(/const moneyCircle = \(skin: string\) =>\s*`([^`]*)`/)?.[1] ?? "";
   assert.ok(box, "moneyCircle's template string is gone or reshaped");
   assert.doesNotMatch(box, /\bgap-/, "a gap inside moneyCircle is 6px of resting width the 28px budget does not have");
   assert.match(box, /\$\{skin\}/, "the padding must come from the per-call `skin` argument, not be baked into the shared template — a border eats into the same 28px budget");
-  assert.match(src, /const moneyLabel = "[^"]*pl-1\.5[^"]*";/,
-    "the icon-to-label spacing must live on the clipped label, not on the circle");
 });
 
 test("one flat shape: 28px circles, no gloss, no border, the same 7.5px pad", () => {
-  // A flat bordered points circle beside two glossy ones is a mismatch, and so is
-  // a gloss nothing else on the site uses. All four share 7.5 + 13 + 7.5 = 28.
+  // A gloss nothing else on the site uses is a mismatch. Every circle is 7.5 + 13 + 7.5 = 28.
   const box = src.match(/const moneyCircle = \(skin: string\) =>\s*`([^`]*)`/)?.[1] ?? "";
   assert.match(box, /\bh-\[28px\] min-w-\[28px\] rounded-full\b/);
   assert.match(box, /\bmoney-hit\b/, "a fingertip tap area on touch (globals.css)");
-  assert.match(box, /active:scale-\[\.92\]/, "the shared press dip");
-  assert.equal((src.match(/moneyCircle\("px-\[7\.5px\]/g) ?? []).length, 4);
+  assert.doesNotMatch(src, /moneyCircle\("(?!px-\[7\.5px\])/, "every circle has the same pad");
   assert.doesNotMatch(src, /glossy\(/, "no gloss on the money buttons");
   assert.doesNotMatch(src, /moneyCircle\("[^"]*\bborder\b/, "no bordered circle");
-  assert.match(src, /moneyCircle\("px-\[7\.5px\] bg-surface-2 text-body-dim hover:text-strong hover:bg-surface-3"\)/, "Qorm is the neutral one");
   assert.match(src, /style=\{\{ backgroundColor: "var\(--donate-color\)", color: "var\(--donate-ink, var\(--color-on-accent\)\)" \}\}/);
-  assert.match(src, /style=\{\{ backgroundColor: "var\(--gift-color\)", color: "var\(--gift-ink, var\(--color-on-accent\)\)" \}\}/);
   const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
   assert.match(css, /@media \(pointer: coarse\) \{\s*\.money-hit::after \{ content: ""; position: absolute; inset: -8px -3px; \}\s*\}/,
     "44px tall, and wide only to half the 6px gap — neighbours' tap areas touch, never overlap");
-});
-
-test("grows on hover in flow — the neighbours shift, the title yields", () => {
-  assert.match(src, /group-hover\/money:max-w-\[7rem\]/);
-  assert.match(src, /group-focus-visible\/money:max-w-\[7rem\]/);
-  assert.match(src, /transition-\[max-width,opacity\]/);
-  assert.match(src, /const moneyLabel = "block pl-1\.5";/);
-  assert.match(src, /className="flex items-center gap-1\.5 shrink-0 h-\[28px\]"/,
-    "the actions row must gap its circles, not the removed fixed-width box");
-  const box = src.match(/const moneyCircle = \(skin: string\) =>\s*`([^`]*)`/)?.[1] ?? "";
-  assert.ok(box, "moneyCircle's template string is gone or reshaped");
-  assert.doesNotMatch(box, /\babsolute\b/,
-    "a circle positioned absolutely can grow OVER its neighbour instead of moving it");
 });
 
 test("the meta line is stream facts only — About and Privacy left it", () => {
@@ -92,8 +71,10 @@ test("the money buttons do NOT stretch to fill the bar", () => {
   assert.doesNotMatch(box, /flex-auto|flex-grow|\bflex-1\b|\bgrow\b(?!-0)/, "a money button grows again beyond its labelled pill");
 });
 
-test("one row: no caret, no expanded state, no second row", () => {
-  assert.doesNotMatch(src, /CaretDown|expanded|showMeta|forceCollapsed|collapse-row|aria-expanded/);
+test("one row: no second row; the one caret is the past stream's panel button, at the right", () => {
+  assert.doesNotMatch(src, /showMeta|forceCollapsed|collapse-row|aria-expanded/);
+  assert.equal((src.match(/expanded=/g) ?? []).length, 1, "one expandable control");
+  assert.match(src, /trailing=\{band && \(\s*<BarButton[\s\S]{0,400}?expanded=\{band\.open\}/, "…the band's, in the trailing slot");
   assert.match(src, /<Bar\s+slot="bottom"\s+name="video-bottom"\s+overlay=\{overlay\}\s+hidden=\{hidden\}/);
 });
 

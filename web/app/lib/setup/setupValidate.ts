@@ -147,7 +147,7 @@ const keyLabel = (key: string): string => {
 
 /** Where the sign-up switch lives afterwards. setupValidate.test.ts holds these words to the Admin
  *  Panel's own layout (adminLayout.ts KEY_GROUPS), so a move there fails a test here. */
-export const SIGNUP_SWITCH = { place: "Admin Panel → Site → Community", label: keyLabel("matrix.registration") } as const;
+export const SIGNUP_SWITCH = { place: "Admin Panel → Community → Channels and roles", label: keyLabel("matrix.registration") } as const;
 
 /** A "who can join" answer, or null when it is not one. */
 export function joinChoice(v: unknown): JoinChoice | null {
@@ -196,7 +196,7 @@ export function joinWords(stored: unknown): { state: JoinChoice; words: string }
 
 const ALERT_KEYS = { wake: "ntfy.wakeUrl", quiet: "ntfy.quietUrl" } as const;
 type AlertKey = (typeof ALERT_KEYS)[keyof typeof ALERT_KEYS];
-const ALERTS_PLACE = "Admin Panel → Site → Site, card Alerts to your phone";
+const ALERTS_PLACE = "Admin Panel → System → Server settings, card Alerts to your phone";
 
 function topicUrl(v: string): boolean {
   if (v.length > 300 || /\s/.test(v)) return false;

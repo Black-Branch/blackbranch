@@ -22,13 +22,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BLACKLIST as WEB_LIST, BLOCKLIST as WEB_ENTRIES, termRegex as webTermRegex, classify as webClassify } from "./blacklist.ts";
+import { BLACKLIST as WEB_LIST, BLOCKLIST as WEB_ENTRIES, termRegex as webTermRegex, classify as webClassify, filterForm as webFilterForm } from "./blacklist.ts";
 
 const require = createRequire(import.meta.url);
 const api = require("../../../stream-api/blacklist.js") as {
   BLACKLIST: string[];
   BLOCKLIST: { term: string; severity: number; tags?: string[] }[];
   classify: (text: string) => { action: string; severity?: number };
+  filterForm: (text: string) => string;
   maskBlacklist: (text: string) => string;
   termRegex: (term: string, flags: string) => RegExp | null;
 };
@@ -201,6 +202,20 @@ test("both runtimes reach the SAME verdict for the same message", () => {
       assert.equal(a.severity, b.severity, "severity differs");
     }
   }
+});
+
+test("both runtimes read the same form of the text: every code point, inside a word, is kept, dropped or folded alike", () => {
+  // The cleaning lives in both copies (filterForm). A character one side drops and the other keeps
+  // is a word blocked on the site and relayed from a platform, or the other way round.
+  let n = 0;
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const s = `ab${String.fromCodePoint(cp)}cd`;
+    if (webFilterForm(s) !== api.filterForm(s)) assert.fail(`U+${cp.toString(16).toUpperCase()} is read differently`);
+    if (webFilterForm(s) === "abcd") n++;
+  }
+  assert.ok(n > 400, `vacuity: hundreds of characters are dropped (${n})`);
+  assert.equal(api.filterForm("ａｂ\u200Bｃ"), "abc");
 });
 
 // ── Severity structure must match too (v84) ─────────────────────────────────

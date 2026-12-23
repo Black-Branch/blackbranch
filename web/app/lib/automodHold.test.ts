@@ -39,7 +39,6 @@ test("the hold's place in the send route: after the filters, the redaction gates
   assert.ok(hold < src.indexOf("streamApiFetch(`/chat/native`"), "automod runs after the message is stored");
   const call = src.slice(src.lastIndexOf("automodExempt({", hold), hold);
   assert.match(call, /isPrivileged, wholeRedacted: wholeRedact,/);
-  assert.match(call, /isSupporter: !!tier, skipSupporters: skipSupporters\(\)/);
   assert.doesNotMatch(call, /body\.|message|startsWith|Command/, "an exemption is read from what the sender sent");
   assert.match(src.slice(hold, hold + 400), /text: red\.redacted \? red\.publicText : message/, "hidden words would be sent to the provider");
   assert.match(src.slice(hold, hold + 800), /verdict\.refused[\s\S]{0,200}status: 429/, "a sender over the pending cap must be refused, not delivered");

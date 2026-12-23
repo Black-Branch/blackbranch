@@ -8,9 +8,12 @@
 //   node tools/release-check.mjs source [--ref HEAD] [--records <dir>]
 //       the commit's three lockfiles (every installed copy, aliases and nested copies included)
 //       against the OSV advisory database by exact version; every pinned third-party piece (the
-//       images release.mjs pins, the bridge's pinned tag and base image) against its upstream's
-//       newest release; the open Dependabot, code-scanning and secret-scanning alerts on the
-//       private repository (origin) and the public one; the exceptions file. Run it first.
+//       images release.mjs pins, the restic release the backup image builds, the bridge's pinned
+//       tag and base image) against its upstream's newest release, and the Go restic is built with
+//       against its line's newest patch and the Go vulnerability database; the open Dependabot, code-scanning and secret-scanning alerts on the
+//       private repository (origin) and the public one; the public repository's code-quality
+//       findings; the exceptions file. Run it first. When the bridge's own host (gitdab.com) gives no
+//       answer, its author's GitHub copy is asked and a listed row says so.
 //   node tools/release-check.mjs images --version <version> [--ref HEAD] [--web-image <repository>] [--records <dir>]
 //       after `release.mjs image --version <version> --push`: each of the project's images, as built
 //       from the commit (its io.blackbranch.commit label) and pushed (its registry digest) — every
@@ -24,6 +27,8 @@
 //       the digest a cut pins now: listed with their counts, since only a newer upstream fixes them.
 //   A Dependabot alert fails only when the commit's own lockfile installs a version inside its range;
 //   one about another tree (the default branch) is listed. Code and secret scanning alerts fail.
+//   A code-quality finding fails while the commit's file (public path mapped by publicSourcePath) still
+//   holds the finding's lines as the public tree has them; changed lines or a removed file are listed.
 //   A development-only package fails like any other: it builds the product.
 //   `release.mjs resign` is not gated: the published feed must stay alive whatever this says today.
 //   node tools/release-check.mjs images --image <name>=<image ref> [--image …]
@@ -44,8 +49,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  BRIDGE_UPLOAD_TEST, CHECKED_IMAGES, RECORD_SCHEMA, THIRD_PARTY_IMAGES, pinnedImageRefs, alertFindings, dependabotFindings, applyExceptions, behaviourFindings, bridgeUploadVerdict,
-  formatFinding, gateProblems, grypeFindings, imageInventory, keepAlert, lockInventory, nodeFindings, osvFindings, pinFindings,
+  BRIDGE_UPLOAD_TEST, CHECKED_IMAGES, RECORD_SCHEMA, THIRD_PARTY_IMAGES, pinnedImageRefs, alertFindings, codeQualityFindings, dependabotFindings, publicSourcePath, applyExceptions, behaviourFindings, bridgeUploadVerdict,
+  formatFinding, gateProblems, goLineUpstream, grypeFindings, imageInventory, keepAlert, lockInventory, nodeFindings, osvFindings, pinFindings,
   pinnedRefs, recordFile, recordsDir, saysSecurity,
 } from "./release-check-lib.mjs";
 
@@ -63,9 +68,11 @@ const UPSTREAM = {
   caddy: { github: "caddyserver/caddy" },
   cloudflared: { github: "cloudflare/cloudflared" },
   restic: { github: "restic/restic" },
+  golang: { go: true },
   node: { node: true },
   "bridge-node": { node: true },
-  ooye: { gitea: "https://gitdab.com/api/v1/repos/cadence/out-of-your-element" },
+  // tags: the author's GitHub copy, asked only when the first does not answer (as install/ooye/Dockerfile does).
+  ooye: { gitea: "https://gitdab.com/api/v1/repos/cadence/out-of-your-element", tags: "cloudrac3r/out-of-your-element" },
 };
 const PREFIX = () => process.env.BB_RELEASE_CHECK_PREFIX || "bb-release-check-";
 const childEnv = () => { const e = { ...process.env }; delete e.DATABASE_URL; delete e.DB_PASSWORD; return e; };
@@ -87,7 +94,7 @@ export function bridgeUploadCommand(ref, base = process.env, root = repo) {
   return { file, args: ["--test", "--test-reporter=tap", file], env };
 }
 
-/** The real outside: OSV, nodejs.org, Node's security feed, GitHub (gh), gitdab, Docker. Every answer lands in `answers`. */
+/** The real outside: OSV, nodejs.org, Node's security feed, go.dev, GitHub (gh), gitdab, Docker. Every answer lands in `answers`. */
 export function realOutside(answers) {
   const keep = (k, v) => { answers[k] = v; return v; };
   async function getJson(url, init = {}) {
@@ -154,6 +161,24 @@ export function realOutside(answers) {
     async nodeCoreVulns() {
       return keep("nodejs.security-wg.core", await getJson("https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json"));
     },
+    // Go's releases (go.dev) and the Go vulnerability database's advisories against one version (OSV,
+    // ecosystem Go): `stdlib`, the standard library, and `toolchain`, cmd/go and the build tools; the
+    // Go restic is built with (goLineUpstream reads them).
+    async goUpstream(version) {
+      const dl = await getJson("https://go.dev/dl/?mode=json&include=all");
+      if (!Array.isArray(dl)) throw new OutsideError("go.dev's release list is not a list");
+      const vulns = [], seen = new Set();
+      for (const name of ["stdlib", "toolchain"]) {
+        let token;
+        do {
+          const page = await getJson("https://api.osv.dev/v1/query", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ package: { name, ecosystem: "Go" }, version, ...(token ? { page_token: token } : {}) }) });
+          for (const v of page.vulns ?? []) if (!seen.has(v.id)) { seen.add(v.id); vulns.push(v); }
+          token = page.next_page_token;
+        } while (token);
+      }
+      return keep(`upstream.go@${version}`, { releases: dl.map(({ version: v, stable }) => ({ version: v, stable })), vulns });
+    },
     async githubUpstream(repoName) {
       const releases = gh(`repos/${repoName}/releases?per_page=100`).filter((r) => !r.draft)
         .map((r) => ({ version: r.tag_name, prerelease: r.prerelease, published: r.published_at, security: saysSecurity(`${r.name ?? ""}\n${r.body ?? ""}`) }));
@@ -171,10 +196,30 @@ export function realOutside(answers) {
       const releases = rel.filter((r) => !r.draft).map((r) => ({ version: r.tag_name, prerelease: r.prerelease, published: r.published_at, security: saysSecurity(`${r.name ?? ""}\n${r.body ?? ""}`) }));
       return keep(`upstream.${api}`, { releases, advisories: [] });
     },
+    async githubTags(repoName) {
+      return keep(`upstream.${repoName}.tags`, { releases: gh(`repos/${repoName}/tags?per_page=100`).map((t) => ({ version: t.name })), advisories: [] });
+    },
     async alerts(repoName, kind) {
       const list = gh(`repos/${repoName}/${kind}/alerts?state=open&per_page=100`);
       keep(`github.${repoName}.${kind}`, list.map(keepAlert));
       return list;
+    },
+    // The code-quality page (open findings: GitHub answers no others) and a file of the public tree at
+    // its default branch, as text; each file is asked once and kept whole.
+    async codeQuality(repoName) {
+      return keep(`github.${repoName}.code-quality`, gh(`repos/${repoName}/code-quality/findings?per_page=100`));
+    },
+    async publicFile(repoName, filePath) {
+      const key = `github.${repoName}.file.${filePath}`;
+      if (typeof answers[key] === "string") return answers[key];
+      const apiPath = `repos/${repoName}/contents/${filePath.split("/").map(encodeURIComponent).join("/")}`;
+      const r = spawnSync("gh", ["api", "-H", "Accept: application/vnd.github.raw+json", apiPath], { encoding: "utf8", maxBuffer: 64 << 20, timeout: 120_000, env: childEnv() });
+      if (r.error) throw new OutsideError(`gh did not run (${r.error.code})`);
+      if (r.status !== 0) {
+        const msg = (() => { try { return JSON.parse(r.stdout)?.message; } catch { return null; } })() ?? r.stderr.trim().split("\n").pop();
+        throw new OutsideError(`GitHub refused ${apiPath}: ${msg}`);
+      }
+      return keep(key, r.stdout);
     },
     // Docker: the image's own answers.
     inspect(ref, { pull = false } = {}) {
@@ -243,7 +288,36 @@ export function realOutside(answers) {
 
 // ── The checks ───────────────────────────────────────────────────────────────
 
+/**
+ * read(path) → the file's text at `commit`. A path the commit does not have throws with `missing: true`
+ * (git's own listing says so); any other failure throws without it, and is never taken for "gone".
+ */
+export function commitReader(root, commit) {
+  return (f) => {
+    const ls = spawnSync("git", ["-C", root, "ls-tree", "-z", "--name-only", commit, "--", f], { encoding: "utf8", maxBuffer: 16 << 20 });
+    if (ls.error || ls.status !== 0) throw new Error(`git could not list ${f} at ${commit}: ${ls.error?.code ?? (ls.stderr ?? "").trim().split("\n").pop()}`);
+    if (!ls.stdout.split("\0").includes(f)) throw Object.assign(new Error(`${f} does not exist at ${commit}`), { missing: true });
+    return execFileSync("git", ["-C", root, "show", `${commit}:${f}`], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  };
+}
+
 const toolFailure = (what, e) => ({ id: `tool/${what}`, what: `${what} did not run: ${e.message}`, where: "the check itself", clear: "run the check again once it can reach what it needs; a check that did not run is never a pass", fail: true });
+
+/**
+ * A pin whose first source did not answer, held against its second source's tags. Tags carry no release
+ * text, so a newer one may be a security release nobody here can see: that fails, as no answer does.
+ */
+async function secondSourceFinding(pin, repoName, first, outside) {
+  let up;
+  try { up = await outside.githubTags(repoName); }
+  catch (e) { throw new Error(`${first.message}; its second source, github.com/${repoName}: ${e.message}`); }
+  const said = `${first.message}; github.com/${repoName} answered instead`;
+  if (!up.releases.some((r) => r.version === pin.version)) throw new Error(`${said}, without the pinned ${pin.version} among its tags`);
+  const [behind] = pinFindings(pin, up);
+  if (behind) throw new Error(`${said}: ${behind.what}, and tags do not say whether that is a security release`);
+  return { id: `pin-second-source/${pin.name}@${pin.version}`, what: `${pin.name} ${pin.version} is the newest by its second source's tags (${said})`,
+    where: pin.where, clear: "nothing: the first source is asked again at the next check", fail: false };
+}
 
 async function osvCheck(items, outside, label) {
   const pairs = [...new Map(items.map((i) => [`${i.name}@${i.version}`, [i.name, i.version]])).values()];
@@ -279,8 +353,16 @@ export async function runSource({ read, outside, originRepo }) {
         nodeLines ??= await outside.nodeIndex(nodeMajors);
         const major = /^\d+/.exec(pin.version)?.[0];
         findings.push(...pinFindings(pin, { releases: nodeLines.filter((r) => r.version.startsWith(`v${major}.`)) }));
+      } else if (up.go) {
+        const go = await outside.goUpstream(pin.version);
+        findings.push(...pinFindings(pin, goLineUpstream(pin.version, go.releases, go.vulns)));
       } else if (up.github) findings.push(...pinFindings(pin, await outside.githubUpstream(up.github)));
-      else findings.push(...pinFindings(pin, await outside.giteaUpstream(up.gitea)));
+      else {
+        let answer;
+        try { answer = await outside.giteaUpstream(up.gitea); }
+        catch (first) { findings.push(await secondSourceFinding(pin, up.tags, first, outside)); continue; }
+        findings.push(...pinFindings(pin, answer));
+      }
     } catch (e) { findings.push(toolFailure(`upstream of ${pin.name}`, e)); }
   }
   // 5. Open alerts on both repositories.
@@ -300,6 +382,16 @@ export async function runSource({ read, outside, originRepo }) {
         } else findings.push(toolFailure(`${kind} alerts of ${r}`, e));
       }
     }
+  }
+  // 5b. The public repository's code-quality page, each finding against this commit's copy of its file.
+  let quality = null;
+  try { quality = await outside.codeQuality(PUBLIC_REPO); } catch (e) { findings.push(toolFailure(`code-quality findings of ${PUBLIC_REPO}`, e)); }
+  if (quality) {
+    const texts = {};
+    for (const p of new Set(quality.filter((a) => a.state === "open" && publicSourcePath(a.location?.path)).map((a) => a.location.path))) {
+      try { texts[p] = await outside.publicFile(PUBLIC_REPO, p); } catch (e) { findings.push(toolFailure(`the public file ${p} of ${PUBLIC_REPO}`, e)); }
+    }
+    findings.push(...codeQualityFindings(PUBLIC_REPO, quality, read, texts));
   }
   return findings;
 }
@@ -369,8 +461,9 @@ export async function runImages({ images, thirdParty = null, expectCommit, outsi
     // The third-party images, at the digest the cut will pin: listed (the project cannot rebuild them).
     for (const [name, tagRef] of Object.entries(thirdParty ?? {})) {
       try {
-        const digest = outside.registryDigest(tagRef);
-        const ref = `${tagRef}@${digest}`;
+        // A ref the repo already pins by digest (postgres) is the one the cut pins: no lookup.
+        const digest = /@(sha256:[0-9a-f]{64})$/.exec(tagRef)?.[1] ?? outside.registryDigest(tagRef);
+        const ref = `${tagRef.split("@")[0]}@${digest}`;
         checked[name] = { ref, digest };
         findings.push(thirdPartyScanFinding(name, ref, outside.grype(ref, volume, work)));
       } catch (e) { findings.push(toolFailure(`grype on ${name}`, e)); }
@@ -472,7 +565,7 @@ async function main() {
   if (!adhoc) {
     try { commit = git("rev-parse", "--verify", `${opt("ref") ?? "HEAD"}^{commit}`).trim(); } catch { usage(`${opt("ref") ?? "HEAD"} is not a commit here`); }
   }
-  const read = (f) => (commit ? git("show", `${commit}:${f}`) : readFileSync(path.join(repo, f), "utf8"));
+  const read = commit ? commitReader(repo, commit) : (f) => readFileSync(path.join(repo, f), "utf8");
   let exceptionsFile;
   try { exceptionsFile = JSON.parse(read("tools/release-check-exceptions.json")); } catch { exceptionsFile = null; }
   const at = new Date().toISOString();

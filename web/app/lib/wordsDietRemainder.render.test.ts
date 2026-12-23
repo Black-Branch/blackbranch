@@ -139,15 +139,12 @@ test("the Store, the poll composer and Edit profile: the helper lines are gone, 
   assert.doesNotMatch(store, /equip in your profile/);
 });
 
-test("the money forms keep what a payer decides on: the anonymous line, the name line, the fee line; the intro is gone", () => {
-  const tip = src("features/support/TipForm.tsx");
-  assert.match(tip, /Hides your name from public alerts and chat\. The payment provider and site operator still have payment records\./);
-  assert.match(tip, /Blank or your own name shows as you; any other name shows plain, not linked to you\./);
-  assert.doesNotMatch(tip, /type : for emotes|HIDE_STYLING_HINT/);
+// The tip form's own lines (the one privacy line under "Tip anonymously") are held by real mounts
+// since the Support redesign (2026-12-09): TipForm.render.test.ts and supportRequests.render.test.ts.
+test("the donate page keeps the fee line; the intro is gone", () => {
   const donate = src("donate/DonateClient.tsx");
   assert.doesNotMatch(donate, /Chip in a one-off tip/);
   assert.match(donate, /Outside the US\? Switch the payment box to US dollars to skip the conversion fee\./);
-  // Vacuity anchor: the scans read the real files (each ends where a component file ends).
-  assert.match(tip.trimEnd(), /\n\}$/);
+  // Vacuity anchor: the scan reads the real file (it ends where a component file ends).
   assert.match(donate.trimEnd(), /\n\}$/);
 });

@@ -20,17 +20,22 @@
     "GET /bot/top [requireInternal]",
     "GET /bot/tuning [requireInternal]",
     "GET /bot/user [requireInternal]",
+    "GET /captions/live-lines [requireInternal]",
+    "GET /captions/translate [requireSecret]",
     "GET /config [requireSecret]",
     "GET /config/secrets [requireSecret]",
     "GET /content [requireSecret]",
     "GET /lockdown/checkable [requireInternal]",
+    "GET /obs/program-picture [requireInternal]",
     "GET /overlay/alert [PUBLIC]",
     "GET /overlay/bubble [PUBLIC]",
     "GET /overlay/poll [PUBLIC]",
     "GET /overlay/sticker [PUBLIC]",
     "GET /overlay/support-bar [PUBLIC]",
+    "GET /peertube/status [requireSecret]",
     "GET /poll/creator [PUBLIC]",
     "GET /poll/current [PUBLIC]",
+    "GET /recordings/hearing [requireSecret]",
     "GET /rig/clip/:id [PUBLIC]",
     "GET /rig/status [requireSecret]",
     "GET /sounds/manifest [requireInternal]",
@@ -67,6 +72,8 @@
     "POST /bot/tools [requireInternal]",
     "POST /bot/trace [requireInternal]",
     "POST /bot/tuning [requireInternal]",
+    "POST /captions/events [requireCaptionsToken]",
+    "POST /captions/want [requireSecret]",
     "POST /chat [requireInternal]",
     "POST /chat/announce [requireInternal]",
     "POST /chat/badges-changed [requireInternal]",
@@ -87,6 +94,7 @@
     "POST /config/reload [requireSecret]",
     "POST /config/report [requireSecret]",
     "POST /config/test/:key [requireSecret]",
+    "POST /deliveries/record [requireInternal]",
     "POST /embedding [requireInternal]",
     "POST /identity/merge [requireInternal]",
     "POST /identity/pronoun-command [requireInternal]",
@@ -102,9 +110,14 @@
     "POST /memory/search [requireInternal]",
     "POST /memory/start-fresh [requireSecret]",
     "POST /ops/notify [requireInternal]",
+    "POST /peertube/chapters [requireSecret]",
+    "POST /peertube/connect [requireSecret]",
+    "POST /peertube/disconnect [requireSecret]",
     "POST /poll/end [requireInternal]",
     "POST /poll/start [requireInternal]",
     "POST /poll/vote [requireInternal]",
+    "POST /recordings/print [requireCaptionsToken]",
+    "POST /recordings/subtitles [requireCaptionsToken]",
     "POST /rig/key [requireSecret]",
     "POST /rig/scene [requireSecret]",
     "POST /rig/test [requireSecret]",
@@ -132,9 +145,10 @@
     "PUT /memory/opt-out [requireInternal]"
   ],
   "shadowPairs": [],
-  "modules_comment": "Routes per module. `routes` above is the everything-on surface of an install with the site plugin (128). A switched-off module's routes are not mounted: obs off = 123, webhooks off = 124. `owner` lists the 28 routes that come from stream-api/owner/ (the bot's /bot/* config and data surface; the radio's 7 left with it, ADR 0146); a tree without that folder has the other 100 (the meter's /overlay/meter page left with the meter, ADR 0152; the room lights owned no route). freshInstallRoutes is a fresh install without the site plugin: the 100 product routes minus the obs module's 5 rig routes and the webhooks module's 4 (both off by default) = 91 (task 112 added POST /chat/platform-unban; task 113b POST /chat/sticker-total).",
+  "modules_comment": "Routes per module. `routes` above is the everything-on surface of an install with the site plugin (128). A switched-off module's routes are not mounted: obs off = 123, webhooks off = 124. `owner` lists the 28 routes that come from stream-api/owner/ (the bot's /bot/* config and data surface; the radio's 7 left with it, ADR 0146); a tree without that folder has the other 100 (the meter's /overlay/meter page left with the meter, ADR 0152; the room lights owned no route). freshInstallRoutes is a fresh install without the site plugin: the 100 product routes minus the obs module's 5 rig routes and the webhooks module's 4 (both off by default) = 92 (task 112 added POST /chat/platform-unban; task 113b POST /chat/sticker-total; v203 POST /deliveries/record, stream-ingest's delivery results).",
   "modules": {
     "obs": [
+      "GET /obs/program-picture [requireInternal]",
       "GET /rig/clip/:id [PUBLIC]",
       "GET /rig/status [requireSecret]",
       "POST /rig/key [requireSecret]",
@@ -146,6 +160,21 @@
       "GET /webhooks/:id/log [requireSecret]",
       "POST /webhooks [requireSecret]",
       "POST /webhooks/:id [requireSecret]"
+    ],
+    "captions": [
+      "GET /captions/live-lines [requireInternal]",
+      "GET /captions/translate [requireSecret]",
+      "GET /recordings/hearing [requireSecret]",
+      "POST /captions/events [requireCaptionsToken]",
+      "POST /captions/want [requireSecret]",
+      "POST /recordings/print [requireCaptionsToken]",
+      "POST /recordings/subtitles [requireCaptionsToken]"
+    ],
+    "peertube": [
+      "GET /peertube/status [requireSecret]",
+      "POST /peertube/chapters [requireSecret]",
+      "POST /peertube/connect [requireSecret]",
+      "POST /peertube/disconnect [requireSecret]"
     ]
   },
   "owner": [
@@ -178,5 +207,5 @@
     "POST /bot/trace [requireInternal]",
     "POST /bot/tuning [requireInternal]"
   ],
-  "freshInstallRoutes": 91
+  "freshInstallRoutes": 92
 }

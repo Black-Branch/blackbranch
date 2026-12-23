@@ -53,7 +53,7 @@ test("ChatInput: the composer's id rides every send, the failed line keeps its o
   assert.match(src, /await sendLine\(text, replyTo, capturedSpend, true, lineIds\.forText\(text\)\);/);
   // The "Not sent" retry resends with the id the line was first sent with.
   assert.match(src, /await sendLine\(f\.text, f\.reply, f\.spend, false, f\.clientMsgId\);/);
-  assert.match(src, /setFailedLine\(\{ text, reply: replyToRestore, spend: capturedSpend, clientMsgId \}\);/);
+  assert.match(src, /setFailedLine\(\{ text, reply: replyToRestore, spend: spendToKeep, clientMsgId \}\);/);
   // Both composer send paths carry it, and each retires it once the send returned.
   assert.match(src, /await onSendMessage\(outcome\.text, null, outcome\.destination, spend, outcome\.encrypted, clientMsgId\);\s*lineIds\.sent\(clientMsgId\);/);
   assert.match(src, /await onSendMessage\(text, capturedReply, sentTo, capturedSpend, encryptArmed, clientMsgId\);\s*lineIds\.sent\(clientMsgId\);/);

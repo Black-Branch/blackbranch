@@ -101,7 +101,7 @@ test("a plain viewer is offered only the everyone-scoped commands", () => {
   // is asserted separately below.
   const s = suggestFor(parseCommandLine("/"), VIEWER).map((x) => x.value);
   assert.deepEqual(s.sort(), [
-    "/bug", "/dm", "/help", "/highlight", "/ignore", "/kick", "/pronouns",
+    "/bug", "/dm", "/help", "/highlight", "/ignore", "/kick", "/poll", "/pronouns",
     "/redact", "/site", "/streamplace", "/support", "/tts", "/twitch", "/unignore", "/youtube",
   ]);
 });
@@ -165,7 +165,7 @@ test("routing commands are offered only for platforms the viewer has linked", ()
 test("a viewer with no linked platforms still gets the site's own command", () => {
   const offered = suggestFor(parseCommandLine("/"), { ...VIEWER, dests: [] }).map((x) => x.value);
   assert.deepEqual(offered.sort(), [
-    "/bug", "/dm", "/help", "/highlight", "/ignore", "/pronouns", "/redact", "/site", "/support", "/tts", "/unignore",
+    "/bug", "/dm", "/help", "/highlight", "/ignore", "/poll", "/pronouns", "/redact", "/site", "/support", "/tts", "/unignore",
   ]);
 });
 

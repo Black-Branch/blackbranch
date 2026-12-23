@@ -9,6 +9,7 @@ process.env.KICK_CHANNEL_SLUG = 'testchannel';
 delete process.env.KICK_CHATROOM_ID;
 delete process.env.KICK_CHANNEL_ID;
 delete process.env.KICK_STALE_MS;
+delete process.env.KICK_REFRESH_RETRY_MS;
 
 const { startKick } = await import('./kick.js');
 
@@ -52,7 +53,7 @@ async function fakeCentrifugo(onConnection = () => {}) {
 
 // Kick's HTTP side: the channel lookup, the descriptor and the guest token. Every call is
 // recorded; `descriptor` may be overridden per call number to script failures.
-function stubKickHttp(socketUrl, { descriptor } = {}) {
+function stubKickHttp(socketUrl, { descriptor, token } = {}) {
   const calls = { lookup: [], descriptor: [], token: [] };
   const realFetch = global.fetch;
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
@@ -71,6 +72,8 @@ function stubKickHttp(socketUrl, { descriptor } = {}) {
     }
     if (url.endsWith('/realtime/auth/connection')) {
       calls.token.push(body);
+      const scripted = token?.(calls.token.length);
+      if (scripted) return scripted;
       return json({ data: { token: `tok-${calls.token.length}` } });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -269,6 +272,147 @@ test('refresh: before the ttl runs out the client sends refresh with a newly fet
     assert.equal(http.calls.token[1].client_id, http.calls.token[0].client_id, 'a refresh keeps the client id');
     await waitFor(() => out.has(/token refreshed \(ttl 3600s\)/), 'refresh reply logged');
     assert.equal(server.conns.length, 1, 'a refresh is not a reconnect');
+  } finally {
+    h?.stop();
+    out.restore();
+    http.restore();
+    await server.close();
+  }
+});
+
+// ── A refused token refresh (2026-12-01 on: Kick's web.kick.com refuses in stretches with a
+// Cloudflare 403). The open socket keeps delivering until its token expires, so the refresh is
+// retried on a short ladder for the whole remaining life instead of waiting for the close.
+const CF_PAGE = '<!DOCTYPE html><!--[if lt IE 7]> <html class="no-js ie6 oldie"> <![endif]--><html><head><title>Attention Required! | Cloudflare</title></head><body><span class="cf-error-code">1020</span></body></html>';
+const cfRefusal = () => new Response(CF_PAGE, { status: 403, headers: { 'content-type': 'text/html; charset=UTF-8', 'cf-mitigated': 'challenge' } });
+
+// Answers connect (ttl 2 s) and subscribe; answers refresh and records it. Closes the socket with
+// 3005 at the token's expiry, as Kick's server does, unless a refresh came first.
+function scriptExpiringToken(refreshes, ttl = 2) {
+  return (conn) => {
+    let expiry = null;
+    conn.sock.on('message', (buf) => {
+      const cmd = JSON.parse(String(buf) === '{}' ? 'null' : String(buf));
+      if (cmd?.connect) {
+        conn.sock.send(connectReply(cmd.id, { ttl }));
+        expiry = setTimeout(() => conn.sock.close(3005, 'token expired'), ttl * 1000);
+      } else if (cmd?.subscribe) conn.sock.send(JSON.stringify({ id: cmd.id, subscribe: {} }));
+      else if (cmd?.refresh) {
+        clearTimeout(expiry);
+        refreshes.push(cmd);
+        conn.sock.send(JSON.stringify({ id: cmd.id, refresh: { client: 'c-1', version: '6.9.7 PRO', expires: true, ttl: 3600 } }));
+      }
+    });
+    conn.sock.on('close', () => clearTimeout(expiry));
+  };
+}
+
+test('refresh refused twice then accepted: one socket, one refresh, no reconnect', async () => {
+  const refreshes = [];
+  const server = await fakeCentrifugo(scriptExpiringToken(refreshes));
+  // Call 1 is the connect's token; calls 2 and 3 are refused refreshes; call 4 is accepted.
+  const http = stubKickHttp(server.url, { token: (n) => (n === 2 || n === 3 ? cfRefusal() : null) });
+  const out = captureConsole();
+  process.env.KICK_REFRESH_RETRY_MS = '150';
+  let h;
+  try {
+    h = await startKick({ slug: 'someone', onMessage: () => {} });
+    await waitFor(() => refreshes.length, 'the refresh command', 4000);
+    assert.deepEqual(refreshes[0].refresh, { token: 'tok-4' });
+    await waitFor(() => out.has(/token refreshed \(ttl 3600s\)/), 'refresh reply logged');
+    await sleep(300);
+    assert.equal(refreshes.length, 1, 'one refresh');
+    assert.equal(http.calls.token.length, 4);
+    assert.equal(server.conns.length, 1, 'one socket');
+    assert.equal(http.calls.descriptor.length, 1, 'no reconnect');
+    assert.ok(!out.has(/reconnecting in/), 'no reconnect line');
+    const refused = out.lines.filter((l) => /token refresh refused/.test(l.text));
+    assert.equal(refused.length, 2, 'one line per refused try');
+    assert.match(refused[0].text, /retrying in \d+s, socket still open, token expires in \d+s/);
+    assert.ok(refused.every((l) => !l.text.includes('<')), 'no markup in the journal');
+  } finally {
+    h?.stop();
+    delete process.env.KICK_REFRESH_RETRY_MS;
+    out.restore();
+    http.restore();
+    await server.close();
+  }
+});
+
+test('refresh refused until expiry: the socket closes at expiry and reconnects as before', async () => {
+  const refreshes = [];
+  let refuse = true;
+  const server = await fakeCentrifugo((conn) => {
+    scriptExpiringToken(refreshes)(conn);
+    conn.sock.on('close', () => { refuse = false; });
+  });
+  const http = stubKickHttp(server.url, { token: (n) => (n >= 2 && refuse ? cfRefusal() : null) });
+  const out = captureConsole();
+  process.env.KICK_REFRESH_RETRY_MS = '250';
+  let h;
+  try {
+    h = await startKick({ slug: 'someone', onMessage: () => {} });
+    const first = await waitFor(() => server.conns[0], 'first connection');
+    await waitFor(() => out.has(/the socket will be closed at expiry and reconnect/, 'warn'), 'the last try says chat will reconnect', 4000);
+    await waitFor(() => out.has(/disconnected \(close 3005 token expired\); reconnecting in 1000ms/, 'warn'), 'the close runs the ladder', 4000);
+    const second = await waitFor(() => server.conns[1], 'second connection', 4000);
+    await waitFor(() => second.cmds[0], 'second connect');
+    assert.equal(refreshes.length, 0, 'no refresh was ever sent on the first socket');
+    const firstId = http.calls.token[0].client_id;
+    const firstTries = http.calls.token.filter((b) => b.client_id === firstId).length - 1;
+    // First try at 1 s (half of 2 s), then 250 ms and 500 ms later (1.25 s, 1.75 s); the next would land
+    // past expiry. 250 ms of slack either way, so a slow runner still sees exactly three.
+    assert.equal(firstTries, 3, 'no try is scheduled past the expiry');
+    assert.ok(first.sock.readyState !== 1, 'the first socket is gone');
+  } finally {
+    h?.stop();
+    delete process.env.KICK_REFRESH_RETRY_MS;
+    out.restore();
+    http.restore();
+    await server.close();
+  }
+});
+
+test('a socket closed mid-ladder makes no later token call for that socket', async () => {
+  const refreshes = [];
+  const server = await fakeCentrifugo(scriptExpiringToken(refreshes, 4));
+  // Every token after the connect's own is refused, the reconnect's included.
+  const http = stubKickHttp(server.url, { token: (n) => (n >= 2 ? cfRefusal() : null) });
+  const out = captureConsole();
+  process.env.KICK_REFRESH_RETRY_MS = '400';
+  let h;
+  try {
+    h = await startKick({ slug: 'someone', onMessage: () => {} });
+    const first = await waitFor(() => server.conns[0], 'first connection');
+    await waitFor(() => out.has(/token refresh refused/, 'warn'), 'the first refused refresh', 4000);
+    const firstId = http.calls.token[0].client_id;
+    const before = http.calls.token.filter((b) => b.client_id === firstId).length;
+    first.sock.terminate();
+    await sleep(1500);
+    assert.equal(http.calls.token.filter((b) => b.client_id === firstId).length, before, 'the ladder ended with its socket');
+  } finally {
+    h?.stop();
+    delete process.env.KICK_REFRESH_RETRY_MS;
+    out.restore();
+    http.restore();
+    await server.close();
+  }
+});
+
+test('an HTML 403 is reported by its title and Cloudflare\'s marks, never its markup', async () => {
+  const server = await fakeCentrifugo((conn) => scriptHandshake(conn));
+  const http = stubKickHttp(server.url, { descriptor: (n) => (n === 1 ? cfRefusal() : null) });
+  const out = captureConsole();
+  let h;
+  try {
+    h = await startKick({ slug: 'someone', onMessage: () => {} });
+    await waitFor(() => out.has(/descriptor 403 /, 'warn'), 'descriptor failure logged');
+    const line = out.lines.find((l) => /descriptor 403 /.test(l.text)).text;
+    assert.match(line, /Attention Required! \| Cloudflare/);
+    assert.match(line, /cf-mitigated: challenge/);
+    assert.match(line, /1020/);
+    assert.ok(!line.includes('<'), `markup in ${line}`);
+    await waitFor(() => server.conns[0], 'connection after retry', 4000);
   } finally {
     h?.stop();
     out.restore();
@@ -678,6 +822,17 @@ test('kick owner: a frame without a slug falls back to the username, which Kick 
 test('kick owner: a broadcaster badge marks the broadcaster even on another channel\'s reader', async () => {
   const line = await readOneLine({ id: 9, username: 'robin', slug: 'robin', identity: { badges: [{ type: 'broadcaster', text: 'Broadcaster' }] } }, { slug: 'elsewhere' });
   assert.equal(line.isBroadcaster, true);
+});
+
+// The line's sub flag decides whose own name color shows under "Subs and members"
+// (web chatNameColor.ts): a subscriber or founder badge is a sub; OG is a status the channel
+// gives by hand, like VIP, and is not.
+test('kick member flag: subscriber and founder badges are a sub; OG and VIP are not', async () => {
+  const flag = async (type) => (await readOneLine({ id: 6, username: 'casey', slug: 'casey', identity: { badges: [{ type }] } })).isMember;
+  assert.equal(await flag('subscriber'), true);
+  assert.equal(await flag('founder'), true);
+  assert.equal(await flag('og'), false);
+  assert.equal(await flag('vip'), false);
 });
 
 test('kick owner: the parsed owner line is exempt from the platform automod, a viewer line is not', async () => {

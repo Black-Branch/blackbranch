@@ -43,6 +43,9 @@ export default [
           caughtErrorsIgnorePattern: "^_",
         },
       ],
+      // Off for now, as in stream-api: eslint 10 added it to `recommended`, and its 14 findings
+      // here are read and fixed as their own change. See stream-api/eslint.config.mjs.
+      "no-useless-assignment": "off",
     },
   },
   {

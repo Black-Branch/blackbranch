@@ -15,35 +15,32 @@
 //    what the viewer hears — but unmuting has to restore an audible level, or
 //    the button appears to do nothing.
 //
-// 3. A LEVEL IS PERSISTED ONLY FROM A VIEWER'S HAND. One key shared by every
-//    player, written with whatever an embed's iframe reports, lets a 3% level from anywhere (a
-//    tap at the left end of the in-house slider, an embed's own stored level) be restored into
-//    every player — and a phone embed with no slider of its own has no way back: Android plays
-//    it at 3%, which is silence. So: one key per player; an adapter writes only a level that
-//    evidently changed since `ready`, unmuted and above the floor; a level below the floor
-//    restores as absent; and at `ready`, an embed found at a poisoned level with nothing of ours
-//    to restore is set back to the default — because each embed keeps its OWN stored volume, so
-//    not writing bad levels alone would not bring the sound back. None of it unmutes.
+// 3. ONE LEVEL ON THE DEVICE, PERSISTED ONLY FROM A VIEWER'S HAND. Every player the site can
+//    set (ours, YouTube, Twitch, PeerTube) starts at the one level, so moving between sources
+//    never changes how loud it is. Written with whatever an embed's iframe reports, it would let
+//    a 3% level from anywhere (an embed's own stored level, a stray tap) reach every player — and
+//    a phone embed with no slider of its own has no way back: Android plays it at 3%, which is
+//    silence. So: an adapter writes only a level that evidently changed since `ready`, unmuted
+//    and above the floor; a level below the floor restores as absent; and at `ready` every
+//    adapter is SET to the level (the default with none) — each embed keeps its OWN stored
+//    volume, so leaving it alone would play it at its own level. None of it unmutes.
 
-/** @test-only migrateLegacyVolume in this file is the production reader; the tests pin the spelling
- *  The legacy single key the three players shared. Read only by the one-time migration. */
-export const LEGACY_VOLUME_KEY = "player_volume";
+/** The one level, device-local. */
+export const VOLUME_KEY = "player_volume_device";
 
-export type VolumePlayer = "native" | "youtube" | "twitch";
+/** @test-only migrateVolume in this file is the production reader; the tests pin the spelling
+ *  The keys before the one level: one per player, and the single key before those. */
+export const RETIRED_VOLUME_KEYS = [
+  "player_volume_native", "player_volume_youtube", "player_volume_twitch", "player_volume_peertube", "player_volume",
+] as const;
 
-/** Each player's own device-local key. */
-export function volumeKeyFor(p: VolumePlayer): string {
-  return `player_volume_${p}`;
-}
-
-/** @test-only restorableVolume/levelToApplyAtReady in this file apply it; the test pins the value
+/** @test-only restorableVolume in this file applies it; the test pins the value
  *  Below this a saved or reported level is treated as no level at all. A judgement call, to be
  *  re-derived from telemetry once there is data. Never used to clamp UP — 5% on a phone is
  *  still silence. */
 export const MIN_RESTORE_VOLUME = 0.05;
 
-/** @test-only levelToApplyAtReady in this file applies it; the test pins the value
- *  What a player starts at when it has no level of its own (the element and both embeds: full). */
+/** What a player starts at when the device has no level yet (the element and the embeds: full). */
 export const DEFAULT_VOLUME = 1;
 
 /** Clamp to the element's valid range. */
@@ -104,36 +101,18 @@ export function shouldPersistAdapterRead(
 }
 
 /**
- * The level to set on an adapter at `ready`, or null to leave the embed as it is. Our saved level
- * wins. With none, an embed reporting a level below the floor — or nothing readable — is repaired
- * to DEFAULT_VOLUME; an embed already at a sane level of its own is left alone (most likely the
- * viewer set it there). Level only: this never unmutes (rule 1).
+ * One-time move to the one level, run on every player mount (idempotent). The level last set on
+ * the IN-HOUSE player becomes the one level, only if there is none yet: that key was only ever
+ * written by a hand on our own slider. An embed's own key, and the single key before them, are
+ * dropped, never carried — either may hold exactly the poison. Every retired key is removed, so a
+ * tab still open from before the change that writes one again is simply migrated next mount.
  */
-export function levelToApplyAtReady(
-  saved: number | null,
-  embedRead: { volume: number; muted: boolean } | null,
-): number | null {
-  if (saved !== null) return saved;
-  const v = embedRead?.volume;
-  if (typeof v !== "number" || !Number.isFinite(v) || v < MIN_RESTORE_VOLUME) return DEFAULT_VOLUME;
-  return null;
-}
-
-/**
- * One-time move off the shared key, run on every player mount (idempotent). An audible legacy
- * level becomes the IN-HOUSE player's level, only if that player has none yet; it is never copied
- * to YouTube/Twitch — the old value may be exactly the poison. The legacy key is removed in every
- * branch, so a stale pre-deploy tab that writes it again is simply migrated again next mount.
- */
-export function migrateLegacyVolume(
+export function migrateVolume(
   get: (k: string) => string | null,
   set: (k: string, v: string) => void,
   remove: (k: string) => void,
 ): void {
-  const raw = get(LEGACY_VOLUME_KEY);
-  if (raw === null) return;
-  const v = restorableVolume(raw);
-  const own = volumeKeyFor("native");
-  if (v !== null && get(own) === null) set(own, String(v));
-  remove(LEGACY_VOLUME_KEY);
+  const native = restorableVolume(get(RETIRED_VOLUME_KEYS[0]));
+  if (native !== null && get(VOLUME_KEY) === null) set(VOLUME_KEY, String(native));
+  for (const k of RETIRED_VOLUME_KEYS) if (get(k) !== null) remove(k);
 }

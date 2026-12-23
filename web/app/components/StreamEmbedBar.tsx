@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { siteName } from "@/app/lib/siteName";
 import { useCallback, useRef, useState, type ReactNode } from "react";
-import { GearSix, CornersOut, CaretUp, CaretDown, Broadcast } from "@phosphor-icons/react/dist/ssr";
+import { GearSix, CornersOut, CaretUp, CaretDown, Broadcast, ClockCounterClockwise, X } from "@phosphor-icons/react/dist/ssr";
 import PlatformIcon from "./PlatformIcon";
 import { Bar, BarButton, IconRail } from "@/app/components/chrome";
 import { StreamModeMenu } from "./StreamModeMenu";
+import { CaptionsBarControl } from "@/app/features/player";
 import {
   railModes, MODE_LABEL, modeHasMenu, liveOptions, communityOptions,
-  type RailMode, type PlayerMode, type RailTone,
+  type RailMode, type RailTone,
 } from "@/app/lib/playerMode";
 import { usePlayerFallbacks, type PlayerFallbacks } from "@/app/lib/plugins/player";
 import type { LiveSource } from "@/app/lib/playerSource";
@@ -29,8 +30,8 @@ type StreamEmbedBarProps = {
    *  explicit for assistive tech (inert + aria-hidden) rather than relying
    *  on the clip alone. Mobile-keyboard-only. */
   occluded: boolean;
-  /** "none" = folded: nothing selected, the rail is icons only. */
-  mode: PlayerMode;
+  /** "none" = off: nothing selected, the rail is icons only. Folded and playing, the mode playing. */
+  mode: RailMode | "none";
   /** Every mode's icon colour, derived in StreamView from the poll. */
   tones: Record<RailMode, RailTone>;
   /** The active mode's current option, after " · " — null when it has none. */
@@ -47,22 +48,30 @@ type StreamEmbedBarProps = {
   onSelectCommunityPlatform: (p: string) => void;
   folded: boolean;
   onFold: () => void;
+  /** Folded and still playing: the close that stops it (the player is removed). null otherwise. */
+  onClose?: (() => void) | null;
   isMod: boolean;
   setShowEmbedMgr: (v: boolean) => void;
   narrow: boolean;
   panelMode: PanelMode;
   applyMode: (m: PanelMode) => void;
+  /** An embed is playing live and the subtitles module runs: its CC control lives here, off the frame. */
+  captions?: boolean;
+  /** A past stream plays with a kept transcript and the subtitles module runs: its languages,
+   *  English first, for the CC control's menu; null otherwise. */
+  pastCaptions?: readonly string[] | null;
 };
 
 // All three sized in px at the same value — an icon sized in `em` against the
 // bar's inherited font-size renders smaller than its neighbours inside the
 // shared 1rem .chrome-iconrail-icon box and reads as off-centre.
 // A registered fallback (app/lib/plugins/player.ts) brings its own icon and word.
-const BUILTIN_ICON: Record<"live" | "community", ReactNode> = {
+const BUILTIN_ICON: Record<"live" | "replay" | "community", ReactNode> = {
   live: <Broadcast size={14} weight="fill" />,
+  replay: <ClockCounterClockwise size={14} weight="bold" />,
   community: <PlatformIcon platform="community" size={14} />,
 };
-const isBuiltin = (m: RailMode): m is "live" | "community" => m === "live" || m === "community";
+const isBuiltin = (m: RailMode): m is "live" | "replay" | "community" => m === "live" || m === "replay" || m === "community";
 function modeIcon(m: RailMode, fallbackFor: PlayerFallbacks["fallbackFor"]): ReactNode {
   if (isBuiltin(m)) return BUILTIN_ICON[m];
   const f = fallbackFor(m);
@@ -87,7 +96,7 @@ const modeLabel = (m: RailMode, fallbackFor: PlayerFallbacks["fallbackFor"]): st
 export function StreamEmbedBar({
   overlay, hidden, occluded, mode, tones, detail, onSelectMode, liveSource, liveOn, onSelectLiveSource,
   communityPlatforms, communityPlatform, onSelectCommunityPlatform,
-  folded, onFold, isMod, setShowEmbedMgr, narrow, panelMode, applyMode,
+  folded, onFold, onClose, isMod, setShowEmbedMgr, narrow, panelMode, applyMode, captions = false, pastCaptions = null,
 }: StreamEmbedBarProps) {
   // The fallbacks switched on (StreamView provides them).
   const { ids: fallbackIds, fallbackFor } = usePlayerFallbacks();
@@ -114,7 +123,7 @@ export function StreamEmbedBar({
   // On an embed with the site's player offered, the Live menu says where background play is
   // (ticket #265). Rendered only inside the open menu — after a tap, never in the server render.
   const hintText = backgroundPlayHint(liveSource, liveOn, detectIos());
-  const items = railModes(fallbackIds).map((m) => ({
+  const items = railModes(fallbackIds, active === "replay").map((m) => ({
     key: m,
     label: modeLabel(m, fallbackFor),
     icon: modeIcon(m, fallbackFor),
@@ -187,6 +196,10 @@ export function StreamEmbedBar({
       }
       trailing={
         <>
+          {/* Live subtitles for an embed (our own player has the control in its own bar). */}
+          {captions && <CaptionsBarControl />}
+          {/* A past stream's subtitles, from its kept transcript (PastCaptionsOverlay). */}
+          {pastCaptions && pastCaptions.length > 0 && <CaptionsBarControl past={pastCaptions} />}
           {/* Community embed management — mods/admins only. A BarButton like
               its neighbours (the universal style). */}
           {isMod && (
@@ -208,7 +221,7 @@ export function StreamEmbedBar({
               onClick={() => applyMode(panelMode === "theatre" ? "normal" : "theatre")}
             />
           )}
-          {/* Fold — everything off. Desktop only; the phone folds by
+          {/* Fold — the picture hides, the player plays on. Desktop only; the phone folds by
               dragging the video column up. */}
           {!narrow && (
             <BarButton
@@ -217,6 +230,15 @@ export function StreamEmbedBar({
               icon={folded ? <CaretDown size={13} weight="bold" /> : <CaretUp size={13} weight="bold" />}
               label={folded ? "Unfold player" : "Fold player"}
               onClick={onFold}
+            />
+          )}
+          {/* Folded and playing: the close beside it stops the player (both widths). */}
+          {onClose && (
+            <BarButton
+              size="touch"
+              icon={<X size={13} weight="bold" />}
+              label="Close player"
+              onClick={onClose}
             />
           )}
         </>

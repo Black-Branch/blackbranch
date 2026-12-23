@@ -22,7 +22,8 @@ test('a body with neither text nor a clip is a 400', () => {
 });
 
 test('plain text still works exactly as it did', () => {
-  assert.deepEqual(parseSpeakBody({ text: 'yeah whatever man' }), { turn: { text: 'yeah whatever man' } });
+  // `bot`: /speak is only ever the bot, so tts.js speaks it on the bot's own model.
+  assert.deepEqual(parseSpeakBody({ text: 'yeah whatever man' }), { turn: { bot: true, text: 'yeah whatever man' } });
 });
 
 test('a well-formed clip id rides through; a malformed one is dropped, not fatal', () => {
@@ -73,7 +74,7 @@ function routeHarness({ ttsOn = true } = {}) {
     alert: { dispatch: async () => ({ ok: true }) },
     supportBar: { add: () => ({ deltaSeconds: 0 }), getTotal: () => 0, reset: noop },
     timer: { snapshot: () => ({ night: { active: false } }), reset: noop, adjust: () => 0 },
-    tts: { speak: (turn) => { spoken.push(turn); } },
+    tts: { speak: (turn) => { spoken.push(turn); }, stopping: () => false },
     sounds: { play: async () => false },
     cleanForTTS: (s) => s,
     persistEventCard: async () => null,
@@ -92,6 +93,7 @@ function resSpy() {
   return {
     status(c) { out.code = c; return this; },
     json(b) { out.body = b; return this; },
+    on() { return this; }, // the route listens for a caller going away; this one never does
     out,
   };
 }
@@ -104,7 +106,7 @@ test('the route hands the parsed turn to the queue, and refuses an empty one', a
   const good = resSpy();
   await handler({ body: { text: 'yeah whatever man', noiseBefore: 'clears_throat2.v0', padBeforeMs: 5000 } }, good, noopNext);
   assert.deepEqual(good.out.body, { ok: true });
-  assert.deepEqual(spoken, [{ text: 'yeah whatever man', noiseBefore: 'clears_throat2.v0', padBeforeMs: 2000 }]);
+  assert.deepEqual(spoken, [{ bot: true, text: 'yeah whatever man', noiseBefore: 'clears_throat2.v0', padBeforeMs: 2000 }]);
 
   const bad = resSpy();
   await handler({ body: {} }, bad, noopNext);
@@ -137,7 +139,7 @@ function routeHarnessWith(speak) {
     alert: { dispatch: async () => ({ ok: true }) },
     supportBar: { add: () => ({ deltaSeconds: 0 }), getTotal: () => 0, reset: noop },
     timer: { snapshot: () => ({ night: { active: false } }), reset: noop, adjust: () => 0 },
-    tts: { speak },
+    tts: { speak, stopping: () => false },
     sounds: { play: async () => false },
     cleanForTTS: (s) => s,
     persistEventCard: async () => null,
@@ -172,5 +174,5 @@ test('without wait the route still answers at once — alerts and paid TTS are u
 });
 
 test('wait is a request flag, never part of the turn the queue plays', () => {
-  assert.deepEqual(parseSpeakBody({ text: 'x', wait: true }), { turn: { text: 'x' } });
+  assert.deepEqual(parseSpeakBody({ text: 'x', wait: true }), { turn: { bot: true, text: 'x' } });
 });

@@ -77,7 +77,7 @@ export type HandlerKey =
   | "blocklistHost" | "whitelistHost" | "linkGateSet" | "linkGateStatus"
   | "pronouns"
   | "ignore" | "unignore"
-  | "support" | "bugReport"
+  | "support" | "bugReport" | "openPoll"
   | "dm" | "announce"
   | "help";
 
@@ -451,6 +451,7 @@ export const COMMANDS: CommandNode[] = [
     name: "bug", desc: "File a bug report — one line, straight to the mods", scope: "all", run: "bugReport",
     args: [{ kind: "text", name: "what happened", rest: true, required: true }],
   },
+  { name: "poll", desc: "Start a poll", scope: "all", run: "openPoll" },
   {
     name: "help", desc: "List commands, or explain one", scope: "all", run: "help",
     args: [{ kind: "text", name: "command", rest: true }],

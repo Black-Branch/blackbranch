@@ -39,7 +39,8 @@ a best-effort Data-API `authorChannelId` backfill supplies one (see its section 
 ## Twitch — `platforms/twitch.js`
 
 - **Transport:** tmi.js over `wss://irc-ws.chat.twitch.tv` (wraps vendored SSN `chatClient.js`).
-- **Auth:** the bot account's OAuth (`chat:read`+`chat:edit`), auto-refreshed (`lib/twitchToken.js`).
+- **Auth:** the bot account's OAuth (`chat:read`+`chat:edit`): the account connected in the Admin Panel,
+  its access token asked of the site; else a pair set in `.env` (`lib/twitchToken.js`). Neither = anonymous, read only.
 - **Channel:** `#<channel>`.
 
 ### Per-message data (tmi.js tags — `m.raw.tags`)

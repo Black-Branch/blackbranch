@@ -26,9 +26,10 @@ test("followers add up across the platforms that report a count; none reporting 
   assert.equal(followerTotal([null, null]), null);
 });
 
-test("the watch page reads both through these helpers", () => {
+test("the watch page reads the title, the picture and the count through the settings and these helpers", () => {
   const page = readFileSync(join(import.meta.dirname, "..", "(main)", "page.tsx"), "utf8");
-  assert.match(page, /const streamTitle = watchTitle\(\{ live: isLive, twitchLive: twitchInfo\.title, rows: liveRows, fallback: process\.env\.STREAM_TITLE \?\? "" \}\);/);
+  assert.match(page, /const streamTitle = watchTitle\(\{ live: isLive, twitchLive: twitchInfo\.title, rows: liveRows, fallback: instanceString\("player\.fallbackTitle"\) \?\? "" \}\);/);
+  assert.match(page, /streamerAvatar=\{instanceString\("streamer\.picture"\) \?\? ytAvatar \?\? "\/api\/streamer\/avatar"\}/);
   assert.match(page, /const followerCount = followerTotal\(\[twitchInfo\.followerCount, ytSubscribers\]\);/);
   assert.match(page, /\n\}\n$/, "END anchor");
 });

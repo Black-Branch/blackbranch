@@ -15,7 +15,48 @@
 // No "ended": since 2026-10-31 a track the node ends is a reconnect
 // ("track-ended"), and the site's liveness says when the stream is over.
 // "busy" = a 429 from the relay: the player waits Retry-After and tries again.
-export type PlayerEventKind = "reconnect" | "failed" | "busy";
+// "auto-compat" = a first connect on a mount that never played failed where it
+// would have shown the "can't connect" panel, and the player went to
+// Compatibility mode by itself instead (its own message, counted apart from
+// "failed"). Its reason names the rule: the first-connect move carries the
+// failure's own reason (watchdog, state:failed, grace-expired); the move after a
+// run of connections that played and failed soon after says "short-lived:<n>".
+export type PlayerEventKind = "reconnect" | "failed" | "busy" | "auto-compat";
+
+/** An attempt still negotiating after this long ran on a frozen page: no timer
+ *  of the player's allows it (the longest deadline is seconds). Its row would
+ *  date a decision to a page that was not running; the next attempt reports
+ *  its own outcome. A connection that reached media is not judged by this: it
+ *  can play for hours before it drops. */
+const STALE_ATTEMPT_MS = 60_000;
+
+export function attemptTooOldToReport(s: { phase: Phase; elapsedMs: number }): boolean {
+  return s.phase !== "media" && s.elapsedMs > STALE_ATTEMPT_MS;
+}
+
+/** Counts of the ICE candidate kinds gathered so far, keyed "<type>/<protocol>"
+ *  (host, srflx, prflx, relay; udp, tcp). Counts only: an address, a port or a
+ *  foundation never leaves the browser, and a value outside those lists counts
+ *  as "other", so nothing free-form reaches the row. */
+type CandidateCounts = { local: Record<string, number>; remote: Record<string, number> };
+
+const CANDIDATE_TYPES = ["host", "srflx", "prflx", "relay"];
+const CANDIDATE_PROTOCOLS = ["udp", "tcp"];
+
+export function readCandidateCounts(reports: Iterable<unknown>): CandidateCounts {
+  const out: CandidateCounts = { local: {}, remote: {} };
+  for (const r of reports) {
+    if (!r || typeof r !== "object") continue;
+    const rec = r as Record<string, unknown>;
+    const side = rec.type === "local-candidate" ? out.local : rec.type === "remote-candidate" ? out.remote : null;
+    if (!side) continue;
+    const type = CANDIDATE_TYPES.includes(rec.candidateType as string) ? (rec.candidateType as string) : "other";
+    const protocol = CANDIDATE_PROTOCOLS.includes(rec.protocol as string) ? (rec.protocol as string) : "other";
+    const key = `${type}/${protocol}`;
+    side[key] = (side[key] ?? 0) + 1;
+  }
+  return out;
+}
 
 /** How far the attempt had got (whepEscalation.ts NegotiationPhase): "signal"
  *  = the offer was out and our own site had not answered, "connect" = answered
@@ -72,14 +113,25 @@ export function buildPlayerEvent(input: {
    *  split one decision's message into a new row per millisecond. */
   elapsedMs: number;
   counters: InboundVideoCounters | null;
-  /** The page was hidden during this attempt — a decision made on a backgrounded phone is its own
-   *  row (" page=hidden"), so the post-stream read never mixes it with a visible viewer's. Absent
-   *  or false leaves the message exactly as before. */
-  hidden?: boolean;
+  /** Candidate kinds gathered so far — on "failed" and "auto-compat" rows, in the payload only. */
+  candidates?: CandidateCounts | null;
+  /** The page was hidden at the moment of the decision (" page=hidden"). */
+  hiddenNow?: boolean;
+  /** The page changed visibility at some earlier moment of this attempt, so it was hidden for part
+   *  of it (" page=hidden-earlier" when it is visible now). On a 40-minute connection one tab
+   *  switch sets this and not hiddenNow, so the read can tell the two apart. Both absent or false
+   *  leave the message exactly as before. */
+  hiddenEarlier?: boolean;
+  /** On "reconnect" and "auto-compat" rows: the short-lived run after this decision
+   *  (whepEscalation.ts shortLivedVerdict) and the transport the viewer stored, if any
+   *  (" run=<n> chosen=<webrtc|hls|none>"). Absent leaves the message as before. */
+  run?: number;
+  chosen?: "webrtc" | "hls" | null;
 }): { message: string; stack: string } {
+  const page = input.hiddenNow ? " page=hidden" : input.hiddenEarlier ? " page=hidden-earlier" : "";
+  const runPart = input.run === undefined ? "" : ` run=${input.run} chosen=${input.chosen ?? "none"}`;
   const message =
     `player ${input.kind}: ${input.reason} — pc=${input.connectionState}/${input.iceConnectionState}` +
-    ` phase=${input.phase} attempt=${input.attempt} node=${input.node ?? "?"}` +
-    (input.hidden ? " page=hidden" : "");
+    ` phase=${input.phase} attempt=${input.attempt} node=${input.node ?? "?"}` + runPart + page;
   return { message, stack: JSON.stringify(input) };
 }

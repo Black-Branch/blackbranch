@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 process.env.STREAM_API_URL = 'http://ops.test';
 
 const { makeRunAlarm, notifyOps } = await import('./ops.js');
+const { instanceConfig } = await import('./instanceConfig.js');
 
 const realFetch = global.fetch;
 
@@ -106,15 +107,27 @@ test('a relay failure never rejects — the guard path must not be able to fail 
   }
 });
 
-test('the relay is disableable without unsetting a shared credential', async () => {
-  // Matches stream-api's own OPS_NOTIFY_ENABLED escape hatch, so ops can silence
-  // both ends of the relay with one switch instead of pulling a shared token.
+test('the switch stream-api reads (ops.notifyEnabled) silences this end too: saved off and on again without a restart; the environment wins, and one it cannot read stays on', async () => {
   const prev = process.env.OPS_NOTIFY_ENABLED;
-  process.env.OPS_NOTIFY_ENABLED = '0';
+  delete process.env.OPS_NOTIFY_ENABLED;
+  const saved = async (values) => {
+    global.fetch = async (url) => ({ ok: true, status: 200, json: async () => (String(url).endsWith('/config') ? { values } : { values: {} }) });
+    try { assert.equal(await instanceConfig.load(), true); } finally { global.fetch = realFetch; }
+  };
+  const sends = async () => (await capture(() => notifyOps('ops.probe', 't', 'm'))).length;
   try {
-    const mod = await import(`./ops.js?disabled=${Date.now()}`);
-    const sent = await capture(() => mod.notifyOps('ops.probe', 't', 'm'));
-    assert.equal(sent.length, 0);
+    assert.equal(await sends(), 1, 'unset = on');
+    await saved({ 'ops.notifyEnabled': false });
+    assert.equal(await sends(), 0);
+    process.env.OPS_NOTIFY_ENABLED = '1';
+    assert.equal(await sends(), 1);
+    delete process.env.OPS_NOTIFY_ENABLED;
+    await saved({});
+    assert.equal(await sends(), 1);
+    process.env.OPS_NOTIFY_ENABLED = '0';
+    assert.equal(await sends(), 0);
+    process.env.OPS_NOTIFY_ENABLED = 'maybe';
+    assert.equal(await sends(), 1);
   } finally {
     if (prev === undefined) delete process.env.OPS_NOTIFY_ENABLED;
     else process.env.OPS_NOTIFY_ENABLED = prev;

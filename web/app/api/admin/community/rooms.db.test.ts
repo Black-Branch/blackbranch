@@ -54,9 +54,10 @@ test("restart: what the routes saved is what a new reader reads (real Postgres, 
   const db = new Client({ connectionString: DB_URL });
   await db.connect();
   let asked = 0;
+  let tiers = [{ id: "supporter", name: "Supporter", rooms: true }, { id: "t_gold", name: "Gold", rooms: true }];
   const deps: CommunityDeps = {
     pool: insideOne(db), ask: async () => { asked++; return { ok: true, requestedAt: new Date().toISOString() }; },
-    retentionCapDays: () => 365, log: { log: () => {}, error: () => {} },
+    retentionCapDays: () => 365, tiers: () => tiers, log: { log: () => {}, error: () => {} },
   };
   try {
     await db.query("BEGIN");
@@ -91,7 +92,7 @@ test("restart: what the routes saved is what a new reader reads (real Postgres, 
     assert.equal(await count(), before);
     assert.equal(asked, 12, "each of the 12 saves asked the host once; no refusal did");
 
-    const view = (await (await communityViewResponse({ pool: deps.pool, retentionCapDays: () => 365, reconciler: false, canAsk: false, host: async () => null })).json()) as Record<string, unknown>;
+    const view = (await (await communityViewResponse({ pool: deps.pool, retentionCapDays: () => 365, tiers: deps.tiers, reconciler: false, canAsk: false, host: async () => null })).json()) as Record<string, unknown>;
     assert.ok(Array.isArray(view.rooms) && Array.isArray(view.spaces) && Array.isArray(view.roles), JSON.stringify(view).slice(0, 300));
 
     // A new reader (the reconciler's feed reads through readDesired) sees exactly what was saved.
@@ -109,6 +110,19 @@ test("restart: what the routes saved is what a new reader reads (real Postgres, 
     assert.deepEqual([role.label, role.level, role.colour, role.hoist, role.builtin], ["Regulars", 37, "#33aa55", false, false]);
     assert.equal(d.roles.find((r) => r.key === "mod")!.label, "Moderator");
     assert.deepEqual(d.roles.map((r) => r.level).slice(0, 5), [100, 75, 50, 50, 37]);
+
+    // A channel set to a tier: kept through a rename, dropped with its rule, refused when the tier is not one.
+    const gold = Number((await ok(await createRoomResponse(room(`${P}gold`, { see: "supporters", seeTier: "t_gold", post: "supporters", postTier: "t_gold" }), deps))).id);
+    const rule = async () => { const r = (await readDesired(db)).rooms.find((x) => x.id === gold)!; return [r.see, r.seeTier, r.post, r.postTier]; };
+    assert.deepEqual(await rule(), ["supporters", "t_gold", "supporters", "t_gold"]);
+    const patch = (b: unknown) => patchRoomResponse(req(b, "PATCH"), String(gold), deps);
+    assert.equal((await patch({ seeTier: "t_none" })).status, 400);
+    tiers = []; // the tier gone from the list: a rename still saves, and keeps it
+    await ok(await patch({ name: `${P}golden` }));
+    assert.deepEqual(await rule(), ["supporters", "t_gold", "supporters", "t_gold"]);
+    await ok(await patch({ see: "supporters", seeTier: null, post: "mods" }));
+    assert.deepEqual(await rule(), ["supporters", null, "mods", null]);
+    assert.deepEqual((await db.query(`SELECT see_tier, post_tier FROM site.community_rooms WHERE id = $1`, [gold])).rows, [{ see_tier: null, post_tier: null }]);
   } finally {
     await db.query("ROLLBACK").catch(() => {});
     await db.end();

@@ -60,7 +60,6 @@ function feed({ linked = true, spaceLinked = true, bot = BOT } = {}) {
     ...(bot ? { discordBot: bot } : {}), discordSpaceLinked: spaceLinked,
   };
 }
-const notWarn = (ops) => ops.filter((o) => o.op !== "warn");
 
 test("a_linked_room_is_never_fought: after OOYE linked the hub and #general, the plan is empty", async () => {
   const actual = await actualOf([...FIX.hubLinked, KIND], FIX.roomLinked);

@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { paidSubscriptionInvoice, tenureMonths } from "./subRenewal.ts";
+import { changePriceId, paidSubscriptionInvoice, tenureMonths } from "./subRenewal.ts";
 
 type PaidInvoiceLike = Parameters<typeof paidSubscriptionInvoice>[0];
 
@@ -28,9 +28,26 @@ test("the FIRST paid invoice is month one — the one source of the first month'
   assert.deepEqual(paidSubscriptionInvoice({ ...cycle, billing_reason: "subscription_create" }), {
     kind: "first", invoiceId: "in_1", subscriptionId: "sub_1", customerId: "cus_1", amount: 500, currency: "usd",
   });
-  assert.equal(paidSubscriptionInvoice({ ...cycle, billing_reason: "subscription_update" }), null, "a proration is not a month");
   assert.equal(paidSubscriptionInvoice({ ...cycle, billing_reason: "manual" }), null);
   assert.equal(paidSubscriptionInvoice({ ...cycle, billing_reason: null }), null);
+});
+
+test("a paid move up (subscription_update) is a change, credited by its own invoice; an unpaid or $0 one is nothing", () => {
+  assert.deepEqual(paidSubscriptionInvoice({ ...cycle, id: "in_up", billing_reason: "subscription_update", amount_paid: 250 }), {
+    kind: "change", invoiceId: "in_up", subscriptionId: "sub_1", customerId: "cus_1", amount: 250, currency: "usd",
+  });
+  // A move down's proration (none is billed: proration_behavior none) or a credit-only invoice.
+  assert.equal(paidSubscriptionInvoice({ ...cycle, billing_reason: "subscription_update", amount_paid: 0 }), null);
+});
+
+test("a change invoice is labelled with the price it charges for: the largest positive line, either line shape", () => {
+  assert.equal(changePriceId([
+    { amount: -499, pricing: { price_details: { price: "price_low" } } },
+    { amount: 999, pricing: { price_details: { price: "price_high" } } },
+  ]), "price_high");
+  assert.equal(changePriceId([{ amount: -100, price: { id: "price_low" } }, { amount: 300, price: { id: "price_high" } }]), "price_high");
+  assert.equal(changePriceId([{ amount: -100, price: "price_low" }]), null, "a credit-only invoice names no tier");
+  assert.equal(changePriceId([]), null);
 });
 
 test("a $0 invoice funds nothing — a trial's first invoice included", () => {

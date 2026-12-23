@@ -43,7 +43,7 @@ export const SETUP_CORE = [
       },
       {
         id: 'app', title: 'Your Twitch app', need: 'optional',
-        explain: 'Needed for viewers to link their Twitch account, for moderation from the site and for live status. Turn on two-factor sign-in on the Twitch account first (Settings → Security). Then Twitch Developers → Your Console → Applications → Register: any unique name, the redirect URL below, category Website Integration. Copy the client id; New Secret gives the secret. Check fetches an app token and finds the channel. The channel\'s numeric id is found and saved for you. Signing the bot account in from this page comes in a later release.',
+        explain: 'Needed for viewers to link their Twitch account, for moderation from the site and for live status. Turn on two-factor sign-in on the Twitch account first (Settings → Security). Then Twitch Developers → Your Console → Applications → Register: any unique name, the redirect URL below, category Website Integration. Copy the client id; New Secret gives the secret. Check fetches an app token and finds the channel. The channel\'s numeric id is found and saved for you. For a Twitch subscription to count as a tier here (Admin Panel → Payments → Tiers), the streamer\'s own Twitch link carries the permission channel:read:subscriptions; a link made before it was asked for is reconnected there. The bot\'s own Twitch account connects with this app too: Admin Panel → Platforms → Twitch, row Bot account.',
         links: [{ label: 'Twitch: register an application', url: 'https://dev.twitch.tv/console/apps/create' }],
         paste: [{ label: 'OAuth redirect URL', value: '{origin}/api/auth/link/twitch/callback' }],
         fields: ['twitch.clientId', 'twitch.clientSecret'], test: 'twitch.clientSecret',
@@ -62,9 +62,9 @@ export const SETUP_CORE = [
       },
       {
         id: 'app', title: 'Your Kick app', need: 'optional',
-        explain: 'Makes live status reliable, lets viewers link their Kick account and lets moderators act on Kick from the site. Turn on two-factor sign-in on the Kick account first. Then Kick → Settings → Developer → Create app: any name and the redirect URL below. Paste the client id and secret. Check fetches an app token and finds the channel. The channel\'s numeric id is found and saved for you.',
+        explain: 'Makes live status reliable, lets viewers link their Kick account and lets moderators act on Kick from the site. Turn on two-factor sign-in on the Kick account first. Then Kick → Settings → Developer → Create app: any name and the redirect URL below. Paste the client id and secret. Check fetches an app token and finds the channel. The channel\'s numeric id is found and saved for you. For a Kick subscription to count as a tier here (Admin Panel → Payments → Tiers), turn webhooks on in the app and give it the webhook URL below; the site asks Kick for the events itself.',
         links: [{ label: 'Kick: developer settings', url: 'https://kick.com/settings/developer' }],
-        paste: [{ label: 'Redirect URL', value: '{origin}/api/auth/link/kick/callback' }],
+        paste: [{ label: 'Redirect URL', value: '{origin}/api/auth/link/kick/callback' }, { label: 'Webhook URL', value: '{origin}/api/billing/kick/webhook' }],
         fields: ['kick.clientId', 'kick.clientSecret'], test: 'kick.clientSecret',
       },
       {
@@ -92,7 +92,7 @@ export const SETUP_CORE = [
   },
   {
     id: 'donations', label: 'Ko-fi, Patreon and Streamlabs', release: 'now',
-    description: 'Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets Supporter perks only for a Patreon tier you map to them (none by default).',
+    description: 'Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets the perks of a site tier only for a Patreon tier you map to one in Payments › Tiers (none by default).',
     steps: [
       {
         id: 'kofi', title: 'Ko-fi', need: 'optional',
@@ -110,7 +110,7 @@ export const SETUP_CORE = [
       },
       {
         id: 'patreon-link', title: 'Patreon: let patrons link their account', need: 'optional',
-        explain: 'Patreon → the developer portal → My Clients → Create Client. Give it this site\'s name, and paste the redirect URI below into its Redirect URIs. Then copy the client\'s Client ID, Client Secret and Creator\'s Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is the Patreon perks card under Payments; nothing until you pick it.',
+        explain: 'Patreon → the developer portal → My Clients → Create Client. Give it this site\'s name, and paste the redirect URI below into its Redirect URIs. Then copy the client\'s Client ID, Client Secret and Creator\'s Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is its Counts as row under Payments › Tiers; nothing until you pick it.',
         links: [{ label: 'Patreon: my clients', url: 'https://www.patreon.com/portal/registration/register-clients' }],
         paste: [{ label: 'Redirect URI', value: '{origin}/api/billing/patreon/callback' }],
         fields: ['patreon.clientId', 'patreon.clientSecret', 'patreon.creatorRefreshToken'], test: null,
@@ -131,12 +131,36 @@ export const SETUP_CORE = [
         id: 'voice', title: 'Your ElevenLabs key and voice', need: 'optional',
         explain: 'ElevenLabs → Developers → API keys → Create key, with access to Text to Speech, Models and Voices. Paste it, then pick a voice in ElevenLabs\' Voices page and copy its voice id. Speaking stays off until you switch it on here.',
         links: [{ label: 'ElevenLabs: API keys', url: 'https://elevenlabs.io/app/settings/api-keys' }, { label: 'ElevenLabs: voices', url: 'https://elevenlabs.io/app/voice-library' }],
-        paste: [], fields: ['elevenlabs.apiKey', 'tts.voiceCasual', 'tts.voiceLoud', 'tts.enabled'], test: 'elevenlabs.apiKey',
+        paste: [], fields: ['elevenlabs.apiKey', 'tts.voiceCasual', 'tts.enabled'], test: 'elevenlabs.apiKey',
       },
     ],
   },
   {
-    // The Discord side of Admin Panel → Site → Discord, step 1 (web DiscordBotStep shows these
+    // The Gif tab of the composers' emote picker (Admin Panel → Site → Chat, under the GIFs card).
+    id: 'gifs', label: 'GIFs (GIPHY or KLIPY)', release: 'now',
+    description: 'A Gif tab in the chat\'s emote picker: viewers the room\'s GIF setting allows search one GIF service, GIPHY or KLIPY, and post a GIF as its own message.',
+    steps: [
+      {
+        id: 'service', title: 'The GIF service', need: 'optional',
+        explain: 'GIPHY unless you choose KLIPY. The tab searches only the chosen service, with that service\'s key.',
+        links: [], paste: [], fields: ['gifs.provider'], test: null,
+      },
+      {
+        id: 'key', title: 'A GIPHY API key', need: 'optional',
+        explain: 'GIPHY\'s developer dashboard → Create an App → API: any name, then copy its API key into this page. A new key answers 100 searches an hour across the whole site until GIPHY approves it for production. The key is public by design: each viewer\'s browser searches GIPHY with it.',
+        links: [{ label: 'GIPHY: developer dashboard', url: 'https://developers.giphy.com/dashboard/' }],
+        paste: [], fields: ['giphy.apiKey'], test: null,
+      },
+      {
+        id: 'klipy', title: 'A KLIPY app key', need: 'optional',
+        explain: 'KLIPY\'s partner panel → sign up and create an app, then copy its app key into this page and choose KLIPY as the GIF service. The key is public by design: each viewer\'s browser searches KLIPY with it, and the search box reads "Search KLIPY", as KLIPY asks.',
+        links: [{ label: 'KLIPY: partner panel', url: 'https://partner.klipy.com/' }],
+        paste: [], fields: ['klipy.apiKey'], test: null,
+      },
+    ],
+  },
+  {
+    // The Discord side of Admin Panel → Community → Discord, step 1 (web DiscordBotStep shows these
     // steps). The token is pasted into that page and kept by the server, never a settings key, so
     // the steps fill no field. All three privileged intents, as OOYE's own setup asks ("enable all
     // switches", scripts/setup.js at v3.8.3): the bundle's registration sets receive_presences false,
@@ -146,7 +170,7 @@ export const SETUP_CORE = [
     description: 'Links your Discord server\'s channels with your community rooms through the Discord bridge (Out Of Your Element), so a message in one shows in the other, and imports the server\'s categories, channels and roles into your community once.',
     turnOn: {
       short: 'on the server: `sudo blackbranch discord on`',
-      words: 'The Discord bridge is part of the install and off on a new one. Do the steps below, the first step of Admin Panel → Site → Discord, then switch the bridge on on the server with `sudo blackbranch discord on` (it refuses until the bot token is saved). The same page then adds the bot to your Discord server, imports the server into your community and links its channels with your rooms.',
+      words: 'The Discord bridge is part of the install and off on a new one. Do the steps below, the first step of Admin Panel → Community → Discord, then switch the bridge on on the server with `sudo blackbranch discord on` (it refuses until the bot token is saved). The same page then adds the bot to your Discord server, imports the server into your community and links its channels with your rooms.',
     },
     steps: [
       {

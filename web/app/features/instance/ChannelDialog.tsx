@@ -10,22 +10,40 @@
 import { useState } from "react";
 import { Choice, Toggle } from "@/app/components/SettingsControls";
 import { LockMark } from "@/app/components/SettingRows";
+import { Inset } from "@/app/components/chrome";
 import type { PostRule, RoomKind, RoomRow, SeeRule } from "@/app/lib/community/desired";
 import {
   ENCRYPTION_COSTS, FORUM_ENCRYPTION_COST, KIND_WORDS, POST_WORDS, SEE_WORDS, defaultKeepDays, keepMaxDays,
+  tierChoices, tierWords, type TierName,
 } from "@/app/lib/community/communityWords";
 import { btn, h3, input } from "./parts";
 
 /** What the dialog sends: a new channel's fields, or an existing one's changes. */
 export type ChannelValues = {
   spaceId: number; kind: RoomKind; name: string; topic: string | null; see: SeeRule; post: PostRule;
+  /** The tier a supporters rule names; null = every tier with Tier rooms. */
+  seeTier: string | null; postTier: string | null;
   retentionDays: number | null; encrypted: boolean;
 };
+
+/** What one of the two access selects holds: a rule, or a tier of the supporters rule. */
+type Access<R extends string> = R | `tier:${string}`;
+const pickOf = <R extends string>(rule: R, tier: string | null): Access<R> => (tier ? `tier:${tier}` : rule);
+const tierOf = (v: string) => (v.startsWith("tier:") ? v.slice(5) : null);
+const ruleOf = <R extends string>(v: Access<R>) => (tierOf(v) ? "supporters" : v) as R;
+
+/** One access select's options: the rules, with the tiers right under "Supporters and above". */
+function ruleOptions(words: Readonly<Record<string, string>>, tiers: readonly TierName[]) {
+  return Object.keys(words).flatMap((k) => [
+    <option key={k} value={k}>{words[k]}</option>,
+    ...(k === "supporters" ? tiers.map((t) => <option key={`tier:${t.id}`} value={`tier:${t.id}`}>{tierWords(t.id, tiers)}</option>) : []),
+  ]);
+}
 
 const select = `${input} h-6 bg-surface-2`;
 const KINDS = (Object.keys(KIND_WORDS) as RoomKind[]).map((k) => ({ value: k, label: KIND_WORDS[k] }));
 
-export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCancel, onSubmit }: {
+export default function ChannelDialog({ room, places, defaultSpaceId, cap, tiers, onCancel, onSubmit }: {
   /** The channel being changed; absent for a new one. */
   room?: RoomRow;
   /** Where a new channel can go: the community itself and each category. */
@@ -33,6 +51,8 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
   defaultSpaceId: number;
   /** The install's longest keep (community.retentionCapDays; 0 = no limit). */
   cap: number;
+  /** The install's tiers, lowest first. */
+  tiers: readonly TierName[];
   onCancel: () => void;
   /** Resolves true when saved (the dialog then closes). */
   onSubmit: (v: ChannelValues) => Promise<boolean>;
@@ -42,12 +62,12 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
   const [name, setName] = useState(room?.name ?? "");
   const [topic, setTopic] = useState(room?.topic ?? "");
   const [spaceId, setSpaceId] = useState(room?.spaceId ?? defaultSpaceId);
-  const [see, setSee] = useState<SeeRule>(room?.see ?? "everyone");
-  const [post, setPost] = useState<PostRule>(room?.post ?? "everyone");
+  const [see, setSee] = useState<Access<SeeRule>>(pickOf(room?.see ?? "everyone", room?.seeTier ?? null));
+  const [post, setPost] = useState<Access<PostRule>>(pickOf(room?.post ?? "everyone", room?.postTier ?? null));
   const [forever, setForever] = useState(room ? room.retentionDays === null : defaultKeepDays("text", cap) === null);
   const [days, setDays] = useState(String(room?.retentionDays ?? defaultKeepDays("text", cap) ?? Math.min(30, keepMaxDays(cap))));
   /** The post rule chosen before Announcement took it over: going back restores it. */
-  const [postBefore, setPostBefore] = useState<PostRule | null>(null);
+  const [postBefore, setPostBefore] = useState<Access<PostRule> | null>(null);
   const [encrypted, setEncrypted] = useState(room?.encrypted ?? false);
   const [busy, setBusy] = useState(false);
 
@@ -76,7 +96,8 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
     if (!ok) return;
     setBusy(true);
     const saved = await onSubmit({
-      spaceId, kind, name: name.trim().replace(/^#+/, ""), topic: topic.trim() || null, see, post,
+      spaceId, kind, name: name.trim().replace(/^#+/, ""), topic: topic.trim() || null,
+      see: ruleOf(see), post: ruleOf(post), seeTier: tierOf(see), postTier: tierOf(post),
       retentionDays: forever ? null : dayCount, encrypted: encrypt,
     }).catch(() => false);
     setBusy(false);
@@ -84,7 +105,7 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
   }
 
   return (
-    <div role="dialog" aria-label={title} className="mt-3 rounded-lg border border-edge bg-surface-2 p-3">
+    <Inset role="dialog" aria-label={title}>
       <h3 className={h3}>{title}</h3>
       <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {isNew && (
@@ -113,14 +134,14 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
         )}
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-28 shrink-0 text-xs text-body-dim">Who can see</span>
-          <select className={select} aria-label="Who can see" value={see} onChange={(e) => setSee(e.target.value as SeeRule)}>
-            {(Object.keys(SEE_WORDS) as SeeRule[]).map((k) => <option key={k} value={k}>{SEE_WORDS[k]}</option>)}
+          <select className={select} aria-label="Who can see" value={see} onChange={(e) => setSee(e.target.value as Access<SeeRule>)}>
+            {ruleOptions(SEE_WORDS, tierChoices(tiers, room?.seeTier ?? null))}
           </select>
         </label>
         <label className="flex flex-wrap items-center gap-2">
           <span className="w-28 shrink-0 text-xs text-body-dim">Who can post</span>
-          <select className={select} aria-label="Who can post" value={post} onChange={(e) => setPost(e.target.value as PostRule)}>
-            {(Object.keys(POST_WORDS) as PostRule[]).map((k) => <option key={k} value={k}>{POST_WORDS[k]}</option>)}
+          <select className={select} aria-label="Who can post" value={post} onChange={(e) => setPost(e.target.value as Access<PostRule>)}>
+            {ruleOptions(POST_WORDS, tierChoices(tiers, room?.postTier ?? null))}
           </select>
         </label>
         <div className="flex flex-wrap items-center gap-2">
@@ -142,13 +163,13 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
           </div>
         )}
         {encrypt && (
-          <div className="rounded-md border border-edge p-2">
+          <Inset>
             <p className="text-xs text-body">Before you switch this on:</p>
             <ul data-costs className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-secondary">
               {ENCRYPTION_COSTS.map((c) => <li key={c}>{c}</li>)}
               {kind === "forum" && <li>{FORUM_ENCRYPTION_COST}</li>}
             </ul>
-          </div>
+          </Inset>
         )}
         {/* Chosen when the channel was made, for good: shown locked, not explained (task 103). */}
         {!isNew && room.encrypted && <p className="flex items-center gap-1.5 text-xs text-body" data-encrypted-locked>Encrypted <LockMark /></p>}
@@ -157,6 +178,6 @@ export default function ChannelDialog({ room, places, defaultSpaceId, cap, onCan
           <button type="submit" className={btn} disabled={!ok}>{isNew ? "Make channel" : "Save"}</button>
         </div>
       </form>
-    </div>
+    </Inset>
   );
 }

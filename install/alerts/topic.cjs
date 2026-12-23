@@ -6,7 +6,7 @@
 // decryptSecret, and one topic set takes both kinds, as stream-api's notify.js does.
 //
 // Prints NTFY_WAKE= and NTFY_QUIET= lines on stdout for the host (which keeps them root-only and
-// never prints them); exits 1 with the reason on stderr when a stored topic cannot be read.
+// never prints them), both empty while the card's switch (ops.notifyEnabled) is off; exits 1 with the reason on stderr when a stored topic cannot be read.
 
 const APP = process.env.BB_APP_DIR || '/app';
 const { Pool } = require(`${APP}/node_modules/pg`);
@@ -14,16 +14,24 @@ const { decryptSecret } = require(`${APP}/instance-config.js`);
 const { INSTANCE_KEYS, resolveInstanceValue } = require(`${APP}/instanceSchema.generated.js`);
 
 const KEYS = ['ntfy.wakeUrl', 'ntfy.quietUrl'];
+// The card's switch, as stream-api's notify.js reads it: off only when it is exactly false.
+const SWITCH = 'ops.notifyEnabled';
 
 async function main() {
   const entries = KEYS.map((k) => INSTANCE_KEYS.find((e) => e.key === k));
-  if (entries.some((e) => !e)) throw new Error('this release\'s schema lacks an alert topic key');
+  const switchEntry = INSTANCE_KEYS.find((e) => e.key === SWITCH);
+  if (!switchEntry || entries.some((e) => !e)) throw new Error('this release\'s schema lacks an alert topic key');
   const pool = new Pool({
     host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 5432), database: process.env.DB_NAME,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD, max: 1, connectionTimeoutMillis: 10_000,
   });
   const db = {};
   try {
+    const config = (await pool.query('SELECT key, value FROM site.instance_config WHERE key = $1', [SWITCH])).rows;
+    if (resolveInstanceValue(switchEntry, process.env, Object.fromEntries(config.map((r) => [r.key, r.value]))).value === false) {
+      process.stdout.write('NTFY_WAKE=\nNTFY_QUIET=\n');
+      return;
+    }
     const rows = (await pool.query('SELECT key, ciphertext FROM site.instance_secrets WHERE key = ANY($1)', [KEYS])).rows;
     if (rows.length) {
       const hex = (process.env.INSTANCE_MASTER_KEY || '').trim();

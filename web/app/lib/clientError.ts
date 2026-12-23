@@ -12,7 +12,7 @@
 
 // Explicit .ts extension so this module is directly importable by node --test
 // (the codebase already does this wherever a lib module is unit-tested).
-import { postJson } from "./http.ts";
+import { postJson, sendWithOneRetry } from "./http.ts";
 import { shouldReloadForChunkError } from "./chunkReload.ts";
 import { pageUrlFor } from "./clientErrorPolicy.ts";
 
@@ -25,7 +25,7 @@ export type ClientErrorSource =
   | "unhandledrejection"
   | "chrome-token"       // lib/chrome/chromeTokens — a registered <length> token read back as calc() text (no @property support); the dock fell back to the initial value
   | "player"             // features/player — a stall, reconnect or end the in-house player decided on (playerTelemetry.ts)
-  | "paypal";            // features/support/PayPalButton — a refused, failed or cancelled PayPal/Venmo step (paypalOutcome.ts)
+  | "paypal";            // features/support/PayPalButton, PayPalSubscribeButton — a refused, failed or cancelled PayPal/Venmo step (paypalOutcome.ts)
 
 // ── Client-side throttles ───────────────────────────────────────────────────
 // The server rate-limits by IP, but a render loop can fire hundreds of times a
@@ -130,7 +130,7 @@ export function reportClientError(
     else if (source === "paypal") paypalSentThisLoad += 1;
     else sentThisLoad += 1;
 
-    void postJson("/api/client-error", {
+    const body = {
       source,
       // Generous but bounded — the server truncates authoritatively. Sending a
       // megabyte stack from a loop helps nobody.
@@ -139,10 +139,11 @@ export function reportClientError(
       ...(digest ? { digest } : {}),
       // A PayPal outcome keeps the path only: a tip page's query can carry the amount (review S1).
       pageUrl: pageUrlFor(source, window.location?.href)?.slice(0, 500),
-    }, "POST", { keepalive: true }).catch(() => {
-      // Reporting an error must not produce one. If the sink is down, the
-      // console line that every call site still writes is what is left.
-    });
+    };
+    // Reporting an error must not produce one. If the sink is down, ONE later try (a report is
+    // retried at most once, and the per-load budgets above bound how many there are); after that,
+    // the console line that every call site still writes is what is left.
+    sendWithOneRetry(() => postJson("/api/client-error", body, "POST", { keepalive: true }));
   } catch {
     /* see the note at the top of this file */
   }

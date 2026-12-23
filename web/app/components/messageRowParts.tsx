@@ -19,7 +19,7 @@ import type { ReactionAgg, ReactionExtra } from "@/app/lib/matrixReactions";
 import { extractUrls, uniqueUrls } from "@/app/lib/textFormat";
 import { NameMark } from "@/app/components/PlatformIcon";
 import { stripReplyFallback } from "@/app/lib/stripReplyFallback";
-import { treeHrefs, treeText, treeHasEmbed, isBridgedUnfurl, type MxNode } from "@/app/lib/matrixHtml";
+import { treeHrefs, treeText, treeWithoutLeadingQuote, treeHasEmbed, type MxNode } from "@/app/lib/matrixHtml";
 import { previewCandidates } from "@/app/lib/linkPreviewLimits";
 import { MatrixHtml } from "./MatrixHtml";
 import { ReactionKey, ReactionPicker, getRecentReactions, saveRecentReaction } from "./ReactionPicker";
@@ -28,6 +28,8 @@ import { msgMenuItems, type MsgMenuCtx } from "./msgMenuItems";
 import { MessageSheet, type MessageSheetView } from "./MessageSheet";
 import { MatrixImage, MatrixFile, MatrixVideo, MatrixAudio, MatrixBridgedGif } from "./MatrixAttachments";
 import { bridgedGif } from "@/app/lib/bridgedGif";
+import { matrixGif } from "@/app/lib/matrixGif";
+import { MatrixGifBox } from "@/app/lib/chatGifs";
 import { attachmentCaption } from "@/app/lib/mediaInfo";
 import { PollStartCard } from "./PollStartCard";
 import { isPollStartType, textOf } from "@/app/lib/pollStart";
@@ -122,6 +124,12 @@ export function messageBody(a: {
     };
   }
   // A few string checks: cheap enough for every render.
+  const sent = matrixGif(dc);
+  if (sent) {
+    // A GIF sent from the site's composer: drawn from its field. The body is its address, so no card.
+    const text = renderText(sent.url, emotes);
+    return { body: <span><MatrixGifBox gif={sent} text={text} /></span>, previewUrls: [], rawBodyText: sent.url };
+  }
   const gif = bridgedGif({ msgtype: dc.msgtype, body: dc.body, format: dc.format, formatted_body: dc.formatted_body }, a.senderId);
   if (gif) {
     // A Discord GIF the bridge sent as a link: shown as the GIF. It IS the embed, so no card.
@@ -131,24 +139,30 @@ export function messageBody(a: {
     // The reply fallback is stripped STRUCTURALLY here — the sanitizer drops the
     // whole <mx-reply> element — so stripReplyFallback is not needed on this path.
     // Preview candidates are the tree's real anchors PLUS bare URLs in the
-    // rendered text (wordsToHtml escapes a bare URL as plain text, never an <a>).
+    // rendered text (wordsToHtml escapes a bare URL as plain text, never an <a>) — after a quote the
+    // message opens with: those links are someone else's (a reply's quote of a post the bridge
+    // never copied).
+    const own = treeWithoutLeadingQuote(a.htmlTree.nodes);
     return {
       body: <span><MatrixHtml nodes={a.htmlTree.nodes} truncated={a.htmlTree.truncated} emotes={emotes} /></span>,
-      previewUrls: uniqueUrls([...treeHrefs(a.htmlTree.nodes), ...extractUrls(treeText(a.htmlTree.nodes))]),
+      previewUrls: uniqueUrls([...treeHrefs(own), ...extractUrls(treeText(own))]),
       rawBodyText: treeText(a.htmlTree.nodes),
     };
   }
   const src = bodyOverride !== undefined ? bodyOverride : (dc.body as string) ?? "";
   const rawBody = a.stripReply && bodyOverride === undefined ? stripReplyFallback(src) : src;
-  return { body: <span>{renderText(rawBody, emotes)}</span>, previewUrls: extractUrls(rawBody), rawBodyText: rawBody };
+  // Cards only for the author's own links: a leading "> " quote (a reply fallback, with or without
+  // a reply relation) is someone else's.
+  return { body: <span>{renderText(rawBody, emotes)}</span>, previewUrls: extractUrls(stripReplyFallback(rawBody)), rawBodyText: rawBody };
 }
 
-/** The link cards a row draws: the message's own preview links, capped (linkPreviewLimits.ts),
- *  and none when a bridge ghost's event carries or IS Discord's unfurl — a mautrix-style embed
- *  inside the message, or the bridge's own unfurl notice. Both message rows (MatrixMessageRow,
- *  forum/ForumMessage) take their cards from here. */
-export function rowPreviewCards(previewUrls: string[], a: { fromDiscord: boolean; msgtype: unknown; htmlTree: { nodes: MxNode[] } | null }): string[] {
-  const unfurl = a.fromDiscord && !!a.htmlTree && (treeHasEmbed(a.htmlTree.nodes) || isBridgedUnfurl(a.msgtype, a.htmlTree.nodes));
+/** The link cards a row draws: the message's own preview links (never a quoted one — messageBody),
+ *  de-duplicated and capped (linkPreviewLimits.ts), and none when a bridge ghost's event carries a
+ *  mautrix-style Discord embed. The bridge's own unfurl notice (OOYE) is one <blockquote>, so it
+ *  draws none by the quote rule. Both message rows (MatrixMessageRow, forum/ForumMessage) take
+ *  their cards from here. */
+export function rowPreviewCards(previewUrls: string[], a: { fromDiscord: boolean; htmlTree: { nodes: MxNode[] } | null }): string[] {
+  const unfurl = a.fromDiscord && !!a.htmlTree && treeHasEmbed(a.htmlTree.nodes);
   return previewCandidates(previewUrls, unfurl);
 }
 
@@ -359,7 +373,6 @@ export function useRowMenus({
         <ReactionPicker
           x={reactAnchor.x}
           y={reactAnchor.y}
-          activeKeys={myKeys}
           emotes={emotes}
           onPick={(key) => toggleReaction(key)}
           onClose={() => setReactAnchor(null)}

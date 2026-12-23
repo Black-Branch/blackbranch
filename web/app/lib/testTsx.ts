@@ -24,16 +24,56 @@
 //
 // `.ts` extensions are REQUIRED on imports of this module and its callees:
 // `node --test` cannot resolve extensionless TypeScript specifiers.
+//
+// The transpiled text is kept between processes (node_modules/.cache/test-tsx, one entry per
+// .tsx, stamped with a hash of its source, TypeScript's version and the options): every render test
+// file is a process of its own, and each one transpiled the same component tree again. Measured
+// 2026-12-11: about 1.3 s of a 4.5 s render test was TypeScript, on every one of some 330 files. A
+// source, a TypeScript version or an option that differs from the stamp is transpiled anew, so the
+// code that runs is the same text either way; TypeScript itself is loaded only then.
 
 import { dom } from "./testDom.ts";
 import * as nodeModule from "node:module";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import ts from "typescript";
+import type TypeScript from "typescript";
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const EXTS = [".ts", ".tsx", ".js", ".mjs"];
+
+const requireCjs = nodeModule.createRequire(import.meta.url);
+let typescript: typeof TypeScript | null = null;
+const CACHE = path.join(WEB, "node_modules", ".cache", "test-tsx");
+const TS_VERSION = (JSON.parse(readFileSync(requireCjs.resolve("typescript/package.json"), "utf8")) as { version: string }).version;
+// The options as words, for the stamp; the enum values are read from TypeScript when it transpiles.
+const OPTIONS_STAMP = "jsx=react-jsx target=esnext module=esnext";
+
+/** A .tsx file as the JavaScript `transpileModule` makes of it, from the cache when the stamp matches. */
+function transpileTsx(file: string): string {
+  const text = readFileSync(file, "utf8");
+  const stamp = `// ${createHash("sha256").update(`${TS_VERSION}\0${OPTIONS_STAMP}\0${text}`).digest("hex")}\n`;
+  const entry = path.join(CACHE, `${createHash("sha256").update(file).digest("hex").slice(0, 32)}.js`);
+  try {
+    const kept = readFileSync(entry, "utf8");
+    if (kept.startsWith(stamp)) return kept.slice(stamp.length);
+  } catch { /* not cached yet */ }
+  typescript ??= requireCjs("typescript") as typeof TypeScript;
+  const ts = typescript;
+  const out = ts.transpileModule(text, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+  }).outputText;
+  // Written whole under a name of this process's own, then renamed: a file running beside this one
+  // reads the old entry or the new one, never half of one.
+  try {
+    mkdirSync(CACHE, { recursive: true });
+    const tmp = `${entry}.${process.pid}.tmp`;
+    writeFileSync(tmp, stamp + out);
+    renameSync(tmp, entry);
+  } catch { /* a cache that cannot be written only costs time */ }
+  return out;
+}
 
 function resolveFile(base: string): string | null {
   if (existsSync(base) && statSync(base).isFile()) return base;
@@ -98,10 +138,7 @@ registerHooks({
     // handles): nothing to run under node.
     if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
     if (!url.endsWith(".tsx")) return nextLoad(url, context);
-    const source = ts.transpileModule(readFileSync(fileURLToPath(url), "utf8"), {
-      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
-    }).outputText;
-    return { format: "module", source, shortCircuit: true };
+    return { format: "module", source: transpileTsx(fileURLToPath(url)), shortCircuit: true };
   },
 });
 
@@ -196,6 +233,40 @@ export function installRafStub(): RafStub {
     uninstall() {
       g.requestAnimationFrame = prevRaf;
       g.cancelAnimationFrame = prevCancel;
+    },
+  };
+}
+
+/** A stubbed IntersectionObserver: `show(el)` delivers "now in view" for one observed element. */
+export type IntersectionObserverStub = {
+  /** Every element observed and not yet unobserved, across all live observers. */
+  observed(): Element[];
+  /** Deliver an entering observation for `el` to every live observer watching it. */
+  show(el: Element): void;
+};
+
+/**
+ * Install a recording IntersectionObserver on globalThis (jsdom implements none, so a component
+ * that constructs one unconditionally throws in its effect). Nothing is ever "in view" until the
+ * test says so with `show`, as a scroll would.
+ */
+export function installIntersectionObserverStub(): IntersectionObserverStub {
+  type Entry = { target: Element; isIntersecting: boolean; intersectionRatio: number };
+  const live = new Set<{ cb: (e: Entry[]) => void; seen: Set<Element> }>();
+  class RecordingIntersectionObserver {
+    private readonly o: { cb: (e: Entry[]) => void; seen: Set<Element> };
+    constructor(cb: (e: Entry[]) => void) { this.o = { cb, seen: new Set() }; live.add(this.o); }
+    observe(el: Element) { this.o.seen.add(el); }
+    unobserve(el: Element) { this.o.seen.delete(el); }
+    disconnect() { this.o.seen.clear(); live.delete(this.o); }
+    takeRecords() { return []; }
+  }
+  (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = RecordingIntersectionObserver;
+  (dom.window as unknown as { IntersectionObserver: unknown }).IntersectionObserver = RecordingIntersectionObserver;
+  return {
+    observed: () => [...live].flatMap((o) => [...o.seen]),
+    show(el) {
+      for (const o of [...live]) if (o.seen.has(el)) o.cb([{ target: el, isIntersecting: true, intersectionRatio: 1 }]);
     },
   };
 }

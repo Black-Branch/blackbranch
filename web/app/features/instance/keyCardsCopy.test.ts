@@ -10,7 +10,8 @@ const src = readFileSync(join(import.meta.dirname, "KeyCards.tsx"), "utf8");
 test("read to the end (anchor)", () => {
   // Re-pinned by task 88: the card is its own component (KeyCard); KeyCards ends by drawing one per group.
   // Re-pinned by task 103: a card no longer takes the place's name (its head never hides).
-  assert.match(src, /return <KeyCard key=\{g\.id\} g=\{g\} keys=\{keys\} view=\{view\} guides=\{mine\} onChanged=\{onChanged\} note=\{note\} \/>;\s*\}\)\}\s*<\/>\s*\);\s*\}\s*$/);
+  // Re-pinned by the subtitle translation job: a card may carry a figure that is not a setting (extras).
+  assert.match(src, /return <KeyCard key=\{g\.id\} g=\{g\} keys=\{keys\} view=\{view\} guides=\{mine\} onChanged=\{onChanged\} note=\{note\} extra=\{extras\?\.\[g\.id\]\} \/>;\s*\}\)\}\s*<\/>\s*\);\s*\}\s*$/);
 });
 
 // Re-pinned by task 101 (no explainer text in the product): a locked value is its name, its value

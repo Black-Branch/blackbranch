@@ -60,7 +60,8 @@ async function federatedRefresh(refreshToken: string, tokenEndpoint: string, cli
   // tokenEndpoint is a stored, user-influenced federation value → SSRF-guarded transport, with
   // homeserverFetch's default deadline over the whole exchange INCLUDING the body read (a server
   // trickling its answer would otherwise hold this — and the request waiting on it — open
-  // indefinitely). The endpoint was bound to its homeserver's issuer at sign-in (federatedSignIn.ts).
+  // indefinitely). At sign-in the endpoint was checked against the token endpoint the account's
+  // homeserver published then (federatedSignIn.ts); it is not re-discovered here.
   const res = await homeserverFetch(tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

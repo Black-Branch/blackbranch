@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { copyFailureLogger, COPY_LOG_WINDOW_MS } from "./copyFailureLog.ts";
-import { twitchDropCode } from "./sendDelivery.ts";
+import { twitchDropCode, twitchAnswer } from "./sendDelivery.ts";
 import { stripComments } from "./testSource.ts";
 
 function harness() {
@@ -59,14 +59,17 @@ test("a transient refusal logs a name-free code from the platform and HTTP statu
 test("the Twitch and Kick senders hand the HTTP status to the route with a worded refusal", () => {
   const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
   const n = (chat.match(/if \(refusal\) return \{ ok: false, error: "refused", reason: refusal\.reason, httpStatus: res\.status \};/g) ?? []).length;
-  assert.equal(n, 2, "Twitch's and Kick's refusal branches");
+  assert.equal(n, 1, "Kick's refusal branch");
+  // Twitch's answers are judged by twitchAnswer (sendTwitch and the browser's copy alike).
+  assert.deepEqual(twitchAnswer(400, JSON.stringify({ error: "Bad Request", status: 400, message: "The message is too long." })),
+    { ok: false, error: "refused", reason: "The message is too long.", httpStatus: 400 });
 });
 
 test("a Twitch drop is logged with Twitch's drop code, always, and never its message text (P03)", () => {
   // The defect: one viewer's every Twitch copy was dropped (0/178) and the line said only
   // class=transient error=refused — no cause. The drop CODE names the cause and never a person.
   const h = harness();
-  h.log("twitch", { error: "refused", reason: "held by AutoMod", dropCode: "msg_rejected" }, 1);
+  h.log("twitch", { error: "refused", reason: "Your message could not be sent, please try again later.", dropCode: "msg_rejected" }, 1);
   h.log("twitch", { error: "refused", reason: "Your message about casey was not sent", dropCode: "unknown" }, 2);
   h.log("twitch", { error: "refused", reason: "followers-only", dropCode: "msg_followersonly" }, 3);
   assert.deepEqual(h.lines, [
@@ -102,9 +105,12 @@ test("only a documented Twitch drop code is logged as itself; any other value is
 });
 
 test("the Twitch sender hands the drop code to the route with the refusal", () => {
-  const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
-  assert.match(chat, /const dropCode = twitchDropCode\(body\);/);
-  assert.match(chat, /if \(!outcome\.sent\) return \{ ok: false, error: "refused", \.\.\.\(outcome\.reason \? \{ reason: outcome\.reason \} : \{\}\), \.\.\.\(dropCode \? \{ dropCode \} : \{\}\) \};/);
+  // twitchAnswer is how every Twitch copy's answer is judged (platformChat.ts sendTwitch, twitchCopy.ts).
+  const body = (drop_reason: unknown) => ({ data: [{ is_sent: false, drop_reason }] });
+  assert.deepEqual(twitchAnswer(200, JSON.stringify(body({ code: "msg_rejected", message: "about casey" }))),
+    { ok: false, error: "refused", reason: "about casey", dropCode: "msg_rejected" });
+  assert.deepEqual(twitchAnswer(200, JSON.stringify(body({ code: "casey" }))),
+    { ok: false, error: "refused", dropCode: "unknown" }, "an undocumented code never reaches the log as itself");
 });
 
 test("rate limit: a quota-out night is one line per platform per 10 minutes, the next one carrying the count", () => {

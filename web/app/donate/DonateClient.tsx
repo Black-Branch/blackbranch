@@ -5,13 +5,14 @@ import Link from "next/link";
 import { EmbeddedCheckoutProvider, EmbeddedCheckout } from "@stripe/react-stripe-js";
 import { useStripe, useBillingAvailability } from "@/app/lib/useStripe";
 import StripeUnavailable from "@/app/components/StripeUnavailable";
+import { Card, Notice } from "@/app/components/chrome";
 import { LoadingState } from "@/app/components/Spinner";
 import { postJson } from "@/app/lib/http";
 import { usePaymentResult } from "@/app/lib/usePaymentResult";
 import { SITE_NAME } from "@/app/lib/legal";
 import { pointsForCents } from "@/app/lib/coins";
 import { currencyName, currencyOnItsWay } from "@/app/lib/currency";
-import { TipForm, type TipDraft, checkoutRequestFor } from "@/app/features/support";
+import { TipForm, type TipDraft, checkoutRequestFor, heldSentence, type PaypalHeld } from "@/app/features/support";
 
 // The standalone /donate page's client half — an address you can paste in
 // chat. Renders the shared TipForm directly, through the support feature's
@@ -89,6 +90,8 @@ export function DonateClient({
   // continuous syncing — one write on submit, one read on remount. Never
   // cleared afterwards, on the decline path OR the success path.
   const [draft, setDraft] = useState<TipDraft | null>(null);
+  // PayPal accepted the tip but holds the money (task 124): the done view says so instead of thanks.
+  const [held, setHeld] = useState<PaypalHeld | null>(null);
   // R6: the decline banner must render OUTSIDE the Stripe iframe — it is
   // invisible from inside the frame, which was the whole point of the work
   // that added it. Wired exactly as SupportContent.tsx wires it.
@@ -139,7 +142,7 @@ export function DonateClient({
   const options = useMemo(
     () => ({
       clientSecret: clientSecret ?? undefined,
-      onComplete: () => setView("done"),
+      onComplete: () => { setHeld(null); setView("done"); },
     }),
     [clientSecret],
   );
@@ -180,10 +183,10 @@ export function DonateClient({
             ← Change amount
           </button>
           {declined && (
-            <div className="flex flex-col gap-1 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <Notice tone="warn">
               <p className="text-sm text-body">{declined.title}</p>
-              <p className="text-xs text-secondary">{declined.body}</p>
-            </div>
+              <p className="mt-1 text-xs text-secondary">{declined.body}</p>
+            </Notice>
           )}
           {stripeStatus === "failed" || stripeStatus === "retrying" ? (
             <StripeUnavailable onRetry={retryStripe} retrying={stripeStatus === "retrying"} />
@@ -198,13 +201,14 @@ export function DonateClient({
           )}
         </div>
       ) : view === "done" ? (
-        <div className="flex flex-col items-center gap-3 rounded-xl border border-raised bg-panel/60 py-8 text-center">
+        <Card>
+        <div className="flex flex-col items-center gap-3 py-4 text-center">
           <span className="text-3xl">♥</span>
-          <p className="text-sm text-body">{draft && !draft.announce ? "Purchase complete — thank you!" : "Thank you for the support!"}</p>
+          <p className="text-sm text-body">{held ? heldSentence(held) : draft && !draft.announce ? "Purchase complete — thank you!" : "Thank you for the support!"}</p>
           {/* Only for a signed-in tipper — crediting points needs a matrix_id,
               and "on its way" (not "landed"): the webhook credits it, usually
               within seconds, but this view never claims it already has. */}
-          {signedIn && draft && (
+          {signedIn && draft && !held && (
             <p className="text-xs text-secondary">
               {currencyOnItsWay(pointsForCents(Math.round(draft.amount * 100)))}
             </p>
@@ -216,12 +220,13 @@ export function DonateClient({
             {draft && !draft.announce ? "Back" : "Send another tip"}
           </button>
         </div>
+        </Card>
       ) : !configured ? (
         // After the checkout and done views, on purpose: a switch read while a
         // payment is open must not pull the box out from under it.
         <p className="text-sm text-amber-400/80">Billing isn’t configured on the server yet.</p>
       ) : (
-        <section className="rounded-xl border border-raised bg-panel/60 p-4">
+        <Card>
           <TipForm
             busy={busy}
             signedIn={signedIn}
@@ -233,9 +238,9 @@ export function DonateClient({
             onSubmit={startCheckout}
             paypalClientId={paypalClientId}
             cardAvailable={stripeOn}
-            onPaypalCaptured={(d) => { setDraft(d); setView("done"); }}
+            onPaypalCaptured={(d, h) => { setDraft(d); setHeld(h); setView("done"); }}
           />
-        </section>
+        </Card>
       )}
 
       {/* Stripe's payment box only — PayPal shows its own currency choice. A money line (task 105

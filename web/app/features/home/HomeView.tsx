@@ -202,7 +202,7 @@ export function HomeView({
         // Folding: the body leaves first (short, accelerating), then the card closes and the cards
         // below glide up. Opening: the card opens and the body enters (Widget.tsx).
         if (p.folded) go();
-        else exitThen(from?.closest("[data-widget]")?.querySelector(":scope > [data-card-body]"), go);
+        else exitThen(from?.closest("[data-widget]")?.querySelector("[data-card-body]"), go);
       },
     };
   };
@@ -220,7 +220,7 @@ export function HomeView({
       case "status":
         return <StatusWidget status={data?.status ?? null} lastStream={data?.lastStream ?? null} loading={busy} onWatchCommunity={onWatchCommunity} nowMs={now} next={on("n")} community={on("c")} />;
       case "threads":
-        return <ThreadsWidget threads={data?.threads ?? null} loading={busy} nowMs={now} count={lines} details={on("d")} />;
+        return <ThreadsWidget threads={data?.threads ?? null} loading={busy} nowMs={now} count={lines} details={on("d")} pictures={on("p")} />;
       case "news":
         return <NewsWidget news={data?.news ?? null} loading={busy} onOpenNews={onOpenNews} nowMs={now} count={lines} pictures={on("p")} details={on("d")} />;
       case "vods":

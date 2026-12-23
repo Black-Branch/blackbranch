@@ -19,7 +19,7 @@
 //   • A member Patreon no longer has → ended.
 // The site tier comes ONLY from the streamer's map (`patreon.tierMap`: Patreon tier id → site tier);
 // a tier the map does not name gives nothing, so an empty map — the default — gives no perks at all.
-import { TIERS, highestTier, type TierSlug } from "../tiers.ts";
+import { highestTier, isTierId, type TierSlug } from "../tiers.ts";
 import type { NormalStatus, Observation } from "./types.ts";
 
 /** A Patreon member as patreonApi.ts parses it (JSON:API → these fields; nothing else is kept). */
@@ -79,8 +79,8 @@ export function parsePatreonTierMap(raw: unknown): PatreonTierMap {
   if (entries.length > MAX_TIERS) return {};
   const out: PatreonTierMap = {};
   for (const [id, slug] of entries) {
-    if (!TIER_ID.test(id) || typeof slug !== "string" || !Object.hasOwn(TIERS, slug)) continue;
-    out[id] = slug as TierSlug;
+    if (!TIER_ID.test(id) || !isTierId(slug)) continue;
+    out[id] = slug;
   }
   return out;
 }

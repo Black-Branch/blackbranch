@@ -12,7 +12,7 @@ import { Bar, Sections } from "@/app/components/chrome";
 import { FloatingPicker } from "@/app/components/FloatingPicker";
 import { CHROME_TOP_H, readChromePx } from "@/app/lib/chrome/chromeTokens";
 import {
-  readDockTab, writeDockTab, dockShown, contentAvail,
+  readDockTab, writeDockTab, dockVisible, contentAvail,
 } from "@/app/lib/dockState";
 import {
   clampOpen, openAfterClose, armFlagKey, isPinnedTab, isSiteTabKey, type SiteTabKey,
@@ -24,8 +24,8 @@ import { useTabLayout, tabHostFor, OPEN_NEWS_STORY_EVENT } from "@/app/lib/useTa
 import { OPEN_FORUM_THREAD_EVENT, readThreadDetail, type ThreadRef } from "@/app/lib/forumLinks";
 import { OPEN_STREAM_TAB_EVENT } from "@/app/lib/streamTabLink";
 import { claimEvent } from "@/app/lib/claimableEvent";
-import { viewForHeight } from "@/app/lib/feedMode";
-import { useFeedResize } from "@/app/lib/useFeedResize";
+import { viewForHeight, type FeedView } from "@/app/lib/feedMode";
+import { useVideoHeight } from "@/app/lib/useVideoHeight";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { type Vod } from "@/app/lib/vods";
 import type { HomePayload } from "@/app/lib/homePayload";
@@ -35,10 +35,10 @@ import type { RssItem } from "@/app/lib/rssServer";
 // Its CONTENT sits directly on the site background (no surface of its own);
 // its tab row is a band Bar, so the Console shade runs across the row.
 // Three states:
-// - FADED: a space outcome. Open with no room for content → the WHOLE dock
-//   fades, tabs included (a tab row you can't open anything under is noise);
-//   collapsed with no room for even the row → same. Everything stays mounted
-//   at opacity 0 so the transition runs both ways; content gets active=false.
+// - FADED: a space outcome. No room for the tab row → the WHOLE dock fades;
+//   room for the row but not for the open tab's first line → the row shows
+//   alone and the content fades. Everything stays mounted at opacity 0 so the
+//   transition runs both ways; hidden content gets active=false.
 // - COLLAPSED: a user choice. Tab row only — the content is UNMOUNTED (after
 //   its pull-up exit animation), so e.g. useRssFeed's poll cannot run. The
 //   Sections strip shows nothing selected then (`value` null: no hole, no cap).
@@ -128,7 +128,7 @@ export default function BottomDock({
     ...shownIn(layout, "side", ready).filter(isSiteTabKey).map((k) => ({ key: k, label: `${tabLabel(k)} (from the side panel)` })),
   ];
 
-  // The user's choice, device-local (same mechanism as feed_manual_h). "" is
+  // The user's choice, device-local (localStorage). "" is
   // collapsed; unknown keys fall back to the default (dockState.ts says why),
   // then clamp to a tab that is actually shown (x-ing the open tab, or a
   // stored choice for a tab since un-armed, must not render an orphan pane).
@@ -237,51 +237,50 @@ export default function BottomDock({
   const [pickerOpen, setPickerOpen] = useState(false);
   const plusRef = useRef<HTMLSpanElement>(null);
 
-  // Drag-to-fill handle between the video and the dock — unchanged mechanism,
-  // still writing --feed-height on the video column (useFeedResize).
-  const { feedResizeHandlers } = useFeedResize(videoColRef);
+  // The video's bottom edge: the handle at the top of this block sets the video's height
+  // (useVideoHeight); this block takes whatever the video leaves.
+  const { videoHeightHandlers } = useVideoHeight(videoColRef);
 
   // Space measurement. `leftover` is this block's own height (flex-1 in the
   // video column, so its size is what the video leaves over — no feedback loop
-  // with what the dock renders). `tabRowPx` is the TOKEN the row's Bar is
+  // with what the dock renders). The row's height is the TOKEN its Bar is
   // exactly as tall as (--chrome-top-h), read back resolved; it changes only
   // with the Tab-size slider / zoom, and when it does the body — the flex-1
   // box under the bar — resizes, which is what re-runs the read.
+  // Only the OUTCOMES are state (does the row fit; News's view): while the video's edge is
+  // dragged the leftover changes every frame, and a state per pixel was a React commit per
+  // frame. An unchanged outcome sets nothing new, so React renders nothing.
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [leftoverPx, setLeftoverPx] = useState(0);
-  const [tabRowPx, setTabRowPx] = useState(0);
+  const [rowFits, setRowFits] = useState(false);
+  const [view, setView] = useState<FeedView>("hidden");
   useEffect(() => {
     const root = rootRef.current;
     const body = bodyRef.current;
     if (!root || !body) return;
     const measure = () => {
-      setLeftoverPx(root.clientHeight);
-      setTabRowPx(readChromePx(root, CHROME_TOP_H));
+      const leftover = root.clientHeight;
+      // A parked row takes no height from the content (Review Focus 3).
+      const rowPx = barsOverlay ? 0 : readChromePx(root, CHROME_TOP_H);
+      setRowFits(dockVisible(leftover, rowPx));
+      setView(viewForHeight(contentAvail(leftover, rowPx)));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(root);
     ro.observe(body);
     return () => ro.disconnect();
-  }, []);
+  }, [barsOverlay]);
 
-  // A parked row takes no height from the content (Review Focus 3).
-  const rowPx = barsOverlay ? 0 : tabRowPx;
-  const avail = contentAvail(leftoverPx, rowPx);
-
-  // News's three-way render (list / ticker / hidden) — viewForHeight and its
-  // constants keep their exact current meaning; only the input changed, from
-  // the raw leftover to contentAvail. The 30px floor doubles as every tab's
-  // content fade threshold, and (via dockShown) as the whole dock's: when the
-  // content can't show, the tabs fade with it.
-  const view = viewForHeight(avail);
-  const visible = dockShown(openTab, leftoverPx, rowPx, view === "hidden");
+  // The tab row shows alone whenever it fits; the open tab's content shows only with room for
+  // its first line (viewForHeight's 30px floor, which also picks News's ticker or list).
+  const visible = rowFits;
+  const contentShown = view !== "hidden";
   // The last non-hidden view — kept so the content stays rendered while it
   // fades (mounted across hidden↔shown so opacity animates both directions).
   const [displayView, setDisplayView] = useState<"ticker" | "list">("ticker");
   if (view !== "hidden" && view !== displayView) setDisplayView(view);
-  const contentActive = visible && openTab !== null;
+  const contentActive = visible && contentShown && openTab !== null;
 
   return (
     <div ref={rootRef} className="relative flex-1 min-h-0 overflow-hidden">
@@ -292,7 +291,7 @@ export default function BottomDock({
           the bar would paint over the handle and the split could not be
           dragged. The handle takes the top 12px of the row in both states. */}
       <div
-        {...feedResizeHandlers}
+        {...videoHeightHandlers}
         title="Drag to resize"
         className="group/fdrag absolute top-0 inset-x-0 h-3 z-40 flex items-start justify-center pt-0.5 cursor-row-resize touch-none"
       >
@@ -377,7 +376,9 @@ export default function BottomDock({
             is shaded now. Tab content renders BARE inside it: the tab already
             names the pane, so per-component headers are chrome for the OTHER
             hosts (player slot, mobile chat), not here. */}
-        <div ref={bodyRef} className="flex-1 min-h-0 flex flex-col">
+        <div ref={bodyRef} className={`flex-1 min-h-0 flex flex-col transition-opacity duration-(--anim-slow) anim-ease ${
+          contentShown ? "opacity-100" : "opacity-0 pointer-events-none"
+        }`}>
           {shownTab !== null && (
             <div
               className={`flex-1 min-h-0 overflow-hidden ${

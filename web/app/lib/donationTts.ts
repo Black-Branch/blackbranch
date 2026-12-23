@@ -21,8 +21,3 @@ export function donationTtsChars(usd: number): number {
   for (const t of TIERS) if (usd >= t.minUsd) return t.chars;
   return smallest;
 }
-
-/** The sentence the form shows under the message box. */
-export function donationTtsLine(usd: number): string {
-  return `Reads up to ${donationTtsChars(usd)} characters on stream`;
-}

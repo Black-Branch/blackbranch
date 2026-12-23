@@ -1,15 +1,17 @@
 // Every Admin Panel address: `/admin?at=<id>`, where the id names a PLACE (its own id in
-// adminLayout's SUBS), a CARD (its KeyGroup id) or a SETTING (its key — the `data-key` on its row).
-// None of the three says where the thing sits, so when the regroup moves a card to another place,
-// its links still open it: the place is looked up here, from the layout, every time.
-// The old `/admin/<section>?sub=<sub>` links keep working beside it (adminItemFor).
+// adminLayout's PLACES), a CARD (its KeyGroup id) or a SETTING (its key — the `data-key` on its row).
+// None of the three says where the thing sits, so when a card moves to another place, its links
+// still open it: the place is looked up here, from the layout, every time. A place id that is gone
+// opens the place that holds its content now, and the old `/admin/<section>?sub=<sub>` links keep
+// working beside it (adminMoves.ts, through legacyAddress).
 //
 // Pure, so the tests can walk every card. An address never carries a value, and it resolves only
 // to what this install shows: a key that is not installed, or an owner-only card on an install
 // without the owner plugin, is not found (and says so) rather than opening a place that hides it.
 
 import { INSTANCE_KEYS } from "../../lib/instanceSchema.generated.mjs";
-import { KEY_GROUPS, PLACE_ALIASES, adminRail, adminItemFor, type AdminRailItem, type KeyGroup } from "./adminLayout.ts";
+import { KEY_GROUPS, adminRail, type AdminRailItem, type KeyGroup } from "./adminLayout.ts";
+import { placeAlias } from "./adminMoves.ts";
 
 /** What an address opens: a place, and the card and setting on it to bring into view. */
 export type AdminTarget = {
@@ -47,11 +49,11 @@ export function resolveAdminAddress(at: string, rail: readonly AdminRailItem[] =
   if (!isAddress(at)) return null;
   const installed = opts.installed ?? (() => true);
   const ownerPlugin = opts.ownerPlugin ?? true;
-  const placeOf = (g: KeyGroup) => rail.find((x) => x.section === g.section && x.sub === g.sub) ?? null;
+  const placeOf = (g: KeyGroup) => rail.find((x) => x.id === g.place) ?? null;
   const shows = (g: KeyGroup) => (ownerPlugin || !g.ownerOnly) && g.keys.some(installed);
 
-  // A place folded into another keeps its old address (PLACE_ALIASES).
-  const place = rail.find((x) => x.address === (PLACE_ALIASES[at] ?? at));
+  // A place that is gone keeps its old address (adminMoves.ts).
+  const place = rail.find((x) => x.id === placeAlias(at));
   if (place) return { item: place, card: null, key: null, shownWhen: null };
 
   const card = KEY_GROUPS.find((g) => g.id === at);
@@ -72,15 +74,10 @@ export function resolveAdminAddress(at: string, rail: readonly AdminRailItem[] =
   // A key with a page of its own: that page (it has no row to mark).
   if (info.surface === "ai" || info.surface === "rig") {
     const id = SURFACE_PLACE[info.surface === "rig" ? "rig" : at.split(".")[0] ?? ""] ?? "models";
-    const item = rail.find((x) => x.address === id);
+    const item = rail.find((x) => x.id === id);
     return item ? { item, card: null, key: null, shownWhen: null } : null;
   }
   return null;
-}
-
-/** An old `/admin/<section>?sub=<sub>` link, as the address of the place it opens. */
-export function legacyAddress(rail: readonly AdminRailItem[], section: AdminRailItem["section"], sub: string | null | undefined): string {
-  return adminItemFor(rail, section, sub).address;
 }
 
 /** Every address this install's panel answers: each place, each card shown, each setting on one.
@@ -90,5 +87,5 @@ export function allAddresses(rail: readonly AdminRailItem[] = adminRail(), opts:
   const installed = opts.installed ?? (() => true);
   const ownerPlugin = opts.ownerPlugin ?? true;
   const cards = KEY_GROUPS.filter((g) => (ownerPlugin || !g.ownerOnly) && g.keys.some(installed));
-  return [...rail.map((x) => x.address), ...cards.map((g) => g.id), ...cards.flatMap((g) => g.keys.filter(installed))];
+  return [...rail.map((x) => x.id), ...cards.map((g) => g.id), ...cards.flatMap((g) => g.keys.filter(installed))];
 }

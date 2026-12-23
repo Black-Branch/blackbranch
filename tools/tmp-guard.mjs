@@ -40,6 +40,10 @@ for (const name of readdirSync(base)) {
 }
 
 const dir = mkdtempSync(path.join(base, `${PREFIX}${process.pid}-`));
+// The suite runs with the file mode mask a server runs with (022), never the one of the shell that
+// started it: a shell with 002 made the install tests' stand-in folders group-writable, which the host
+// command rightly refuses, and 78 tests failed on that machine alone.
+process.umask(0o022);
 const child = spawn(cmd, args, {
   stdio: "inherit",
   env: { ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir, NODE_DISABLE_COMPILE_CACHE: "1" },

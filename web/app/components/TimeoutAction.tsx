@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { TIMEOUT_CHOICES, TIMEOUT_REASON_MAX } from "@/app/lib/community/timeoutChoices";
+import { Inset } from "@/app/components/chrome";
 
 // The member card's Timeout (spec 2026-10-23 §4.11): one length from the fixed list, a reason, then a
 // plain confirm. The site writes the timeout; every community channel follows it.
@@ -56,7 +57,8 @@ export function TimeoutAction({ userId, onOpen }: Props) {
   }
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-md bg-surface-2 p-2">
+    <Inset>
+    <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap gap-1" role="group" aria-label="How long">
         {TIMEOUT_CHOICES.map((c) => (
           <button key={c.minutes} type="button" aria-pressed={c.minutes === minutes} onClick={() => setMinutes(c.minutes)}
@@ -82,5 +84,6 @@ export function TimeoutAction({ userId, onOpen }: Props) {
       </div>
       {said && <p role="status" className="text-2xs text-body-dim">{said}</p>}
     </div>
+    </Inset>
   );
 }

@@ -21,10 +21,22 @@ export const POST_WORDS: Readonly<Record<PostRule, string>> = {
 
 export const KIND_WORDS: Readonly<Record<RoomKind, string>> = { text: "Text", announcement: "Announcement", forum: "Forum" };
 
+/** A tier as the Community page names it (the feed of tiers, lowest first). `rooms`: carries the
+ *  Tier rooms perk. */
+export type TierName = { id: string; name: string; rooms: boolean };
+
+/** "Gold and above", for a rule that names a tier. */
+export const tierWords = (tier: string, tiers: readonly TierName[]) => `${tiers.find((t) => t.id === tier)?.name ?? "Unknown tier"} and above`;
+
 /** "Who can see: … · Who can post: …" */
-export function rulesSentence(r: { see: SeeRule; post: PostRule }): string {
-  return `Who can see: ${SEE_WORDS[r.see]} · Who can post: ${POST_WORDS[r.post]}`;
+export function rulesSentence(r: { see: SeeRule; post: PostRule; seeTier?: string | null; postTier?: string | null }, tiers: readonly TierName[] = []): string {
+  return `Who can see: ${r.seeTier ? tierWords(r.seeTier, tiers) : SEE_WORDS[r.see]} · Who can post: ${r.postTier ? tierWords(r.postTier, tiers) : POST_WORDS[r.post]}`;
 }
+
+/** The tiers a channel's rule can name: every one above the lowest that carries the Tier rooms perk
+ *  (none with one tier), and the one it names now. */
+export const tierChoices = (tiers: readonly TierName[], now: string | null): TierName[] =>
+  tiers.filter((t, i) => (i > 0 && t.rooms) || t.id === now);
 
 /** The ten-year ceiling a channel's days stay under when the install has no cap (the v165 CHECK). */
 const KEEP_CEILING_DAYS = 3650;

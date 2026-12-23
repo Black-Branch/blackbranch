@@ -3,25 +3,31 @@
 // event the route kept while an update had the front door closed through exactly this path — never a
 // second one. Every import of this file is pinned (subStatusWiring.test.ts): the route, after
 // constructEvent, and the replay, which applies only lines the route kept after constructEvent.
-import { tierByPriceId, isActiveStatus, TIERS } from "@/app/lib/tiers";
-import { invalidateTier } from "@/app/lib/entitlements";
-import { syncSubscriberBadge } from "@/app/lib/billingServer";
-import { paidSubscriptionCard, syncSubscriptionState } from "@/app/lib/subscriptionSync";
-import { recordGift } from "@/app/lib/giftServer";
-import { recordCoinPurchase } from "@/app/lib/coinsServer";
-import { notifyBadgesChanged } from "@/app/lib/streamApi";
-import { handlePaymentFailed, handleRefund, handleDispute, handleInvoicePaymentFailed } from "@/app/lib/paymentEventHandlers";
-import { reverseStripeSupport } from "@/app/lib/paymentReversalsLedger";
+// Relative imports, so stripeWebhookApply.db.test.ts runs this very path under plain node --test.
+import { tierByPriceId, isActiveStatus, tierHasPerk } from "./tiers.ts";
+import { invalidateTier } from "./entitlements.ts";
+import { syncSubscriberBadge } from "./billingServer.ts";
+import { paidSubscriptionCard, syncSubscriptionState } from "./subscriptionSync.ts";
+import { recordGift } from "./giftServer.ts";
+import { recordCoinPurchase } from "./coinsServer.ts";
+import { notifyBadgesChanged } from "./streamApi.ts";
+import { handlePaymentFailed, handleRefund, handleDispute, handleInvoicePaymentFailed, recordUnmatchedSession, unmatchedSession } from "./paymentEventHandlers.ts";
+import { reverseStripeSupport } from "./paymentReversalsLedger.ts";
 // A card payment's support-ledger credit is OWED until stream-api takes it (task 96): written
 // before Stripe is answered, re-sent by a redelivery or the sweep with the same Stripe-derived
 // spendId, which stream-api's ledger dedups on for ever.
-import { creditPaidInvoice } from "@/app/lib/paidInvoiceCredit";
-import { recordDonation } from "@/app/lib/donationRecorder";
+import { creditPaidInvoice } from "./paidInvoiceCredit.ts";
+import { recordDonation } from "./donationRecorder.ts";
+import { getStripe } from "./stripe.ts";
+import { freshStripeEvent } from "./stripeFreshEvent.ts";
 import type Stripe from "stripe";
 
 
-/** Apply one verified Stripe event. Throws on a failure the route answers 500 (Stripe retries). */
-export async function applyStripeEvent(event: Stripe.Event): Promise<void> {
+/** Apply one verified Stripe event. Throws on a failure the route answers 500 (Stripe retries).
+ *  The event is a trigger: its object is read from Stripe first (stripeFreshEvent.ts), and every
+ *  case below decides on what Stripe holds now, never on the event's copy. */
+export async function applyStripeEvent(received: Stripe.Event): Promise<void> {
+  const event = await freshStripeEvent(getStripe, received);
   switch (event.type) {
     case "customer.subscription.created":
     case "customer.subscription.updated":
@@ -113,7 +119,10 @@ export async function applyStripeEvent(event: Stripe.Event): Promise<void> {
 // `created` (unix seconds) — when it was paid, for a late credit's quiet.
 async function recordPaymentSession(cs: Stripe.Checkout.Session, eventAt: number) {
   const paidAt = new Date(eventAt * 1000);
-  if (cs.metadata?.kind === "gift") await recordGift(cs, paidAt);
+  // Paid, but for nobody the site can name (a points purchase with no account, a direct gift with no
+  // recipient): kept as one durable row the owner sees in Admin Panel › Payments, and nothing granted.
+  if (unmatchedSession(cs)) await recordUnmatchedSession(cs, paidAt);
+  else if (cs.metadata?.kind === "gift") await recordGift(cs, paidAt);
   else if (cs.metadata?.kind === "coin_purchase") await recordCoinPurchase(cs);
   // A one-time donation (donationRecorder.ts): the site currency for the tip first, then the
   // donations row and the credit it owes in one transaction, then the credit's delivery.
@@ -128,7 +137,8 @@ async function recordPaymentSession(cs: Stripe.Checkout.Session, eventAt: number
 // credit is owed (ledgerCredits.ts) before Stripe is answered: a stream-api that
 // cannot take it now is sent it again by the sweep.
 async function recordPaidInvoice(inv: Stripe.Invoice, eventAt: number) {
-  const card = await paidSubscriptionCard(inv);
+  // No card for a month that matches no account: paidInvoiceCard keeps it unclaimed instead.
+  const card = await paidSubscriptionCard(inv, eventAt);
   if (!card) return;
   const tier = tierByPriceId(card.priceId);
   const paidSec = inv.status_transitions?.paid_at ?? eventAt;
@@ -152,10 +162,10 @@ async function syncSubscription(ref: Pick<Stripe.Subscription, "id">, eventAt: n
   // Perk: keep the Subscriber badge in lockstep with entitlement. Active +
   // tier grants badge → ensure assignment; otherwise revoke it. A trial is not
   // a payment and earns no badge (subscriptions/entitlement.ts).
-  const entitled = state.status !== "trialing" && isActiveStatus(state.status) && Boolean(effectiveTier && TIERS[effectiveTier].perks.badge);
+  const entitled = state.status !== "trialing" && isActiveStatus(state.status) && tierHasPerk(effectiveTier, "badge");
+  // Drop the cached tier first: chat perks reflect the change without TTL lag, and the badge
+  // granted is the one of the tier the person holds now (billingServer.ts).
+  invalidateTier(matrixId);
   await syncSubscriberBadge(matrixId, entitled);
   void notifyBadgesChanged();
-
-  // Drop the cached tier so chat perks reflect the change without TTL lag.
-  invalidateTier(matrixId);
 }

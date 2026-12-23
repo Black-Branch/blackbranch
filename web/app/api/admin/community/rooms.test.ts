@@ -31,7 +31,7 @@ function harness(answer: Answer = () => undefined, ask: CommunityDeps["ask"] = a
   const deps: CommunityDeps = {
     pool: { query: query as never, connect: async () => ({ query: query as never, release: () => { released++; } }) },
     ask: async () => { asked.push(calls.length); return ask(); },
-    retentionCapDays: () => 365,
+    retentionCapDays: () => 365, tiers: () => [],
     log: { log: () => {}, error: () => {} },
   };
   return { deps, calls, asked, released: () => released };
@@ -70,8 +70,8 @@ test("POST rooms inserts and requests community-reconcile", async () => {
   const sqls = h.calls.map((c) => c.sql);
   const ins = h.calls.find((c) => /INSERT INTO site\.community_rooms/.test(c.sql))!;
   assert.ok(ins, "the row is inserted");
-  // space, kind, name, topic, icon, order (after the last), see, post, days, encrypted, published, archived
-  assert.deepEqual(ins.params, [3, "text", "lobby", null, null, "a2", "everyone", "everyone", 30, false, true, false]);
+  // space, kind, name, topic, icon, order (after the last), see, post, days, encrypted, published, archived, the two tiers
+  assert.deepEqual(ins.params, [3, "text", "lobby", null, null, "a2", "everyone", "everyone", 30, false, true, false, null, null]);
   assert.ok(sqls.indexOf("BEGIN") < sqls.findIndex((s) => /INSERT/.test(s)) && sqls.findIndex((s) => /INSERT/.test(s)) < sqls.indexOf("COMMIT"),
     "inside one transaction");
   assert.deepEqual(h.asked, [h.calls.length], "the host is asked once, after the commit");
@@ -112,7 +112,7 @@ const ROOM_ROW = {
   id: 41, spaceId: 3, kind: "text", name: "lobby", topic: null, avatarMxc: null, orderKey: "a2", see: "everyone", post: "everyone",
   retentionDays: 30, encrypted: false, published: true, archived: false, matrixRoomId: null, discordChannelId: null,
 };
-const roomAnswer = (row: object | null = ROOM_ROW): Answer => (sql) => {
+const roomAnswer = (row: object | null = ROOM_ROW) => (sql: string): object[] | undefined => {
   if (/FROM site\.community_rooms WHERE id = \$1 FOR UPDATE/.test(sql)) return row ? [row] : [];
   if (/FROM site\.community_spaces WHERE id = \$1 FOR UPDATE/.test(sql)) return [{ id: 3, kind: "category" }];
   if (/^\s*UPDATE site\.community_rooms/.test(sql)) return [{ id: 41 }];
@@ -227,7 +227,7 @@ test("DELETE rooms with the typed name removes a channel the server never made",
 
 test("DELETE rooms waits while a run is in progress (it may be making that very room)", async () => {
   const now = Date.parse("2026-10-23T12:00:00Z");
-  const runs = (rows: object[]): Answer => (sql, p) => (/FROM site\.community_runs/.test(sql) ? rows : roomAnswer()(sql, p));
+  const runs = (rows: object[]): Answer => (sql) => (/FROM site\.community_runs/.test(sql) ? rows : roomAnswer()(sql));
   const cases: { what: string; rows: object[]; host: { ok: boolean; at: string; message: string } | null; refused: boolean }[] = [
     { what: "the last run has not finished", rows: [{ finished_at: null, started_at: "2026-10-23T11:59:00Z" }], host: null, refused: true },
     // A run posts its row when it starts (two-phase); one unfinished for longer than the unit may run

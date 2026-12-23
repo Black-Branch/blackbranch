@@ -178,10 +178,13 @@ test("restart: a fresh session (reload) tries the link once again — a reconnec
 
 test("the three senders answer a missing token by asking whether the link was refused", () => {
   const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
-  for (const p of ["twitch", "kick", "youtube"]) {
+  // Twitch's request (the server's and the one handed to the browser) is built in twitchSend.ts.
+  const twitch = stripComments(readFileSync(new URL("./twitchSend.ts", import.meta.url), "utf8"));
+  for (const [p, src] of [["twitch", twitch], ["kick", chat], ["youtube", chat]] as const) {
     const re = new RegExp(`const token = await getAccessToken\\(matrixId, "${p}", acct\\.accountId\\);\\s*if \\(!token\\) return \\{ ok: false, \\.\\.\\.noTokenFailure\\(\\(await linkedAccounts\\(matrixId, "${p}"\\)\\)\\[0\\]\\) \\};`);
-    assert.match(chat, re, `${p}: a refused link must not read as "not linked"`);
+    assert.match(src, re, `${p}: a refused link must not read as "not linked"`);
   }
-  // END anchor: the scan read the whole file.
+  // END anchor: the scan read the whole of each file.
   assert.match(chat.trimEnd(), /\n\}$/);
+  assert.match(twitch.trimEnd(), /\n\}$/);
 });

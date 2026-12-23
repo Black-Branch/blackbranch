@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { CAPABILITIES, type PlayerCapabilities } from "./playerAdapter.ts";
 
 const FIELDS: (keyof PlayerCapabilities)[] = [
-  "volume", "liveEdge", "latency", "quality", "blockedEvent", "errorDetail",
+  "volume", "mute", "liveEdge", "latency", "quality", "blockedEvent", "errorDetail",
 ];
 
 test("every source declares every capability — a missing one must not read as false", () => {
@@ -38,4 +38,14 @@ test("Twitch does expose a real latency figure", () => {
 
 test("YouTube's lever is a seek", () => {
   assert.equal(CAPABILITIES.youtube.liveEdge, "seek");
+});
+
+test("PeerTube plays recordings only: no live edge to chase and no latency figure; its mute is not readable", () => {
+  assert.deepEqual(CAPABILITIES.peertube, {
+    volume: true, mute: false, liveEdge: "none", latency: false, quality: true, blockedEvent: false, errorDetail: false,
+  });
+});
+
+test("the table names exactly the three sources", () => {
+  assert.deepEqual(Object.keys(CAPABILITIES).sort(), ["peertube", "twitch", "youtube"]);
 });

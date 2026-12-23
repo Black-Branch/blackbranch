@@ -12,7 +12,8 @@ import { useState } from "react";
 import { postJson } from "@/app/lib/http";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
-import { card, h2, btn, chip } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { btn, chip } from "./parts";
 
 type Slice = { id: string; fresh: number; prev: number; kept: "fresh" | "last-good" };
 
@@ -32,8 +33,8 @@ const SETS: readonly { id: string; group: Group; short: string; needs: string | 
 ];
 const GROUPS: readonly { id: Group; label: string; place: string | null; setOn: string | null }[] = [
   { id: "global", label: "Global sets", place: null, setOn: null },
-  { id: "twitch", label: "Your Twitch channel", place: "platforms/twitch", setOn: "Set on Twitch" },
-  { id: "kick", label: "Your Kick channel", place: "platforms/kick", setOn: "Set on Kick" },
+  { id: "twitch", label: "Your Twitch channel", place: "twitch", setOn: "Set on Twitch" },
+  { id: "kick", label: "Your Kick channel", place: "kick", setOn: "Set on Kick" },
 ];
 
 function held(view: InstanceView, key: string): string {
@@ -64,15 +65,11 @@ export default function EmotesPanel({ inst, note, go }: {
 
   return (
     <>
-      <section className={card} aria-label="Emote sets">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <h2 className={h2}>Emote sets</h2>
-          <span className="flex gap-2">
-            <button type="button" className={btn} disabled={busy} onClick={() => void ask("check")} data-emotes-check>Check</button>
-            <button type="button" className={btn} disabled={busy} onClick={() => void ask("refresh")} data-emotes-refresh>Refresh now</button>
-          </span>
-        </div>
-        <ul className="mt-2">
+      <Card title="Emote sets" aria-label="Emote sets" action={<>
+        <button type="button" className={btn} disabled={busy} onClick={() => void ask("check")} data-emotes-check>Check</button>
+        <button type="button" className={btn} disabled={busy} onClick={() => void ask("refresh")} data-emotes-refresh>Refresh now</button>
+      </>}>
+        <ul>
           {GROUPS.map((g) => {
             const sets = SETS.filter((x) => x.group === g.id);
             const looked = sets.map((x) => ({ ...x, missing: !!x.needs && !held(inst, x.needs) }));
@@ -104,7 +101,7 @@ export default function EmotesPanel({ inst, note, go }: {
             );
           })}
         </ul>
-      </section>
+      </Card>
     </>
   );
 }

@@ -12,6 +12,7 @@ import { isNativePlatform } from "@/app/lib/nativePlatform";
 import { appendModLog } from "@/app/lib/modlog";
 import { heldReleasedEntry } from "@/app/lib/modlogActions";
 import { armHeldCopy } from "@/app/lib/heldCopyArm";
+import { recordDelivery } from "@/app/lib/deliveries";
 
 const SCOPE_AUTOMOD = "moderator:manage:automod";
 
@@ -261,9 +262,18 @@ export async function POST(req: NextRequest) {
     if (!res.ok) detail = (await res.text().catch(() => "")).slice(0, 300);
   } catch (e) {
     // No answer (a timeout can come after Twitch acted): the arm stays and lapses on its own in 30 s.
+    void recordDelivery("automod/twitch", "unexplained", { code: "no_answer" });
     return Response.json({ error: "twitch_unreachable", detail: (e as Error).message }, { status: 502 });
   }
-  // Twitch answered and did not accept the Allow (404 expired, a refusal): it posts nothing, so the
+  // "Gone": the hold expired or was resolved already. Twitch says so with a 404, or with a 400 whose
+  // body names `message-status` ("already set or the new status was invalid", seen on production).
+  // Twitch can still accept a Deny after expiry; that answer is a 2xx and takes the success path.
+  const gone = status === 404 || (status === 400 && /\bmessage-status\b/i.test(detail));
+  // The release's result (deliveries.ts): gone is "already done", the moderator is told; any other
+  // refusal is unexplained.
+  void recordDelivery("automod/twitch", status >= 200 && status < 300 ? "ok" : gone ? "refused" : "unexplained",
+    status >= 200 && status < 300 ? {} : { code: `http_${status}` });
+  // Twitch answered and did not accept the Allow (gone, a refusal): it posts nothing, so the
   // arm is taken back — it must not take the sender's own identical line for the copy.
   if (status < 200 || status >= 300) await disarm();
 
@@ -278,18 +288,20 @@ export async function POST(req: NextRequest) {
   // Allow needs nothing: the origin is already up, which is what Allow means.
   const denyOrigin = action === "deny" && row.site_msg_id != null;
 
-  // 404 = the hold already expired on Twitch (~5 min window) or was resolved in
+  // Gone = the hold already expired on Twitch (~5 min window) or was resolved in
   // Twitch's own mod view moments ago — and those demand OPPOSITE treatment of
   // the origin: expiry dropped the copy (deny intent stands, origin goes), but
   // a concurrent external ALLOW published it (deleting the origin would remove
   // a message another mod just approved). Re-read the row: the EventSub update
   // for an external resolve lands near-instantly, so a row still 'pending' on
-  // re-read is expiry. (Residual window: an external allow whose event hasn't
-  // arrived yet — sub-second, and unknowable from here.)
-  if (status === 404) {
+  // re-read is expiry (Twitch sends no event when a hold expires). (Residual
+  // window: an external allow whose event hasn't arrived yet — sub-second, and
+  // unknowable from here.)
+  if (gone) {
     const fresh = await pool.query<{ status: string }>(
       `SELECT status FROM site.automod_held WHERE id = $1`, [rowId]
     ).then((r) => r.rows[0]?.status ?? "pending").catch(() => "pending");
+    console.warn(`[automod/resolve] row ${rowId} ${action} ${status} gone, row ${fresh}`);
     if (fresh !== "pending") {
       return Response.json({ error: "already_resolved", status: fresh }, { status: 409 });
     }
@@ -304,7 +316,7 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "expired", ...(denyOrigin ? { originDeleted: true } : {}) }, { status: 410 });
   }
   if (status < 200 || status >= 300) {
-    console.error("[automod/resolve]", status, detail);
+    console.error(`[automod/resolve] row ${rowId} ${action} ${status} ${detail}`);
     return Response.json({ error: "twitch_rejected", status }, { status: 502 });
   }
 

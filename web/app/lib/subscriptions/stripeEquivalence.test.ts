@@ -26,7 +26,7 @@ const PRICE = "price_test_supporter";
 process.env.STRIPE_PRICE_SUPPORTER = PRICE; // tiers.ts reads it (the setting's env fallback)
 const { createSubscriptionSync } = await import("../subscriptionSync.ts");
 const { createLegacySubscriptionSync } = await import("./legacyStripeSync.fixture.ts");
-const { isActiveStatus, TIERS } = await import("../tiers.ts");
+const { isActiveStatus, tierHasPerk } = await import("../tiers.ts");
 const { entitlementOf } = await import("./entitlement.ts");
 
 const DB_URL = process.env.SQL_PARSE_DATABASE_URL || "";
@@ -136,7 +136,7 @@ test("the reconciler before S1 and after it: same legacy rows, same returns, sam
       const announceFrom = step.created ? current.get(step.subId)! : null;
       const wrote = await sync.syncSubscription({ id: step.subId }, step.eventAt);
       // The webhook route's effects, by its own rule (route.ts syncSubscription, unchanged in S1).
-      const badge = wrote ? isActiveStatus(wrote.sub.status) && Boolean(wrote.effectiveTier && TIERS[wrote.effectiveTier as "supporter"].perks.badge) : null;
+      const badge = wrote ? isActiveStatus(wrote.sub.status) && tierHasPerk(wrote.effectiveTier, "badge") : null;
       // Month one's card comes from the subscription's first paid invoice (route.ts recordPaidInvoice,
       // spendId `sub:<subscription id>`), not from what the reconciler wrote: modelled at the step
       // where the subscription is created, independent of `wrote`.

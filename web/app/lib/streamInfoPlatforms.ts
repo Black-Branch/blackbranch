@@ -11,8 +11,9 @@
 // `.ts` extensions on imports: exercised under `node --test`.
 import {
   linkGate, type InfoLinks, type LinkFact, type InfoPlatform, type InfoRead, type PlatformPlan, type SpRecord, type StreamInfoForm,
-  type CategoryHit, type YtBroadcast, type YtNewKey, YT_UPCOMING_GRACE_MS,
+  type CategoryHit, type YtBroadcast, type YtNewKey, YT_UPCOMING_GRACE_MS, YT_UNITS, YT_CAPTIONS_SCOPE,
 } from "./streamInfo.ts";
+import { applyChapters } from "./recordingChapters.ts";
 import { httpUnavailable, refusalWords, thrownFailure, youtubeErrorOutcome } from "./sendDelivery.ts";
 import { readBodyCapped } from "./boundedBody.ts";
 
@@ -358,6 +359,108 @@ async function sendStreamplace(d: InfoDeps, account: string, req: Extract<Platfo
       return { outcome: "refused", words: typeof x.message === "string" && x.message ? x.message.slice(0, 300) : `Streamplace answered ${x.status}.` };
     }
     return threw("streamplace", e);
+  }
+}
+
+// ── A recording's chapters ───────────────────────────────────────────────────
+
+export type ChaptersOutcome = "written" | "unchanged" | "refused" | "failed";
+export type ChaptersAnswer = { outcome: ChaptersOutcome; words: string; units: number };
+type YtVideo = { snippet?: Record<string, unknown>; status?: { uploadStatus?: unknown } };
+
+/** Write a chapters block into the description of one of the configured channel's videos, through
+ *  recordingChapters.ts's one function, as the streamer's linked account. The rest of the snippet goes
+ *  back exactly as read (videos.update replaces the whole snippet: the title and category are
+ *  required, and a field left out is cleared). One update call or none: never half-written. A day
+ *  already spent (`spentUntil`, youtubeQuota.ts) asks YouTube nothing. */
+export async function writeVideoChapters(d: InfoDeps, channelId: string, links: InfoLinks, videoId: string, chapters: { block: string; replaces?: string }, spentUntil: number | null): Promise<ChaptersAnswer> {
+  const { block, replaces } = chapters;
+  const units = { n: 0 };
+  const said = (outcome: ChaptersOutcome, words: string): ChaptersAnswer => ({ outcome, words, units: units.n });
+  const platform = (a: { outcome: SendOutcome; words: string }) => said(a.outcome === "refused" ? "refused" : "failed", a.words);
+  const precheck = applyChapters("", block, replaces);
+  if (!precheck.ok) return said("refused", precheck.reason);
+  if (spentUntil !== null && d.now() < spentUntil) return said("failed", SPENT_WORDS);
+  const gate = linkGate("youtube", LABEL.youtube, links.youtube ?? [], channelId);
+  if ("why" in gate) return said("failed", gate.why);
+  const token = await d.userToken("youtube", gate.accountId);
+  if (!token) return said("failed", signInRefused("youtube"));
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    units.n += YT_UNITS.read;
+    const r = await getJson(d, `${YT}/videos?${new URLSearchParams({ part: "snippet,status", id: videoId })}`, auth);
+    if (r.status !== 200) return platform(answered(d, "youtube", r.status, r.text));
+    if (!r.body) return said("failed", UNREAD_WORDS);
+    const v = (r.body as { items?: YtVideo[] }).items?.[0];
+    const snippet = v?.snippet;
+    if (!snippet) return said("refused", "YouTube did not find that video on the site's channel.");
+    if (snippet.channelId !== channelId) return said("refused", "That video is not on the site's YouTube channel.");
+    if (snippet.liveBroadcastContent !== undefined && snippet.liveBroadcastContent !== "none") return said("refused", "That video is still live or scheduled; write its chapters once the recording is finished.");
+    if (v.status?.uploadStatus !== undefined && v.status.uploadStatus !== "processed") return said("failed", "YouTube is still processing that video; try again once it is done.");
+    const next = applyChapters(typeof snippet.description === "string" ? snippet.description : "", block, replaces);
+    if (!next.ok) return said("refused", next.reason);
+    if (!next.changed) return said("unchanged", "The description already has these chapters.");
+    units.n += YT_UNITS.videoUpdate;
+    const u = await send(d, `${YT}/videos?part=snippet`, "PUT", { ...auth, "Content-Type": "application/json" },
+      JSON.stringify({ id: videoId, snippet: { ...snippet, description: next.description } }));
+    return ok(u.status) ? said("written", "Written.") : platform(answered(d, "youtube", u.status, u.text));
+  } catch (e) {
+    return platform(threw("youtube", e));
+  }
+}
+
+// ── A recording's subtitles ──────────────────────────────────────────────────
+
+/** The name of the one caption track the site writes on a video, per language, when the setting
+ *  `captions.youtubeTrackName` is blank (its default is the same): the track found by the name in use
+ *  (and language) is the site's own to update; every other track is never touched. */
+export const SITE_TRACK_NAME = "Every speaker";
+export type CaptionsAnswer = { outcome: "written" | "refused" | "failed"; words: string; units: number };
+type YtCaption = { id?: unknown; snippet?: { name?: unknown; language?: unknown; trackKind?: unknown } };
+const YT_UPLOAD = "https://www.googleapis.com/upload/youtube/v3";
+
+/** A multipart/related body: the JSON metadata, then the WebVTT file (captions.insert / update). */
+function captionUpload(meta: unknown, vtt: string): { body: string; type: string } {
+  const b = `bb-${crypto.randomUUID()}`;
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`
+    + `--${b}\r\nContent-Type: text/vtt; charset=UTF-8\r\n\r\n${vtt}\r\n--${b}--\r\n`;
+  return { body, type: `multipart/related; boundary=${b}` };
+}
+
+/** Put a WebVTT track on one of the configured channel's videos, as the streamer's linked account:
+ *  captions.list, then captions.insert when the site has no track of this language there, or
+ *  captions.update of its own (found by `trackName`). A track the site did not write is never
+ *  touched. Needs `youtube.force-ssl` on the link; a link without it is told to link again. A day
+ *  already spent asks YouTube nothing; YouTube saying it is spent latches the day. */
+export async function writeVideoCaptions(d: InfoDeps, channelId: string, links: InfoLinks, videoId: string, language: string, vtt: string, spentUntil: number | null, trackName: string = SITE_TRACK_NAME): Promise<CaptionsAnswer> {
+  const units = { n: 0 };
+  const said = (outcome: CaptionsAnswer["outcome"], words: string): CaptionsAnswer => ({ outcome, words, units: units.n });
+  const platform = (a: { outcome: SendOutcome; words: string }) => said(a.outcome === "refused" ? "refused" : "failed", a.words);
+  if (spentUntil !== null && d.now() < spentUntil) return said("failed", SPENT_WORDS);
+  const gate = linkGate("youtube", LABEL.youtube, links.youtube ?? [], channelId);
+  if (isRead(gate)) return said("failed", "why" in gate ? gate.why : signInRefused("youtube"));
+  if (!(gate.scope ?? "").split(/[\s,]+/).includes(YT_CAPTIONS_SCOPE)) {
+    return said("failed", "Link YouTube again: the linked YouTube account hasn't allowed the site to write subtitles.");
+  }
+  const token = await d.userToken("youtube", gate.accountId);
+  if (!token) return said("failed", signInRefused("youtube"));
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    units.n += YT_UNITS.captionList;
+    const r = await getJson(d, `${YT}/captions?${new URLSearchParams({ part: "snippet", videoId })}`, auth);
+    if (r.status !== 200) return platform(answered(d, "youtube", r.status, r.text));
+    if (!r.body) return said("failed", UNREAD_WORDS);
+    const ours = ((r.body as { items?: YtCaption[] }).items ?? []).find((c) =>
+      c.snippet?.name === trackName && c.snippet?.language === language && c.snippet?.trackKind !== "asr" && typeof c.id === "string");
+    const q = new URLSearchParams({ part: "snippet", uploadType: "multipart" });
+    const up = ours
+      ? captionUpload({ id: ours.id, snippet: { isDraft: false } }, vtt)
+      : captionUpload({ snippet: { videoId, language, name: trackName, isDraft: false } }, vtt);
+    units.n += ours ? YT_UNITS.captionUpdate : YT_UNITS.captionInsert;
+    const u = await send(d, `${YT_UPLOAD}/captions?${q}`, ours ? "PUT" : "POST", { ...auth, "Content-Type": up.type }, up.body, UPLOAD_TIMEOUT_MS);
+    return ok(u.status) ? said("written", "Written.") : platform(answered(d, "youtube", u.status, u.text));
+  } catch (e) {
+    return platform(threw("youtube", e));
   }
 }
 

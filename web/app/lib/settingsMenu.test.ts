@@ -58,8 +58,10 @@ test("the census parses at all — a silent zero would pass every test below", (
   assert.ok(listings.size > 60, `parsed only ${listings.size} listed keys`);
 });
 
-// Low power's memory, written by the switch; Home's layout, written by Home's Edit layout.
-const NOT_A_ROW = new Set(["lowPowerPrev", "homeGrid", "homeLayout"]);
+// Low power's memory, written by the switch; Home's layout, written by Home's Edit layout; the
+// subtitles' on/off and timing, written by the player's CC control; a past stream's panel and
+// source, written by the bar's fold button and the panel's Watch on.
+const NOT_A_ROW = new Set(["lowPowerPrev", "homeGrid", "homeLayout", "captionsOn", "captionsDelay", "captionsLang", "captionsFont", "captionsWeight", "captionsAlign", "captionsColor", "captionsShadow", "captionsBox", "captionsRows", "captionsTintBrowser", "captionsTintDiscord", "captionsTintVm", "captionsBg", "replayBand", "replaySource"]);
 
 test("every registry setting is reachable in the menu — no orphans", () => {
   const orphans = registryKeys.filter((k) => !listings.has(k) && !NOT_A_ROW.has(k));

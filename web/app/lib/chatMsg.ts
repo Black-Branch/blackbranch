@@ -6,6 +6,9 @@ import { formatPrice, SITE_CURRENCY } from "./moneyFormat.ts";
 import { currencyName } from "./currency.ts";
 import { NATIVE_PLATFORM } from "./nativePlatform.ts";
 
+/** One GIF of a chat line, keyed in `ChatMsg.gifs` by its placeholder text. */
+export type ChatGif = { id: string; url: string; w?: number; h?: number };
+
 export type ChatMsg = {
   id: string | number;
   platform: string;
@@ -42,6 +45,9 @@ export type ChatMsg = {
   // Coin-store username style (migrate-v68) — gradient/glow, overrides the color.
   usernameStyle?: EquippedStyle | null;
   emotes?: Record<string, string> | null; // per-message platform emotes (not the global EmoteMap)
+  // A line's GIFs (v199): the text keeps each GIF's bracketed placeholder, this map says what to
+  // draw in its place. Checked again where drawn (chatGifs.tsx).
+  gifs?: Record<string, ChatGif> | null;
   reply_to_id?: number | null;
   reply_to_username?: string | null;
   reply_to_text?: string | null;

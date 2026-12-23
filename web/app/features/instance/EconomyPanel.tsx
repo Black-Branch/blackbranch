@@ -13,7 +13,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson } from "@/app/lib/http";
 import { currencyLabel } from "@/app/lib/currency";
 import type { BalanceRow, BalanceSort, EconomyTotals, SortDir, StorePeriod, StoreRow } from "@/app/lib/economyAdmin";
-import { card, h2, btn, input, chip, ago } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { btn, input, chip, ago } from "./parts";
 
 const n = (v: number) => Math.round(v).toLocaleString();
 const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—");
@@ -28,13 +29,12 @@ function Totals() {
       .then(setT).catch(() => setErr("Could not read the ledger — try again."));
   }, []);
   return (
-    <section className={card} aria-label="In circulation" data-economy-totals>
-      <h2 className={h2}>In circulation</h2>
-      {err && <p className="mt-2 text-xs text-secondary">{err}</p>}
-      {!t && !err && <p role="status" className="mt-2 text-xs text-muted">Adding up…</p>}
+    <Card title="In circulation" aria-label="In circulation" data-economy-totals>
+      {err && <p className="text-xs text-secondary">{err}</p>}
+      {!t && !err && <p role="status" className="text-xs text-muted">Adding up…</p>}
       {t && (
         <>
-          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div data-total="circulation">
               <dt className="text-2xs text-muted">In circulation</dt>
               <dd className="text-sm font-semibold tabular-nums text-body">{currencyLabel(t.circulation)}</dd>
@@ -67,7 +67,7 @@ function Totals() {
           )}
         </>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -105,9 +105,8 @@ function Balances() {
   const to = data ? Math.min(data.total, (data.page + 1) * data.pageSize) : 0;
 
   return (
-    <section className={card} aria-label="Balances" data-economy-balances>
-      <h2 className={h2}>Balances</h2>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+    <Card title="Balances" aria-label="Balances" data-economy-balances>
+      <div className="flex flex-wrap items-center gap-2">
         <input className={input} type="search" value={q} placeholder="Find a member"
           aria-label="Find a member by name" onChange={(e) => { setQ(e.target.value); setPage(0); }} />
         <span className="text-2xs text-muted">Sort</span>
@@ -138,7 +137,7 @@ function Balances() {
           <button type="button" className={btn} disabled={to >= data.total} onClick={() => setPage(page + 1)}>Next</button>
         </div>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -156,9 +155,8 @@ function Store() {
       .catch(() => { if (mine === seq.current) setErr("Could not read the store — try again."); });
   }, [period]);
   return (
-    <section className={card} aria-label="Store" data-economy-store>
-      <h2 className={h2}>Store</h2>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+    <Card title="Store" aria-label="Store" data-economy-store>
+      <div className="flex flex-wrap items-center gap-2">
         {PERIODS.map((p) => (
           <button key={p.key} type="button" className={pressed(period === p.key)} aria-pressed={period === p.key}
             onClick={() => setPeriod(p.key)} data-period={p.key}>{p.label}</button>
@@ -180,7 +178,7 @@ function Store() {
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 

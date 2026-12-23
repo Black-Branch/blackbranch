@@ -21,6 +21,7 @@
 // disabled button.
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { getJson } from "./http.ts";
 
 export type StorePrices = {
   /** null until the first successful read — never a default. */
@@ -47,9 +48,8 @@ const listeners = new Set<() => void>();
 export function refreshStorePrices(): void {
   if (fetching) return;
   fetching = true;
-  fetch("/api/store/prices")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d: { prices?: Record<string, number>; e?: number; purchasable?: unknown; clockMultiplier?: unknown } | null) => {
+  getJson<{ prices?: Record<string, number>; e?: number; purchasable?: unknown; clockMultiplier?: unknown } | null>("/api/store/prices")
+    .then((d) => {
       // A failed or malformed read is not a price change — keep the last good
       // table rather than blanking the store.
       if (!d?.prices || typeof d.e !== "number") return;

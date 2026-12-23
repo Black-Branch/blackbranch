@@ -1,9 +1,9 @@
 "use client";
 
-// The Admin Panel's body: the one home for this install's settings — AI · Utility · Payments ·
-// Platforms · Site · Doctor · Updates. The layout is the account windows' layout — a search across
-// the top, then ONE rail of every place (grouped by section, OBS's own places nested under it)
-// beside the place's content.
+// The Admin Panel's body: the one home for this install's settings — Overview · Site · Community ·
+// Moderation · Stream · Platforms · Payments · Announcements · AI · System. The layout is the account windows'
+// layout — a search across the top, then ONE rail of every place (grouped, one level deep) beside
+// the place's content.
 //
 // Switching places is client state inside this one mounted panel: focus stays on the rail,
 // what was loaded stays loaded. In the page form (`/admin?at=<address>`, the pop-out) each switch
@@ -23,9 +23,10 @@ import { createLatestRead } from "@/app/lib/latestRead";
 import {
   Cpu, Robot, ChartBar, ShieldCheck, Lifebuoy, Database, VideoCamera, SpeakerHigh,
   ClockCounterClockwise, CreditCard, YoutubeLogo, TwitchLogo, Broadcast, Butterfly, DiscordLogo,
-  GlobeSimple, Coins, Users, UsersThree, Trophy, Smiley, Timer, Gauge, Sparkle, Medal, Ticket, Brain, Stethoscope, ArrowsClockwise, Browsers, WebhooksLogo, Megaphone, Wallet,
+  GlobeSimple, Coins, Users, UsersThree, Smiley, Timer, Gauge, Medal, Ticket, Brain, Stethoscope, ArrowsClockwise, Browsers, WebhooksLogo, Megaphone, Wallet,
+  SignIn, ChatCircle, Scales, HardDrives, PaypalLogo, HandCoins, SquaresFour, FilmStrip,
 } from "@phosphor-icons/react/dist/ssr";
-import { Rail, RailLayout } from "@/app/components/chrome";
+import { Notice, Rail, RailLayout } from "@/app/components/chrome";
 import { getJson } from "@/app/lib/http";
 import { lsGetJSON, lsSetJSON } from "@/app/lib/safeLocalStorage";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
@@ -36,10 +37,11 @@ import {
   OtherPanelHits, searchModPlaces,
 } from "@/app/features/moderation";
 import {
-  adminRail, adminItemFor, adminHref, adminSearch, keyGroupsFor, guidesFor, isAdminSection, placeWords, ADMIN_HOME,
-  type AdminSection, type AdminRailItem, type AiSub,
+  adminRail, adminAtHref, adminSearch, keyGroupsFor, guidesFor, isAdminSection, isAiPlace, legacyAddress, placeWords, ADMIN_HOME,
+  type AdminRailItem, type AiSub,
 } from "./adminLayout";
-import { resolveAdminAddress, legacyAddress, type AdminTarget } from "./adminAddress";
+import { resolveAdminAddress, type AdminTarget } from "./adminAddress";
+import { placeAlias } from "./adminMoves";
 import { adminFind, type AdminHit } from "./adminFind";
 import { findMarkTarget, markElement } from "./adminMark";
 import { LEFT_AT_KEY, readLeftAt, reopenAddress, whoTag } from "./adminReopen";
@@ -49,26 +51,37 @@ import KeyCards from "./KeyCards";
 import AiPanel from "./AiPanel";
 import PointsPanel from "./PointsPanel";
 import DoctorPanel, { type Opener } from "./DoctorPanel";
+import OverviewPanel from "./OverviewPanel";
 import UpdatesPanel from "./UpdatesPanel";
 import UpdateNotice from "./UpdateNotice";
 import RigPanel from "./RigPanel";
 import OverlaysPanel, { OverlayAddresses } from "./OverlaysPanel";
 import EmotesPanel from "./EmotesPanel";
+import GifSettingsCard from "./GifSettingsCard";
 import CommunityPanel from "./CommunityPanel";
 import DiscordLinksPage from "./DiscordLinksPage";
 import WebhooksPanel from "./WebhooksPanel";
+import { CaptionsSpend } from "./CaptionsSpend";
+import { PeerTubeConnect } from "./PeerTubeConnect";
+import { TwitchBotConnect } from "./TwitchBotConnect";
 import AnnouncePanel from "./AnnouncePanel";
-import PatreonPerksPanel from "./PatreonPerksPanel";
+import TiersPanel from "./TiersPanel";
 import EconomyPanel from "./EconomyPanel";
+import PastStreamsPanel from "./PastStreamsPanel";
 
 const ic = (C: typeof Cpu) => createElement(C, { size: 18, weight: "bold" });
+// By place id.
 const ICON: Record<string, ReactNode> = {
-  "ai/models": ic(Cpu), "ai/bot": ic(Robot), "ai/scoring": ic(ChartBar), "ai/automod": ic(ShieldCheck), "ai/helpdesk": ic(Lifebuoy), "ai/embeddings": ic(Database),
-  "utility/obs": ic(VideoCamera), "utility/timer": ic(Timer), "utility/bar": ic(Gauge), "utility/effects": ic(Sparkle), "utility/tts": ic(SpeakerHigh), "utility/webhooks": ic(WebhooksLogo), "utility/announce": ic(Megaphone),
-  "payments/history": ic(ClockCounterClockwise), "payments/economy": ic(Wallet), "payments/connections": ic(CreditCard),
-  "platforms/youtube": ic(YoutubeLogo), "platforms/twitch": ic(TwitchLogo), "platforms/kick": ic(Broadcast), "platforms/streamplace": ic(Butterfly),
-  "site/general": ic(GlobeSimple), "site/community": ic(UsersThree), "site/discord": ic(DiscordLogo), "site/points": ic(Coins), "site/badges": ic(Medal), "site/tickets": ic(Ticket), "site/moderators": ic(Users), "platforms/player": ic(Browsers), "site/leaderboard": ic(Trophy), "platforms/emotes": ic(Smiley),
-  doctor: ic(Stethoscope), updates: ic(ArrowsClockwise),
+  overview: ic(SquaresFour),
+  "name-and-look": ic(GlobeSimple), "sign-in": ic(SignIn), chat: ic(ChatCircle), "legal-pages": ic(Scales), points: ic(Coins), badges: ic(Medal),
+  community: ic(UsersThree), discord: ic(DiscordLogo), "support-tickets": ic(Ticket),
+  moderators: ic(Users), automod: ic(ShieldCheck),
+  player: ic(Browsers), "past-streams": ic(FilmStrip), obs: ic(VideoCamera), timer: ic(Timer), "support-bar": ic(Gauge), voice: ic(SpeakerHigh), webhooks: ic(WebhooksLogo),
+  youtube: ic(YoutubeLogo), twitch: ic(TwitchLogo), kick: ic(Broadcast), streamplace: ic(Butterfly), emotes: ic(Smiley),
+  "payments-stripe": ic(CreditCard), "payments-paypal": ic(PaypalLogo), "payments-services": ic(HandCoins), "payment-history": ic(ClockCounterClockwise), "points-economy": ic(Wallet),
+  announcements: ic(Megaphone),
+  models: ic(Cpu), bot: ic(Robot), scoring: ic(ChartBar), helpdesk: ic(Lifebuoy), embeddings: ic(Database),
+  doctor: ic(Stethoscope), updates: ic(ArrowsClockwise), server: ic(HardDrives),
 };
 const PLUGIN_ICON = ic(Brain);
 
@@ -81,7 +94,7 @@ function addressFromLocation(rail: readonly AdminRailItem[]): string | null {
   if (at) return at;
   const m = /^\/admin\/([^/?#]+)/.exec(window.location.pathname);
   if (!m || !isAdminSection(m[1]!)) return null;
-  return legacyAddress(rail, m[1] as AdminSection, new URLSearchParams(window.location.search).get("sub"));
+  return legacyAddress(rail, m[1]!, new URLSearchParams(window.location.search).get("sub"));
 }
 
 /** A stored value as the words the place uses: a switch's "true" is "on". */
@@ -92,8 +105,8 @@ const valueWords = (v: string) => (v === "true" ? "on" : v === "false" ? "off" :
 export const NOT_YET_POLL_MS = 5_000;
 
 export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl = false, onPlace, onOpenMod, onLeave }: {
-  /** The place named by the old address form (section + sub). Absent with `at`: nothing named. */
-  section?: AdminSection;
+  /** The place named by the old address form (section + sub, adminMoves.ts). Absent with `at`: nothing named. */
+  section?: string;
   initialSub?: string;
   /** An address to open on and mark (a place, card or setting id). Wins over section/sub. */
   at?: string;
@@ -111,13 +124,13 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
   const rail = useMemo(() => adminRail(ADMIN_PLUGIN_PANELS), []);
   const resolve = useCallback((a: string) => resolveAdminAddress(a, rail, { installed: keyInstalled }), [rail]);
   const named = !!at || !!section;
-  const home = adminItemFor(rail, ADMIN_HOME, undefined).id;
+  const home = ADMIN_HOME;
   // Where it opens: the named address, else the named section/sub, else home (until the device's
   // record of where this person left it is read, below).
   const first = (): { id: string; mark: Mark | null; missing: boolean } => {
     const t = at ? resolve(at) : null;
     if (t) return { id: t.item.id, mark: t.card || t.key ? { key: t.key, card: t.card?.id ?? null, label: t.key ? t.card?.title ?? "" : t.card?.title ?? "", shownWhen: t.shownWhen, n: 0 } : null, missing: false };
-    if (section) return { id: adminItemFor(rail, section, initialSub).id, mark: null, missing: false };
+    if (section) return { id: resolve(legacyAddress(rail, section, initialSub))?.item.id ?? home, mark: null, missing: false };
     return { id: home, mark: null, missing: !!at };
   };
   const [start] = useState(first);
@@ -156,8 +169,9 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
         if (off) return;
         who.current = tag;
         if (moved.current) return;
-        const back = reopenAddress(readLeftAt(lsGetJSON<unknown>(LEFT_AT_KEY, null)), who.current, (a) => rail.some((x) => x.address === a));
-        const it = back ? rail.find((x) => x.address === back) : null;
+        // A record made before a place moved holds its old id: it opens the place that holds it now.
+        const back = reopenAddress(readLeftAt(lsGetJSON<unknown>(LEFT_AT_KEY, null)), who.current, (a) => rail.some((x) => x.id === placeAlias(a)));
+        const it = back ? rail.find((x) => x.id === placeAlias(back)) : null;
         if (it) setItemId(it.id);
       })
       .catch(() => {})
@@ -187,9 +201,9 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
     // Native pushState: Next (≥ 14.1) syncs usePathname/useSearchParams with it and does NOT
     // re-render the server page — the panel stays mounted, focus stays on the rail.
     if (!it) return;
-    if (syncUrl) window.history.pushState(null, "", adminHref(it));
-    onPlace?.(adminHref(it));
-    if (who.current) lsSetJSON(LEFT_AT_KEY, { who: who.current, at: it.address });
+    if (syncUrl) window.history.pushState(null, "", adminAtHref(it.id));
+    onPlace?.(adminAtHref(it.id));
+    if (who.current) lsSetJSON(LEFT_AT_KEY, { who: who.current, at: it.id });
   }, [rail, syncUrl, onPlace]);
 
   /** Opens an address: its place, then its card or setting brought into view and marked. A
@@ -260,7 +274,7 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
   const item: AdminRailItem = matches.find((x) => x.id === itemId) ?? (search.trim() ? matches[0] : undefined) ?? rail.find((x) => x.id === itemId) ?? rail[0]!;
   const elsewhere = onOpenMod ? searchModPlaces(search) : [];
   const items = matches.map((x) => ({
-    key: x.id, label: x.label, group: x.group, depth: x.depth, icon: ICON[x.id] ?? (x.plugin ? PLUGIN_ICON : undefined),
+    key: x.id, label: x.label, group: x.group, icon: ICON[x.id] ?? (x.plugin ? PLUGIN_ICON : undefined),
   }));
   const choose = (h: AdminHit) => { if (!open(h.address)) go(h.item); };
 
@@ -286,7 +300,7 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
       {elsewhere.length > 0 && onOpenMod && (
         <OtherPanelHits title="In the mod panel" hits={elsewhere} onOpen={(h) => { setSearch(""); onOpenMod(h.id); }} />
       )}
-      {msg && <p role="status" className="mb-2 shrink-0 rounded-lg border border-edge bg-surface-1 px-3 py-2 text-xs text-body-dim break-words">{msg}</p>}
+      {msg && <div className="mb-2 shrink-0"><Notice><p className="text-xs text-body-dim break-words">{msg}</p></Notice></div>}
       <p role="status" className="sr-only" data-mark-said>{said}</p>
       <RailLayout
         fill
@@ -299,10 +313,10 @@ export default function AdminPanel({ section, initialSub, at, ask = 0, syncUrl =
             : <p className="p-2 text-xs text-muted">No place matches; the lines above say where to look.</p>
         }
       >
-        <div ref={body} className="space-y-4 pb-3" data-admin-place={item.address}>
-          {item.section !== "updates" && <UpdateNotice onOpen={() => open("updates")} />}
+        <div ref={body} className="space-y-4 pb-3" data-admin-place={item.id}>
+          {item.id !== "updates" && <UpdateNotice onOpen={() => open("updates")} />}
           {decided
-            ? <AdminPlace item={item} inst={inst} error={error} loadInst={loadInst} note={setMsg} go={go} open={opener} onLeave={onLeave} />
+            ? <AdminPlace item={item} rail={rail} inst={inst} error={error} loadInst={loadInst} note={setMsg} go={go} open={opener} onLeave={onLeave} />
             : <p role="status" className="text-sm text-muted">Opening…</p>}
         </div>
       </RailLayout>
@@ -335,60 +349,68 @@ function FindResults({ id, found, onChoose, elsewhere }: { id: string; found: Re
   );
 }
 
-function AdminPlace({ item, inst, error, loadInst, note, go, open, onLeave }: {
-  item: AdminRailItem; inst: InstanceView | null; error: string | null; loadInst: () => void; note: (m: string) => void; onLeave?: () => void;
+function AdminPlace({ item, rail, inst, error, loadInst, note, go, open, onLeave }: {
+  item: AdminRailItem; rail: readonly AdminRailItem[]; inst: InstanceView | null; error: string | null; loadInst: () => void; note: (m: string) => void; onLeave?: () => void;
   /** Opens another place (an empty state's link to its setup). */
   go: (id: string) => void;
   /** Opens an address and marks it (a Doctor fix line's "Open it"). */
   open: Opener;
 }) {
-  const { section, sub } = item;
+  const id = item.id;
   // A plugin's place renders its own panel; an AI place without one lists its tasks (below).
+  let pluginAi = false;
   if (item.plugin) {
-    const P = ADMIN_PLUGIN_PANELS.find((p) => p.section === section && p.key === sub);
+    const P = ADMIN_PLUGIN_PANELS.find((p) => p.section === item.section && p.key === id);
     if (P?.Panel) return <P.Panel note={note} />;
-    if (!P || section !== "ai") return null;
+    if (!P || item.section !== "ai") return null;
+    pluginAi = true;
   }
-  // These read their own data; they do not wait for the settings view.
-  if (section === "doctor") return <DoctorPanel opener={open} />;
-  if (section === "updates") return <UpdatesPanel />;
-  if (section === "payments" && sub === "history") return <PaymentHistory onSetup={() => go("payments/connections")} />;
-  if (section === "payments" && sub === "economy") return <EconomyPanel />;
-  if (section === "utility" && sub === "timer") return <TimerControls note={note} />;
-  // The support bar's and the alerts' overlay addresses sit beside their own settings.
-  if (section === "utility" && sub === "bar") return <><SupportBarControls note={note} /><OverlayAddresses ids={["support-bar"]} /></>;
-  if (section === "utility" && sub === "effects") return <><EffectsControls note={note} /><OverlayAddresses ids={["alert"]} /></>;
-  if (section === "site" && sub === "badges") return <BadgesAdmin />;
-  if (section === "site" && sub === "tickets") return <SupportTickets note={note} />;
+  // These read their own data and do not wait for the settings view (only the Overview's state
+  // words fill in once it arrives).
+  if (id === "overview") return <OverviewPanel rail={rail} inst={inst} opener={open} go={go} />;
+  if (id === "doctor") return <DoctorPanel opener={open} />;
+  if (id === "updates") return <UpdatesPanel />;
+  if (id === "payment-history") return <PaymentHistory onSetup={() => go("payments-stripe")} />;
+  if (id === "points-economy") return <EconomyPanel />;
+  if (id === "past-streams") return <PastStreamsPanel note={note} />;
+  if (id === "timer") return <TimerControls note={note} />;
+  // The support bar's and the alerts' controls, each with its overlay address beside it.
+  if (id === "support-bar") return (
+    <>
+      <SupportBarControls note={note} /><OverlayAddresses ids={["support-bar"]} />
+      <EffectsControls note={note} /><OverlayAddresses ids={["alert"]} />
+    </>
+  );
+  if (id === "badges") return <BadgesAdmin />;
+  if (id === "support-tickets") return <SupportTickets note={note} />;
   // The admins, the moderators, the Staff role, then the house accounts card (its key rows wait for the settings view).
-  if (section === "site" && sub === "moderators") return (
+  if (id === "moderators") return (
     <>
       <AdminList note={note} />
       <ModeratorList note={note} />
       <StaffList note={note} />
-      {inst && <KeyCards view={inst} groups={keyGroupsFor(section, sub)} onChanged={loadInst} note={note} />}
+      {inst && <KeyCards view={inst} groups={keyGroupsFor(id)} onChanged={loadInst} note={note} />}
     </>
   );
   // The channels read their own data; the cards under them wait for the settings view.
-  if (section === "site" && sub === "community") return <CommunityPanel inst={inst} reloadInst={loadInst} note={note} />;
+  if (id === "community") return <CommunityPanel inst={inst} reloadInst={loadInst} note={note} />;
   // The Discord links read their own data, like the channels.
   // Its bot step shows the Discord setup list (the guide), once the settings view has it.
   // Under the links, the bridge's own settings (one Discord place since task 101).
-  if (section === "site" && sub === "discord") return (
+  if (id === "discord") return (
     <>
       <DiscordLinksPage note={note} guide={inst?.guides?.find((g) => g.list === "core:discord")?.page ?? null} />
-      {inst && <KeyCards view={inst} groups={keyGroupsFor(section, sub)} onChanged={loadInst} note={note} />}
+      {inst && <KeyCards view={inst} groups={keyGroupsFor(id)} onChanged={loadInst} note={note} />}
     </>
   );
   if (error) return <p className="text-sm text-red-300">Could not load the settings: {error}</p>;
   if (!inst) return <p role="status" className="text-sm text-muted">Loading settings…</p>;
-  if (section === "ai") return <AiPanel sub={sub as AiSub} inst={inst} reloadInst={loadInst} note={note} />;
-  if (section === "site" && sub === "points") return <PointsPanel inst={inst} reloadInst={loadInst} note={note} />;
-  if (section === "platforms" && sub === "emotes") return <EmotesPanel inst={inst} note={note} go={go} />;
-  const lists = guidesFor(section, sub);
+  if (pluginAi || isAiPlace(id)) return <AiPanel sub={id as AiSub} inst={inst} reloadInst={loadInst} note={note} />;
+  if (id === "points") return <PointsPanel inst={inst} reloadInst={loadInst} note={note} />;
+  const lists = guidesFor(id);
   const guides = (inst.guides ?? []).filter((g) => lists.includes(g.list));
   // A card that is only a module's switch comes first: the page's feature is on or off above all else.
-  const groups = keyGroupsFor(section, sub, inst.ownerPlugin !== false);
+  const groups = keyGroupsFor(id, inst.ownerPlugin !== false);
   const isSwitch = (g: (typeof groups)[number]) => g.keys.every((k) => k.startsWith("modules."));
   const cards = groups.filter((g) => !isSwitch(g));
   // Each guide's card, judged against every card of the place (a switch-only card keeps its guide out).
@@ -400,16 +422,24 @@ function AdminPlace({ item, inst, error, loadInst, note, go, open, onLeave }: {
       {/* The switch first, the steps second (the row rules' rule 6): a guide goes inside the card
           that holds its switch (KeyCards); one whose switch is a card of its own follows it, here. */}
       {loose.length > 0 && <SetupGuides guides={loose} keys={inst.keys} />}
-      {section === "utility" && sub === "obs" && (
+      {id === "obs" && (
         <>
           <RigPanel note={note} />
           <OverlaysPanel />
         </>
       )}
-      {section === "utility" && sub === "webhooks" && <WebhooksPanel note={note} />}
-      {section === "utility" && sub === "announce" && <AnnouncePanel note={note} onLeave={onLeave} onChanged={loadInst} />}
-      {section === "payments" && sub === "connections" && <PatreonPerksPanel note={note} />}
-      <KeyCards view={inst} groups={cards} onChanged={loadInst} note={note} guides={guides.filter((g) => home.get(g.list))} guideHome={(list) => home.get(list) ?? null} />
+      {id === "webhooks" && <WebhooksPanel note={note} />}
+      {/* PeerTube: the sign-in's state and the Connect form, under the switch and its guide. */}
+      {id === "peertube" && <PeerTubeConnect note={note} />}
+      {id === "announcements" && <AnnouncePanel note={note} onLeave={onLeave} onChanged={loadInst} />}
+      {id === "payments-tiers" && <TiersPanel note={note} />}
+      {id === "emotes" && <EmotesPanel inst={inst} note={note} go={go} />}
+      {/* The GIFs card (who may send, the wait, the rating, the size), then the GIPHY key's card with its guide. */}
+      {id === "chat" && <GifSettingsCard note={note} />}
+      <KeyCards view={inst} groups={cards} onChanged={loadInst} note={note} guides={guides.filter((g) => home.get(g.list))} guideHome={(list) => home.get(list) ?? null}
+        extras={id === "player" ? { "captions-switch": <CaptionsSpend /> } : undefined} />
+      {/* The bot's own account, under the Twitch app it connects with. */}
+      {id === "twitch" && <TwitchBotConnect note={note} reload={inst} />}
     </>
   );
 }

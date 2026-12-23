@@ -46,13 +46,44 @@ const fill = (v) => v.replace(/\{([a-zA-Z]+)\}/g, (_, k) => EXAMPLE[k] ?? `{${k}
  * @returns {{ id: string, label: string, description: string, kind: "module" | "core", release: string, defaultOn?: boolean, turnOn?: { short: string, words: string }, steps: any[] }[]}
  */
 // Where each module's switch sits in the Admin Panel (web/app/features/instance/adminLayout.ts).
-const SWITCH_PLACE = { obs: "Utility → OBS", youtube: "Platforms → YouTube", stripe: "Payments → Connections", paypal: "Payments → Connections" };
+const SWITCH_PLACE = { obs: "Stream → Alerts and TTS control", captions: "Stream → Player", peertube: "Platforms → PeerTube", announce: "Announcements → Going live and devices", youtube: "Platforms → YouTube", stripe: "Payments → Stripe", paypal: "Payments → PayPal" };
+
+// What a list's page says after its steps: a contract the setup page has no room for (markdown, kept
+// here because no setup list carries it). The captions page: the transcriber's sound print
+// (stream-api recording-print.js and sound-print.js hold the rules said here).
+const MORE = {
+  captions: [
+    "## After the stream: the sound print (optional)",
+    "",
+    "Your transcriber may send the stream's sound print once the stream has ended. The site then finds where each PeerTube recording begins by laying a few seconds of the recording's own sound over the print, and places that recording's subtitles to a twentieth of a second. A transcriber that sends none loses nothing else: its recordings are placed by the start the platform reported.",
+    "",
+    "`POST https://api.example.com/recordings/print`, with the same `Authorization: Bearer <token>` and the module switched on. The body is JSON:",
+    "",
+    "```json",
+    "{ \"stream_id\": 1234567890, \"rate\": 100, \"pieces\": [{ \"a\": 1767225600.37, \"v\": \"0000356a9b…\" }] }",
+    "```",
+    "",
+    "- `stream_id`: the stream's id, a whole number (`GET https://api.example.com/stream/current` gives it while you are live).",
+    "- `rate`: values a second. It must be `100`; any other is refused.",
+    "- `pieces`: what the transcriber heard, in time order, none starting before the one before it ends. Gaps between pieces are allowed. `a` is the time of the piece's first value in seconds since 1970 on the transcriber's own clock; `v` is one hexadecimal digit per value, at least one.",
+    "- A value is the level of 10 ms of everything that goes to the stream, mixed to one mono signal at full scale 1.0: `round(clamp((20 · log10(1e-5 + rms) + 100) / 100, 0, 1) · 15)`, so silence is `0` and full scale `f`.",
+    "- At most 24 hours of values in all, and a body of at most 16 MiB (a larger body is answered 413).",
+    "",
+    "The answer is `{ \"kept\": <the number of values> }`. A second print for the same stream replaces the first whole, and its recordings are placed again. A body that breaks a rule is answered 400 with the rule, and changes nothing; a stream the site does not know is answered 404. A print with no value in it (`\"pieces\": []`) is always refused with 400 and keeps whatever print the site had, so a transcriber can send one to learn whether a site takes prints: 400 means it does, 404 that it does not (an older site, or live subtitles switched off).",
+    "",
+    "Placing a recording by its sound needs ffmpeg where the chat service runs (the bundle's image carries it); the Doctor's row **Past streams' recordings are placed by their sound** says whether it is there and how many recordings were placed.",
+  ],
+};
+
+/** " (Group → Page)" where a module's switch is listed; nothing where it is not. @param {string} id */
+const place = (id) => (SWITCH_PLACE[id] ? ` (${SWITCH_PLACE[id]})` : "");
 
 export function setupLists() {
   const modules = MODULES.filter((m) => m.kind === "module" && Array.isArray(m.setup)).map((m) => ({
     id: m.id, label: m.label, description: m.description, kind: /** @type {const} */ ("module"),
     // An ownerOnly step is never shown to a public install, so the public docs leave it out too.
     release: "now", defaultOn: m.defaultOn, steps: m.setup.filter((st) => st.ownerOnly !== true),
+    ...(typeof m.adminOnly === "string" ? { adminOnly: m.adminOnly } : {}),
   }));
   const core = SETUP_CORE.map((c) => ({
     id: c.id, label: c.label, description: c.description, kind: /** @type {const} */ ("core"), release: c.release, steps: c.steps,
@@ -73,9 +104,14 @@ function field(key) {
 export function renderPage(list) {
   const lines = [GENERATED, "", `# ${prose(list.label)}`, "", prose(list.description), ""];
   if (list.release === "later") lines.push("> This part arrives in a later release.", "");
-  if (list.kind === "module") {
+  if (list.kind === "module" && list.adminOnly) {
     lines.push(
-      `This is a module: switch it on during setup (the **Modules** page) or later in the Admin Panel, at the top of its own page (${SWITCH_PLACE[list.id] ?? "its own page"})${list.defaultOn ? "" : ". It is off on a new install"}. Its setup steps are below.`,
+      `This is a module that is not part of setup: switch it on in the Admin Panel, at the top of its own page${place(list.id)}${list.defaultOn ? "" : ". It is off on a new install"}. Its setup steps are below.`,
+      "",
+    );
+  } else if (list.kind === "module") {
+    lines.push(
+      `This is a module: switch it on during setup (the **Modules** page) or later in the Admin Panel, at the top of its own page${place(list.id)}${list.defaultOn ? "" : ". It is off on a new install"}. Its setup steps are below.`,
       "",
     );
   } else if (list.turnOn) {
@@ -104,6 +140,7 @@ export function renderPage(list) {
       lines.push("You can skip this step and come back to it from the Admin Panel.", "");
     }
   });
+  if (MORE[list.id]) lines.push(...MORE[list.id], "");
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 

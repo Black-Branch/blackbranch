@@ -33,7 +33,7 @@
 //     open is said once per episode (logStale, ADR 0134 E10); /health carries the same flag for the
 //     Doctor and the Stream tab (lib/health.js).
 
-import { getAccessToken, refreshAccessToken } from './twitchToken.js';
+import { botAccountKey, getAccessToken, refreshAccessToken } from './twitchToken.js';
 import { postStreamStart, postStreamEnd, postViewerSnapshot, getCurrentStream, postPlatformStates } from './api.js';
 import { fetchWatchingNow, youtubeLiveState } from '../platforms/youtube.js';
 import { fetchKickState } from '../platforms/kick.js';
@@ -71,7 +71,8 @@ export function nextPollDelay(sessionOpen) {
 }
 const nowSec = () => Math.floor(Date.now() / 1000);
 
-let clientId = '';     // the bot token's client-id (from the validate endpoint)
+let clientId = '';     // the bot token's client-id (from the validate endpoint)…
+let clientIdFor = '';  // …and the connected account it was read for ('' = the .env token's)
 let ytVideoId = '';    // cached live videoId; cleared when the stream ends
 let ytEndedMisses = 0; // consecutive videos.list "no concurrentViewers" answers
 let lastGoodYt = null; // { count, at } — smooths one-tick gaps (5-min staleness)
@@ -218,7 +219,10 @@ function nextDelay(now) {
 }
 
 async function ensureClientId(token) {
-  if (clientId) return clientId;
+  const account = botAccountKey();
+  if (clientId && clientIdFor === account) return clientId;
+  clientId = '';
+  clientIdFor = account;
   try {
     const v = await (await fetch('https://id.twitch.tv/oauth2/validate',
       { headers: { Authorization: 'OAuth ' + token }, signal: AbortSignal.timeout(8000) })).json();
@@ -298,7 +302,9 @@ export async function twitchStatus() {
         token = await appToken({ fresh: true });
         if (!token) return unknown('no-token');
       } else {
-        token = await refreshAccessToken();
+        token = await refreshAccessToken(token);
+        // Disconnected, or refused by Twitch: this tick cannot tell; the next asks with the app's token.
+        if (!token) return unknown('no-token');
         clientId = ''; cid = await ensureClientId(token);
       }
       res = await call(token, cid);

@@ -110,6 +110,40 @@ test("Anthropic: the request is the Messages API body, tools only when there are
   assert.equal("tools" in h.calls[0].body, false, "an empty tools array was sent");
 });
 
+test("Haiku 5.5 is asked not to think (it would spend the reply's tokens) and sent no temperature; no other model's body changes", async () => {
+  const ok = [200, { content: [{ type: "text", text: "hi" }] }];
+  const f = fakeFetch(ok);
+  await A.chat(anthropicRoute({ defaultRoute: { connection: "anthropic", model: "claude-haiku-5-5" } }), { messages: [{ role: "user", content: "q" }] }, deps(f));
+  assert.deepEqual(f.calls[0].body, { model: "claude-haiku-5-5", max_tokens: 400, messages: [{ role: "user", content: "q" }], thinking: { type: "disabled" } });
+
+  // Haiku 5.5 refuses a non-default temperature with a 400: a task's temperature is left out for it.
+  const w = fakeFetch(ok);
+  await A.chat(anthropicRoute({ defaultRoute: { connection: "anthropic", model: "claude-haiku-5-5" } }), { messages: [{ role: "user", content: "q" }], temperature: 0.9 }, deps(w));
+  assert.equal("temperature" in w.calls[0].body, false, "Haiku 5.5 was sent a temperature");
+
+  // A call that asks to think keeps Haiku 5.5's thinking at that effort; an unknown level is ignored.
+  const t = fakeFetch(ok);
+  await A.chat(anthropicRoute({ defaultRoute: { connection: "anthropic", model: "claude-haiku-5-5" } }), { messages: [{ role: "user", content: "q" }], think: "low" }, deps(t));
+  assert.deepEqual([t.calls[0].body.output_config, "thinking" in t.calls[0].body], [{ effort: "low" }, false]);
+  const t2 = fakeFetch(ok);
+  await A.chat(anthropicRoute({ defaultRoute: { connection: "anthropic", model: "claude-haiku-5-5" } }), { messages: [{ role: "user", content: "q" }], think: "huge" }, deps(t2));
+  assert.deepEqual([t2.calls[0].body.thinking, "output_config" in t2.calls[0].body], [{ type: "disabled" }, false]);
+  const t3 = fakeFetch(ok);
+  await A.chat(anthropicRoute(), { messages: [{ role: "user", content: "q" }], think: "low" }, deps(t3));
+  assert.equal("output_config" in t3.calls[0].body, false, "a model not shaped for effort is sent none");
+
+  const g = fakeFetch(ok);
+  await A.chat(anthropicRoute(), { messages: [{ role: "user", content: "q" }], temperature: 0.9 }, deps(g));
+  assert.equal("thinking" in g.calls[0].body, false, "claude-haiku-4-5 carries no thinking key");
+  assert.equal(g.calls[0].body.temperature, 0.9, "another model keeps its temperature");
+
+  const h = fakeFetch([200, { choices: [{ message: { content: "hi" }, finish_reason: "stop" }] }]);
+  const openai = A.resolveRoute("p.chat", {}, {}, registry({ "p.chat": { ...PLUGIN, envConnection: "openai", defaultRoute: { connection: "openai", model: "claude-haiku-5-5" } } }));
+  await A.chat(openai, { messages: [{ role: "user", content: "q" }] }, deps(h));
+  assert.equal(h.calls[0].url, "https://api.openai.com/v1/chat/completions");
+  assert.equal("thinking" in h.calls[0].body, false, "an OpenAI connection never gets it, whatever the model id");
+});
+
 test("OpenAI-compatible: the scorer's exact body, and tool calls mapped both ways", async () => {
   const route = A.resolveRoute("s", {}, {}, { slots: { s: { id: "s", kind: "chat", owner: "plugin:x", defaultRoute: { connection: "openai", model: "gpt-4o-mini" } } } });
   const f = fakeFetch([200, { choices: [{ message: { content: "0.45" }, finish_reason: "stop" }], usage: { prompt_tokens: 9, completion_tokens: 2 } }]);

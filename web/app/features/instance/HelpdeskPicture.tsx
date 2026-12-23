@@ -10,7 +10,6 @@ import { useImgFallback } from "@/app/lib/useImgFallback";
 import { siteIcon } from "@/app/lib/siteIcons";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
-import { card } from "./parts";
 import { currentValue } from "./keyRowText";
 
 const BOT_PICTURE = "/api/avatar/public/bot";
@@ -32,9 +31,10 @@ export default function HelpdeskPicture({ botId }: {
   const fallback = !botId || !botOk;
   const src = fallback ? siteIcon("icon-192.png") : BOT_PICTURE;
   return (
-    <section className={card} aria-label="Help desk picture" data-helpdesk-picture={fallback ? "site-icon" : "bot"}>
+    // A row of the Help desk card (AiPanel's HelpdeskCard), under its switch.
+    <div data-helpdesk-picture={fallback ? "site-icon" : "bot"}>
       {/* The picture and whose it is, as a value (task 103: how to change it is the wiki's). */}
-      <SettingRow layout="line" name="Picture" title control={
+      <SettingRow layout="line" name="Picture" control={
         <>
           <img
             // keyed: the site icon is a fresh element, never the failed bot picture re-pointed
@@ -46,6 +46,6 @@ export default function HelpdeskPicture({ botId }: {
           {botId && <span className="min-w-0 font-mono text-xs text-body-dim break-all" data-helpdesk-bot>{botId}</span>}
         </>
       } />
-    </section>
+    </div>
   );
 }

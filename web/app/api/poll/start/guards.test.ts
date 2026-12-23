@@ -95,6 +95,41 @@ test("an invisible character inside a filtered word is caught on the poll path a
   assert.equal(S.started, 0);
 });
 
+test("a poll's words are kept as written (a joined emoji whole); an option of only invisible characters is dropped, a question of them refused", async () => {
+  const family = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+  assert.equal((await start({ ...POLL, options: [`North ${family}`, "South", "‍​"] })).status, 200);
+  assert.deepEqual(S.sent[0]?.options, [`North ${family}`, "South"]);
+  assert.equal((await start({ ...POLL, options: ["North", "‌"] })).status, 400, "one real option is no poll");
+  assert.equal((await start({ ...POLL, question: "‎‏" })).status, 400);
+});
+
+test("starting polls is a tier's perk: a tier without it is refused, a tier with it starts one, a moderator needs none", async () => {
+  const { createInstanceReader } = await import("../../../lib/instanceConfigServer.ts");
+  const R = globalThis as typeof globalThis & { __instanceReader?: ReturnType<typeof createInstanceReader> };
+  const before = R.__instanceReader;
+  const tiers = [
+    { id: "supporter", name: "Supporter", priceId: null, badgeId: null, perks: ["badge", "chat"], hidden: false },
+    { id: "t_gold", name: "Gold", priceId: "price_gold", badgeId: null, perks: ["polls"], hidden: false },
+  ];
+  const r = createInstanceReader({
+    env: () => ({}), queryPlain: async () => [{ key: "billing.tiers", value: JSON.stringify(tiers) }], fetchSecrets: async () => ({ values: {} }),
+    queryChainBuilt: async () => false, now: () => Date.now(), log: { warn() {}, error() {}, log() {} },
+  });
+  assert.equal(await r.load(), true);
+  R.__instanceReader = r;
+  try {
+    S.tier = "supporter";
+    const refused = await start(POLL);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.json?.error, "subscribers_only");
+    assert.equal(S.started, 0);
+    S.tier = "t_gold";
+    assert.equal((await start(POLL)).status, 200);
+    S.tier = null; S.mod = true;
+    assert.equal((await start(POLL)).status, 200);
+  } finally { R.__instanceReader = before; }
+});
+
 test("what is posted is the cleaned text: no invisible characters reach the card or the overlay", async () => {
   assert.equal((await start({ ...POLL, question: "Which​ map‮ next?", options: ["No⁠rth", "South"] })).status, 200);
   assert.deepEqual({ question: S.sent[0]?.question, options: S.sent[0]?.options }, { question: "Which map next?", options: ["North", "South"] });

@@ -5,8 +5,8 @@ import { CaretDoubleRight, Columns, Plus } from "@phosphor-icons/react/dist/ssr"
 import { useKeyboardOpenDetection } from "@/app/lib/useKeyboardOpenDetection";
 import { useSetting } from "@/app/lib/useSetting";
 import { CHAT_CONSOLE } from "@/app/lib/plugins/chat";
-import { type SiteTabKey } from "@/app/lib/tabRegistry";
-import { isChatPaneKey, isFixedTab, tabLabel } from "@/app/lib/tabLayout";
+import { isSiteTabKey, type SiteTabKey } from "@/app/lib/tabRegistry";
+import { isChatPaneKey, isFixedTab, tabLabel, type BarKey, type ContentKey } from "@/app/lib/tabLayout";
 import type { SplitPair } from "@/app/lib/splitPair";
 import { FloatingPicker } from "@/app/components/FloatingPicker";
 import { fullToggleLabel } from "@/app/components/fullToggleLabel";
@@ -29,8 +29,8 @@ type ChatTabBarProps = {
   rowKeys: readonly ChatTabKey[];
   /** Drag / menu moves for this bar's tabs (ChatSidebar builds them from the layout); none in the pop-out. */
   arrange?: SectionsArrange<ChatTabKey>;
-  contentTab: SiteTabKey | null;
-  setContentTab: (k: SiteTabKey | null) => void;
+  contentTab: ContentKey | null;
+  setContentTab: (k: ContentKey | null) => void;
   /** What the + offers: page tabs armed nowhere (and, on a computer, those under the video). */
   unarmedTabs: readonly { key: SiteTabKey; label: string }[];
   onArmTab: (k: SiteTabKey) => void;
@@ -75,8 +75,9 @@ type ChatTabBarProps = {
   standDown?: boolean;
 };
 
-/** Live and Matrix share the strip with the registry's content tabs; the key sets are disjoint. */
-export type ChatTabKey = "live" | "matrix" | SiteTabKey;
+/** Live and Matrix share the strip with the registry's content tabs and, while a replay plays, the
+ *  Replay tab; the key sets are disjoint. */
+export type ChatTabKey = BarKey;
 
 // The chat panel's top Bar: compact toggle · Sections
 // (Live · Matrix · armed content tabs on mobile, with the ✕ on the active
@@ -237,7 +238,7 @@ export function ChatTabBar({
             progress={progress}
             label="Chat sections"
             arrange={arrange}
-            onClose={(k) => { if (!isChatPaneKey(k)) onCloseContentTab(k); }}
+            onClose={(k) => { if (isSiteTabKey(k)) onCloseContentTab(k); }}
             // The + scrolls WITH the tabs as their last item (a browser's tab
             // strip), not as a fixed button: on a 390px phone the strip then
             // has 274px, and Home, Live and Matrix (198px) sit whole before the

@@ -37,6 +37,7 @@ repository before you run the installer. From then on, updates are checked:
 
 every release is listed in a feed signed with the project's release key; an install checks that
 signature with the public key it was installed with (`install/release-key.pub`), and checks the
-release's source against the sha256 the signed feed names. Every third-party image is pinned by
-digest. An install refuses an unsigned or expired feed, an older release, and a release for another
+release's source against the sha256 the signed feed names. In a release, every third-party image is
+pinned by digest; a clone's `install/compose.yaml` names them by tag, so a clone install pulls what
+those tags point to that day. An install refuses an unsigned or expired feed, an older release, and a release for another
 channel.

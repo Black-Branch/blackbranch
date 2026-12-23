@@ -18,21 +18,21 @@
     "check:orphans": "node ../tools/check-orphans.mjs stream-ingest",
     "check:owner-literals": "node ../tools/check-owner-literals.mjs stream-ingest",
     "check:all": "npm run lint && npm run check:orphans && npm run check:owner-literals && npm run check:owner-seam && npm run check:instance-schema",
-    "check:instance-schema": "node ../tools/gen-instance-schema.mjs --check stream-ingest",
+    "check:instance-schema": "node ../tools/gen-instance-schema.mjs --check stream-ingest && node ../tools/check-env-names.mjs stream-ingest",
     "check:owner-seam": "node ../tools/check-owner-seam.mjs stream-ingest"
   },
   "dependencies": {
-    "dotenv": "^16.4.5",
-    "playwright": "^1.48.0",
+    "dotenv": "^18.0.10",
+    "playwright": "^1.65.2",
     "tmi.js": "^1.8.5",
-    "ws": "^8.23.1"
+    "ws": "^8.23.2"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
-    "eslint": "^9.39.5",
-    "globals": "^17.10.0"
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
   }
 }

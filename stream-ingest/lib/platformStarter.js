@@ -31,11 +31,16 @@ export function oneLine(err) {
  * @param {{
  *   starters: Record<string, () => Promise<object>>,
  *   choose: () => { enabled: string[], unknown: string[], note: string, signatures?: Record<string, string> },
+ *   before?: () => Promise<boolean>,
+ *   againMs?: number,
  *   now?: () => number,
  *   log?: Pick<Console, 'log'|'warn'|'error'>,
  * }} opts
+ *   before: asked at the start of every pass, for what `choose` needs and the settings do not hold
+ *   (the bot's connected Twitch account). false = not known yet: the pass goes on without it and
+ *   another follows in `againMs`.
  */
-export function createPlatformStarter({ starters, choose, now = () => Date.now(), log = console }) {
+export function createPlatformStarter({ starters, choose, before = async () => true, againMs = 30_000, now = () => Date.now(), log = console }) {
   const handles = new Map(); // name → the started reader's handle
   const sigs = new Map();    // name → the values its reader was started with
   const states = new Map();  // name → { state, since, error }
@@ -43,6 +48,7 @@ export function createPlatformStarter({ starters, choose, now = () => Date.now()
   let lastNote = null;
   let queue = Promise.resolve();
   let closed = false;
+  let again = null;
 
   function setState(name, state, error = '') {
     const cur = states.get(name);
@@ -79,6 +85,13 @@ export function createPlatformStarter({ starters, choose, now = () => Date.now()
 
   async function pass(why) {
     if (closed) return;
+    const known = await before();
+    if (closed) return;
+    clearTimeout(again);
+    if (!known) {
+      again = setTimeout(() => { reconcile(why); }, againMs);
+      again.unref?.();
+    }
     const platforms = choose();
     wanted = platforms.enabled.slice();
     const sigOf = (name) => platforms.signatures?.[name] ?? '';
@@ -108,12 +121,14 @@ export function createPlatformStarter({ starters, choose, now = () => Date.now()
     }
   }
 
+  /** Bring the readers in line with the settings. Resolves when this pass is done. */
+  function reconcile(why = '') {
+    queue = queue.then(() => pass(why)).catch((e) => log.error(`[main] platform start: ${oneLine(e)}`));
+    return queue;
+  }
+
   return {
-    /** Bring the readers in line with the settings. Resolves when this pass is done. */
-    reconcile(why = '') {
-      queue = queue.then(() => pass(why)).catch((e) => log.error(`[main] platform start: ${oneLine(e)}`));
-      return queue;
-    },
+    reconcile,
     /** Resolves once every pass asked for so far has finished. */
     settled: () => queue,
     /** The running reader's handle, or null. */
@@ -150,6 +165,7 @@ export function createPlatformStarter({ starters, choose, now = () => Date.now()
     // What is running now — a start still in flight is not waited for, so shutdown never hangs on one.
     async stop() {
       closed = true;
+      clearTimeout(again);
       await Promise.allSettled([...handles.values()].map((h) => h?.stop?.()));
     },
   };

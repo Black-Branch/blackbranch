@@ -203,7 +203,7 @@ test("the stylesheet: each scope re-declares every role and every fill/edge from
     glass: 'html.ink-on :is(.glass, .chrome-window-panel, [data-ink="glass"])',
     fixed: "html.ink-on :is(.bg-canvas, .bg-panel, .chrome-window-page, .chrome-window-sheet)",
     raised: "html.ink-on .bg-raised",
-    card: "html.ink-on.card-custom .bb-card",
+    card: "html.ink-on.card-custom :is(.bb-card, .bb-card .bg-canvas)",
   };
   for (const scope of INK_SCOPES) {
     const at = css.indexOf(SEL[scope]! + " {");

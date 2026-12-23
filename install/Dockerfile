@@ -4,7 +4,7 @@
 # same image for every install: tools/release.mjs image builds them once and publishes them, a
 # release names each by digest and the box pulls it; only a checkout builds them on the box.
 # Base images are pinned by tag here; a release pins them by digest.
-ARG NODE_IMAGE=node:26.13.1-trixie-slim
+ARG NODE_IMAGE=node:26.15.1-trixie-slim
 
 FROM ${NODE_IMAGE} AS base
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NPM_CONFIG_UPDATE_NOTIFIER=false
@@ -44,8 +44,26 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-v* \
 # binaries run the scratch database `restore --verify` loads a snapshot into. restic is one static
 # binary; node (with libatomic, which the official build needs) judges the restored copy; ssh is
 # for an SFTP target. The scripts are not baked in: run.sh is mounted from the release.
-FROM restic/restic:0.20.0 AS restic
-FROM pgvector/pgvector:pg18 AS backup
+# restic is built here from upstream's source with the newest Go of its line, by the command
+# upstream's helpers/build-release-binaries runs for its release binary (CGO_ENABLED=0, -ldflags
+# "-s -w", -tags selfupdate,disable_grpc_modules, ./cmd/restic; no -trimpath, no -X): upstream's
+# binary keeps its release's Go and modules until upstream's next release, and the pre-release image
+# scan refuses those meanwhile (2026-12-12). The source is checked against the sha256 upstream signs
+# (SHA256SUMS, signed with the key restic's SECURITY.md names). Only modules an open advisory names are
+# raised (`go get` moves what they require with them, verified against Go's checksum database).
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS restic
+ARG RESTIC_VERSION=0.20.0
+ARG RESTIC_SHA256=7def5bbe05e62640f7b030b865b6f304701fd876f7836f5a6a603b56e1f4e30a
+WORKDIR /src
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN curl -fsSL -o /tmp/restic.tar.gz "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic-${RESTIC_VERSION}.tar.gz" \
+ && echo "${RESTIC_SHA256}  /tmp/restic.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/restic.tar.gz --strip-components=1 && rm /tmp/restic.tar.gz \
+ && go get golang.org/x/net@v0.64.0 github.com/pkg/sftp@v1.13.13 \
+ && go build -o /restic -ldflags "-s -w" -tags selfupdate,disable_grpc_modules ./cmd/restic \
+ && /restic version
+# The database's image as install/compose.yaml pins it (held at pgvector 0.8.7 on Debian 12; see there).
+FROM pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782 AS backup
 # The distribution's fixes as of the build (see base), except Postgres's own packages: those stay the
 # database image's, so the tools here are the server's exact version; a fix to Postgres itself
 # arrives with upstream's image.
@@ -60,7 +78,7 @@ RUN : "updates as of ${BB_BUILD_DAY}" \
 # su). It is removed so the image does not carry a program it never uses, with that program's flaws
 # (GHSA-mjcv-p78q-w5fw, 2026-12-02: the pre-release check refused the image over it).
 RUN rm -f /usr/local/bin/gosu
-COPY --from=restic /usr/bin/restic /usr/local/bin/restic
+COPY --from=restic /restic /usr/local/bin/restic
 COPY --from=base /usr/local/bin/node /usr/local/bin/node
 # The notices the binaries copied in must travel with (restic's BSD-2-Clause, Node.js's licence);
 # the base image's Debian packages keep theirs in /usr/share/doc/<package>/copyright.
@@ -78,6 +96,9 @@ COPY stream-api/package.json stream-api/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error
 
 FROM runtime AS stream-api
+# ffmpeg: the hearing (recording-hearing.js) reads a past stream's recording with it, to place the
+# recording on the stream's clock by its sound. Debian's package, only in this image.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=stream-api-deps /app/node_modules ./node_modules
 COPY stream-api/ ./
 COPY LICENSE /app/LICENSE

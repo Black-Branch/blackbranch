@@ -1,5 +1,6 @@
 import type { ChatMsg } from "./chatMsg";
 import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
+import type { CaptionsFrame } from "./captions";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The WS frame registry: every frame the stream-api socket (site.apiWsOrigin)
@@ -22,7 +23,7 @@ import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 //  purge              chat-mod.js                        web          bulk delete, one frame
 //  pin                chat-mod.js                        web          forwarded to PinnedBanner
 //  vote               chat-mod.js                        web          score correction
-//  chat_settings      chat-mod.js                        web          slow mode
+//  chat_settings      chat-mod.js                        web          slow mode, the GIF settings
 //  showSticker        money.js                           overlay
 //  stickerMove        money.js                           web          re-sorted ChatMsg row
 //  stickerTotal       chat-mod.js (/chat/sticker-total)  web          a sticker's size, in place
@@ -31,7 +32,7 @@ import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 //  updateSupportBar   supportbar.js                      overlay      support-bar.html
 //  showAlert          alert.js                           overlay      alert-overlay.html; presentation only
 //  timerState         timer.js snapshot()                web+overlay  heartbeat: deltaSec 0
-//  sponsorState       sponsors.js buildFrame()           web+overlay  credit.html + the chat clock badge
+//  sponsorState       sponsors.js buildFrame()           web+overlay  the credit line
 //  badges_changed     chat-mod.js                        web          nudge a badge refetch
 //  announce           chat-mod.js (/chat/announce)       web          never buffered
 //  spotlight          chat-mod.js (/chat/spotlight)      web          replays on connect
@@ -45,6 +46,8 @@ import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 //  config_ai_probe    ai.js check() via ask()            brain        answers on /config/report
 //  config_content_changed content.js after()             brain        stream-ingest re-reads /content
 //  platformStates     platform-states.js                 web          per-platform live state; replays on connect
+//  captions           captions.js                        web          live subtitles' word events; replays on connect
+//  live_line          captions.js                        brain        a finished subtitle line; internal sockets only
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** A message id on the wire is a platform string id or a numeric native id. */
@@ -76,7 +79,8 @@ export type StreamFrame =
   | { type: "purge"; ids: { platform: string; id: WireId }[]; batchId: string | null }
   | { type: "pin"; pin: unknown }
   | { type: "vote"; platform: string; messageId: WireId; score: number }
-  | { type: "chat_settings"; slowModeSeconds: number }
+  // Carries what changed: slow mode, the room's GIF mode (off | subscribers | everyone), or both.
+  | { type: "chat_settings"; slowModeSeconds?: number; gifMode?: string; gifGapSeconds?: number; gifRating?: string }
   // ── sticker / support / alert (consumer: web + overlay) ─────────────────────
   | { type: "showSticker"; emoteUrl: string; emoteName: string; username: string; ts: number }
   | StickerMoveFrame
@@ -184,11 +188,8 @@ export type StreamFrame =
   /**
    * Fund the Night: the sponsor credit pool (sponsors.js `buildFrame()`) — who
    * is currently keeping tonight's clock funded, sorted biggest weight first.
-   * Two consumers derive DIFFERENT things from the SAME pool: the credit-line
-   * overlay (credit.html) rotates through every name; the web chat clock badge
-   * (SponsorClockBadge) matches its own row's username against `sponsors` to
-   * decide whether to render at all — `clockRemainSec <= 0` means "not
-   * currently funding," not "never has."
+   * The credit-line overlay rotates through every name. `clockRemainSec <= 0`
+   * means "not currently funding," not "never has."
    */
   | {
       type: "sponsorState";
@@ -255,7 +256,15 @@ export type StreamFrame =
    * (PLATFORM_LIVENESS.publicSnapshot). A platform absent from `platforms` is not configured or not
    * yet reported — keep what is shown; a silent poller reads `unknown`.
    */
-  | ({ type: "platformStates" } & PublicSnapshot);
+  | ({ type: "platformStates" } & PublicSnapshot)
+  // ── live subtitles (consumer: web) ─────────────────────────────────────────────
+  /** The transcriber's word events, times on the server's clock (ms), with the server's `now`
+   *  (stream-api captions.js). A snapshot of the words showing is sent on connect. */
+  | CaptionsFrame
+  /** A finished subtitle line (stream-api captions.js keepLine), sent to internal sockets only
+   *  (ws-hub.js sendInternal), never to a viewer; the bot reads it. `a`/`b` in ms on the server's
+   *  clock; `label` is the source's speaker label, null for the streamer. */
+  | { type: "live_line"; src: string; label: string | null; a: number; b: number; text: string };
 
 /** The `type` discriminant of any frame — the set of legal frame names. */
 export type StreamFrameType = StreamFrame["type"];
@@ -297,6 +306,8 @@ const REGISTERED: Record<StreamFrameType, true> = {
   config_ai_probe: true,
   config_content_changed: true,
   platformStates: true,
+  captions: true,
+  live_line: true,
 };
 
 /** Runtime list of every legal frame name (derived from the exhaustiveness lock). */

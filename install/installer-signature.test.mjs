@@ -51,7 +51,7 @@ function miniTree(dir) {
 function digestTable(tree, version) {
   const compose = readFileSync(path.join(tree, "install/compose.yaml"), "utf8"), docker = readFileSync(path.join(tree, "install/Dockerfile"), "utf8");
   const refs = [...compose.matchAll(/^\s+image:\s*([^\s@]+:[^\s@]+)\s*$/gm)].map((m) => m[1])
-    .concat([/^FROM\s+(restic\/restic:[^\s@]+)/m, /^ARG NODE_IMAGE=([^\s@]+)$/m, /^# syntax=([^\s@]+)$/m].map((re) => re.exec(docker)[1]));
+    .concat([/^ARG NODE_IMAGE=([^\s@]+)$/m, /^# syntax=([^\s@]+)$/m].map((re) => re.exec(docker)[1]));
   // The project's own images: the site's repository's neighbours, each tagged with the release.
   const ours = ["web", "stream-api", "stream-ingest", "backup", "ooye"].map((n, i) => [`${WEB_REPO.replace(/web$/, n)}:${version}`, D("abcde"[i])]);
   return { ...Object.fromEntries(refs.map((r, i) => [r, D("0123456789abcdef"[i % 16])])), ...Object.fromEntries(ours) };

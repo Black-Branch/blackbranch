@@ -55,7 +55,7 @@ const DEFAULT: LegalInputs = {
   botName: null,
   youtube: { publicData: false, linking: false },
   stripe: false, subscriptions: false, paypal: false, pointsPurchase: false, currencyName: "points", cloudflare: false,
-  twitch: false, liabilityCapUsd: defaultOf("legal.liabilityCapUsd") as number, thirdPartyImages: { vods: false, news: false },
+  twitch: false, liabilityCapUsd: defaultOf("legal.liabilityCapUsd") as number, thirdPartyImages: { vods: false, news: false }, giphy: { shown: false, search: false }, klipy: { shown: false, search: false },
   homeserverRetention: homeserverRetentionFor(CAP_DEFAULT, CAP_DEFAULT),
   errorLogDays: 30,
   plugin: null,
@@ -79,7 +79,7 @@ const EVERYTHING: LegalInputs = {
   botName: "Gadget",
   youtube: { publicData: true, linking: true },
   stripe: true, subscriptions: true, paypal: true, pointsPurchase: true, currencyName: "gems", cloudflare: true,
-  twitch: true, liabilityCapUsd: 120, thirdPartyImages: { vods: true, news: true },
+  twitch: true, liabilityCapUsd: 120, thirdPartyImages: { vods: true, news: true }, giphy: { shown: true, search: true }, klipy: { shown: false, search: false },
   homeserverRetention: null,
   errorLogDays: 30,
   plugin: {
@@ -110,9 +110,55 @@ function common(html: string) {
   assert.match(html, /the sign-in tokens that platform gives us, stored encrypted/, "linked-account tokens (site.accounts) are named");
 }
 
+test("a platform subscription that counts here is named with what is kept and until when", () => {
+  assert.match(render(DEFAULT).replace(/\s+/g, " "), /If a subscription to our channel on a linked platform counts here, we also keep its level and when it ends, until you unlink the account or delete yours\./);
+});
+
 test("alejo.io is named only on an install with a Twitch channel", () => {
   assert.doesNotMatch(render(DEFAULT), /alejo/, "no Twitch: nobody's pronouns are looked up there");
   assert.match(render(EVERYTHING), /<strong class="text-body-dim">alejo\.io<\/strong> — when you chat on Twitch/);
+});
+
+test("a Twitch copy sent from the person's own browser is named, only on an install with a Twitch channel", () => {
+  // twitchSend.ts: a viewer's Twitch copy is posted by their browser with the link's own access token
+  // (getAccessToken: the ordinary token, good for hours and for more than one message).
+  assert.doesNotMatch(render(DEFAULT), /your browser usually posts it to Twitch/);
+  assert.match(render(EVERYTHING), /hides it again\. When you send a message to Twitch, your browser usually posts it to Twitch itself, using your Twitch link&#x27;s access token, which the site hands to it and which expires within hours, so Twitch sees your IP address\./);
+  assert.doesNotMatch(render(EVERYTHING), /short-lived|for that one message/, "the token is not short-lived and not for one message");
+});
+
+// GIFs shown in chat (Twitch's too) load from GIPHY whenever the room's GIF mode is not off, key or no
+// key; a key adds the picker's search. The facts as legalFactsServer builds them: shown = mode not off,
+// search = a GIPHY key is set.
+const GIPHY_LINE = /<strong class="text-body-dim">GIPHY<\/strong> — GIFs shown in chat load from GIPHY’s servers, so GIPHY sees your IP\s+address when your browser fetches one \(turn Show GIFs off in your settings to stop\s+that\)/;
+const SEARCH = "; what you type in the GIF picker’s search is sent to GIPHY too;";
+
+test("GIFs on with no GIPHY key: GIPHY is named for the GIFs drawn in chat, with no search sentence", () => {
+  const html = render({ ...DEFAULT, giphy: { shown: true, search: false } });
+  assert.match(html, GIPHY_LINE);
+  assert.ok(!html.includes(SEARCH), "a search is claimed with no key set");
+});
+
+test("the room's GIFs off: GIPHY is not named, key or no key", () => {
+  assert.doesNotMatch(render(DEFAULT), /GIPHY/);
+  assert.doesNotMatch(render({ ...EVERYTHING, giphy: { shown: false, search: true } }), /GIPHY/);
+});
+
+test("a GIPHY key set: the picker's search is named too", () => {
+  const html = render(EVERYTHING);
+  assert.match(html, GIPHY_LINE);
+  assert.ok(html.includes(SEARCH), "the search sentence is missing");
+  assert.doesNotMatch(html, /KLIPY/, "KLIPY is named while GIPHY is the search service");
+});
+
+// KLIPY as the search service: the picker's GIFs and its search words go to KLIPY; GIPHY stays named
+// for the GIFs drawn in chat (Twitch's), without the search sentence.
+test("KLIPY chosen with its key: KLIPY is named for the picked GIFs and the search, GIPHY for chat's GIFs only", () => {
+  const html = render({ ...EVERYTHING, giphy: { shown: true, search: false }, klipy: { shown: true, search: true } });
+  assert.match(html, /<strong class="text-body-dim">KLIPY<\/strong> — GIFs picked in the GIF picker load from KLIPY’s servers, so KLIPY sees your\s+IP address when your browser fetches one/);
+  assert.ok(html.includes("; what you type in the GIF picker’s search is sent to KLIPY too;"), "the KLIPY search sentence is missing");
+  assert.match(html, GIPHY_LINE);
+  assert.ok(!html.includes(SEARCH), "the search is said to go to GIPHY");
 });
 
 test("the liability cap is the install's legal.liabilityCapUsd, not a literal", () => {
@@ -385,6 +431,38 @@ test("a switched-on feature whose task has no model is not claimed", () => {
   const facts = legalFactsFrom({ ...DEFAULT, cfg: snapshot({ "automod.enabled": true, "memory.enabled": true }) });
   assert.equal(facts.ai.automod, false);
   assert.equal(facts.ai.memory, false);
+});
+
+test("subtitle translation alone is an AI feature: the page names its provider and says what is sent", () => {
+  const inputs: LegalInputs = {
+    ...DEFAULT,
+    cfg: snapshot({ ...Object.fromEntries(SWITCHES.map((k) => [k, defaultOf(k)])), "modules.captions": true }),
+    routes: { ...DEFAULT.routes!, slots: [...DEFAULT.routes!.slots, slot("captions.translate", "product", via("openai"))] },
+  };
+  assert.equal(legalFactsFrom(inputs).ai.captions, true);
+  const html = render(inputs);
+  assert.ok(html.length > 8000, "vacuity: the page rendered");
+  assert.doesNotMatch(html, /does not use AI features/);
+  assert.match(html, /translation of the live subtitles/);
+  assert.match(html, /The AI features run on OpenAI/);
+  assert.match(html, /<strong class="text-body-dim">OpenAI<\/strong> — the chat messages/);
+  assert.match(html, /including by guests heard on it, is sent there as subtitle text to be translated, and neither the live subtitles nor their translations are kept/);
+  assert.match(html, /after the stream, its kept transcript is sent there to be made easier to read and translated/);
+  // The switch on but the task without a model, or the task routed with the module off: not claimed.
+  assert.equal(legalFactsFrom({ ...inputs, routes: DEFAULT.routes }).ai.captions, false);
+  assert.equal(legalFactsFrom({ ...inputs, cfg: DEFAULT.cfg }).ai.captions, false);
+});
+
+test("the subtitles module on: the page says the site keeps what was said on stream; off, it says nothing of it", () => {
+  const on: LegalInputs = { ...DEFAULT, cfg: snapshot({ ...Object.fromEntries(SWITCHES.map((k) => [k, defaultOf(k)])), "modules.captions": true }) };
+  const kept = /we keep a transcript of what was said on it, including by guests and videos heard on it, with the time each line was said/;
+  const html = render(on);
+  assert.ok(html.length > 8000, "vacuity: the page rendered");
+  assert.match(html, kept);
+  assert.match(html, /lets anyone search what was said in a past stream/);
+  assert.doesNotMatch(render(DEFAULT), kept);
+  // Switched off after streams were transcribed: what was kept is still searchable, so it is still said.
+  assert.match(render({ ...DEFAULT, transcriptsKept: true }), kept);
 });
 
 test("stream-api unreachable: each switch falls back to web's own reading", () => {

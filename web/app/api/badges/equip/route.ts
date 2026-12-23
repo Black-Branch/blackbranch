@@ -1,6 +1,8 @@
 import pool from "@/lib/db";
 import { requireUser } from "@/app/lib/authGuard";
 import { isStaff } from "@/app/lib/staff";
+import { getActiveTier } from "@/app/lib/entitlements";
+import { hasPerk, tierList } from "@/app/lib/tiers";
 import { notifyBadgesChanged } from "@/app/lib/streamApi";
 import { MAX_SLOTS } from "@/app/lib/badgeSlots";
 import { NextRequest } from "next/server";
@@ -43,17 +45,26 @@ export async function POST(req: NextRequest) {
   ).catch(() => ({ rows: [] as { base: number; entitled: boolean; unlocked: boolean; sub_gated: boolean }[] }));
 
   const base = Number(rows[0]?.base ?? 0);
-  const entitled = !!rows[0]?.entitled || isStaff(matrixId);
+  // Holding a tier (read fresh above) whose tier carries the badge perk (tiers.ts hasPerk; staff
+  // keep every perk). A tier's own badge is worn by that tier and the ones above it.
+  const tier = await getActiveTier(matrixId);
+  const entitled = (!!rows[0]?.entitled || isStaff(matrixId)) && hasPerk(matrixId, tier, "badge");
   const slotCount = Math.min(MAX_SLOTS, base + (entitled ? 1 : 0));
   if (slotIndex >= slotCount) return new Response("Slot locked", { status: 403 });
   if (badgeId !== null && !rows[0]?.unlocked) return new Response("Badge locked", { status: 403 });
+  const tiers = tierList();
+  const rank = tiers.findIndex((t) => t.slug === tier);
+  const tierBadge = badgeId !== null && tiers.some((t) => t.badgeId === badgeId);
+  if (tierBadge && !isStaff(matrixId) && !tiers.slice(0, rank + 1).some((t) => t.badgeId === badgeId) && !rows[0]?.sub_gated) {
+    return new Response("Subscription required", { status: 403 });
+  }
 
   // A subscriber-gated badge needs LIVE entitlement at equip time, not just an
   // unlock row. site.badge_unlocks is a permanent record of "you once earned
   // this" and is never revoked, so a lapsed subscriber who separately bought a
   // points-store badge slot could re-equip the Supporter badge forever and keep wearing
   // it in chat with no subscription behind it. Staff bypass, as everywhere else.
-  if (badgeId !== null && rows[0]?.sub_gated && !entitled) {
+  if (badgeId !== null && (rows[0]?.sub_gated || tierBadge) && !entitled) {
     return new Response("Subscription required", { status: 403 });
   }
 

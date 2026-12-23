@@ -38,11 +38,11 @@ const GONE_OR_GOING_SQL = `SELECT u.matrix_id FROM site.users u WHERE u.matrix_i
    AND (u.deleted_at IS NOT NULL OR ${DELETION_IN_PROGRESS.predicate('u.matrix_id')})`;
 
 /** The zone a Fund-the-Night end time ("4am") is read in: the install's time zone (instance key
- *  site.timeZone, env SITE_TIME_ZONE), else env TIMER_TZ (the older name), else undefined — which
- *  timer.startNight reads as the system zone (UTC in the bundle). Read per start, so a zone saved in
- *  the Admin Panel applies to the next night without a restart. */
+ *  site.timeZone, env SITE_TIME_ZONE), else undefined — which timer.startNight reads as the system
+ *  zone (UTC in the bundle). Read per start, so a zone saved in the Admin Panel applies to the next
+ *  night without a restart. */
 function nightTimeZone() {
-  return instanceConfig.get('site.timeZone') || process.env.TIMER_TZ || undefined;
+  return instanceConfig.get('site.timeZone') || undefined;
 }
 
 // The coin-spend kinds /chat/event accepts. A new kind added here WITHOUT an
@@ -433,7 +433,8 @@ const NOISE_ID_RE = /^[\w-]+\.v[0-2]$/;
 function parseSpeakBody(body) {
   const b = body && typeof body === 'object' ? body : {};
   const text = String(b.text || '').trim();
-  const turn = {};
+  // `bot`: /speak is only ever the bot — tts.js gives his lines his own model (tts.botModel).
+  const turn = { bot: true };
   if (text) turn.text = text;
   for (const field of ['noise', 'noiseBefore', 'noiseAfter']) {
     const id = typeof b[field] === 'string' ? b[field] : '';
@@ -687,16 +688,31 @@ function createMoney({
       broadcast({ type: 'showSticker', emoteUrl: msg.emoteUrl, emoteName: msg.emoteName, username: msg.username, ts: msg.ts });
       return {};
     },
-    tts_msg: async ({ msg }) => {
-      // Paid TTS: speak the card's MASKED text (blacklisted words never voiced).
-      // spoken:false when the global gate is off → the web route refunds.
+    tts_msg: async ({ msg, body }) => {
+      // Paid TTS: speak the card's MASKED text (blacklisted words never voiced). spoken is true
+      // only once its audio exists (tts.speakPaid); false when the global gate is off, nothing is
+      // left to say, the voice refused or took too long, or a restart began → the web route refunds.
+      // `reason` tells the viewer which: 'empty' (nothing left to say), 'refused' (the voice service
+      // refused the text under its terms: speakPaid's `terms`, a 403) or 'voice' (everything else, a
+      // bad key or too many requests included).
+      // `detail` is the finer cause for the refund row and the journal: 'off' (the voice is switched
+      // off) or one of tts.speakPaid's (empty, stopping, no_output, refused, failed, slow).
+      const spendId = typeof body.spendId === 'string' ? body.spendId : '';
+      const notSpoken = (detail, terms = false) => {
+        console.warn(`[chat/event] paid read-aloud not spoken: spend ${spendId || '-'}, ${detail}`);
+        return { spoken: false, reason: detail === 'empty' ? 'empty' : terms ? 'refused' : 'voice', detail };
+      };
       const text = cleanForTTS(msg.message || '');
-      const spoken = !!(ttsEnabled() && text);
-      if (spoken) tts.speak(text);
-      return { spoken };
+      if (!text) return notSpoken('empty');
+      if (!ttsEnabled()) return notSpoken('off');
+      let detail = 'failed';
+      let terms = false;
+      const spoken = await tts.speakPaid(text, { spendId, onNotSpoken: (d, t) => { detail = d; terms = !!t; } });
+      return spoken ? { spoken } : notSpoken(detail, terms);
     },
-    sound: async ({ msg }) => {
-      const played = await sounds.play(msg.soundId);
+    sound: async ({ msg, body }) => {
+      // The spend id: a clip accepted here that then does not play is refunded by it (sounds.js).
+      const played = await sounds.play(msg.soundId, { spendId: typeof body.spendId === 'string' ? body.spendId : '' });
       // !played → refunded web-side; the card is kept out of chat below.
       return { played };
     },
@@ -895,11 +911,19 @@ function createMoney({
     app.post('/speak', requireInternal, wrap(async (req, res) => {
       const parsed = parseSpeakBody(req.body);
       if (parsed.error) return res.status(400).json({ error: parsed.error });
+      // The shutdown has stopped the voice queue (tts.stop): nothing is taken. The brain's speak()
+      // reads a non-2xx as "not accepted" and moves on.
+      if (tts.stopping()) return res.status(503).json({ error: 'restarting' });
       if (!ttsEnabled()) return res.json({ ok: true, skipped: 'tts disabled' });
       // `wait`: answer when his audio has REALLY finished, with its start and end — the
-      // brain times his next line off that instead of guessing. Everyone else (alerts,
-      // paid TTS) is answered the moment the turn is queued.
+      // brain times his next line off that instead of guessing. Without it the answer comes
+      // the moment the turn is queued. A restart answers a waiting call at once, played: false.
+      // A caller that stops waiting (the brain's own timeout closes the request) takes its turn off
+      // the queue if it has not started: a line written minutes ago is never spoken late.
       if (req.body && req.body.wait === true) {
+        const gone = new AbortController();
+        res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+        parsed.turn.signal = gone.signal;
         const played = await tts.speak(parsed.turn);
         const t = parsed.turn;
         return res.json(played && t.endedAt
@@ -1155,13 +1179,15 @@ function createMoney({
       res.status(400).json({ error: 'action must be start|extend|end|target' });
     }));
 
-    // GET /tts/status — { enabled, keySet, voiceSet, sink }. The coin store
+    // GET /tts/status — { enabled, keySet, voiceSet, sink, output }. The coin store
     // greys the paid-TTS tile while `enabled` is off (never charge for a silent no-op; see
-    // /chat/event tts_msg); the doctor fails `enabled` without a key and a voice. Never a value:
-    // the key and the voice ids are reported as set / not set.
+    // /chat/event tts_msg); the doctor fails `enabled` without a key and a voice, or with no output
+    // that could ever play. Never a value: the key and the voice ids are reported as set / not set;
+    // `output` is one word ('satellite' | 'rig' | 'local') or null, never an address.
     app.get('/tts/status', requireInternal, (req, res) => {
       const s = typeof tts?.status === 'function' ? tts.status() : {};
-      res.json({ enabled: ttsEnabled(), keySet: s.keySet === true, voiceSet: s.voiceSet === true, sink: s.sink || null });
+      const output = ['satellite', 'rig', 'local'].includes(s.output) ? s.output : null;
+      res.json({ enabled: ttsEnabled(), keySet: s.keySet === true, voiceSet: s.voiceSet === true, sink: s.sink || null, output });
     });
 
     // GET /sounds/manifest — clip catalog for the coin store ({enabled, sounds}).
@@ -1249,8 +1275,18 @@ function createMoney({
       // replaying would invent an outcome. Fail-open with no spendId — the
       // billing webhook's gift/donation/sub cards carry their own replay
       // guard upstream.
+      //
+      // A coin spend's outcome belongs to its DEBIT, not to the composer's id: web refunds a spend
+      // it was told was not done and voids its ledger row, so the same spendId can be debited again
+      // as a new try (coinsServer.ts refundCoins). `spendAttempt` is that debit's ledger row id;
+      // keyed on it, the new try reaches the effect instead of hearing the first try's answer for
+      // the store's hour, while the web's timeout retry (the same payload) still replays. Money
+      // kinds (the billing webhook, the money hold) carry none and keep their key.
       const spendId = typeof body?.spendId === 'string' ? body.spendId.trim() : '';
-      const spendKey = spendId ? `${kind}:${spendId}` : '';
+      const rawAttempt = body?.spendAttempt;
+      const spendAttempt = COIN_KINDS.has(kind) && (typeof rawAttempt === 'string' || Number.isSafeInteger(rawAttempt))
+        ? String(rawAttempt).trim().slice(0, 32) : '';
+      const spendKey = spendId ? `${kind}:${spendId}${spendAttempt ? `:${spendAttempt}` : ''}` : '';
       if (spendKey) {
         const prior = spendOutcomes.get(spendKey);
         if (prior) {
@@ -1340,6 +1376,8 @@ function createMoney({
 
       // Effects run BEFORE the broadcast so the card carries `addedSeconds`.
       let spoken;
+      let notSpoken; // why a tts_msg was not spoken: 'empty' | 'refused' | 'voice'
+      let notSpokenDetail; // and the finer cause (effectHandlers.tts_msg)
       let played;
       let effectsThrew = false;
       let ledgerFailed = false;
@@ -1348,6 +1386,8 @@ function createMoney({
       try {
         const out = await effectHandlers[kind]({ msg, body: body || {} });
         spoken = out.spoken;
+        notSpoken = out.reason;
+        notSpokenDetail = out.detail;
         played = out.played;
         msg.addedSeconds = (out.r && out.r.addedSeconds) || 0;
         ledgerDuplicate = !!(out.r && out.r.duplicate);
@@ -1389,7 +1429,9 @@ function createMoney({
       // spend, and a card announcing something that never happened would be a lie.
       // These ARE recorded outcomes (settle, not unsettle): the flag is the
       // answer, and a retry must hear the same flag, not run the effect again.
-      if (kind === 'tts_msg' && !spoken) return res.json(settle({ ok: false, spoken: false }));
+      if (kind === 'tts_msg' && !spoken) {
+        return res.json(settle({ ok: false, spoken: false, reason: notSpoken || 'voice', ...(notSpokenDetail ? { detail: notSpokenDetail } : {}) }));
+      }
       if (kind === 'sound' && !played) return res.json(settle({ ok: false, played: false }));
 
       // The ledger already holds this spendId's event (a retry that bridged a

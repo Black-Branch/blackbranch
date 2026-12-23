@@ -38,6 +38,7 @@ const VIEW = {
       { op: "createRoom", roomId: "!n:example.tv", label: "#news", said: "create #news" }],
   },
   lastReport: null, latestStartedAt: "2026-10-23T14:02:00Z", reconciler: true, canAsk: true, host: null, hostReport: null, retentionCapDays: 365,
+  tiers: [{ id: "supporter", name: "Supporter", rooms: true }],
 };
 
 let sent: { url: string; method: string; body: unknown }[] = [];
@@ -135,8 +136,39 @@ test("the New channel dialog offers the encryption switch for any audience, Ever
   const post = sent.find((s) => s.url === "/api/admin/community/rooms");
   assert.ok(post, JSON.stringify(sent));
   assert.equal(post.method, "POST");
-  assert.deepEqual(post.body, { spaceId: 1, kind: "text", name: "events", topic: null, see: "everyone", post: "everyone", retentionDays: 30, encrypted: true });
+  assert.deepEqual(post.body, { spaceId: 1, kind: "text", name: "events", topic: null, see: "everyone", post: "everyone", seeTier: null, postTier: null, retentionDays: 30, encrypted: true });
   await done();
+});
+
+test("a channel's access offers each higher tier with Tier rooms; the row names it; one tier changes nothing", async () => {
+  const options = (el: Element, label: string) => [...el.querySelectorAll(`[role="dialog"] select[aria-label="${label}"] option`)].map(text);
+  const edit = (el: Element, id: number) => click([...el.querySelectorAll(`li[data-room="${id}"] button`)].find((b) => text(b) === "Edit")!);
+  const one = await mount();
+  await edit(one.el, 12);
+  assert.deepEqual(options(one.el, "Who can see"), ["Everyone in the community", "Supporters and above", "Mods and above", "Staff and above", "Invited people only"]);
+  await one.done();
+
+  served.view = {
+    tiers: [{ id: "supporter", name: "Supporter", rooms: true }, { id: "t_silver", name: "Silver", rooms: false }, { id: "t_gold", name: "Gold", rooms: true }],
+    rooms: [room(12, 2, "lounge", "a1", { see: "supporters", seeTier: "t_gold", post: "supporters", postTier: null, published: false })],
+  };
+  const { el, done } = await mount();
+  assert.equal(text(el.querySelector('li[data-room="12"] [data-sentence]')), "Who can see: Gold and above · Who can post: Supporters and above");
+  await edit(el, 12);
+  assert.deepEqual(options(el, "Who can see"), ["Everyone in the community", "Supporters and above", "Gold and above", "Mods and above", "Staff and above", "Invited people only"]);
+  assert.deepEqual(options(el, "Who can post"), ["Everyone who can see", "Supporters and above", "Gold and above", "Staff and above", "Mods and above"]);
+  const see = el.querySelector('select[aria-label="Who can see"]') as HTMLSelectElement;
+  const post = el.querySelector('select[aria-label="Who can post"]') as HTMLSelectElement;
+  assert.equal(see.selectedOptions[0]!.textContent, "Gold and above", "opens on the tier it is set to");
+  await choose(see, "supporters");
+  await choose(post, [...post.options].find((o) => o.textContent === "Gold and above")!.value);
+  sent = [];
+  await act(async () => { el.querySelector('[role="dialog"] form')!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  assert.deepEqual(sent.find((s) => s.method === "PATCH")!.body,
+    { name: "lounge", topic: null, see: "supporters", post: "supporters", seeTier: null, postTier: "t_gold", retentionDays: 30 });
+  await done();
+  served.view = {};
 });
 
 test("the Runs card shows \"Put back: rename #general to #lobby\" from a fixture run", async () => {
@@ -166,6 +198,79 @@ test("the Runs card shows a run still going as \"Running since HH:MM\"; one unfi
     const status = text(m.el.querySelector('section[aria-label="Last applied"] [data-run-status]'));
     assert.equal(status, `Started at ${hhmm(stale)} and did not finish.`);
   } finally { served.view = {}; await m.done(); }
+});
+
+/** A finished apply run that the homeserver refused three changes in: #general by its room id, #news
+ *  by its label only (a room still being made has none), #lounge by a link whose room id is the
+ *  category's; #clips was changed without trouble, and a category's own refusal marks no channel. */
+const failed = (label: string, roomId: string | null, message: string) => ({ op: "warn", code: "op_failed", roomId, label, failed: { op: "setName", status: 403, errcode: "M_FORBIDDEN", body: "" }, message });
+const STOPPED = {
+  ...VIEW.lastApply, id: 5, startedAt: "2026-10-23T14:02:00Z", finishedAt: "2026-10-23T14:02:09Z", ok: false,
+  error: "3 changes the homeserver refused (#general, #news, #lounge); every other room was done",
+  applied: [{ op: "setTopic", roomId: "!c:example.tv", label: "#clips", said: "set the topic of #clips" }],
+  drift: [
+    failed("#general", "!g:example.tv", "could not rename #general (the homeserver answered 403 M_FORBIDDEN); the rest of #general waits for the next run"),
+    failed("#news", null, "could not create #news (the homeserver answered 429 M_LIMIT_EXCEEDED); the rest of #news waits for the next run"),
+    failed("#lounge", "!talk:example.tv", "could not put #lounge in the category Talk (the homeserver answered 403 M_FORBIDDEN); the rest of #lounge waits for the next run"),
+  ],
+};
+const STOPPED_ROOMS = VIEW.rooms.map((r) => (r.id === 11 ? { ...r, matrixRoomId: "!g:example.tv" } : r.id === 21 ? { ...r, matrixRoomId: "!c:example.tv" } : r));
+const refusedMarks = (el: Element) => [...el.querySelectorAll('section[aria-label="Channels and categories"] li[data-room] [data-state-label]')]
+  .filter((m) => text(m) === "Refused").map((m) => ({ room: m.closest("li[data-room]")!.getAttribute("data-room"), why: m.getAttribute("aria-description"), title: m.getAttribute("title") }));
+
+test("a stopped run says Stopped, when, and how many were refused on its title row, and marks exactly the refused channels' rows", async () => {
+  served.view = { lastApply: STOPPED, rooms: STOPPED_ROOMS };
+  const { el, done } = await mount();
+  try {
+    const card = el.querySelector('section[aria-label="Last applied"]')!;
+    const row = card.querySelector("h2")!.parentElement!;
+    const labels = [...row.querySelectorAll("[data-state-label]")].map(text);
+    assert.deepEqual(labels, ["Stopped", "3 refused"]);
+    assert.deepEqual([...row.querySelector("[data-run-status]")!.children].map(text).map((t) => t.replace(/^\d+d ago$/, "Nd ago")), ["Stopped", "Nd ago", "3 refused"]);
+    assert.doesNotMatch(text(card), /homeserver refused|every other room was done/, "the sentence naming every room is gone");
+    const marks = refusedMarks(el);
+    assert.deepEqual(marks.map((m) => m.room).sort(), ["11", "12", "13"], "general, lounge and news; not clips, which was changed without trouble");
+    const general = marks.find((m) => m.room === "11")!;
+    assert.equal(general.why, "Could not rename #general (the homeserver answered 403 M_FORBIDDEN); the rest of #general waits for the next run", "the channel's own line of the run");
+    assert.equal(general.title, general.why);
+    assert.match(marks.find((m) => m.room === "13")!.why!, /^Could not create #news/);
+    assert.match(marks.find((m) => m.room === "12")!.why!, /^Could not put #lounge in the category Talk/);
+    // The fold is still the full log: every change, the refused ones and the done one.
+    const fold = card.querySelector("details")!;
+    assert.equal(text(fold.querySelector("summary")), "Changes (4)");
+    const lines = [...fold.querySelectorAll("[data-line]")].map(text);
+    assert.deepEqual(lines, ["Set the topic of #clips", ...STOPPED.drift.map((d) => d.message.charAt(0).toUpperCase() + d.message.slice(1))]);
+  } finally { served.view = {}; await done(); }
+});
+
+test("a clean run says Done with no count and marks no row; a run stopped for its own reason still says why", async () => {
+  served.view = { rooms: STOPPED_ROOMS };
+  let m = await mount();
+  try {
+    const row = m.el.querySelector('section[aria-label="Last applied"] h2')!.parentElement!;
+    assert.deepEqual([...row.querySelectorAll("[data-state-label]")].map(text), ["Done"]);
+    assert.deepEqual(refusedMarks(m.el), []);
+  } finally { await m.done(); }
+  served.view = { lastApply: { ...STOPPED, error: "the site did not send its ban marker; nothing applied", drift: [] }, rooms: STOPPED_ROOMS };
+  m = await mount();
+  try {
+    const card = m.el.querySelector('section[aria-label="Last applied"]')!;
+    assert.deepEqual([...card.querySelectorAll("[data-state-label]")].map(text), ["Stopped"]);
+    assert.match(text(card), /The site did not send its ban marker; nothing applied/);
+    assert.deepEqual(refusedMarks(m.el), []);
+  } finally { served.view = {}; await m.done(); }
+});
+
+test("no run yet: the card says Never, with no outcome label, and no row is marked", async () => {
+  served.view = { lastApply: null };
+  const { el, done } = await mount();
+  try {
+    const card = el.querySelector('section[aria-label="Last applied"]')!;
+    assert.equal(text(card.querySelector("h2")!.parentElement!.querySelector("[data-run-status]")), "");
+    assert.equal(card.querySelectorAll("[data-state-label]").length, 0);
+    assert.match(text(card), /Never/);
+    assert.deepEqual(refusedMarks(el), []);
+  } finally { served.view = {}; await done(); }
 });
 
 test("archive and delete ask first, in the panel's words; delete waits for the typed name", async () => {
@@ -521,11 +626,11 @@ test("no Matrix words where a streamer reads", () => {
   // Each file's own last lines: a short read cannot pass the negative scan below (the vacuity anchor).
   const END: Record<string, RegExp> = {
     "CommunityPanel.tsx": /\{inst && <KeyCards [^\n]*\/>\}\n {4}<\/>\n {2}\);\n\}\n$/,
-    "ChannelsPage.tsx": /\n {4}<\/section>\n {2}\);\n\}\n$/,
-    "ChannelDialog.tsx": /\n {6}<\/form>\n {4}<\/div>\n {2}\);\n\}\n$/,
-    "RolesPage.tsx": /\n {4}<\/section>\n {2}\);\n\}\n$/,
-    "RunsCard.tsx": /\n {4}<\/section>\n {2}\);\n\}\n$/,
-    "OutsideCard.tsx": /\n {6}<\/div>\n {4}<\/section>\n {2}\);\n\}\n$/,
+    "ChannelsPage.tsx": /\n {4}<\/Card>\n {2}\);\n\}\n$/,
+    "ChannelDialog.tsx": /\n {6}<\/form>\n {4}<\/Inset>\n {2}\);\n\}\n$/,
+    "RolesPage.tsx": /\n {4}<\/Card>\n {2}\);\n\}\n$/,
+    "RunsCard.tsx": /\n {4}<\/Card>\n {2}\);\n\}\n$/,
+    "OutsideCard.tsx": /\n {6}<\/div>\n {4}<\/Card>\n {2}\);\n\}\n$/,
     "../../lib/community/communityWords.ts": /return kind === "text" \? Math\.min\(30, keepMaxDays\(cap\)\) : null;\n\}\n$/,
   };
   for (const [f, end] of Object.entries(END)) {

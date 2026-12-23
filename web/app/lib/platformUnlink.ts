@@ -36,6 +36,9 @@ export type UnlinkDeps = {
   decrypt: (stored: string | null) => string | null;
   /** Under the removals' locks: is this unlink still wanted? false = overtaken (a re-link), nothing removed. */
   stillWanted?: (q: UnlinkQuery) => Promise<boolean>;
+  /** Remove the subscription records held through this link, in the removals' transaction and before
+   *  its `link:` locks: it takes the viewer's billing lock, which comes first (subscriptions/state.ts). */
+  releaseRecords?: (q: UnlinkQuery) => Promise<void>;
   /** The caller asked unlinkRefusal ITSELF before it wrote anything, and this is an unlink it accepted
    *  (Patreon's mark, subscriptions/patreon.ts): not asked again, so a ban placed after acceptance never
    *  leaves it half done (stream-api carries an active ban onto the identity it separates). */
@@ -154,6 +157,7 @@ export async function unlinkPlatformAccount(matrixId: string, platform: string, 
   // removed, and the unlink is answered the existing "try again" (Patreon's: "under way", its loop
   // finishes it — subscriptions/patreon.ts).
   const removed = await deps.transaction(async (q): Promise<{ overtaken: true } | void> => {
+    await deps.releaseRecords?.(q);
     const { rows: held } = await q(
       `SELECT provider_account_id AS id FROM site.accounts WHERE matrix_id = $1 AND provider = $2 AND type IN ('oauth', 'atproto')
        UNION SELECT platform_id FROM site.platform_links WHERE matrix_id = $1 AND platform = $2

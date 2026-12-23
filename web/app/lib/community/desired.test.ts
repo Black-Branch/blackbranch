@@ -82,6 +82,8 @@ const valid = {
   orderKey: "a0",
   see: "everyone",
   post: "everyone",
+  seeTier: null,
+  postTier: null,
   retentionDays: 30,
   encrypted: false,
   published: true,
@@ -109,6 +111,16 @@ test("validateRoomInput: only a channel everyone can see can be published", () =
     const r = validateRoomInput({ ...valid, see, published: true });
     assert.ok("error" in r, `published with see=${see} was accepted`);
   }
+});
+
+test("validateRoomInput: a supporters rule can name a tier that exists; no other rule names one", () => {
+  const row = { ...valid, see: "supporters", post: "supporters", published: false, seeTier: "t_gold", postTier: "t_plat" };
+  assert.deepEqual(validateRoomInput(row, { tierIds: ["supporter", "t_gold", "t_plat"] }), row);
+  assert.ok("error" in validateRoomInput(row, { tierIds: ["supporter", "t_gold"] }), "a tier that is gone was accepted");
+  assert.ok("error" in validateRoomInput(row), "a tier was accepted with no list to check it against");
+  assert.ok("error" in validateRoomInput({ ...row, seeTier: 7, postTier: null }, { tierIds: ["t_gold"] }));
+  assert.ok("error" in validateRoomInput({ ...valid, seeTier: "t_gold" }, { tierIds: ["t_gold"] }), "everyone, with a tier");
+  assert.ok("error" in validateRoomInput({ ...row, post: "mods" }, { tierIds: ["t_gold", "t_plat"] }), "mods post, with a tier");
 });
 
 test("validateRoomInput: a name is 1 to 100 characters with no control characters", () => {

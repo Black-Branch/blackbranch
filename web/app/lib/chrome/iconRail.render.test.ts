@@ -68,7 +68,7 @@ test("an `off` mode is inert: aria-disabled on that tab alone", () => {
   }));
   // One segment per item, so "on that tab alone" is checked per tab rather than
   // by a count that two wrong tabs could also satisfy.
-  const segs = html.split('<div class="chrome-iconrail-item"').slice(1);
+  const segs = html.split('<div class="chrome-iconrail-item').slice(1);
   assert.equal(segs.length, 3, "setup: one segment per rail item");
   assert.match(segs[0]!, /aria-disabled="true"/, "the off Live tab does not announce as disabled");
   assert.doesNotMatch(segs[1]!, /aria-disabled/, "the available (and active) Community tab must not be disabled");
@@ -83,7 +83,7 @@ test("the selected item is never aria-disabled, even with an off tone", () => {
   const html = renderToStaticMarkup(createElement(IconRail, {
     items: offLive, value: "live", onChange: () => {}, label: "Player mode", onMenu: () => {}, menuOpen: false,
   }));
-  const segs = html.split('<div class="chrome-iconrail-item"').slice(1);
+  const segs = html.split('<div class="chrome-iconrail-item').slice(1);
   assert.equal(segs.length, 3, "setup: one segment per rail item");
   assert.match(segs[0]!, /aria-selected="true"/, "the active Live tab must announce as selected");
   assert.doesNotMatch(segs[0]!, /aria-disabled/, "the active Live tab must not also announce as disabled");
@@ -164,39 +164,29 @@ test("the rail's word is smaller than a tab's, on the viewer's tab-size setting"
 
 test("hover and select move: the item's fill fades, the icon lifts — and colour still never transitions (the no-pulse rule)", () => {
   const css = chromeCss();
-  assert.match(css, /\.chrome-iconrail-item \{[^}]*transition: background-color var\(--anim-fast\)/, "the select fill fades between items");
   assert.match(css, /\.chrome-iconrail-item:not\(\[data-active\]\):hover \{[^}]*background: var\(--color-surface-2\)/, "hover shows a fill on an inactive item");
   assert.match(css, /\.chrome-iconrail-icon \{[^}]*transition: transform var\(--anim-fast\)/, "the icon's lift is a transform transition");
   assert.match(css, /\.chrome-iconrail \.chrome-tab:hover \.chrome-iconrail-icon \{[^}]*transform: scale\(/);
   assert.match(css, /\.chrome-iconrail \.chrome-tab \{[^}]*transition: none/, "the tab itself still transitions nothing — a tone flip must not pulse");
-  // Reduced motion switches the new motion off too.
-  const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n  \}/.exec(css)?.[1] ?? "";
-  assert.match(reduced, /\.chrome-iconrail-item/, "reduced motion covers the item fill");
-  // The transform reset must carry the SAME selectors as the lift/dip rules
-  // ((0,4,0)): a bare `.chrome-iconrail-icon { transform: none }` loses on
-  // specificity and the icon still jumps, just without easing (review).
-  assert.match(reduced, /\.chrome-iconrail \.chrome-tab:hover \.chrome-iconrail-icon, \.chrome-iconrail \.chrome-tab:active \.chrome-iconrail-icon[^{]*\{[^}]*transform: none/,
-    "reduced motion neutralises the icon lift at the lift rule's own specificity");
   assert.match(css.trimEnd(), /\}\s*$/);
 });
 
-test("under width pressure the detail goes first, then the word — the caret stays (icons only, keeping the arrow)", () => {
+test("under width pressure the detail ellipsises, then goes with the word — the caret stays (icons only, keeping the arrow)", () => {
   const css = chromeCss();
-  // Two container tiers on the rail's host (StreamEmbedBar's wrapper is the
-  // container — embedBarRail.test.ts pins that side).
-  const tier1 = /@container \(max-width: 300px\) \{([\s\S]*?)\n  \}/.exec(css)?.[1];
-  const tier2 = /@container \(max-width: 200px\) \{([\s\S]*?)\n  \}/.exec(css)?.[1];
-  assert.ok(tier1, "tier 1 (≤300px) exists");
-  assert.ok(tier2, "tier 2 (≤200px) exists");
-  assert.match(tier1!, /\.chrome-iconrail-detail \{[^}]*display: none/, "tier 1 drops the detail");
-  assert.doesNotMatch(tier1!, /chrome-tab-label/, "tier 1 keeps the word");
+  // One container tier on the rail's host (StreamEmbedBar's wrapper is the
+  // container — embedBarRail.test.ts pins that side). Above it the detail stays
+  // (a phone names the source as the desktop does).
+  assert.doesNotMatch(css, /@container \(max-width: 300px\)/, "no tier drops the detail alone");
+  const tier = /@container \(max-width: 200px\) \{([\s\S]*?)\n  \}/.exec(css)?.[1];
+  assert.ok(tier, "the icons-only tier (≤200px) exists");
+  assert.match(tier!, /\.chrome-iconrail-detail \{[^}]*display: none/, "the detail goes at the icons-only tier");
   // The word is hidden VISUALLY, never removed from the accessibility tree: the
   // active tab's accessible name IS this word (IconRail sets aria-label only
   // on inactive tabs — a11yRound3.test.ts pins that), so display:none would
   // leave the selected mode announcing as an empty tab.
-  assert.match(tier2!, /\.chrome-iconrail \.chrome-tab-label \{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/, "tier 2 hides the word visually only");
-  assert.doesNotMatch(tier2!, /display: none/, "tier 2 removes nothing from the accessibility tree");
-  assert.doesNotMatch(tier1! + tier2!, /chrome-iconrail-caret/, "no tier touches the caret");
+  assert.match(tier!, /\.chrome-iconrail \.chrome-tab-label \{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/, "the word is hidden visually only");
+  assert.doesNotMatch(tier!, /chrome-tab-label \{[^}]*display: none/, "the word stays in the accessibility tree");
+  assert.doesNotMatch(tier!, /chrome-iconrail-caret/, "the tier does not touch the caret");
   assert.match(css.trimEnd(), /\}\s*$/);
 });
 

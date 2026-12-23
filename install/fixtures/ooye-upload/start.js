@@ -5,7 +5,6 @@
 // a new one, another new one, and the first again. One line per upload, then it exits 0 and the
 // entrypoint starts it again: a new start, as the bridge's own restart is.
 "use strict"
-const fs = require("fs")
 const ooyeRequire = require("module").createRequire("/opt/ooye/start.js")
 ooyeRequire("temporal-polyfill-lite/global")
 const Sqlite = ooyeRequire("better-sqlite3")

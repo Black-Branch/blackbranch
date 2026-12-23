@@ -2,8 +2,7 @@ import type { ReactNode } from "react";
 import { NAME_CORNER, nameCornerInline } from "./nameCornerMark";
 
 // The pronoun symbol after a name in chat, small and raised in its upper-right
-// corner like the Fund-the-Night clock (SponsorClockBadge — same lift, gap and
-// shadow): ♂ he/him · ♀ she/her · ⚲ they/them, drawn as SVG rather than font glyphs — ⚲ is missing from common
+// corner (nameCornerMark.ts — its lift, gap and shadow): ♂ he/him · ♀ she/her · ⚲ they/them, drawn as SVG rather than font glyphs — ⚲ is missing from common
 // Android fonts, and a tofu box beside a name reads as a defect. The words ride
 // `title` (hover) and `aria-label` (screen readers); a phone tap on the name opens
 // the card, which says them. Hidden per reader by the "Pronouns" chat setting

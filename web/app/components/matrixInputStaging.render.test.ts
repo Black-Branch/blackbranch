@@ -111,13 +111,17 @@ function mount(props: Record<string, unknown> = {}) {
   const submits: string[] = [];
   // The harness reports its state out after each commit (not during render).
   const out: { setRoom: (r: typeof GENERAL) => void; value: string } = { setRoom: noop, value: "" };
+  // The room around the box, as the Community timeline hands it over: a drop target.
   function Harness(extra: Record<string, unknown>) {
     const [value, setValue] = React.useState("");
     const [room, setRoom] = React.useState(GENERAL);
+    const roomRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => { out.setRoom = setRoom; out.value = value; }, [value]);
-    return React.createElement(MatrixInput as never, {
-      value, onChange: setValue, onSubmit: () => submits.push(value), room, ...extra,
-    });
+    return React.createElement("div", { ref: roomRef, "data-room": "" },
+      React.createElement("p", { "data-timeline": "" }, "a line"),
+      React.createElement(MatrixInput as never, {
+        value, onChange: setValue, onSubmit: () => submits.push(value), room, dropZoneRef: roomRef, ...extra,
+      }));
   }
   act(() => root.render(React.createElement(Harness, props)));
   const q = <T extends Element>(s: string) => host.querySelector(s) as T | null;
@@ -155,6 +159,17 @@ function mount(props: Record<string, unknown> = {}) {
       assert.ok(b, `no ${sel}`);
       await act(async () => { b!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
       await settle();
+    },
+    room: () => q<HTMLElement>("[data-room]")!,
+    dropping: () => q<HTMLElement>("[data-room]")!.hasAttribute("data-file-drop"),
+    /** A drag event on `target` (it bubbles to the room); `types` is what the drag carries. */
+    async drag(type: string, target: Element, data: { types: string[]; files?: File[] }, relatedTarget: Element | null = null) {
+      const ev = new dom.window.Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "dataTransfer", { value: { types: data.types, files: data.files ?? [], dropEffect: "none" } });
+      Object.defineProperty(ev, "relatedTarget", { value: relatedTarget });
+      await act(async () => { target.dispatchEvent(ev); });
+      await settle();
+      return ev;
     },
     async switchRoom(r: typeof GENERAL) { await act(async () => out.setRoom(r)); await settle(); },
     unmount() { act(() => root.unmount()); host.remove(); },
@@ -194,6 +209,25 @@ test("Enter uploads, then sends the caption: the first file carries the text, th
   assert.equal(m.value(), "", "the box is cleared");
   assert.deepEqual(m.chips(), [], "the chips are gone");
   assert.deepEqual(m.submits, [], "the plain text send is not used");
+  m.unmount();
+});
+
+test("a reply on the strip: the first file answers that message (relation and mention), the others go plain", async () => {
+  reset();
+  const sentIds: string[] = [];
+  const m = mount({
+    reply: () => ({ eventId: "$asked:site.test", senderUserId: "@alex:site.test" }),
+    onSent: (id: string) => sentIds.push(id),
+  });
+  await m.pick(png("a.png"), png("b.png"));
+  await m.type("this one");
+  await m.enter();
+  const [first, second] = stub.sent.map((s) => s.content) as [Record<string, unknown>, Record<string, unknown>];
+  assert.deepEqual(first["m.relates_to"], { "m.in_reply_to": { event_id: "$asked:site.test" } }, "the file is a reply");
+  assert.deepEqual(first["m.mentions"], { user_ids: ["@alex:site.test"] }, "the person answered is mentioned");
+  assert.equal(first.body, "this one", "the caption stays the body");
+  assert.equal(second["m.relates_to"], undefined, "one reply per send");
+  assert.equal(sentIds.length, 1, "the box hears once that the files went (the strip is cleared there)");
   m.unmount();
 });
 
@@ -298,6 +332,87 @@ test("paste stages too", async () => {
   assert.deepEqual(m.chips(), ["pasted.png"]);
   assert.equal(ev.defaultPrevented, true, "the file is not also pasted as text");
   assert.equal(stub.uploads.length, 0, "staged, not uploaded");
+  m.unmount();
+});
+
+// ── Dropping files on the room ───────────────────────────────────────────────
+const FILES = ["Files"];
+
+test("drop: files dropped on the room are staged like a pasted one, and not opened by the browser", async () => {
+  reset();
+  const m = mount();
+  const line = m.host.querySelector("[data-timeline]")!;
+  const over = await m.drag("dragover", line, { types: FILES });
+  assert.equal(over.defaultPrevented, true, "the room takes the drop");
+  const drop = await m.drag("drop", line, { types: FILES, files: [png("dropped.png"), png("second.png")] });
+  assert.equal(drop.defaultPrevented, true, "the browser does not open the file");
+  assert.deepEqual(m.chips(), ["dropped.png", "second.png"], "every dropped file waits as a chip");
+  assert.equal(stub.uploads.length, 0, "staged, not uploaded");
+  await m.enter();
+  assert.deepEqual(stub.uploads.map((u) => u.name), ["dropped.png", "second.png"], "Send uploads them as it does a picked file");
+  m.unmount();
+});
+
+test("drop: the same limits as a paste — over the size limit says so and stages nothing", async () => {
+  reset({ limit: 1 * MB });
+  const m = mount();
+  await m.drag("drop", m.host.querySelector("textarea")!, { types: FILES, files: [png("big.png", 2 * MB)] });
+  assert.equal(m.note(), "Too large — the limit is 1 MB");
+  assert.deepEqual(m.chips(), []);
+  m.unmount();
+});
+
+test("drop: text or a link dropped on the box is left to the browser", async () => {
+  reset();
+  const m = mount();
+  const ta = m.host.querySelector("textarea")!;
+  const text = { types: ["text/plain", "text/uri-list"] };
+  const over = await m.drag("dragover", ta, text);
+  assert.equal(over.defaultPrevented, false);
+  assert.equal(m.dropping(), false, "no drop state for text");
+  const drop = await m.drag("drop", ta, text);
+  assert.equal(drop.defaultPrevented, false, "the browser inserts the text");
+  assert.deepEqual(m.chips(), []);
+  m.unmount();
+});
+
+test("drop state: shown while files are over the room, kept across its children, gone on leave, cancel and drop", async () => {
+  reset();
+  const m = mount();
+  const line = m.host.querySelector("[data-timeline]")!;
+  const ta = m.host.querySelector("textarea")!;
+  assert.equal(m.dropping(), false);
+  await m.drag("dragenter", line, { types: FILES });
+  assert.equal(m.dropping(), true, "files over the room show the drop state");
+  // Moving from the timeline onto the box: the box's enter, then the line's leave into the box.
+  await m.drag("dragenter", ta, { types: FILES });
+  await m.drag("dragleave", line, { types: FILES }, ta);
+  assert.equal(m.dropping(), true, "moving between the room's own parts keeps it");
+  // Out of the room, onto the page around it.
+  await m.drag("dragleave", ta, { types: FILES }, m.host.ownerDocument.body);
+  assert.equal(m.dropping(), false, "leaving the room clears it");
+  // A cancelled drag (Escape): the last leave has no related target.
+  await m.drag("dragover", line, { types: FILES });
+  assert.equal(m.dropping(), true);
+  await m.drag("dragleave", line, { types: FILES }, null);
+  assert.equal(m.dropping(), false, "a cancelled drag clears it");
+  // A drop.
+  await m.drag("dragover", ta, { types: FILES });
+  await m.drag("drop", ta, { types: FILES, files: [png()] });
+  assert.equal(m.dropping(), false, "a drop clears it");
+  m.unmount();
+});
+
+test("drop: a box that cannot attach (no room yet) shows no drop state and takes no drop", async () => {
+  reset();
+  const m = mount({ room: null });
+  const line = m.host.querySelector("[data-timeline]")!;
+  const over = await m.drag("dragover", line, { types: FILES });
+  assert.equal(over.defaultPrevented, false);
+  assert.equal(m.dropping(), false);
+  const drop = await m.drag("drop", line, { types: FILES, files: [png()] });
+  assert.equal(drop.defaultPrevented, false);
+  assert.deepEqual(m.chips(), []);
   m.unmount();
 });
 

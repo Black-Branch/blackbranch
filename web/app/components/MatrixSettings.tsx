@@ -6,6 +6,7 @@ import { EncryptionSection } from "./MatrixSettings/EncryptionSection";
 import { VerificationSection } from "./MatrixSettings/VerificationSection";
 import { DeviceSection } from "./MatrixSettings/DeviceSection";
 import { SignInWaysSection } from "./MatrixSettings/SignInWaysSection";
+import { EncryptionGuideLink } from "./MatrixSettings/EncryptionGuideLink";
 
 export default function MatrixSettings({
   onEncryptionChange,
@@ -21,6 +22,7 @@ export default function MatrixSettings({
 
   return (
     <div className="text-strong w-full">
+      <EncryptionGuideLink />
       <SignInWaysSection />
       <EncryptionSection {...state} />
       {state.verifyPhase !== "idle" && <VerificationSection {...state} />}

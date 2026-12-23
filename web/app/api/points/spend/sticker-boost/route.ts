@@ -196,6 +196,7 @@ export async function POST(req: NextRequest) {
     coins: charge,
     boostCoins: newCumulative,
     spendId,
+    spendAttempt: debit.spendRowId, // this debit's ledger row (coinsServer.ts DebitResult)
   });
   if (delivery.outcome === "unconfirmed") {
     // NO refund and the reservation row STAYS — the boost may have credited

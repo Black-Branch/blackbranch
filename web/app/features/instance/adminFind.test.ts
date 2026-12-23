@@ -119,7 +119,7 @@ test("every everyday word points at an address the panel has; every outside answ
 
 test("the rail keeps the places a result is on (a setting found by an everyday word keeps its place in the rail)", () => {
   const onPlaces = new Set(find("who can join").hits.map((h) => h.item));
-  assert.ok(onPlaces.has("site/community"), "matrix.registration's place");
+  assert.ok(onPlaces.has("community"), "matrix.registration's place");
   // The old words still match on their own.
-  assert.ok(adminSearch(rail, "subathon").some((x) => x.id === "utility/timer"));
+  assert.ok(adminSearch(rail, "subathon").some((x) => x.id === "timer"));
 });

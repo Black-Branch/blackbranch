@@ -73,6 +73,39 @@ export const FONTS: { label: string; value: string; group: FontGroup }[] = [
   { label: "Monospace",         value: "ui-monospace, monospace", group: "System" },
 ];
 
+// How wide a font's average character is against Fira Sans 600 (the subtitles' default), for the
+// faces wider than it: the subtitles' row budget divides by it (captions.ts rowLayout), so a full row
+// fits its window in any listed font. Measured 2026-12-14 from the vendored files' own advance widths
+// (latin subset, the face nearest weight 600, an English sentence) and rounded up to 0.05; the
+// faces not vendored as Google files (Geist Mono, Atkinson, M PLUS Rounded, the three system
+// stacks) are set by their kind: monospace like the measured monospace faces. Absent: 1.
+const FONT_WIDTH: Record<string, number> = {
+  "var(--font-inter)": 1.05, "var(--font-chivo)": 1.05, "var(--font-onest)": 1.05, "var(--font-golos)": 1.05,
+  "var(--font-montserrat)": 1.1, "var(--font-poppins)": 1.1, "var(--font-recursive)": 1.15, "var(--font-be-vietnam)": 1.1,
+  "var(--font-varela)": 1.05, "var(--font-russo)": 1.15, "var(--font-space-grotesk)": 1.1, "var(--font-bricolage)": 1.1,
+  "var(--font-sora)": 1.1, "var(--font-arvo)": 1.15, "var(--font-literata)": 1.05, "var(--font-source-serif)": 1.05,
+  "var(--font-merriweather)": 1.05, "var(--font-space-mono)": 1.35, "var(--font-geist-mono)": 1.3,
+  "var(--font-jetbrains-mono)": 1.3, "var(--font-fira-code)": 1.3, "ui-monospace, monospace": 1.3,
+  "var(--font-atkinson)": 1.1, "var(--font-mplus-rounded)": 1.05, "system-ui, sans-serif": 1.05, "Georgia, serif": 1.1,
+};
+/** A font's character width against Fira Sans 600 (1 for one no wider). */
+export const fontWidthFactor = (value: string): number => FONT_WIDTH[value] ?? 1;
+
+// The weights a face is vendored in (fonts/google/fonts.css, or layout.tsx's next/font/local), for
+// the faces not vendored at 400, 500 and 700: a variable face or a system stack takes any (null).
+// settingsFonts.test.ts holds the Google faces to fonts.css.
+const FACE_WEIGHTS: Record<string, readonly number[] | null> = {
+  "inherit": null, "var(--font-geist-mono)": null, "var(--font-atkinson)": null,
+  "system-ui, sans-serif": null, "Georgia, serif": null, "ui-monospace, monospace": null,
+  "var(--font-fira-sans)": [400, 600, 700], "var(--font-mulish)": [400, 600, 700], "var(--font-titillium)": [400, 600, 700],
+  "var(--font-lato)": [400, 700], "var(--font-merriweather)": [400, 700], "var(--font-playfair)": [400, 700],
+  "var(--font-arvo)": [400, 700], "var(--font-space-mono)": [400, 700],
+  "var(--font-varela)": [400], "var(--font-anton)": [400], "var(--font-russo)": [400], "var(--font-bebas)": [400],
+};
+/** The weights a listed face has; null: any. */
+export const faceWeights = (value: string): readonly number[] | null =>
+  Object.hasOwn(FACE_WEIGHTS, value) ? FACE_WEIGHTS[value]! : [400, 500, 700];
+
 // A removed font → the closest kept one, so a saved blob, a preset or a browser
 // copy that still names one keeps a similar look instead of silently falling
 // back to Geist while the picker shows the default.

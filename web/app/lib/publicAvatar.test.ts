@@ -33,7 +33,7 @@ const MEDIA = /\/_matrix\/client\/v1\/media\/thumbnail\//;
 function stubFetch(opts: { profile?: unknown; media?: "ok" | "fail" } = {}) {
   const calls = { profile: 0, media: 0 };
   const real = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === "string" ? input : input instanceof URL ? input : input.url);
     if (PROFILE.test(url)) {
       calls.profile++;
@@ -44,6 +44,7 @@ function stubFetch(opts: { profile?: unknown; media?: "ok" | "fail" } = {}) {
     }
     if (MEDIA.test(url)) {
       calls.media++;
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer mct_test", "the forum reader's sign-in");
       if (opts.media !== "ok") return new Response("nope", { status: 401 });
       return new Response(new Uint8Array([137, 80, 78, 71]), {
         status: 200, headers: { "content-type": "image/png" },
@@ -59,7 +60,7 @@ const GADGET = "@helperbot:site.test";
 
 beforeEach(() => {
   __resetPublicAvatarCache();
-  process.env.STREAMER_MEDIA_TOKEN = "mct_test";
+  process.env.MATRIX_READER_TOKEN = "mct_test";
 });
 
 test("the allowlist is exactly the broadcaster and Gadget", () => {
@@ -122,7 +123,7 @@ test("a FAILURE is never cached — an expired token must not pin the fallback f
 });
 
 test("no token configured → null, and no request at all", async () => {
-  delete process.env.STREAMER_MEDIA_TOKEN;
+  delete process.env.MATRIX_READER_TOKEN;
   const f = stubFetch({ profile: GOOD, media: "ok" });
   try {
     assert.equal(await publicAvatar(GADGET), null);

@@ -35,7 +35,7 @@ test("ChatMessage fences exactly the rows that animate", () => {
 
 test("globals.css pauses BOTH animation families for fenced rows, with !important", () => {
   const css = read("app", "globals.css");
-  for (const sel of ["chat-pi-cycle-2", "chat-pi-cycle-3", "chat-pi-cycle-4", "chat-pi-cycle-5", "chat-pi-logo", "un-anim"]) {
+  for (const sel of ["chat-pi-cycle-2", "chat-pi-cycle-3", "chat-pi-cycle-4", "chat-pi-cycle-5", "chat-pi-layer", "chat-pi-logo", "un-anim"]) {
     assert.match(css, new RegExp(`\\[data-anim-off\\] \\.${sel}`),
       `[data-anim-off] no longer pauses .${sel}`);
   }

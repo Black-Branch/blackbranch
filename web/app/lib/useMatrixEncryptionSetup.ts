@@ -9,9 +9,10 @@ import { copyText } from "@/app/lib/clipboard";
 import { getJson } from "@/app/lib/http";
 import type { RestoreProgress, EncryptionFlow, Schedule } from "@/app/lib/matrixCrypto";
 
-// The MSC4191 account URL for the approval-link fallback, from the site's own
-// well-known. Error-path only; a miss degrades to the server-provided URL or
-// a linkless message, never a failure of the reset itself.
+// The account page's URL from the site's own well-known: "Start fresh" builds
+// the MSC4191 approval link from it BEFORE any crypto call. A miss degrades to
+// an approval step without a link (the server's refusal may still carry one),
+// never a failure of the reset itself.
 async function accountUrlFromWellKnown(): Promise<string | null> {
   try {
     const wk = await getJson<{ "m.authentication"?: { account?: string } }>(
@@ -62,13 +63,30 @@ export function useMatrixEncryptionSetup({
   const [setupError, setSetupError] = useState<string | null>(null);
   const [keyCopied, setKeyCopied] = useState(false);
   const [keyVisible, setKeyVisible] = useState(false);
-  // MSC4312 consent: non-null while "Start fresh" awaits the user's approval
-  // on their MAS account page. The retry is just generateAndSetupEncryption(true)
-  // again — approval armed the server, so the same upload now succeeds.
+  // MSC4312 consent for "Start fresh". The library's resetEncryption deletes
+  // the key backups and secret storage BEFORE the cross-signing upload the
+  // server refuses until the person approves on their account page — so a
+  // refusal is never "nothing changed". Hence approval comes first:
+  //   "approve"  — opened by beginStartFresh, no crypto call made; Cancel is true.
+  //   "refused"  — the reset ran and the server refused it: the old key and
+  //                backup are gone; only a retry (after approving) finishes it.
+  const [resetStep, setResetStep] = useState<null | "approve" | "refused">(null);
   const [resetApprovalUrl, setResetApprovalUrl] = useState<string | null>(null);
 
-  function dismissResetApproval() {
+  async function beginStartFresh() {
+    setSetupError(null);
+    setResetApprovalUrl(crossSigningResetUrl(null, {
+      account: await accountUrlFromWellKnown(),
+      deviceId: client?.getDeviceId() ?? null,
+    }));
+    setResetStep("approve");
+  }
+
+  // Cancel at the approval step: nothing has been touched yet.
+  function cancelStartFresh() {
+    setResetStep(null);
     setResetApprovalUrl(null);
+    setShowSetupFlow(false);
   }
 
   // ── Recovery key ────────────────────────────────────────────────────────────
@@ -310,20 +328,19 @@ export function useMatrixEncryptionSetup({
 
     setSetupStep("generating");
     setSetupError(null);
-    setResetApprovalUrl(null);
 
     try {
       const { encodeRecoveryKey } = await import("matrix-js-sdk/lib/crypto-api/recovery-key");
       let keyToShow = "";
 
       // "Start fresh": MSC4312 consent, the crypto spec's design-of-record.
-      // resetEncryption drops the old backup + 4S pointer and replaces
-      // cross-signing; the server refuses the replacement until the user has
-      // approved it on their MAS account page, and that refusal carries the
-      // approval URL. We surface it and stop — approval arms the server, and
-      // the user's retry re-runs this whole function to a clean success. No
-      // server-side database pre-clear is needed, so nothing assumes web and
-      // Synapse share a host.
+      // Reached only after the approval step (beginStartFresh). resetEncryption
+      // deletes the old backups and 4S, THEN replaces cross-signing; the server
+      // refuses that replacement unless the person approved it on their MAS
+      // account page. A refusal therefore arrives after the deletions: the
+      // screen says so, and the retry re-runs this whole function, which
+      // succeeds once approved. No server-side database pre-clear is needed,
+      // so nothing assumes web and Synapse share a host.
       if (forceNew) {
         let refusalUrl: string | null = null;
         try {
@@ -340,9 +357,12 @@ export function useMatrixEncryptionSetup({
           });
         } catch (e) {
           if (refusalUrl) {
-            // Not an error: the server did its job. Nothing was changed.
+            // Not approved (or the approval ran out). The old backup and 4S
+            // are already deleted; only the cross-signing step is left.
             setSetupStep(null);
             setResetApprovalUrl(refusalUrl);
+            setResetStep("refused");
+            await checkCrossSigningStatus();
             return;
           }
           throw e;
@@ -403,11 +423,19 @@ export function useMatrixEncryptionSetup({
       }
 
       setGeneratedKey(keyToShow);
+      setResetStep(null);
+      setResetApprovalUrl(null);
       setSetupStep("show_key");
       await checkCrossSigningStatus();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setSetupStep(null);
+      if (forceNew) {
+        // A failed reset may have deleted the backup and 4S before it failed:
+        // read the server again so the card shows what is true now.
+        setResetStep(null);
+        await checkCrossSigningStatus();
+      }
       if (msg.includes("One time key") || msg.includes("one_time_key")) {
         setSetupError("A key-upload conflict aborted setup. Sign out, sign back in (this creates a fresh session), then try again.");
       } else if (msg.includes("401") || msg.includes("Unknown message") || msg.includes("Interactive auth")) {
@@ -459,8 +487,10 @@ export function useMatrixEncryptionSetup({
     // setup
     showSetupFlow,
     setShowSetupFlow,
+    resetStep,
     resetApprovalUrl,
-    dismissResetApproval,
+    beginStartFresh,
+    cancelStartFresh,
     setupStep,
     generatedKey,
     setupError,

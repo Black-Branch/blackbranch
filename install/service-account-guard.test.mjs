@@ -91,7 +91,6 @@ const runIn = (h, args, extra = {}) => spawnSyncWithin(300_000, "bash", [path.jo
   env: { ...process.env, BB_HOME: h.home, FAKE: h.fake, PATH: `${path.join(h.fake, "bin")}:/usr/bin:/bin`, BB_BIN_DIR: path.join(h.home, "bin"),
     BB_SYSTEMD_DIR: path.join(h.home, "systemd"), BB_HEALTH_WAIT: "1", FAKE_RUN_STATUS: "0", ...extra },
 });
-const stamp = (h) => { try { return readFileSync(path.join(h.home, "state/app-owner"), "utf8").trim(); } catch { return ""; } };
 const shots = (c) => c.split("\n").filter((l) => /--user 0:0 --entrypoint sh /.test(l));
 
 test("an unfinished move: restart, set, apply-install and the setup link refuse with the one command; nothing of the three starts", () => {

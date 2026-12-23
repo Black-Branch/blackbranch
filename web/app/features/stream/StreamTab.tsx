@@ -15,12 +15,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson } from "@/app/lib/http";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { Toggle } from "@/app/components/SettingsControls";
+import { Card } from "@/app/components/chrome";
 import { platformLabel } from "@/app/lib/platforms";
 import {
   VIEWER_PLATFORMS, durationMinutes, fmtDuration, fmtMoney,
   type LiveDashboard, type SessionDetail, type SessionSort, type SessionSummary, type StreamLive,
 } from "@/app/lib/streamStats";
-import { ChatCurve, CompositionBar, EarnedChart, VelocityChart, ViewerCurve, card, cardTitle } from "./StreamCharts";
+import { ChatCurve, CompositionBar, EarnedChart, VelocityChart, ViewerCurve } from "./StreamCharts";
 import { IncomeCard, SupportEventsList } from "./StreamIncome";
 import { RigPanel } from "@/app/features/instance";
 import { StreamPlatforms } from "./StreamPlatforms";
@@ -33,8 +34,6 @@ import { AdminJump } from "./AdminJump";
 /** Remembered per browser, off by default. */
 const INCOME_KEY = "bb_stream_income";
 const LIVE_POLL_MS = 15_000;
-/** The OBS card wears this tab's card look. */
-const OBS_FRAME = { card, title: cardTitle };
 const OFFLINE_POLL_MS = 60_000;
 
 /** `atMs` is the server's clock when it answered: the live length and the earned graph's end read it,
@@ -106,7 +105,7 @@ export function StreamTab({ active }: { active: boolean }) {
         <StreamInfoCard onTitle={setInfoTitle} />
         <StreamAnnounce active={active} infoTitle={infoTitle} />
         <StreamPlatforms active={active} />
-        <RigPanel frame={OBS_FRAME} active={active} />
+        <RigPanel streamTab active={active} />
         <StreamSettings />
 
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-secondary" data-stream-review-bar>
@@ -185,17 +184,16 @@ function LiveView({ data, failed, income, onOpen }: { data: LiveReply | null; fa
     const s = data.last;
     if (!s) {
       return (
-        <section className={card}>
+        <Card size="compact">
           <p className="text-xs text-muted">
-            No streams yet. <AdminJump place="platforms">Set up a platform</AdminJump>
+            No streams yet. <AdminJump place="youtube">Set up a platform</AdminJump>
           </p>
-        </section>
+        </Card>
       );
     }
     return (
-      <button type="button" onClick={() => onOpen(s.streamId)} className={`${card} block w-full text-left hover:border-edge-bright`} data-last-stream>
-        <div className={cardTitle}><span>Last stream · {dateLabel(s.startedMs)}</span><span className="normal-case tracking-normal font-normal">Open →</span></div>
-        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-body tabular-nums">
+      <Card size="compact" title={`Last stream · ${dateLabel(s.startedMs)}`} action="Open →" onClick={() => onOpen(s.streamId)} data-last-stream>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-body tabular-nums">
           <span>{lengthOf(s)}</span>
           <span>{s.peakViewers} peak</span>
           <span>{s.avgViewers} average</span>
@@ -203,7 +201,7 @@ function LiveView({ data, failed, income, onOpen }: { data: LiveReply | null; fa
           {s.segments > 1 && <span>{s.segments} parts</span>}
           {income && s.earnedCents !== null && <span>{fmtMoney(s.earnedCents, true)}</span>}
         </div>
-      </button>
+      </Card>
     );
   }
   const l = data.live;

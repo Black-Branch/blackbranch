@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { slowModeNote } from "@/app/lib/slowModeCopy";
 import { StateLabel } from "@/app/components/SettingRows";
-import { card, h2, btn } from "../shared";
+import { Card } from "@/app/components/chrome";
+import { btn } from "../shared";
 
 // ─── Slow mode ────────────────────────────────────────────────────────────────
 
@@ -42,8 +43,7 @@ export default function SlowModeSection({ note }: { note: (m: string) => void })
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2}>Slow mode</h2>
+    <Card title="Slow mode">
       <div className="flex flex-wrap items-center gap-2">
         {SLOW_PRESETS.map((s) => (
           <button
@@ -58,6 +58,6 @@ export default function SlowModeSection({ note }: { note: (m: string) => void })
         {/* Where it is copied, as a label (task 104): Twitch takes 3–120 s (the wiki says so). */}
         {mirrors.map((m) => <StateLabel key={m}>{`Also on ${m}`}</StateLabel>)}
       </div>
-    </section>
+    </Card>
   );
 }

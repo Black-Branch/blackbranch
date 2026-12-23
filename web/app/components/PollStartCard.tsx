@@ -2,6 +2,7 @@
 
 import { ChartBar } from "@phosphor-icons/react/dist/ssr";
 import { parsePollStart, textOf } from "@/app/lib/pollStart";
+import { Card } from "@/app/components/chrome";
 
 /** A poll started in another Matrix app (Element, FluffyChat), read-only: the question and its
  *  answers, or — when the content holds no readable poll — the sender's text fallback. Voting
@@ -10,7 +11,8 @@ export function PollStartCard({ content }: { content: Record<string, unknown> })
   const poll = parsePollStart(content);
   const fallback = poll ? null : (textOf(content) ?? "").trim();
   return (
-    <div data-poll-start="" className="mt-1 max-w-[34rem] rounded-lg border border-edge bg-surface-1 p-3 [overflow-wrap:anywhere]">
+    <div className="mt-1 max-w-[34rem] [overflow-wrap:anywhere]">
+    <Card size="compact" data-poll-start="">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
         <ChartBar size={14} weight="bold" aria-hidden="true" />
         Poll
@@ -30,6 +32,7 @@ export function PollStartCard({ content }: { content: Record<string, unknown> })
         <div data-poll-fallback="" className="whitespace-pre-line text-body">{fallback}</div>
       )}
       <div className="mt-2 text-xs text-muted">You can&apos;t vote here yet</div>
+    </Card>
     </div>
   );
 }

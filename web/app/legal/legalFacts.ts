@@ -25,6 +25,9 @@ export type LegalFacts = {
     helpdesk: boolean;
     /** A plugin's own AI tasks run. */
     plugin: boolean;
+    /** The live subtitles are translated by the AI (what is said on stream, guests included), and a
+     *  stream's kept transcript is edited for reading and translated after it. */
+    captions: boolean;
     /** The AI services chat is sent to, by name. Empty = not known (or none). */
     providers: string[];
     /** memory.retentionDays as the memory store applies it; null = until the person is forgotten. */
@@ -53,6 +56,14 @@ export type LegalFacts = {
   /** Pictures a viewer's browser fetches straight from another service: YouTube video thumbnails
    *  (a VOD playlist is set) and news-feed pictures (a news feed is switched on). */
   thirdPartyImages: { vods: boolean; news: boolean };
+  /** GIPHY, reached by the viewer's browser. `shown`: the room's GIF mode is not off, so GIFs shown in
+   *  chat (Twitch's too) load from GIPHY. `search`: GIPHY is the GIF search service and its key is
+   *  set, so the picker's search words go to GIPHY as well. */
+  giphy: { shown: boolean; search: boolean };
+  /** KLIPY, reached by the viewer's browser when it is the GIF search service. `shown`: the room's GIF
+   *  mode is not off, so GIFs sent from the picker load from KLIPY. `search`: its key is set, so the
+   *  picker's search words go to KLIPY. */
+  klipy: { shown: boolean; search: boolean };
   /** Requests reach this site through Cloudflare. */
   cloudflare: boolean;
   /** The bundled homeserver's message retention as last rendered (homeserverRetention.ts); null = the homeserver is run elsewhere
@@ -62,13 +73,17 @@ export type LegalFacts = {
   errorLogDays: number;
   /** What the install's site plugin adds; null = no plugin. */
   plugin: PluginPrivacy | null;
+  /** A stream's transcript is kept (stream-api recording-subtitles.js, stream.transcript_lines) for
+   *  subtitles and the past stream's search: the subtitles module runs, or a transcript kept from
+   *  before it was switched off is still searchable. */
+  transcripts: boolean;
 };
 
-export type AiFeatures = Pick<LegalFacts["ai"], "bot" | "memory" | "automod" | "helpdesk" | "plugin">;
+export type AiFeatures = Pick<LegalFacts["ai"], "bot" | "memory" | "automod" | "helpdesk" | "plugin" | "captions">;
 
 /** Any AI feature at all. */
 export function anyAi(ai: AiFeatures): boolean {
-  return ai.bot || ai.memory || ai.automod || ai.helpdesk || ai.plugin;
+  return ai.bot || ai.memory || ai.automod || ai.helpdesk || ai.plugin || ai.captions;
 }
 
 export type LegalInputs = {
@@ -91,10 +106,14 @@ export type LegalInputs = {
   twitch: boolean;
   liabilityCapUsd: number;
   thirdPartyImages: LegalFacts["thirdPartyImages"];
+  giphy: LegalFacts["giphy"];
+  klipy: LegalFacts["klipy"];
   cloudflare: boolean;
   homeserverRetention: LegalFacts["homeserverRetention"];
   errorLogDays: number;
   plugin: PluginPrivacy | null;
+  /** Some stream's transcript is kept now, whatever the module's switch says (absent = none). */
+  transcriptsKept?: boolean;
 };
 
 const BUILTIN_LABELS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI" };
@@ -102,6 +121,7 @@ const BUILTIN_LABELS: Record<string, string> = { anthropic: "Anthropic", openai:
 /** A slot's feature, for the product's slots (config/ai-adapter.mjs PRODUCT_SLOTS). */
 const PRODUCT_SLOT_FEATURE: Record<string, keyof AiFeatures> = {
   "bot.reply": "bot", "automod.classify": "automod", "helpdesk.answer": "helpdesk", embeddings: "memory",
+  "captions.translate": "captions", "captions.reading": "captions",
 };
 
 export function legalFactsFrom(i: LegalInputs): LegalFacts {
@@ -124,6 +144,7 @@ export function legalFactsFrom(i: LegalInputs): LegalFacts {
     automod: served("automod.enabled", "stream-api") === true && routed("automod"),
     helpdesk: served("helpdesk.enabled", "stream-ingest") === true && routed("helpdesk"),
     plugin: pluginSlots.length > 0,
+    captions: served("modules.captions", "stream-api") === true && routed("captions"),
   };
 
   const custom = Array.isArray(i.cfg?.values?.["ai.connections"])
@@ -159,9 +180,12 @@ export function legalFactsFrom(i: LegalInputs): LegalFacts {
     twitch: i.twitch,
     liabilityCapUsd: i.liabilityCapUsd,
     thirdPartyImages: i.thirdPartyImages,
+    giphy: i.giphy,
+    klipy: i.klipy,
     cloudflare: i.cloudflare,
     homeserverRetention: i.homeserverRetention,
     errorLogDays: i.errorLogDays,
     plugin: i.plugin,
+    transcripts: served("modules.captions", "stream-api") === true || i.transcriptsKept === true,
   };
 }

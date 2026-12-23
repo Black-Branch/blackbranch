@@ -73,6 +73,29 @@ test("a spend is not retried automatically, and is told it will not be charged t
   assert.equal(err.message, `${siteName()} didn't answer. Resending is safe — you're never charged twice for one message.`);
 });
 
+test("a paid send the route refunded is marked refunded (a new spend next); an unconfirmed one is not", async () => {
+  const { spendWasRefunded } = await import("./spendFailureCopy.ts");
+  const spend = { mode: "tts" as const, spendId: "spend-abcdef13", expectedPrice: 50 };
+  attempts({ status: 502, body: { error: "not_spoken", reason: "voice" } }, { status: 502, body: { error: "spend_failed" } },
+    { status: 502, body: { error: "spend_unconfirmed" } });
+  const notSpoken = await thrown(useSendNow("read this", null, null, spend, false, LINE));
+  const failed = await thrown(useSendNow("read this", null, null, spend, false, LINE));
+  const unconfirmed = await thrown(useSendNow("read this", null, null, spend, false, LINE));
+  assert.equal(bodies.length, 3);
+  assert.equal(spendWasRefunded(notSpoken), true, "not_spoken");
+  assert.equal(spendWasRefunded(failed), true, "spend_failed");
+  assert.equal(spendWasRefunded(unconfirmed), false, "spend_unconfirmed");
+});
+
+test("a read-aloud the voice service refused says so; one the voice could not speak keeps its words", async () => {
+  const spend = { mode: "tts" as const, spendId: "spend-abcdef14", expectedPrice: 50 };
+  attempts({ status: 502, body: { error: "not_spoken", reason: "refused" } }, { status: 502, body: { error: "not_spoken", reason: "voice" } });
+  const refused = await thrown(useSendNow("read this", null, null, spend, false, LINE));
+  const slow = await thrown(useSendNow("read this", null, null, spend, false, LINE));
+  assert.match(refused.message, /^The voice service refused that text\. Your .+ were refunded\.$/);
+  assert.match(slow.message, /^That couldn't be read aloud\. Your .+ were refunded\.$/);
+});
+
 test("a caller with no id still gets one, the same on both attempts; two sends get two ids", async () => {
   attempts("timeout", { status: 200, body: { ok: true, id: 1 } }, { status: 200, body: { ok: true, id: 2 } });
   await useSendNow("a", null);

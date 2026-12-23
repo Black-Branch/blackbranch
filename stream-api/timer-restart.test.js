@@ -6,9 +6,9 @@
 // watch). Everything else follows the clock — a restart included.
 //
 // Each test restarts the way production does: a NEW timer (and a new watchdog) built over the SAME
-// stored row. The row double below writes every persisted column back into the row (the column
-// list is read from persist()'s own SET clause), so what a second process loads is exactly what
-// the first one saved.
+// stored row. The row double below writes every saved column back into the row (the column list is
+// read from the save's own SET clause), so what a second process loads is exactly what the first
+// one saved.
 //
 // Two clocks, as in night-liveness.test.js: the timer reads the real Date.now() (an anchor rewound
 // by hand stands in for elapsed time), the watchdog's debounce reads an injected fake clock.
@@ -182,26 +182,40 @@ test('the pause owner never reaches the wire (it is not part of the public frame
   assert.equal(JSON.stringify(t.snapshot()).includes('hand'), false);
 });
 
-// ── Item 2: a restart does not move a night's end ─────────────────────────────
+// ── Item 2: a restart moves nothing (the row is true at all times, timer.js header) ──────────
 
-test('RESTART ×2: a running night\'s clock after a restart is where the wall clock says it is (the time down is counted)', async () => {
-  // Saved 40 s before this process started (the last save, then the process was down).
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - 40_000) }));
-  const t1 = await boot(pool);
-  const s1 = t1.snapshot();
-  assert.equal(s1.night.elapsedSec, 7240, 'the 40 s the process was down were streamed: they count');
-  assert.equal(s1.remainingSec, 1760);
-  assert.equal(frontier(s1), 9000, 'paid time is untouched: the frontier stands');
+/** An event: the row is written from the clock now (time passing alone writes nothing). */
+async function event(t) { t.setConfig({}); await t.__test.saved(); }
 
-  // The second restart: saved at a clean stop, then 25 s down.
-  await quiet(() => t1.stop());
-  pool.row().updated_at = new Date(new Date(pool.row().updated_at).getTime() - 25_000);
-  const t2 = await boot(pool);
-  const s2 = t2.snapshot();
-  assert.equal(s2.night.elapsedSec, 7265);
-  assert.equal(s2.remainingSec, 1735);
-  assert.equal(frontier(s2), 9000);
-});
+/** The wall-clock instant the clock reads zero: a night's end, or the marathon's zero. */
+const endsAt = (s) => Date.now() + (s.night.active ? s.night.durationSec - s.night.elapsedSec : s.remainingSec) * 1000;
+
+for (const [kind, over] of [
+  ['night', {}],
+  ['marathon', { night_active: false, remaining_sec: 3000 }],
+]) {
+  test(`RESTART ×2: a running ${kind} restarted after N seconds reads N seconds further on and ends at the same clock time`, async (tt) => {
+    tt.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const pool = rowPool(nightRow({ updated_at: new Date(), ...over }));
+    const t1 = await boot(pool);
+    const s1 = t1.snapshot();
+    const end = endsAt(s1);
+    let t = t1;
+    for (const [pass, downSec] of [[1, 40], [2, 25]]) {
+      await quiet(() => t.stop());
+      tt.mock.timers.tick(downSec * 1000); // stream-api is down
+      t = await boot(pool);
+      const s = t.snapshot();
+      const moved = s1.remainingSec - s.remainingSec;
+      assert.equal(moved, pass === 1 ? 40 : 65, `pass ${pass}: the time down was not counted`);
+      if (kind === 'night') {
+        assert.equal(s.night.elapsedSec, s1.night.elapsedSec + moved);
+        assert.equal(frontier(s), frontier(s1), `pass ${pass}: paid time moved`);
+      }
+      assert.equal(endsAt(s), end, `pass ${pass}: the end moved`);
+    }
+  });
+}
 
 test('RESTART: a COLD night keeps accruing its deficit across the downtime — never clamped, never forgiven', async () => {
   const pool = rowPool(nightRow({ remaining_sec: -120, night_elapsed_sec: 9120, updated_at: new Date(Date.now() - 60_000) }));
@@ -211,22 +225,22 @@ test('RESTART: a COLD night keeps accruing its deficit across the downtime — n
     assert.equal(s.remainingSec, want, `pass ${pass}: the deficit across the downtime`);
     assert.equal(s.night.deficitSec, -want);
     assert.equal(frontier(s), 9000, `pass ${pass}: the frontier moved`);
-    await quiet(() => t.stop());
+    await t.__test.saved();
     pool.row().updated_at = new Date(new Date(pool.row().updated_at).getTime() - 60_000);
   }
 });
 
-test('RESTART: a paused night and the plain countdown count no downtime (unchanged)', async () => {
-  const paused = rowPool(nightRow({ running: false, paused_by: 'hand', updated_at: new Date(Date.now() - 600_000) }));
-  const t1 = await boot(paused);
-  assert.equal(t1.snapshot().night.elapsedSec, 7200);
-  assert.equal(t1.snapshot().remainingSec, 1800);
-
-  const marathon = rowPool(nightRow({
-    night_active: false, running: true, remaining_sec: 3000, updated_at: new Date(Date.now() - 600_000),
-  }));
-  const t2 = await boot(marathon);
-  assert.equal(t2.snapshot().remainingSec, 3000, 'the plain countdown keeps its downtime-not-counted rule');
+test('RESTART: a paused clock, night or marathon, restarted reads the same', async () => {
+  for (const over of [{}, { night_active: false, remaining_sec: 3000 }]) {
+    const pool = rowPool(nightRow({ running: false, paused_by: 'hand', updated_at: new Date(Date.now() - 600_000), ...over }));
+    for (const pass of [1, 2]) {
+      const t = await boot(pool);
+      assert.equal(t.snapshot().remainingSec, over.remaining_sec ?? 1800, `pass ${pass}`);
+      assert.equal(t.snapshot().night.elapsedSec, 7200, `pass ${pass}`);
+      assert.equal(t.snapshot().running, false);
+      await quiet(() => t.stop());
+    }
+  }
 });
 
 test('RESTART: a stored anchor in the future (a clock stepped back) counts nothing, never negative time', async () => {
@@ -244,22 +258,6 @@ test('a row the old stream-api last saved (v195 applied, both new columns NULL) 
   assert.equal(t.pauseOwner(), 'hand');
 });
 
-test('stop() saves the clock as the process stops, and nothing is written after it', async () => {
-  const pool = rowPool(nightRow());
-  const t = await boot(pool);
-  t.__test.st.updatedAt -= 7_000; // 7 s since the last save
-  await quiet(() => t.stop());
-  const saved = { ...pool.row() };
-  assert.equal(saved.night_elapsed_sec, 7207, 'the seconds since the last save were lost at the stop');
-  assert.equal(saved.remaining_sec, 1793);
-  assert.ok(Math.abs(new Date(saved.updated_at).getTime() - Date.now()) < 1000, 'the anchor saved is the stop itself');
-  const updates = pool.counts.updates;
-  t.__test.heartbeatTick();
-  t.control('pause');
-  await settle();
-  assert.equal(pool.counts.updates, updates, 'a write after stop() would race the next process');
-});
-
 test('stop() before the row was ever read writes nothing (it would overwrite the night with the coded defaults)', async () => {
   const pool = rowPool(nightRow());
   const t = createTimer({ broadcast: () => {}, obs: null, pool });
@@ -271,7 +269,7 @@ test('the saved anchor carries the sub-second remainder, so restarts do not shav
   const pool = rowPool(nightRow());
   const t1 = await boot(pool);
   t1.__test.st.updatedAt -= 10_600; // 10.6 s since the anchor: the integer columns cannot hold the .6
-  await quiet(() => t1.stop());
+  await event(t1);
   const t2 = await boot(pool);
   const st = t2.__test.st;
   const elapsedNow = st.night.elapsedSec + (Date.now() - st.updatedAt) / 1000;
@@ -279,25 +277,74 @@ test('the saved anchor carries the sub-second remainder, so restarts do not shav
   assert.equal(frontier(t2.snapshot()), 9000);
 });
 
+// ── After a restart the watchdog's ordinary path does the work (night-liveness.js) ─────────────
+
+const HOUR = 3_600_000;
+const MIN = 60_000;
+
+/** A process that was down `downMs`, its last save `downMs` ago. */
+async function bootAfterDown(downMs, over = {}) {
+  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - downMs), ...over }));
+  const t = await boot(pool);
+  return { pool, t };
+}
+
+function watchdog(t, { live = () => true, lastLiveMs = () => null, nowFn = fakeClock() } = {}) {
+  const w = createNightLiveness({
+    timer: t, debounceMs: 120_000, nowFn,
+    getLive: async () => (live() ? { live: true, lastLiveMs: null } : { live: false, lastLiveMs: lastLiveMs() }),
+  });
+  return { w, nowFn };
+}
+
+test('OFF THE AIR after a restart: the watchdog pauses after its debounce and gives back from the last proof of life, once', async () => {
+  // Down an hour; the stream's last snapshot 30 s before the last save; the stream still dark.
+  const { t } = await bootAfterDown(HOUR, {
+    running_since: new Date(Date.now() - 2 * HOUR), night_started_at: new Date(Date.now() - 3 * HOUR),
+  });
+  assert.equal(t.snapshot().night.elapsedSec, 7200 + 3600, 'premise: the load counts the time down');
+  const proofMs = Date.now() - HOUR - 30_000;
+  const pauses = [];
+  const orig = t.pauseRetroactive;
+  t.pauseRetroactive = (...a) => { pauses.push(a); return orig(...a); };
+  const { w, nowFn } = watchdog(t, { live: () => false, lastLiveMs: () => proofMs });
+  await quiet(() => w.__test.tick());
+  assert.equal(t.snapshot().running, true, 'not before the debounce: the overlay shows the clock as loaded');
+  nowFn.advance(120_000);
+  await quiet(() => w.__test.tick());
+  const s = t.snapshot();
+  assert.equal(s.running, false, 'paused by the watchdog');
+  assert.equal(t.pauseOwner(), 'liveness');
+  assert.equal(s.night.elapsedSec, 7200 - 30, 'everything since the last proof came back');
+  assert.equal(frontier(s), 9000, 'paid time never moves');
+  for (let i = 0; i < 3; i++) { nowFn.advance(120_000); await quiet(() => w.__test.tick()); }
+  assert.equal(pauses.length, 1, 'given back once');
+  assert.equal(t.snapshot().night.elapsedSec, 7170);
+});
+
+test('ON THE AIR again at the restart: the time stream-api was down counts as streamed, however long', async () => {
+  const { t } = await bootAfterDown(11 * MIN, { running_since: new Date(Date.now() - HOUR) });
+  const { w, nowFn } = watchdog(t, { live: () => true });
+  for (let i = 0; i < 4; i++) { await quiet(() => w.__test.tick()); nowFn.advance(120_000); }
+  assert.equal(t.snapshot().running, true);
+  assert.equal(t.snapshot().night.elapsedSec, 7200 + 11 * 60, 'the 11 minutes down were given back');
+  assert.equal(frontier(t.snapshot()), 9000);
+});
+
 test('the stream down ACROSS a restart: the watchdog gives back the whole outage, the time down included, once', async () => {
-  // The stream dropped 100 s before the stop; the watchdog had not fired yet (mid-debounce).
+  // The stream dropped 100 s before the last save; the watchdog had not fired yet (mid-debounce).
   const pool = rowPool(nightRow());
   const t1 = await boot(pool);
   const lastLiveMs = Date.now() - 160_000;
-  t1.__test.st.updatedAt = Date.now() - 60_000; // the stop happens 60 s ago …
-  await quiet(() => t1.stop());
+  t1.__test.st.updatedAt = Date.now() - 60_000; // the last event, 60 s ago …
+  await event(t1);
   // … and the process was down those 60 s (the stored anchor is 60 s old at the next boot).
   pool.row().updated_at = new Date(new Date(pool.row().updated_at).getTime() - 60_000);
 
   const t2 = await boot(pool);
-  const booted = t2.snapshot();
-  assert.equal(booted.night.elapsedSec, 7320, 'premise: 60 s before the stop plus 60 s down were counted');
-  const nowFn = fakeClock();
-  const w2 = createNightLiveness({
-    timer: t2, debounceMs: 120_000, nowFn,
-    getLive: async () => ({ live: false, lastLiveMs }),
-  });
-  await quiet(async () => { await w2.__test.tick(); nowFn.advance(120_000); await w2.__test.tick(); });
+  assert.equal(t2.snapshot().night.elapsedSec, 7320, 'premise: 60 s before the save plus 60 s down were counted');
+  const { w, nowFn } = watchdog(t2, { live: () => false, lastLiveMs: () => lastLiveMs });
+  await quiet(async () => { await w.__test.tick(); nowFn.advance(120_000); await w.__test.tick(); });
   const s = t2.snapshot();
   assert.equal(s.running, false);
   // Everything since the stream was last live (160 s, the 60 s down included) comes back.
@@ -313,220 +360,22 @@ test('the refund across a restart is bounded by what the clock ran: a hand play 
   t1.control('play');
   t1.__test.st.updatedAt -= 50_000;
   t1.__test.st.runningSinceMs -= 50_000; // it has run 50 s since the owner pressed Play
-  await quiet(() => t1.stop());
+  await event(t1);
   const t2 = await boot(pool);
-  const nowFn = fakeClock();
-  const w2 = createNightLiveness({
-    timer: t2, debounceMs: 120_000, nowFn,
-    // the source anchor never moved: the stream has been down since long before the first pause
-    getLive: async () => ({ live: false, lastLiveMs: Date.now() - 3_600_000 }),
-  });
-  await quiet(async () => { await w2.__test.tick(); nowFn.advance(120_000); await w2.__test.tick(); });
+  // the source anchor never moved: the stream has been down since long before the first pause
+  const { w, nowFn } = watchdog(t2, { live: () => false, lastLiveMs: () => Date.now() - 3_600_000 });
+  await quiet(async () => { await w.__test.tick(); nowFn.advance(120_000); await w.__test.tick(); });
   assert.equal(t2.snapshot().night.elapsedSec, 7200, 'only the 50 s run since Play may come back, and it did');
 });
 
-// ── Item 2: a long outage of the whole machine ────────────────────────────────
-//
-// Viewer snapshots reach the database only through stream-api's own POST /viewer-snapshot
-// (stream-ingest has no database access, no queue and no retry), so while stream-api is down no
-// proof is written: the newest proof at a load is always the last one stream-api itself took before
-// it stopped. The rule: a gap of up to 10 minutes since that proof stands (a restart or a crash
-// while live does not move the night's end); a longer gap is given back from the last proof (nobody
-// could pay and nothing was shown for that time). 10 minutes is the window that makes a stream
-// "live" at all (lifecycle.js HEARTBEAT_MS). Every test below models that: the proof is at or
-// before the last save, never inside the time down.
-
-const HOUR = 3_600_000;
-
-/** A process that was down `downMs`, its last save `downMs` ago, its stretch running since `sinceAgoMs`. */
-async function bootAfterDown(downMs, over = {}) {
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - downMs), ...over }));
-  const t = await boot(pool);
-  return { pool, t };
-}
-
-function watchdog(t, { live = () => true, lastLiveMs = () => null, proof, nowFn = fakeClock() } = {}) {
-  const calls = { proof: 0 };
-  const w = createNightLiveness({
-    timer: t, debounceMs: 120_000, nowFn,
-    getLive: async () => (live() ? { live: true, lastLiveMs: null } : { live: false, lastLiveMs: lastLiveMs() }),
-    lastProofBefore: async (ms, sinceMs) => { calls.proof += 1; return typeof proof === 'function' ? proof(ms, sinceMs) : proof; },
-  });
-  return { w, calls, nowFn };
-}
-
-test('LONG OUTAGE: three hours down with no proof the stream was on the air are given back; the stream live again runs on', async () => {
-  // The whole machine off for three hours (stream-ingest with it: no viewer snapshot since the stop).
-  const { t } = await bootAfterDown(3 * HOUR, {
-    running_since: new Date(Date.now() - 4 * HOUR), night_started_at: new Date(Date.now() - 6 * HOUR),
-  });
-  assert.equal(t.snapshot().night.elapsedSec, 7200 + 3 * 3600, 'premise: the load counts the time down');
-  const proofMs = Date.now() - 3 * HOUR - 30_000; // the last snapshot, 30 s before the last save
-  const { w } = watchdog(t, { proof: proofMs });
-  await quiet(() => w.settleDowntime());
-  const s = t.snapshot();
-  // Given back: from the last proof of life to the boot (3 h 30 s); the 30 s before the save were
-  // proven up to the snapshot only, so they come back too.
-  assert.equal(s.night.elapsedSec, 7200 - 30, 'the hours with no proof of the stream were charged');
-  assert.equal(frontier(s), 9000, 'paid time never moves');
-  assert.equal(s.running, true, 'the night is not paused: the stream may be live now');
-  // The stream is live: the watchdog leaves it running and gives back nothing more.
-  await quiet(() => w.__test.tick());
-  assert.equal(t.snapshot().running, true);
-  assert.equal(t.snapshot().night.elapsedSec, 7170);
-});
-
-test('LONG OUTAGE: a deploy restart with the stream live is not touched (the proof is inside the window)', async () => {
-  const { t } = await bootAfterDown(8_000);
-  const { w } = watchdog(t, { proof: Date.now() - 40_000 }); // the poller's last snapshot, 40 s ago
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7208, 'the 8 s down were streamed: they count');
-  assert.equal(t.downtime(), null, 'settled once');
-});
-
-const MIN = 60_000;
-
-test('BOUNDARY: a live stream, stream-api down 9 minutes (its last snapshot 30 s before the stop): the time down stands', async () => {
-  const { t } = await bootAfterDown(9 * MIN);
-  const proofMs = Date.now() - 9 * MIN - 30_000; // 9 min 30 s since the last proof: inside the window
-  const { w } = watchdog(t, { proof: proofMs });
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200 + 9 * 60, 'the 9 minutes down were charged as streamed');
-  assert.equal(t.downtime(), null, 'settled');
-  assert.equal(frontier(t.snapshot()), 9000);
-});
-
-test('BOUNDARY: a gap of exactly 10 minutes since the last proof stands', async () => {
-  const { t } = await bootAfterDown(10 * MIN);
-  const { w } = watchdog(t, { proof: () => t.downtime().toMs - 10 * MIN });
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200 + 10 * 60);
-});
-
-test('BOUNDARY: a gap of 10 minutes and 1 second since the last proof is given back from the proof', async () => {
-  const { t } = await bootAfterDown(10 * MIN);
-  const { w } = watchdog(t, { proof: () => t.downtime().toMs - 10 * MIN - 1000 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(Math.round(t.snapshot().night.elapsedSec), 7200 - 1, 'a gap just past the window stood');
-});
-
-test('BOUNDARY: a live stream, stream-api down 11 minutes: everything since the last proof is given back, once', async () => {
-  const { t } = await bootAfterDown(11 * MIN, { running_since: new Date(Date.now() - HOUR) });
-  const proofMs = Date.now() - 11 * MIN - 30_000; // the last snapshot stream-api took, 30 s before its stop
-  const { w, calls } = watchdog(t, { proof: proofMs, live: () => true });
-  await quiet(() => w.settleDowntime());
-  // Given back: from the proof to the load (11 min 30 s): the 11 minutes down and the 30 s before
-  // the stop the proof did not reach.
-  assert.equal(t.snapshot().night.elapsedSec, 7200 - 30, 'the gap past the window was not given back from the proof');
-  assert.equal(t.snapshot().remainingSec, 1800 + 30);
-  assert.equal(frontier(t.snapshot()), 9000, 'paid time never moves');
-  assert.equal(t.snapshot().running, true, 'the night is not paused: the stream is live');
-  // Once: a second settle, and the watchdog's ticks with the stream live, give nothing more.
-  await quiet(() => w.settleDowntime());
-  await quiet(() => w.__test.tick());
-  await quiet(() => w.__test.tick());
-  assert.equal(calls.proof, 1, 'the proof was read again after it was settled');
-  assert.equal(Math.round(t.snapshot().night.elapsedSec), 7170, 'given back twice');
-});
-
-test('the proof is read for THIS night only: the reader is asked for proof at or after the night\'s start', async () => {
-  const startedAt = new Date(Date.now() - 2 * HOUR);
-  const { t } = await bootAfterDown(HOUR, { night_started_at: startedAt });
-  const asked = [];
-  const { w } = watchdog(t, { proof: (toMs, sinceMs) => { asked.push([toMs, sinceMs]); return null; } });
-  await quiet(() => w.settleDowntime());
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0][1], startedAt.getTime(), 'the reader was not bounded by the night\'s start');
-  assert.ok(Math.abs(asked[0][0] - Date.now()) < 1000, 'the proof is read up to the load');
-  // A proof the reader returns from before the start (a reader that ignores the bound) still does
-  // not arm the check: a previous stream's snapshot is not this night's.
-  const again = await bootAfterDown(HOUR, { night_started_at: startedAt });
-  const w2 = watchdog(again.t, { proof: startedAt.getTime() - 30_000 });
-  await quiet(() => w2.w.settleDowntime());
-  assert.equal(again.t.snapshot().night.elapsedSec, 7200 + 3600, 'a snapshot from before the night armed the check');
-});
-
-test('LONG OUTAGE: a night never live (an off-air night) keeps counting the time down, as it does while stream-api runs', async () => {
-  const startedAt = new Date(Date.now() - 2 * HOUR);
-  const { t } = await bootAfterDown(HOUR, { night_started_at: startedAt });
-  const { w } = watchdog(t, { proof: startedAt.getTime() - 3 * HOUR }); // yesterday's stream
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200 + 3600, 'an unarmed night has nothing to give back');
-  const none = await bootAfterDown(HOUR);
-  const w2 = watchdog(none.t, { proof: null });
-  await quiet(() => w2.w.settleDowntime());
-  assert.equal(none.t.snapshot().night.elapsedSec, 7200 + 3600, 'no snapshot at all: nothing to give back');
-});
-
-test('LONG OUTAGE: given back once — the stream still down after the boot, the watchdog adds only the time since the boot', async () => {
-  const { t } = await bootAfterDown(2 * HOUR, { running_since: new Date(Date.now() - 3 * HOUR) });
-  const proofMs = Date.now() - 2 * HOUR; // last proof at the stop itself
-  const { w, nowFn } = watchdog(t, { proof: proofMs, live: () => false, lastLiveMs: () => proofMs });
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200);
-  // 90 s after the boot the stream is still down; the debounce runs out; the watchdog pauses back to
-  // the same last proof of life: only the 90 s since the boot may come back on top.
-  t.__test.st.updatedAt -= 90_000;
-  t.__test.st.runningSinceMs -= 90_000; // the 90 s, as the clock sees them
-  await quiet(async () => { await w.__test.tick(); nowFn.advance(120_000); await w.__test.tick(); });
-  const s = t.snapshot();
-  assert.equal(s.running, false, 'premise: paused by the watchdog');
-  assert.equal(s.night.elapsedSec, 7200, 'the downtime was given back a second time');
-  assert.equal(frontier(s), 9000);
-});
-
-test('LONG OUTAGE: a drop the old process was still debouncing at its stop is given back whole', async () => {
-  // The stream dropped 5 min before the stop (no snapshot since), the old watchdog had not fired; the
-  // machine then stayed off an hour. Everything since the last proof comes back, the 5 min included.
-  const { t } = await bootAfterDown(HOUR, { running_since: new Date(Date.now() - 4 * HOUR) });
-  const { w } = watchdog(t, { proof: Date.now() - HOUR - 300_000 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200 - 300);
-  assert.equal(frontier(t.snapshot()), 9000);
-});
-
-test('LONG OUTAGE: the refund never reaches back past the stretch the clock ran (a Play pressed after a pause)', async () => {
-  // The owner pressed Play 10 min before the stop with the stream down since long before.
-  const { t } = await bootAfterDown(HOUR, {
-    running_since: new Date(Date.now() - HOUR - 600_000), night_started_at: new Date(Date.now() - 6 * HOUR),
-  });
-  const { w } = watchdog(t, { proof: Date.now() - 5 * HOUR });
-  await quiet(() => w.settleDowntime());
-  assert.equal(t.snapshot().night.elapsedSec, 7200 - 600, 'only what the clock ran since Play comes back');
-});
-
-test('LONG OUTAGE: an unreadable proof gives nothing back and holds the watchdog until it can read it', async () => {
-  const { t } = await bootAfterDown(HOUR);
-  let fail = true;
-  const pauses = [];
-  const orig = t.pauseRetroactive;
-  t.pauseRetroactive = (...a) => { pauses.push(a); return orig(...a); };
-  const { w, nowFn } = watchdog(t, {
-    live: () => false, lastLiveMs: () => Date.now() - 2 * HOUR,
-    proof: () => { if (fail) throw new Error('db down'); return Date.now() - 2 * HOUR; },
-  });
-  await quiet(async () => { await w.__test.tick(); nowFn.advance(120_000); await w.__test.tick(); });
-  assert.equal(pauses.length, 0, 'the watchdog refunded before the downtime was settled (it would be paid twice)');
-  assert.ok(t.downtime(), 'still to settle');
-  fail = false;
-  await quiet(() => w.__test.tick());
-  assert.equal(t.downtime(), null);
-  assert.equal(t.snapshot().night.elapsedSec, 7200 - 3600, 'settled from the proof once it could be read');
-});
-
-test('LONG OUTAGE: nothing to settle for a paused night, the plain countdown, or a night ended before the settle', async () => {
-  const paused = await bootAfterDown(HOUR, { running: false, paused_by: 'hand' });
-  assert.equal(paused.t.downtime(), null);
-  const marathon = await bootAfterDown(HOUR, { night_active: false, remaining_sec: 3000 });
-  assert.equal(marathon.t.downtime(), null);
-  const ended = await bootAfterDown(HOUR);
-  ended.t.endNight();
-  assert.equal(ended.t.downtime(), null, 'a night ended before the settle must not be refunded after');
-  ended.t.startNight({ endLocal: '+4h' });
-  assert.equal(ended.t.downtime(), null, 'the next night must not be refunded for the last one\'s downtime');
-  const { w, calls } = watchdog(paused.t, { proof: 0 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(calls.proof, 0, 'no proof is read when nothing was counted');
+test('two payments right after a restart each show their own "+N" pop-up', async () => {
+  const frames = [];
+  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool: rowPool(nightRow({ updated_at: new Date(Date.now() - HOUR) })) });
+  await quiet(() => t.init());
+  const first = t.addMoney(5);
+  const second = t.addMoney(5);
+  assert.ok(first > 0 && second > 0, 'premise: each payment bought seconds');
+  assert.deepEqual(frames.map((f) => f.deltaSec), [0, first, second]);
 });
 
 // ── Item 3: pressing End ───────────────────────────────────────────────────────
@@ -653,172 +502,42 @@ test('a timer save that fails while running is loud: an error line and the money
   assert.equal(alerts[0].join(' ').includes('connection terminated'), true, 'the alert says why');
 });
 
-// ── Round 2, item 3: the stop save waits for saves in flight ──────────────────────
+// ── stop(): the save in flight lands, and one more write only if memory is ahead ────────────
 
-test('stop(): a heartbeat save started before a payment cannot land after the stop save', async () => {
-  // Every UPDATE before the stop is held in flight (values taken when it was sent, landed when
-  // released); the stop's own lands at once. Since task 117 one save is in flight at a time: the
-  // payment's is asked for behind the heartbeat's (before, both were in flight and this test landed
-  // them in reverse). The heartbeat's save, from before the payment, is released only AFTER stop()
-  // was called: the stop save must still be the last write, and carry the payment.
+test('stop() waits for the save in flight and writes once more only when memory is ahead of the row', async () => {
   const pool = rowPool(nightRow());
   const t = await boot(pool);
-  t.settleDowntime(null); // the few ms the boot counted: settled, so the heartbeat is not held
-  await settle();
+  await t.__test.saved();
   const real = pool.query;
   const held = [];
-  let holding = true;
-  let stopWrites = 0;
+  let fail = false;
   pool.query = (sql, params) => {
     if (/UPDATE stream\.timer_state/.test(String(sql))) {
-      if (holding) return new Promise((resolve) => held.push(() => resolve(real(sql, [...params]))));
-      stopWrites += 1;
+      if (fail) return Promise.reject(new Error('connection reset'));
+      return new Promise((resolve) => held.push(() => resolve(real(sql, [...params]))));
     }
     return real(sql, params);
   };
-  t.__test.st.updatedAt -= 5_000;
-  t.__test.heartbeatTick();          // the heartbeat's save, in flight
-  t.addMoney(20);                    // a payment: its save asked for behind it
-  assert.equal(held.length, 1, 'premise: the heartbeat\'s save in flight, the payment\'s waiting behind it');
-  holding = false; // the stop's own save is not held
-  const stopping = quiet(() => t.stop());
+  t.addMoney(20); // its save, in flight
+  const before = pool.counts.updates;
+  let stopped = false;
+  const stopping = quiet(() => t.stop()).then(() => { stopped = true; });
   await settle();
-  assert.equal(stopWrites, 0, 'the stop save left while the heartbeat\'s was still in flight');
-  // The heartbeat's save (from before the payment) commits only now, after the stop was called.
-  held[0]();
+  assert.equal(stopped, false, 'stop() did not wait for the save in flight');
+  held.shift()();
   await stopping;
-  assert.equal(stopWrites, 1, 'one write after the heartbeat\'s: the stop save (the payment\'s queued one is not written)');
-  await settle();
-  const s = t.snapshot();
-  assert.equal(Number(pool.row().remaining_sec), Math.round(s.remainingSec),
-    'the row holds a save from before the payment: the payment\'s seconds were lost at the stop');
-  assert.equal(Number(pool.row().night_elapsed_sec), Math.floor(s.night.elapsedSec));
-});
+  assert.equal(pool.counts.updates, before + 1, 'the row was already true: stop() wrote again');
+  assert.equal(Number(pool.row().remaining_sec), Math.round(t.snapshot().remainingSec), 'the payment\'s seconds are in the row');
 
-// ── Round 2, item 4a: nothing leaves before the start-up check ────────────────────
-
-test('HOLD: no frame and no timer.low leaves the process before the start-up check has settled the time down', async () => {
-  // Down an hour, no proof: the clock as loaded reads 300 s (inside the low window); settled, the
-  // hour comes back and it is not low at all.
-  const pool = rowPool(nightRow({ remaining_sec: 3900, updated_at: new Date(Date.now() - HOUR) }));
-  const frames = [];
-  const edges = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool, outputs: { emit: (e, d) => edges.push([e, d]) } });
-  await quiet(() => t.init());
-  assert.ok(t.downtime(), 'premise: there is downtime to settle');
-  t.__test.heartbeatTick();
-  t.__test.edgeTick();
-  assert.equal(frames.length, 0, 'a frame left before the check');
-  assert.equal(edges.length, 0, 'a webhook edge left before the check');
-  assert.equal(t.connectFrame(), null, 'a connecting overlay was handed the unsettled clock');
-  const { w } = watchdog(t, { proof: Date.now() - HOUR - 10_000 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(frames.length >= 1, true, 'the settled clock was never sent');
-  const first = frames[0];
-  assert.ok(first.remainingSec > 3900, `the first frame out is the settled clock, not ${first.remainingSec}`);
-  t.__test.edgeTick();
-  assert.deepEqual(edges, [], 'timer.low fired for a clock that was never low');
-  assert.ok(t.connectFrame(), 'released');
-});
-
-test('HOLD: a proof that cannot be read releases the clock as loaded after one bounded wait', async () => {
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - HOUR) }));
-  const frames = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool });
-  await quiet(() => t.init({ outputHoldMs: 40 }));
-  const { w } = watchdog(t, { proof: () => { throw new Error('db down'); } });
-  await quiet(() => w.settleDowntime());
-  assert.equal(frames.length, 0, 'premise: held');
-  await quiet(() => new Promise((r) => setTimeout(r, 80)));
-  assert.equal(frames.length, 1, 'the bound did not release the clock');
-  assert.equal(frames[0].night.elapsedSec, 7200 + 3600, 'released as loaded');
-  assert.ok(t.downtime(), 'still to settle: the watchdog keeps trying on its polls');
-  assert.ok(t.connectFrame());
-});
-
-test('HOLD: the heartbeat\'s save waits only as long as the hold: with nothing settling it, saves come back after the bound', async () => {
-  // The load's own save lands at once (emit), a payment's save is never held; only the heartbeat
-  // skips while the clock is held. With no check settling the time (nothing wired, or the proof
-  // unreadable) the bound ends the hold, and the next heartbeat saves.
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - HOUR) }));
-  const t = createTimer({ broadcast: () => {}, obs: null, pool });
-  await quiet(() => t.init({ outputHoldMs: 40 }));
-  await settle();
-  const atLoad = pool.counts.updates;
-  assert.equal(atLoad, 1, 'premise: the load saved once');
-  t.__test.st.updatedAt -= 5_000;
-  t.__test.heartbeatTick();
-  await settle();
-  assert.equal(pool.counts.updates, atLoad, 'a heartbeat saved while the clock is held');
-  t.addMoney(5);
-  await settle();
-  assert.equal(pool.counts.updates, atLoad + 1, 'a payment\'s save was held');
-  await quiet(() => new Promise((r) => setTimeout(r, 80)));
-  t.__test.st.updatedAt -= 5_000;
-  t.__test.heartbeatTick();
-  await settle();
-  assert.equal(pool.counts.updates, atLoad + 2, 'past the bound the heartbeat did not save again');
-  assert.ok(t.downtime(), 'premise: nothing settled it');
-});
-
-test('HOLD: nothing is held when nothing was counted while down (a paused night, a fresh start)', async () => {
-  const frames = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool: rowPool(nightRow({ running: false, paused_by: 'hand' })) });
-  await quiet(() => t.init());
-  assert.equal(frames.length, 1);
-  assert.ok(t.connectFrame());
-});
-
-test('HOLD: a gap inside the window (nothing given back) releases the clock as loaded at once', async () => {
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - 20_000) }));
-  const frames = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool });
-  await quiet(() => t.init());
-  assert.equal(frames.length, 0, 'premise: held');
-  const { w } = watchdog(t, { proof: Date.now() - 50_000 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(frames.length, 1, 'the settled clock was not sent when the check gave nothing back');
-  assert.equal(frames[0].night.elapsedSec, 7220);
-});
-
-// ── Task 113: two edges of the restart work (re-review of task 110b) ──────────────────────────
-
-test('HOLD: a payment that lands during the hold keeps its "+N" pop-up: its frame waits for the release (the bound)', async (tt) => {
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - HOUR) }));
-  // The test's own clock and timers (task 113b): the hold ends when the test moves time past it, never
-  // because the lines below ran slower than the bound on a loaded machine.
-  tt.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
-  const frames = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool });
-  await quiet(() => t.init({ outputHoldMs: 40 }));
-  assert.equal(frames.length, 0, 'premise: held');
-  const paid = t.addMoney(5);
-  assert.ok(paid > 0, 'premise: the payment bought seconds');
-  await settle();
-  tt.mock.timers.tick(39);
-  assert.equal(frames.length, 0, 'nothing goes out while the clock is held');
-  quiet(() => tt.mock.timers.tick(1));
-  assert.equal(frames.length, 1, 'the release sends one frame');
-  assert.equal(frames[0].deltaSec, paid, 'the payment\'s seconds ride the released frame');
-  t.__test.st.updatedAt -= 5_000;
-  t.__test.heartbeatTick();
-  assert.ok(frames.slice(1).every((f) => !f.deltaSec), 'the pop-up is shown once, never again');
-});
-
-test('HOLD: the "+N" of payments during the hold rides the frame the settled check sends', async () => {
-  const pool = rowPool(nightRow({ updated_at: new Date(Date.now() - 20_000) }));
-  const frames = [];
-  const t = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool });
-  await quiet(() => t.init());
-  const first = t.addMoney(5);
-  const second = t.addMoney(5);
-  assert.ok(first > 0 && second > 0, 'premise: each payment bought seconds');
-  await settle();
-  assert.equal(frames.length, 0, 'premise: held');
-  const { w } = watchdog(t, { proof: Date.now() - 50_000 });
-  await quiet(() => w.settleDowntime());
-  assert.equal(frames.length, 1);
-  assert.equal(frames[0].deltaSec, first + second, 'both payments\' seconds in the one pop-up');
+  // A failed save leaves memory ahead: stop() writes it.
+  fail = true;
+  const origErr = console.error; console.error = () => {};
+  try { t.addMoney(5); await t.__test.saved(); } finally { console.error = origErr; }
+  fail = false;
+  pool.query = real;
+  await quiet(() => t.stop());
+  assert.equal(pool.counts.updates, before + 2, 'the stop did not write the state the failed save lost');
+  assert.equal(Number(pool.row().remaining_sec), Math.round(t.snapshot().remainingSec));
 });
 
 test('SAVE: a save that changes no row (an emptied stream.timer_state) is as loud as a failed one', async () => {

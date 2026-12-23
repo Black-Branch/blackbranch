@@ -50,7 +50,8 @@ import {
   cancelPaypalSubscription, createPaypalSubscription, getPaypalSale, getPaypalSubscription,
   paypalPlanState, paypalPlans, pickSale, type PaypalPlanState, type PaypalSale, type PaypalSubscription,
 } from "../paypalSubscriptions.ts";
-import { TIERS, type TierSlug } from "../tiers.ts";
+import { isTierId, tierById, type TierSlug } from "../tiers.ts";
+import { SUPPORTER_ID } from "../tierList.ts";
 import { writeTransition, type TransitionResult } from "./state.ts";
 import { subscribedElsewhere, subscriptionSources } from "./entitlement.ts";
 import { paypalObservation, saleIdOf, saleMoney, tierForPlan } from "./paypalRecords.ts";
@@ -261,7 +262,7 @@ export function createPaypalSubscriptions(deps: Deps) {
         await client.query("ROLLBACK");
         return null;
       }
-      const intentTier = intent && Object.hasOwn(TIERS, intent.tier) ? (intent.tier as TierSlug) : null;
+      const intentTier = intent && isTierId(intent.tier) ? intent.tier : null;
       const tier = tierForPlan(deps.plans(), sub.plan_id) ?? intentTier ?? ((rec?.tier ?? null) as TierSlug | null);
       if (!tier && !rec) {
         console.error("[paypal] REFUSED — CHECK BY HAND: subscription %s is on plan %s, which sells no tier here; nothing written", subId, sub.plan_id);
@@ -347,7 +348,7 @@ export function createPaypalSubscriptions(deps: Deps) {
     // (security review, finding 3).
     if (!p.matrix_id) return refuseCredit(p, "its subscription belongs to no viewer");
     const who = p.matrix_id ? await deps.identity(p.matrix_id) : null;
-    const tierName = p.tier && Object.hasOwn(TIERS, p.tier) ? TIERS[p.tier as TierSlug].name : TIERS.supporter.name;
+    const tierName = (tierById(p.tier) ?? tierById(SUPPORTER_ID))?.name ?? "Supporter";
     const card = {
       kind: "sub",
       spendId: p.spend_id,
@@ -732,7 +733,7 @@ const bound = createPaypalSubscriptions({
   effects: async (viewer, r) => {
     const [{ grantSubscriberBadge }, { invalidateTier }, { notifyBadgesChanged }] = await Promise.all([
       import("../billingServer.ts"), import("../entitlements.ts"), import("../streamApi.ts")]);
-    if (r.after.supporter) await grantSubscriberBadge(viewer);
+    if (r.after.supporter) await grantSubscriberBadge(viewer, undefined, r.after.tier);
     invalidateTier(viewer);
     void notifyBadgesChanged();
   },

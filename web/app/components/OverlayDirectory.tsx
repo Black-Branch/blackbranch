@@ -44,7 +44,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           setTimeout(() => setDone(false), 1500);
         }).catch(() => {});
       }}
-      className="chrome-bar-btn shrink-0"
+      className="chrome-bar-btn press shrink-0"
     >
       {done ? <Check size={14} weight="bold" /> : <Copy size={14} weight="bold" />}
       <span role="status" className="sr-only">{done ? "Copied" : ""}</span>
@@ -76,7 +76,7 @@ function SourceRow({ s, origin }: { s: OverlaySource; origin: string }) {
             rel="noopener noreferrer"
             aria-label={`Open ${s.name} in a new tab`}
             title="Open"
-            className="chrome-bar-btn shrink-0"
+            className="chrome-bar-btn press shrink-0"
           >
             <ArrowSquareOut size={14} weight="bold" />
           </a>

@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readIngestHealth } from "./ingestHealth.ts";
+import { ADMIN_HOME, adminRail } from "../features/instance/adminLayout.ts";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
@@ -49,10 +50,12 @@ test("the lockdown GET carries stream-api's checkable platforms (contract 3), nu
   assert.match(src, /^\s+checkable,$/m);
 });
 
-test("the Admin Panel opens on Site; the add-space button is hidden (W18)", () => {
-  // Bare /admin reopens where it was left; the first time, on the home: Site.
+test("the Admin Panel opens on the Overview; the add-space button is hidden (W18)", () => {
+  // Bare /admin reopens where it was left; the first time, on the home: the Overview.
   assert.match(read("app/(main)/admin/page.tsx"), /return <AdminPopout at=\{isAddress\(at\) \? at : undefined\} \/>;/);
-  assert.match(read("app/features/instance/adminLayout.ts"), /export const ADMIN_HOME: AdminSection = "site";/);
+  const first = adminRail()[0]!;
+  assert.equal(first.section, "overview");
+  assert.equal(first.id, ADMIN_HOME);
   assert.match(read("app/features/community/MatrixView.tsx"), /canAddSpace=\{false\}/);
 });
 

@@ -1,23 +1,35 @@
 // "Replay the last stream when nobody is live" (task 84, install key community.replayLastVod): which
-// video that is, from what the site already knows — no new column, no YouTube call.
-//   1. The last ended stream's own YouTube broadcast id (stream.sessions.yt_video_id, written by
-//      stream-api when the stream was live on YouTube): after the stream it is the recording.
-//   2. Not known for that stream (it was not on YouTube, or the id was not detected): the newest
-//      entry of the VOD playlist as the VOD grid last fetched it (vods.ts cachedVods), if any.
+// stream that is, from what the site already knows — no new column, no YouTube call.
+//   1. The last ended stream, when it is one of the site's own past streams the public can open: it
+//      plays as a Replay, through the same player as a pick from the VODs (its chapters, its band,
+//      the chat's Replay tab), not as a playlist item.
+//   2. Otherwise its own YouTube broadcast id (stream.sessions.yt_video_id, written by stream-api when
+//      the stream was live on YouTube): after the stream it is the recording, and it leads the playlist.
+//   3. Not known for that stream either: the newest entry of the VOD playlist as the VOD grid last
+//      fetched it (vods.ts cachedVods), if any, leads the playlist.
 // Nothing known: nothing is added and the fallback playlist plays as it is.
 import type { LoopVideo } from "./streamView";
 
 type Queryable = { query: <R extends object>(sql: string, params?: unknown[]) => Promise<{ rows: R[] }> };
 
-const LAST_SESSION_SQL = `SELECT yt_video_id FROM stream.sessions WHERE ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 1`;
+const LAST_SESSION_SQL = `SELECT stream_id, yt_video_id FROM stream.sessions WHERE ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 1`;
 
-export async function lastStreamVodId(db: Queryable, cached: () => { id: string }[] | null): Promise<string | null> {
+export async function lastStream(
+  db: Queryable,
+  cached: () => { id: string }[] | null,
+  canOpen: (streamId: string) => Promise<boolean>,
+): Promise<{ streamId: string } | { videoId: string } | null> {
   const ok = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{6,15}$/.test(v);
-  const { rows } = await db.query<{ yt_video_id: string | null }>(LAST_SESSION_SQL).catch(() => ({ rows: [] as { yt_video_id: string | null }[] }));
-  const own = rows[0]?.yt_video_id;
-  if (ok(own)) return own;
+  type Row = { stream_id: string | number | null; yt_video_id: string | null };
+  const { rows } = await db.query<Row>(LAST_SESSION_SQL).catch(() => ({ rows: [] as Row[] }));
+  const last = rows[0];
+  if (last?.stream_id != null) {
+    const streamId = String(last.stream_id);
+    if (await canOpen(streamId).catch(() => false)) return { streamId };
+  }
+  if (ok(last?.yt_video_id)) return { videoId: last.yt_video_id };
   const newest = cached()?.[0]?.id;
-  return ok(newest) ? newest : null;
+  return ok(newest) ? { videoId: newest } : null;
 }
 
 /** The playlist with the last stream first (once: a copy already in the list moves to the front). */

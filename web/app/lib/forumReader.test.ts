@@ -6,7 +6,8 @@ import "./legacyNamespace.setup.test.ts"; // then: this suite pins read-both (a 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createForumReader, effectiveContent, memberIndex, parsePosts, parseThread, rowContent, mediaKeysOf, REMOVED_TITLE, ForumReaderUnavailable, type RawEvent, type RawMember } from "./forumReader.ts";
-import { applyThreadJoins } from "./forumJoins.ts";
+import { applyJoins, applyThreadJoins } from "./forumJoins.ts";
+import { topThreads } from "./forumModel.ts";
 import { isTrustedBridgeAccount } from "./bridgeTrust.ts";
 import { sanitizeMatrixHtml, type MxNode } from "./matrixHtml.ts";
 import { createRequire } from "node:module";
@@ -68,6 +69,17 @@ test("parsePosts: replies, redactions and edits are not posts; counts and times 
   assert.equal(e.senderName, ".wren.", "no member row → the localpart");
   assert.equal(posts[2]!.thumbnailMxc, "mxc://site.test/AbC123");
   assert.equal(posts[2]!.senderName, "pebblehook");
+});
+
+test("Home's Active threads: an image post's picture is its own file through the media proxy, as the Forums tab's; a text post and a removed one have none", () => {
+  const removed: RawEvent = { ...IMAGE, event_id: "$imgGone", content: {}, unsigned: { redacted_because: { sender: "@pebble:site.test" }, "m.relations": { "m.thread": { count: 1, latest_event: REPLY } } } };
+  const none = { scores: new Map<string, number>(), myVotes: new Map<string, -1 | 1>(), pins: new Set<string>() };
+  const rows = topThreads(parsePosts([THREADED, IMAGE, removed], members, ROOM).map((p) => applyJoins(p, none)), 8);
+  const picture = new Map(rows.map((t) => [t.eventId, t.picture]));
+  // The proxy decides for each viewer (THE RULE above): a signed-out visitor is refused a site account's upload.
+  assert.equal(picture.get(IMAGE.event_id), "/api/matrix/media/thumbnail/site.test/AbC123?width=256&height=256&method=crop");
+  assert.equal(picture.get(THREADED.event_id), null, "a text post: no picture");
+  assert.equal(picture.get("$imgGone"), null, "a removed post shows no picture");
 });
 
 test("parsePosts counts replies seen in the page when the server bundles nothing", () => {
@@ -410,9 +422,9 @@ test("media(): a member's profile picture is not forum media (a profile can name
 test("media(): a comment's picture, from a thread read — and dropped with the room", async () => {
   const pic: RawEvent = { event_id: "$cpic", sender: "@discord_100000000000000001:site.test", origin_server_ts: 6, type: "m.room.message", content: { msgtype: "m.image", body: "a.png", url: "mxc://site.test/CommentPic", "m.relates_to": { rel_type: "m.thread", event_id: THREADED.event_id, is_falling_back: true, "m.in_reply_to": { event_id: THREADED.event_id } } } };
   const h = mediaHarness(() => [THREADED]);
-  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL) => {
     if (String(url).includes("/_matrix/client/v1/media/")) return new Response("img", { status: 200 });
-    return fakeMatrix(forumRoutes({ [`/event/${encodeURIComponent(THREADED.event_id)}`]: THREADED, "/relations/": { chunk: [pic] } }))(url, init);
+    return fakeMatrix(forumRoutes({ [`/event/${encodeURIComponent(THREADED.event_id)}`]: THREADED, "/relations/": { chunk: [pic] } }))(url);
   }) as unknown as typeof globalThis.fetch });
   void h;
   await r.thread(ROOM.roomId, THREADED.event_id);
@@ -471,10 +483,10 @@ test("media(): a room that stops being a public forum stops serving its pictures
   let listed = true;
   const log: string[] = [];
   const routes = forumRoutes({ "/joined_rooms": () => ({ joined_rooms: listed ? [ROOM.roomId] : [] }), "/messages?": { chunk: [THREADED, DIMAGE], start: "s" } });
-  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, now: () => clock, fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, now: () => clock, fetch: (async (url: string | URL) => {
     log.push(String(url));
     if (String(url).includes("/_matrix/client/v1/media/")) return new Response("img", { status: 200 });
-    return fakeMatrix(routes)(url, init);
+    return fakeMatrix(routes)(url);
   }) as unknown as typeof globalThis.fetch });
   await r.posts(ROOM.roomId);
   assert.equal((await r.media("download", "site.test", "AbC123", ""))?.status, 200);
@@ -563,6 +575,22 @@ test("one reading: the reader's emoji are exactly the emoji the page's sanitizer
   for (const bad of ["Quoted", "InScript", "InNoscript", "InComment", "NotAnEmoji"]) assert.ok(!granted.some((k) => k.endsWith(`/${bad}`)), bad);
 });
 
+test("a real-shaped bridge message through the server's own parser: every emoji in it is found, the quoted one is not", () => {
+  // The shape the Discord bridge sends: a reply fallback, a mention pill, bold and spoiler text, a code
+  // block holding markup, a link, and custom emoji inline and at the end.
+  const html = `<mx-reply><blockquote><a href="https://matrix.to/#/!r:site.test/$c1">In reply to</a> ` +
+    `<a href="https://matrix.to/#/@discord_100000000000000002:site.test">@pat</a><br>` +
+    `<img data-mx-emoticon src="mxc://site.test/QuotedWave" alt=":wave:" title=":wave:" height="32"></blockquote></mx-reply>` +
+    `<a href="https://matrix.to/#/@casey:site.test">casey</a> <strong>agreed</strong>, see <a href="https://news.test/a">the article</a> ` +
+    `<img data-mx-emoticon src="mxc://site.test/EmojiNod" alt=":nod:" title=":nod:" height="32"><br>` +
+    `<span data-mx-spoiler>the twist</span><pre><code class="language-html">&lt;img data-mx-emoticon src="mxc://site.test/InCode"&gt;\n</code></pre>` +
+    `last word <img data-mx-emoticon src="mxc://site.test/EmojiEnd" alt=":end:" title=":end:" height="32">`;
+  const ev: RawEvent = { event_id: "$real", sender: "@discord_100000000000000001:site.test", origin_server_ts: 1, type: "m.room.message",
+    content: { msgtype: "m.text", body: "> <@pat> :wave:\n\ncasey agreed, see the article :nod: ||the twist|| last word :end:", format: "org.matrix.custom.html", formatted_body: html,
+      "m.relates_to": { rel_type: "m.thread", event_id: R, is_falling_back: false, "m.in_reply_to": { event_id: "$c1" } } } };
+  assert.deepEqual([...mediaKeysOf([ev], "site.test").keys()].sort(), ["site.test/EmojiEnd", "site.test/EmojiNod"]);
+});
+
 // ── Round 5 (the second seat) ──
 test("P1: no Discord picture is served signed out unless the site KNOWS the bridge's names are reserved — fails closed", async () => {
   for (const [label, trust] of [["not reserved", async () => null], ["cannot tell", async () => { throw new Error("door down"); }]] as const) {
@@ -590,7 +618,7 @@ test("the gate and the trust are one value: a sender outside the pattern REPORTE
 test("P3: reactions are never a source — a bridge account's reaction-only emoji is not served; one the bridge also SENT in a message is", async () => {
   const GH = "@discord_100000000000000001:site.test";
   const sent = { event_id: "$m", sender: GH, origin_server_ts: 5, type: "m.room.message", content: { msgtype: "m.text", body: ":wave:", format: "org.matrix.custom.html", formatted_body: `<img data-mx-emoticon src="mxc://site.test/SentEmoji" alt=":wave:">`, "m.relates_to": { rel_type: "m.thread", event_id: THREADED.event_id, is_falling_back: true, "m.in_reply_to": { event_id: THREADED.event_id } } } };
-  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL) => {
     if (String(url).includes("/_matrix/client/v1/media/")) return new Response("img", { status: 200 });
     return fakeMatrix(forumRoutes({
       [`/event/${encodeURIComponent(THREADED.event_id)}`]: THREADED,
@@ -600,7 +628,7 @@ test("P3: reactions are never a source — a bridge account's reaction-only emoj
         react("$b", GH, THREADED.event_id, "👍", { "fi.mau.discord.reaction": { mxc: "mxc://site.test/MautrixField" } }),
       ] },
       "/relations/": { chunk: [sent] },
-    }))(url, init);
+    }))(url);
   }) as unknown as typeof globalThis.fetch });
   await r.thread(ROOM.roomId, THREADED.event_id);
   assert.equal(await r.media("download", "site.test", "ReactionOnly", ""), null, "a reaction's key is free text: never proof");
@@ -630,14 +658,14 @@ test("takedown race: a post-list read in flight when a redaction lands never bec
   })) });
   await r.rooms();
   // Hold the first page read open, as a slow homeserver would.
-  const slowFetch = createForumReader({ token: "t", fetch: (async (url: string | URL, init?: RequestInit) => {
+  const slowFetch = createForumReader({ token: "t", fetch: (async (url: string | URL) => {
     // The homeserver answers with the page as it was when asked (before the redaction), then is slow to deliver it.
     if (String(url).includes("/messages?") && !deleted) {
-      const answer = await fakeMatrix(forumRoutes({ "/messages?": { chunk: [THREADED, EDITED], start: "s" } }))(url, init);
+      const answer = await fakeMatrix(forumRoutes({ "/messages?": { chunk: [THREADED, EDITED], start: "s" } }))(url);
       await new Promise<void>((res) => { hold = res; });
       return answer;
     }
-    return fakeMatrix(forumRoutes({ "/messages?": () => ({ chunk: [THREADED, deleted ? gone : EDITED], start: "s" }) }))(url, init);
+    return fakeMatrix(forumRoutes({ "/messages?": () => ({ chunk: [THREADED, deleted ? gone : EDITED], start: "s" }) }))(url);
   }) as unknown as typeof globalThis.fetch });
   void r;
   const inFlight = slowFetch.posts(ROOM.roomId);
@@ -654,7 +682,7 @@ test("a room stops being a forum: the reader's /sync sees the state change and t
   let isForum = true;
   let syncs = 0;
   const flag = `/rooms/${encodeURIComponent(ROOM.roomId)}/state/net.prior.room_type/`;
-  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, fetch: (async (url: string | URL) => {
     if (String(url).includes("/_matrix/client/v1/media/")) return new Response("img", { status: 200 });
     return fakeMatrix(forumRoutes({
       [flag]: () => (isForum ? { type: "forum" } : {}),
@@ -662,7 +690,7 @@ test("a room stops being a forum: the reader's /sync sees the state change and t
       "/sync?": () => (++syncs === 1
         ? { next_batch: "b1" }
         : { next_batch: "b2", rooms: { join: { [ROOM.roomId]: { timeline: { limited: false, events: [{ type: "net.prior.room_type", state_key: "", content: {} }] } } } } }),
-    }))(url, init);
+    }))(url);
   }) as unknown as typeof globalThis.fetch });
   assert.equal((await r.posts(ROOM.roomId)).length > 0, true);
   assert.equal((await r.media("download", "site.test", "AbC123", ""))?.status, 200);
@@ -692,9 +720,9 @@ test("no tab open (no /sync running): a room that stops being a forum is refused
   let clock = 0;
   let isForum = true;
   const flag = `/rooms/${encodeURIComponent(ROOM.roomId)}/state/net.prior.room_type/`;
-  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, now: () => clock, fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", serverName: "site.test", bridgeTrust: TRUST, now: () => clock, fetch: (async (url: string | URL) => {
     if (String(url).includes("/_matrix/client/v1/media/")) return new Response("img", { status: 200 });
-    return fakeMatrix(forumRoutes({ [flag]: () => (isForum ? { type: "forum" } : {}), "/messages?": { chunk: [THREADED, DIMAGE], start: "s" } }))(url, init);
+    return fakeMatrix(forumRoutes({ [flag]: () => (isForum ? { type: "forum" } : {}), "/messages?": { chunk: [THREADED, DIMAGE], start: "s" } }))(url);
   }) as unknown as typeof globalThis.fetch });
   assert.ok((await r.posts(ROOM.roomId)).length > 0);
   assert.equal((await r.media("download", "site.test", "AbC123", ""))?.status, 200);
@@ -707,7 +735,7 @@ test("no tab open (no /sync running): a room that stops being a forum is refused
 test("the live feed's FIRST /sync asks for no left rooms (only leaves from now on); later ones do", async () => {
   const filters: unknown[] = [];
   let calls = 0;
-  const r = createForumReader({ token: "t", fetch: (async (url: string | URL, init?: RequestInit) => {
+  const r = createForumReader({ token: "t", fetch: (async (url: string | URL) => {
     const u = String(url);
     if (u.includes("/sync?")) {
       const f = JSON.parse(decodeURIComponent(/filter=([^&]+)/.exec(u)![1]!));
@@ -717,7 +745,7 @@ test("the live feed's FIRST /sync asks for no left rooms (only leaves from now o
       if (f.room.include_leave === true && !u.includes("since=")) return new Response("x".repeat(3 * 1024 * 1024), { status: 200 });
       return new Response(JSON.stringify({ next_batch: `b${calls}` }), { status: 200 });
     }
-    return fakeMatrix(forumRoutes())(url, init);
+    return fakeMatrix(forumRoutes())(url);
   }) as unknown as typeof globalThis.fetch });
   assert.deepEqual(await r.changes(null, new AbortController().signal), { next: "b1", rooms: [] }, "the first sync takes the position");
   await r.changes("b1", new AbortController().signal);

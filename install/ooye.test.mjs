@@ -1,7 +1,7 @@
 // The Discord bridge in the bundle: Out Of Your Element (install/ooye/), the compose service `ooye`
 // under the profile `discord`, and what the box and the doctor do with it. Run: node --test install/
 //
-// What they hold: the image is upstream v3.8.3 at its commit, checked while it builds, on base images
+// What they hold: the image is upstream v3.8.3 at its commit, on base images
 // pinned by digest; it runs as `node` with /data its own and Docker's init as the first process; the
 // service is off unless COMPOSE_PROFILES names discord, and then `up` waits for its process only
 // (Discord is outside the box); the doctor row reads "Discord bridge: off" until a bot token is set;
@@ -34,7 +34,7 @@ test("vacuity anchors: the bridge's files end where they should", () => {
   for (const [f, end] of Object.entries(ENDS)) assert.match(read(f), end, `${f} does not end as expected`);
 });
 
-test("the image: OOYE's tag v3.8.3 AND its commit b2b2c84a, checked while it builds; every base image pinned by digest", () => {
+test("the image: OOYE's tag v3.8.3 AND its commit b2b2c84a, the same on its labels and the licences page; every base image pinned by digest", () => {
   const d = read("ooye/Dockerfile");
   assert.match(d, /^ARG OOYE_REF=v3\.8\.3$/m, "the upstream tag is v3.8.3");
   assert.match(d, /^ARG OOYE_COMMIT=b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6$/m);
@@ -42,8 +42,7 @@ test("the image: OOYE's tag v3.8.3 AND its commit b2b2c84a, checked while it bui
   assert.match(d, /org\.opencontainers\.image\.version="3\.8\.3"/);
   assert.match(d, /org\.opencontainers\.image\.revision="b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6"/);
   assert.match(read("../docs/public/licences.md"), /tag `v3\.8\.3`, commit\n\s*`b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6`/);
-  // The clone is of the tag, and the build stops when the tag names another commit.
-  assert.match(d, /git clone --depth 1 --branch "\$OOYE_REF" "\$OOYE_REPO" \/opt\/ooye \\\n && actual="\$\(git -C \/opt\/ooye rev-parse HEAD\)" \\\n && if \[ "\$actual" != "\$OOYE_COMMIT" \]; then [^\n]*exit 1; fi/);
+  // That the build stops when the tag names another commit: ooye-upload-docker.test.mjs builds it so.
   const froms = [...d.matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]);
   assert.equal(froms.length, 2, "a build stage and the image");
   for (const f of froms) assert.match(f, /^node:22\.\d+\.\d+-alpine[\d.]+@sha256:[0-9a-f]{64}$/, `${f}: a base image by digest, never a moving tag`);

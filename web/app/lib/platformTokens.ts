@@ -15,6 +15,7 @@ import { encToken, decToken } from "@/app/lib/tokenCrypto";
 import { getPlatformConfig } from "@/app/lib/platformOAuth";
 import { orderLinks, type LinkRow } from "@/app/lib/linkOrder";
 import { IDENTITY_ONLY_SQL } from "@/app/lib/platformAccountLink";
+import { recordDelivery, type DeliveryDetail, type DeliveryOutcome } from "@/app/lib/deliveries";
 
 type AccountRow = {
   id: string;
@@ -33,9 +34,13 @@ type Deps = {
   dec: (v: string | null) => string | null;
   now: () => number;
   log: Pick<Console, "error" | "warn">;
+  /** Each refresh's result on `token/<provider>` (deliveries.ts): a refused grant is the person's,
+   *  told by Reconnect; any other failure is unexplained. */
+  record?: (path: string, outcome: DeliveryOutcome, d?: DeliveryDetail) => unknown;
 };
 
 const realDeps: Deps = {
+  record: recordDelivery,
   query: async <R,>(sql: string, params: unknown[]) => (await pool.query(sql, params)) as unknown as { rows: R[] },
   fetch: (url, init) => fetch(url, init),
   config: (p) => getPlatformConfig(p),
@@ -81,13 +86,18 @@ export function createPlatformTokens(deps: Deps = realDeps) {
       client_secret: config.clientSecret,
     });
 
+    const path = `token/${row.provider}`;
     const res = await deps.fetch(config.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
       signal: AbortSignal.timeout(10_000),
+    }).catch((e: unknown) => {
+      void deps.record?.(path, "unexplained", { code: "no_answer" });
+      throw e;
     });
 
+    void deps.record?.(path, res.ok ? "ok" : REFUSED.has(res.status) ? "refused" : "unexplained", res.ok ? {} : { code: `http_${res.status}` });
     if (!res.ok) {
       if (REFUSED.has(res.status)) {
         // Permanent: stamp it (once — the next call never gets here) and stop asking.

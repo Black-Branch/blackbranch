@@ -393,8 +393,9 @@ test("a missing OOYE token is made once by the installer or migration 007 (64 he
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the release's .env example is at the newest migration, 009", () => {
-  assert.match(read(".env.example"), /^BB_ENV_VERSION=9$/m);
+test("the release's .env example is at the newest migration, 011", () => {
+  assert.match(read(".env.example"), /^BB_ENV_VERSION=11$/m);
+  assert.ok((statSync(path.join(here, "migrations/011-streamplace-key.sh")).mode & 0o111) !== 0, "011 executable like the others");
   assert.ok((statSync(path.join(here, "migrations/009-bridge-uid.sh")).mode & 0o111) !== 0, "009 executable like the others");
   assert.ok(existsSync(path.join(root, "install/migrations/007-discord-bridge-registration.sh")));
   assert.ok((statSync(path.join(here, "migrations/007-discord-bridge-registration.sh")).mode & 0o111) !== 0, "executable like the others");

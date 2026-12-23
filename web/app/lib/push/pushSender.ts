@@ -76,6 +76,9 @@ export type PushSenderDeps = {
   attemptMs?: number;
   now?: () => number;
   log?: Pick<Console, "log" | "warn">;
+  /** Each device send's result on `push/web` (deliveries.ts, a busy path): a subscription the browser
+   *  ended is refused; any other failure is unexplained. */
+  record?: (path: string, outcome: "ok" | "refused" | "unexplained", d: { code?: string }) => unknown;
 };
 
 /** @test-only the database test moves its clock past it. */
@@ -329,6 +332,8 @@ export function createPushSender(deps: PushSenderDeps) {
       },
     }), deps.attemptMs ?? ATTEMPT_MS).catch((e: unknown) => ({ status: 0 as const, error: e instanceof Error ? e.message : "the send failed" }));
     const code = answer.status;
+    void deps.record?.("push/web", code >= 200 && code < 300 ? "ok" : code === 404 || code === 410 ? "refused" : "unexplained",
+      code >= 200 && code < 300 ? {} : { code: code === 0 ? "no_answer" : `http_${code}` });
     if (code >= 200 && code < 300) {
       await finish(c, "sent", tries, null, null);
       await deps.query(`UPDATE site.push_subscriptions SET last_success_at = $2, last_error = NULL WHERE id = $1`, [c.subscription_id, at()]);

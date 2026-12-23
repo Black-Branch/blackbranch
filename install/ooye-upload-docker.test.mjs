@@ -9,7 +9,7 @@
 // one keeps failing until the next start (OOYE keeps the failed promise), and the next start fails
 // again. The renderer writes the setting true, so the bridge never switches and never writes.
 //
-// Real execution, as the install runs it: Synapse v1.166.0 (compose.yaml's) with the homeserver.yaml
+// Real execution, as the install runs it: Synapse v1.167.1 (compose.yaml's) with the homeserver.yaml
 // and the bridge's registration rendered by install/matrix/render.sh, on Postgres; the bridge's own
 // image (install/ooye/Dockerfile, whole) started through its entrypoint as compose.yaml's `ooye` service
 // says (its user, init, the bridge-data volume, /config read-only), init.js included. Discord is a fake
@@ -20,9 +20,12 @@
 // Everything it makes carries this run's labels and is removed (docker-scope.mjs), the folder of
 // rendered throwaway secrets too, on an interrupt as well.
 //
+// The image is built with its first source refusing: the fallback alone makes a working bridge, and no
+// run waits on the first one's host. Two more builds, from the same cache, hold the refusals: the
+// fallback's tag naming another commit, and neither source answering.
+//
 // Where it runs. On a developer's machine, with every `node --test install/` (the image builds once,
-// then from Docker's cache). The whole bridge image is a clone of upstream from its one host and a
-// compile, so the ordinary CI job does not build it on every push: ci.yml sets
+// then from Docker's cache). The whole bridge image is a clone of upstream and a compile, so the ordinary CI job does not build it on every push: ci.yml sets
 // BB_BRIDGE_UPLOAD_TEST=off, and the pre-release check runs this file against the candidate's own
 // bridge image instead (BB_OOYE_IMAGE=<image>: used as it is, never built, never removed).
 import { test } from "node:test";
@@ -50,6 +53,12 @@ const must = (args, opts) => { const r = run(args, opts); assert.equal(r.status,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const compose = readFileSync(path.join(here, "compose.yaml"), "utf8");
 const SYNAPSE = compose.match(/\n {4}image: (ghcr\.io\/element-hq\/synapse:v[0-9.]+)\n/)?.[1];
+
+// An address inside the build's own container, where nothing listens: refused at once.
+const REFUSES = "https://127.0.0.1:1/refuses.git";
+/** This tree's bridge image, built with the first source refusing; → docker's result, the build's log in stderr. */
+const build = (scope, tag, args = []) => run(["build", "--progress=plain", ...scope.imageLabels, "-t", tag,
+  ...[`OOYE_REPO=${REFUSES}`, ...args].flatMap((a) => ["--build-arg", a]), path.join(here, "ooye")], { timeout: 1_200_000, maxBuffer: 64 << 20 });
 
 /** The bridge's service as Compose reads it. */
 function bridgeService() {
@@ -101,7 +110,7 @@ test("the bridge's first upload after every start succeeds, with the registratio
   for (const d of ["", "synapse", "ooye", "ooye-false"]) chmodSync(path.join(dir, d), 0o755);
   for (const f of ["synapse/homeserver.yaml", "synapse/log.config", "synapse/appservice-ooye.yaml", "ooye/registration.yaml", "ooye-false/registration.yaml"]) chmodSync(path.join(dir, f), 0o644);
 
-  if (!GIVEN) must(["build", "-q", ...scope.imageLabels, "-t", IMAGE, path.join(here, "ooye")], { timeout: 1_200_000 });
+  if (!GIVEN) { const b = build(scope, IMAGE); assert.equal(b.status, 0, `the image builds from the fallback source\n${b.stderr}`); }
   const net = `${ID}-net`;
   must(["network", "create", "--internal", ...scope.labels, net]);
   for (const v of ["syn", "bridge"]) must(["volume", "create", ...scope.labels, `${ID}-${v}`]);
@@ -141,4 +150,17 @@ test("the bridge's first upload after every start succeeds, with the registratio
   assert.equal(fixedStarts.length, 2, `the bridge ran twice\n${fixed.replace(/[0-9a-f]{64}/g, "<hex>")}`);
   for (const s of fixedStarts) assert.deepEqual(s, ["UPLOAD 1 ok", "UPLOAD 2 ok", "UPLOAD 1 ok"], "every upload succeeds, the first after a start included");
   assert.doesNotMatch(fixed, /cannot stream uploads|EROFS/, "the bridge never switched the setting or tried to save it");
+});
+
+// Registered only where this file builds the image: against a given one there is nothing to refuse, and
+// the pre-release check takes a skipped test for a failure.
+if (!GIVEN) test("the bridge's image is refused when the fallback's tag is another commit, and when neither source answers", { skip, timeout: 900_000 }, (t) => {
+  const scope = dockerScope(t);
+  const other = "0123456789abcdef0123456789abcdef01234567";
+  const moved = build(scope, `${ID}:moved`, [`OOYE_COMMIT=${other}`]);
+  assert.notEqual(moved.status, 0, "another commit is not built");
+  assert.match(moved.stderr, new RegExp(`^#\\d+ [\\d.]+ OOYE v\\S+ is commit [0-9a-f]{40}, not ${other}: refusing to build$`, "m"));
+  const none = build(scope, `${ID}:none`, ["OOYE_REPO_FALLBACK=https://127.0.0.1:1/refuses-too.git"]);
+  assert.notEqual(none.status, 0, "no source, no image");
+  assert.match(none.stderr, /^#\d+ [\d.]+ OOYE v\S+: no clone from https:\/\/127\.0\.0\.1:1\/refuses\.git or https:\/\/127\.0\.0\.1:1\/refuses-too\.git: nothing to build$/m, "the failure names both sources");
 });

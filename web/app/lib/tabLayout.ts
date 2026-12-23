@@ -43,8 +43,8 @@ export function isTabKey(v: unknown): v is TabKey {
 }
 
 /** Never closable, always present in its scope: the chat pair and the pinned page tabs (Home). */
-export function isFixedTab(key: TabKey): boolean {
-  return isChatPaneKey(key) || isPinnedTab(key);
+export function isFixedTab(key: BarKey): boolean {
+  return key === REPLAY_TAB || isChatPaneKey(key) || isPinnedTab(key);
 }
 
 export function scopeOf(group: TabGroup): TabScope {
@@ -60,8 +60,24 @@ export function canPlace(key: TabKey, group: TabGroup): boolean {
   return !(group === "under" && isChatPaneKey(key));
 }
 
+/** The side panel's Replay tab: a past stream's chat, in the bar only while a replay plays. It is
+ *  no layout's: never stored, armed, moved, closed or split. */
+export const REPLAY_TAB = "replay";
+/** Every key the side panel's bar can show: the layout's tabs and the Replay tab. */
+export type BarKey = TabKey | typeof REPLAY_TAB;
+/** What the bar shows in place of Live or Community: a page tab or the Replay tab. */
+export type ContentKey = SiteTabKey | typeof REPLAY_TAB;
+
+/** The bar's keys with the Replay tab after Live while a replay plays (first when Live is not shown). */
+export function withReplay(row: readonly TabKey[], replaying: boolean): BarKey[] {
+  if (!replaying) return [...row];
+  const at = row.indexOf("live") + 1;
+  return [...row.slice(0, at), REPLAY_TAB, ...row.slice(at)];
+}
+
 /** A label for every key — the page tabs' come from the registry. */
-export function tabLabel(key: TabKey): string {
+export function tabLabel(key: BarKey): string {
+  if (key === REPLAY_TAB) return "Replay";
   if (key === "live") return "Live";
   if (key === "matrix") return COMMUNITY;
   return SITE_TABS.find((t) => t.key === key)?.label ?? key;

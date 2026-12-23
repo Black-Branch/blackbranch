@@ -11,7 +11,10 @@ import { EmoteCompletionList } from "@/app/components/EmoteCompletionList";
 import { ChatComposerField } from "@/app/components/ChatComposerField";
 import UserMenu from "@/app/components/UserMenu";
 import { EarnChip } from "@/app/components/EarnChip";
-import { normalizeUsername, type ChatMsg } from "@/app/lib/chatMsg";
+import { normalizeUsername, type ChatGif, type ChatMsg } from "@/app/lib/chatMsg";
+import { useGifRoom, mayGif } from "@/app/lib/chatGifs";
+import { gifLine } from "@/app/lib/gifLine";
+import type { FoundGif } from "@/app/lib/gifSearch";
 import type { ChatPerson } from "@/app/lib/chatDirectory";
 import PlatformIcon, { PLATFORM_COLORS } from "@/app/components/PlatformIcon";
 import { isRoutablePlatform, platformLabel } from "@/app/lib/platforms";
@@ -54,6 +57,7 @@ import { useRefusalNote, useSkippedPlatforms, dismissRefusalNote, retryDestinati
 import { useUnavailablePlatforms, sendToStates } from "@/app/lib/platformLineReach";
 import { useKeyboardSendKey } from "@/app/lib/useKeyboardSendKey";
 import { failedSendAction } from "@/app/lib/failedSend";
+import { spendWasRefunded } from "@/app/lib/spendFailureCopy";
 import { createLineIds } from "@/app/lib/lineId";
 import { takeReHideNotice } from "@/app/lib/behaviorStore";
 import { featureOn } from "@/app/lib/siteFeatures";
@@ -78,6 +82,7 @@ type Props = {
     spend?: { mode: SpendMode; spendId: string; expectedPrice: number } | null,
     encrypted?: boolean,
     clientMsgId?: string,
+    gifs?: Record<string, ChatGif>,
   ) => Promise<string | null>;
   anchorToBottom: () => void;
   /** PgUp/PgDn/Home/End from the composer scroll the feed. */
@@ -159,7 +164,7 @@ export default function ChatInput({
   // Native-only, so it's suspended while replying (replies route to the
   // replied-to platform). spendId is the server-side idempotency key — held in
   // a ref so a RETRY of a failed send replays instead of double-debiting;
-  // regenerated after a confirmed success or a product change.
+  // regenerated after a confirmed success, a refunded spend or a product change.
   const [spendMode, setSpendMode] = useState<SpendMode | null>(null);
   const spendIdRef = useRef<string>(crypto.randomUUID());
   // Which product spendIdRef.current was minted for. The chip and the
@@ -261,7 +266,11 @@ export default function ChatInput({
     const b = currentBinding();
     if (b?.kind === "sendTo" && b.attach?.roomId === attachRoomId) b.attach?.onSent?.();
   }, [attachRoomId]);
-  const att = useComposerAttachments({ client: mxClient, room: attachRoom, value: input, onChange: setInput, onSent: onAttachSent, inputRef });
+  const attachReply = useCallback(() => {
+    const b = currentBinding();
+    return b?.kind === "sendTo" && b.attach?.roomId === attachRoomId ? b.attach?.reply?.() : undefined;
+  }, [attachRoomId]);
+  const att = useComposerAttachments({ client: mxClient, room: attachRoom, reply: attachReply, value: input, onChange: setInput, onSent: onAttachSent, inputRef });
 
   function showNotice(text: string) {
     setNotice(text);
@@ -564,6 +573,30 @@ export default function ChatInput({
   const spendAffordable = coinBalance !== null && coinBalance >= spendPrice;
   const spendBlocked = spendActive && !spendAffordable;
 
+  // ─── GIFs ──────────────────────────────────────────────────────────────────
+  // The picker's Gif tab is there only with the install's GIF service's key set, the room's GIF setting not off, and a
+  // sender the setting allows: everyone signed in, or under `subscribers` a Supporter or staff (the
+  // send route decides the same way). Never while the line would be redacted, go to the help desk or a DM.
+  const gifRoom = useGifRoom();
+  const gifAllowed = mayGif(gifRoom, { signedIn: !!matrixId, supporter, isAdmin, isMod })
+    && !encryptArmed && !supportArmed && binding?.kind !== "sendTo";
+  /** A pick posts at once as its own line, wherever the box sends; the draft is left alone. Answers
+   *  the picker's label when it did not go. */
+  async function sendGif(g: FoundGif): Promise<string | null> {
+    const line = gifLine(g);
+    if (!line) return "That GIF can't be sent";
+    if (slowActive) return `Slow mode — ${slowRemaining}s`;
+    try {
+      await onSendMessage(line.text, null, forcedDest, null, false, crypto.randomUUID(), line.gifs);
+      publishOwnSend(line.text, destMark(forcedDest));
+      armSlowMode();
+      anchorToBottom();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Not sent";
+    }
+  }
+
   // The terminal's `say` sends through this box: wherever the box would send,
   // under its redaction lock and slow mode — but never as a reply, never a
   // paid spend, and never touching the draft sitting in the box.
@@ -665,6 +698,7 @@ export default function ChatInput({
           open: (m) => { armSupport(); onSupportOpen?.(m); },
           close: () => (onSupportClose ? onSupportClose() : leaveSupport()),
         } : undefined,
+        openPoll: () => setShowPollComposer(true),
       });
       const outcome = await runCommand(text, viewer);
       if (outcome.kind === "rejected") {
@@ -773,6 +807,13 @@ export default function ChatInput({
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to send.";
       showError(msg, ERROR_MS_FAILED_SEND);
+      // A spend the route refunded is over: the next try is a new spend, with a new key, as after
+      // a success. (Any other thrown spend keeps its key, so its retry replays.)
+      let spendToKeep = capturedSpend;
+      if (spendWasRefunded(err)) {
+        spendIdRef.current = crypto.randomUUID();
+        if (spendToKeep) spendToKeep = { ...spendToKeep, spendId: spendIdRef.current };
+      }
       // (A line that IS on the site and only missed a platform never lands here:
       // the send hook returns normally and the refusal note says what is needed.)
       if (failedSendAction({ draft: inputRef.current?.value ?? "", replyArmed: replyNow.current != null }) === "restore") {
@@ -780,7 +821,7 @@ export default function ChatInput({
         if (replyToRestore) onRestoreReply(replyToRestore);
       } else {
         // They have moved on: keep their draft, offer this line as a retry.
-        setFailedLine({ text, reply: replyToRestore, spend: capturedSpend, clientMsgId });
+        setFailedLine({ text, reply: replyToRestore, spend: spendToKeep, clientMsgId });
       }
     } finally {
       setSending(false);
@@ -1014,6 +1055,7 @@ export default function ChatInput({
           onFocus={onFieldFocus}
           onBlur={onFieldBlur}
           combobox={composerCombobox}
+          gif={gifAllowed && gifRoom.key ? { provider: gifRoom.provider, key: gifRoom.key, rating: gifRoom.rating, onPick: sendGif } : null}
         />
 
         {/* Only while support is LIVE — an indicator you can dismiss, never a way in. It sits
@@ -1068,7 +1110,7 @@ export default function ChatInput({
             : undefined
           }
           // The one FILLED control in the row.
-          className="composer-hit relative tap-press chat-send-btn shrink-0 inline-flex items-center justify-center rounded-full text-on-accent disabled:opacity-30 hover:brightness-110 transition-[filter,background-color]"
+          className="composer-hit relative press chat-send-btn shrink-0 inline-flex items-center justify-center rounded-full text-on-accent disabled:opacity-30 hover:brightness-110"
           data-hit-l="gap"
           style={{ ...ctlBox, backgroundColor: sendBtnColor }}
           aria-label="Send"

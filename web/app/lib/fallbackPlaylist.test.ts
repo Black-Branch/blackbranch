@@ -24,7 +24,7 @@ import { LOOP_RESUME_KEY, readLoopResume, saveLoopResume } from "./loopResume.ts
 import { cleanTitle, youtubeTitleLookup } from "./youtubeTitle.ts";
 
 const youtubeTitle = async (id: string, f: typeof fetch) => { const r = await youtubeTitleLookup(id, f); return r.kind === "title" ? r.title : null; };
-import { lastStreamVodId, withLastVod } from "./lastStreamVod.ts";
+import { lastStream, withLastVod } from "./lastStreamVod.ts";
 
 const vids = (...ids: string[]) => ids.map((video_id) => ({ video_id }));
 const read = (p: string) => stripComments(readFileSync(new URL(p, import.meta.url), "utf8"));
@@ -159,18 +159,20 @@ test("a row's title comes from oEmbed (no key, no quota), bounded; anything off 
 });
 
 // ── 3b. replay the last stream ──────────────────────────────────────────────────────────────
-test("the last stream's recording: its own YouTube id, else the newest cached VOD, else none — never a YouTube call", async () => {
-  const db = (row: { yt_video_id: string | null } | null) => ({ query: async () => ({ rows: row ? [row] : [] }) }) as never;
-  assert.equal(await lastStreamVodId(db({ yt_video_id: "lastvod1" }), () => [{ id: "olderv1" }]), "lastvod1");
-  assert.equal(await lastStreamVodId(db({ yt_video_id: null }), () => [{ id: "newestv" }]), "newestv", "the stream was not on YouTube: the VOD list's newest");
-  assert.equal(await lastStreamVodId(db(null), () => null), null, "nothing known, nothing added");
-  assert.equal(await lastStreamVodId({ query: async () => { throw new Error("db"); } } as never, () => null), null);
+test("the last stream: one of the site's own plays as a Replay; else its own YouTube id, else the newest cached VOD, else none — never a YouTube call", async () => {
+  const db = (row: { stream_id: string | null; yt_video_id: string | null } | null) => ({ query: async () => ({ rows: row ? [row] : [] }) }) as never;
+  const yes = async () => true;
+  const no = async () => false;
+  assert.deepEqual(await lastStream(db({ stream_id: "s-last", yt_video_id: "lastvod1" }), () => null, yes), { streamId: "s-last" }, "the site's own: a Replay");
+  assert.deepEqual(await lastStream(db({ stream_id: "s-last", yt_video_id: "lastvod1" }), () => [{ id: "olderv1" }], no), { videoId: "lastvod1" }, "not openable: its recording leads the playlist");
+  assert.deepEqual(await lastStream(db({ stream_id: "s-last", yt_video_id: null }), () => [{ id: "newestv" }], no), { videoId: "newestv" }, "the stream was not on YouTube: the VOD list's newest");
+  assert.deepEqual(await lastStream(db({ stream_id: "s-last", yt_video_id: "lastvod1" }), () => null, async () => { throw new Error("db"); }), { videoId: "lastvod1" }, "a failed check is not openable");
+  assert.equal(await lastStream(db(null), () => null, yes), null, "nothing known, nothing added");
+  assert.equal(await lastStream({ query: async () => { throw new Error("db"); } } as never, () => null, yes), null);
   const list = [{ video_id: "aaaaaa1", title: "A" }, { video_id: "lastvod1", title: "L" }];
   assert.deepEqual(withLastVod(list, "lastvod1").map((v) => v.video_id), ["lastvod1", "aaaaaa1"], "first, once");
   assert.deepEqual(withLastVod(list, "newvid9").map((v) => v.video_id), ["newvid9", "aaaaaa1", "lastvod1"]);
   assert.equal(withLastVod(list, null), list);
-  const status = read("./streamStatus.ts");
-  assert.match(status, /return instanceBool\("community\.replayLastVod"\) \? withLastVod\(rows, await lastStreamVodId\(pool, cachedVods\)\) : rows;/);
   assert.match(read("./vods.ts"), /export function cachedVods\(\): Vod\[\] \| null \{\s*return cache\?\.vods \?\? null;\s*\}/, "a read of the cache, not a fetch");
   const schema = readFileSync(new URL("../../../config/instance-schema.mjs", import.meta.url), "utf8");
   assert.match(schema, /key: 'community\.replayLastVod', kind: 'bool', default: false, scope: 'server'/, "off by default");

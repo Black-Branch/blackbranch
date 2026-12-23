@@ -117,6 +117,8 @@ never printed); downloads every image by digest (from a clone: builds the projec
 server); starts the database, the chat server and the site; and waits until every service is
 healthy. From a release it took under two minutes on a 2-core, 4 GB test server (most of it downloading
 images); from a clone add a minute or two for building the site; a slow connection takes longer. **Running it again changes nothing**, so it is safe to repeat after a failure.
+The programs the services use come inside their images: the chat service's carries ffmpeg, which
+places a past stream's subtitles on its recording's sound.
 
 It ends by printing **one setup link**:
 
@@ -167,7 +169,7 @@ again, and you are back on the same page.
    (Twitch, Kick, Streamplace, Ko-fi / Patreon / Streamlabs). Everything is off until you choose it;
    all of it can be changed later in the Admin Panel. An optional **Donate link** sends the Donate
    button to a page of yours (Ko-fi, PayPal.me) when no payment provider is on. OBS is set up later,
-   in the Admin Panel (Utility → OBS). Which payment provider does what:
+   in the Admin Panel (Stream → Alerts and TTS control). Which payment provider does what:
    [operate.md](operate.md#payments-what-each-provider-does).
 
    ![Choosing modules and platforms](assets/setup-modules.png)
@@ -187,7 +189,7 @@ again, and you are back on the same page.
    is no default: the page asks. The page also lists the community's first channels as names you can
    edit: `#general` and `#forum` are made right away; the rest (`#announcements` and `#off-topic` to
    start with) are made by the server's first community run, within about 10 minutes of finishing
-   setup, without you opening any other Matrix app. From then on Admin Panel → Site → Community
+   setup, without you opening any other Matrix app. From then on Admin Panel → Community → Channels and roles
    manages the channels, categories and roles, and the server keeps the rooms the way that page sets
    them ([operate.md](operate.md#the-communitys-rooms-kept-by-the-server)).
 8. **Finish.** The quiet hour (when backups and security updates run), whether to send anonymous bug
@@ -202,7 +204,7 @@ again, and you are back on the same page.
 
 Until you finish, nobody can sign up on your chat server; your own account is made by page 1. After
 that, sign-up follows your answer to *who can join* (the Finish page shows it). To change it later:
-Admin Panel → Site → Community, card Federation and sign-up: **Let people make accounts** → Yes or No.
+Admin Panel → Community → Channels and roles, card Federation and sign-up: **Let people make accounts** → Yes or No.
 
 The setup link expired, or you lost it before page 1? On the server: `sudo blackbranch setup-link`
 prints it again while no account exists; `sudo blackbranch setup-link --new` makes a fresh one.
@@ -214,12 +216,12 @@ prints it again while no account exists; `sudo blackbranch setup-link --new` mak
   **Doctor**.
 - Open the **Doctor** (`https://example.com/admin/doctor`, or `sudo blackbranch doctor` on the
   server). Every row should be green; each red one has a one-line fix. Rows for parts you skipped say so.
-- Optional: give the site a mail server in **Admin Panel → Site → Site, card Mail** (your mail provider's SMTP
+- Optional: give the site a mail server in **Admin Panel → System → Server settings, card Mail** (your mail provider's SMTP
   details), then run `sudo blackbranch mail test you@example.com`. With mail, people can reset a
   forgotten password themselves and a new account confirms its address; without it, neither
   ([operate.md](operate.md#mail-and-password-resets)).
 - Optional: let people sign in with Google, Discord, Twitch or your own OpenID server in **Admin
-  Panel → Site → Site, card Sign-in providers**: each one switched on adds a "Continue with …" button
+  Panel → Site → Sign-in and accounts, card Sign-in providers**: each one switched on adds a "Continue with …" button
   ([operate.md](operate.md#sign-in-with-google-discord-twitch-or-your-own-server)).
 - Read [operate.md](operate.md): backups, restores, updates, mail and password resets, moving to a bigger server.
 
@@ -234,8 +236,7 @@ prints it again while no account exists; `sudo blackbranch setup-link --new` mak
   any network: the bot's voice, its avatar, scene switching and the timer's pause scene. A browser
   source cannot show or hide OBS's other sources or mute audio; those are not offered. The store's
   sound clips are off on a fresh install. The on-stream overlays (alerts, support bar, reminder bubble, poll, sticker) are
-  separate browser sources, listed with their addresses in Admin Panel → Utility → OBS, card Overlays.
-- **The Discord bridge** comes later.
+  separate browser sources, listed with their addresses in Admin Panel → Stream → Alerts and TTS control, card Overlays.
 - **The community's rooms:** a change made in Element is never taken into the Admin Panel yet. With
   **Keep changes made in Element** on, it is only listed, and the panel's own changes to a channel
   that already exists wait too (new channels, roles, who is in which channel and bans still apply).
@@ -253,7 +254,6 @@ prints it again while no account exists; `sudo blackbranch setup-link --new` mak
   chat server answer, then runs the installer again and checks it changes nothing. It does not go
   through the setup pages or either front door. If something in these pages does not match what you
   see, please open a setup-help issue.
-- **The front door:** the project has installed a release end to end on a fresh public server in
-  tunnel mode, with the one-line form, and updated it through the release feed. Direct mode is built
-  from the same tested pieces but has not been rehearsed end to end yet. If you hit a problem there,
-  please open a setup-help issue.
+- **The front door:** the project has installed a release end to end on a fresh public server with
+  the one-line form, through each front door (tunnel mode and direct mode), and updated it through
+  the release feed. If you hit a problem there, please open a setup-help issue.

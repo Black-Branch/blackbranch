@@ -5,7 +5,7 @@ import { getJson, postJson } from "@/app/lib/http";
 import { useEmotes } from "@/app/lib/useEmotes";
 import { useEmoteAutocomplete } from "@/app/lib/useEmoteAutocomplete";
 import { EmoteCompletionList } from "@/app/components/EmoteCompletionList";
-import { donationTtsChars, donationTtsLine } from "@/app/lib/donationTts";
+import { donationTtsChars } from "@/app/lib/donationTts";
 import { CharCounter } from "@/app/components/CharCounter";
 import { pointsForCents, PAY_MIN_CENTS, PAY_MAX_CENTS } from "@/app/lib/coins";
 import { currencyName } from "@/app/lib/currency";
@@ -13,8 +13,11 @@ import { formatPrice, currencySign } from "@/app/lib/moneyFormat";
 import { useStorePrices } from "@/app/lib/useStorePrices";
 import { useClientValue } from "@/app/lib/useClientState";
 import { Toggle } from "@/app/components/SettingsControls";
+import { localpart } from "@/app/lib/matrixDisplay";
+import { ChoiceChip, CHECK_ROW, CHECK_BOX } from "@/app/components/PayControls";
 import { TipPayButton } from "./TipPayButton";
 import type { TipDraft } from "./types";
+import type { PaypalHeld } from "./paypalOutcome";
 
 export type { TipDraft } from "./types";
 
@@ -26,7 +29,7 @@ export type { TipDraft } from "./types";
 // message (with emote autocomplete), the anonymous checkbox, and the submit
 // button. Announce OFF turns this into a quiet Qorm purchase:
 // message/name/anonymous hide (and are never sent), and the submit button
-// becomes TipPayButton's gold `purpose="points"` half. The caller owns the
+// becomes TipPayButton's `purpose="points"` "Buy N points". The caller owns the
 // outer <section>, its heading, and its panel chrome classes, so a page and an
 // embedded panel can frame the same controls differently.
 
@@ -34,9 +37,6 @@ export type { TipDraft } from "./types";
 // charges in), written by formatPrice, never with a literal "$".
 const PRESETS = [3, 5, 10, 25];
 
-/** The line under the name box for a signed-in tipper (ADR 0145): what the alert and chat show
- *  for each choice, so it stays (task 105: what is public about a payment). */
-const TIP_NAME_HINT = "Blank or your own name shows as you; any other name shows plain, not linked to you.";
 
 /** The remembered "Hide my username styling" box (ADR 0150) — per account, /api/me/tip-styling.
  *  Its label is the whole of it (task 105): it says "styling", never "anonymous" — the name still
@@ -57,8 +57,8 @@ export function TipForm(props: {
    *  one-line nudge, not a wall (see DonateClient). */
   signedIn: boolean;
   /** Prefills the name box; the signed-in user's display name, else "".
-   *  Still used when `initialDraft` is absent, and still what decides
-   *  whether the "leave blank" hint below the name box can show at all. */
+   *  Still used when `initialDraft` is absent, and seeds the "Shown as …"
+   *  placeholder until /api/me answers. */
   initialName?: string;
   /** Preselects an amount; ignored unless finite and within bounds. Still
    *  used when `initialDraft` is absent (e.g. a `?amount=` link). */
@@ -106,8 +106,9 @@ export function TipForm(props: {
    *  same `draft` below that `getDraft` already hands TipPayButton, which is
    *  frozen by the lock for the whole life of the order and therefore still
    *  correct at capture time. The caller decides what "done" looks like (both
-   *  DonateClient and SupportContent switch to their own done view). */
-  onPaypalCaptured?: (draft: TipDraft) => void;
+   *  DonateClient and SupportContent switch to their own done view). `held`:
+   *  PayPal accepted it but holds the money — the done view says so (task 124). */
+  onPaypalCaptured?: (draft: TipDraft, held: PaypalHeld | null) => void;
   /** Whether card payments (Stripe) are on here — the caller's
    *  useBillingAvailability().stripe. false = PayPal/Venmo only: no card half,
    *  PayPal's own button stands alone and this form's amount, message, name and
@@ -147,6 +148,23 @@ export function TipForm(props: {
     getJson<{ hideStyling?: unknown }>(TIP_STYLING_URL, { cache: "no-store" })
       .then((d) => { if (live && !stylingTouched.current && d.hideStyling === true) setHideStyling(true); })
       .catch(() => { /* offline or signed out: the box starts off */ });
+    return () => { live = false; };
+  }, [props.signedIn]);
+  // The name a blank box shows as on stream (tipCardIdentity.ts: a signed-in tipper's blank name is
+  // their account's — display name, else localpart, as chatIdentity.ts reads it). The name box's
+  // placeholder says it, so clearing the box never reads as "unnamed". Seeded from initialName
+  // (/donate prefills it), then read from /api/me for the hosts that pass none.
+  const [accountName, setAccountName] = useState(() => props.initialName ?? "");
+  useEffect(() => {
+    if (!props.signedIn) return;
+    let live = true;
+    getJson<{ displayName?: unknown; matrixId?: unknown }>("/api/me", { cache: "no-store" })
+      .then((d) => {
+        const shown = typeof d.displayName === "string" && d.displayName.trim() !== "" ? d.displayName
+          : typeof d.matrixId === "string" ? localpart(d.matrixId) : "";
+        if (live && shown) setAccountName(shown);
+      })
+      .catch(() => { /* offline: the seed (or the plain placeholder) stays */ });
     return () => { live = false; };
   }, [props.signedIn]);
   const changeHideStyling = (next: boolean) => {
@@ -254,7 +272,8 @@ export function TipForm(props: {
   return (
     <>
       {props.signedIn && canBuy && (
-        <div className="mt-3 flex items-center justify-between gap-2">
+        // A <label>: the whole 44px row flips the switch on a phone, not only the 20px switch.
+        <label className="mt-1 flex min-h-11 sm:min-h-8 cursor-pointer select-none items-center justify-between gap-2">
           <span className="text-sm text-body">Announce on stream</span>
           <Toggle
             on={announce}
@@ -262,34 +281,29 @@ export function TipForm(props: {
             label="Announce on stream"
             disabled={controlsDisabled}
           />
-        </div>
+        </label>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        {PRESETS.map((p) => {
-          const selected = custom.trim() === "" && amount === p;
-          return (
-            <button
-              key={p}
-              onClick={() => {
-                setAmount(p);
-                setCustom("");
-                props.onAmountChange?.();
-              }}
-              disabled={controlsDisabled}
-              className={`rounded-lg px-3 sm:px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 ${
-                selected ? (announce ? "bg-emerald-500 text-on-accent" : "bg-yellow-500 text-on-accent") : "bg-raised text-body hover:bg-control"
-              }`}
-            >
-              {formatPrice(p * 100)}
-            </button>
-          );
-        })}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {PRESETS.map((p) => (
+          <ChoiceChip
+            key={p}
+            selected={custom.trim() === "" && amount === p}
+            onClick={() => {
+              setAmount(p);
+              setCustom("");
+              props.onAmountChange?.();
+            }}
+            disabled={controlsDisabled}
+          >
+            {formatPrice(p * 100)}
+          </ChoiceChip>
+        ))}
         {/* The sign sits IN the row, not over a fixed padding: a sign wider than "$" (a "CHF") can
             never run into the digits. The focus ring is the row's. It takes what the presets leave on
             their line, with a floor that fits the sign and "Other" (a 390-px phone keeps one line:
             tipFormAmountRow.render.test.ts); below the floor it wraps and fills its own line. */}
-        <label className="flex min-w-[5.5rem] flex-1 items-center gap-1 rounded-lg border border-control bg-canvas px-3 py-2 focus-within:border-emerald-500 has-[:disabled]:opacity-50">
+        <label className="flex h-11 sm:h-9 min-w-[5.5rem] flex-1 items-center gap-1 rounded-lg border border-edge-strong form-field px-3 focus-within:border-edge-bright has-[:disabled]:opacity-50">
           <span className="shrink-0 text-sm text-muted">
             {currencySign()}
           </span>
@@ -311,14 +325,15 @@ export function TipForm(props: {
         </label>
       </div>
 
-      {/* A tip pays 1 Qorm per USD cent. Always shown — even a guest sees
-          what signing in would additionally get them, which is the whole
-          point of the nudge. */}
-      <p className="mt-2 text-xs text-body-dim">
-        {props.signedIn
-          ? <>You&apos;ll {announce ? "also " : ""}get <strong className="font-semibold text-body">{pointsAmount.toLocaleString()}</strong> {currencyName(pointsAmount)}</>
-          : <><a href={signInHref} className="text-emerald-400 hover:text-emerald-300 underline">Sign in</a> to also get <strong className="font-semibold text-body">{pointsAmount.toLocaleString()}</strong> {currencyName(pointsAmount)}</>}
-      </p>
+      {/* What a tip pays in points on top (1 per USD cent), as a label under the chosen amount.
+          A guest sees what signing in would add, which is the whole point of the nudge. A quiet
+          buy has none: its button already says "Buy N points". */}
+      {announce && (
+        <p className="mt-2 text-xs text-body-dim" data-tip-points="">
+          {!props.signedIn && <><a href={signInHref} className="text-body underline hover:text-strong">Sign in</a> for </>}
+          <strong className="font-semibold text-body">+{pointsAmount.toLocaleString()}</strong> {currencyName(pointsAmount)}
+        </p>
+      )}
 
       {announce && (
         <>
@@ -332,18 +347,11 @@ export function TipForm(props: {
             // promising more than the server keeps (a longer name would show in
             // full here and be read out on stream cut mid-word).
             maxLength={32}
-            placeholder="Your name (optional)"
+            // Not while "Tip anonymously" is ticked: the card then says Anonymous, so naming them here would be wrong.
+            placeholder={props.signedIn && accountName && !donateAnon ? `Shown as ${accountName}` : "Your name (optional)"}
             aria-label="Your name"
-            className="mt-3 w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-heading outline-none focus:border-emerald-500 disabled:opacity-50"
+            className="mt-3 h-11 sm:h-9 w-full rounded-lg border border-edge-strong form-field px-3 text-sm text-heading outline-none focus:border-edge-bright disabled:opacity-50"
           />
-          {props.signedIn && (
-            // What each choice shows in chat (ADR 0145): blank or the account's own name wears the
-            // account (donate/route.ts fills a blank from it); any other name is a plain card;
-            // the anonymous line below covers the third. Always shown, so typing moves nothing.
-            <p className="mt-1 text-xs text-body-dim">
-              {TIP_NAME_HINT}
-            </p>
-          )}
 
           <div className="relative mt-3">
             {/* Hidden while locked: a list already open with matches when
@@ -378,10 +386,9 @@ export function TipForm(props: {
               rows={2}
               maxLength={ttsChars}
               disabled={controlsDisabled}
-              className="w-full resize-none rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-heading outline-none focus:border-emerald-500 disabled:opacity-50"
+              className="block w-full resize-none rounded-lg border border-edge-strong form-field px-3 py-2 text-sm text-heading outline-none focus:border-edge-bright disabled:opacity-50"
             />
-            <p className="mt-1 flex items-center justify-between text-xs text-body-dim">
-              <span>{donationTtsLine(validAmount ? effective : 0)}</span>
+            <p className="mt-1 flex justify-end text-xs text-body-dim">
               <CharCounter length={message.length} max={ttsChars} showWithin={ttsChars} />
             </p>
             {messageTooLong && (
@@ -391,38 +398,36 @@ export function TipForm(props: {
             )}
           </div>
 
-          <label className="mt-3 flex items-center gap-2 text-xs text-secondary select-none cursor-pointer">
+          <label className={CHECK_ROW}>
             <input
               type="checkbox"
               checked={donateAnon}
               onChange={(e) => setDonateAnon(e.target.checked)}
               disabled={controlsDisabled}
               aria-describedby={anonHelpId}
-              className="accent-emerald-500 disabled:opacity-50"
+              className={CHECK_BOX}
             />
             Tip anonymously
           </label>
-          {/* k's wording (2026-10-19). Always shown with the checkbox, never toggled
-              with it, so ticking the box cannot move anything below it. */}
-          <p id={anonHelpId} className="mt-1 text-xs text-body-dim">
-            Hides your name from public alerts and chat. The payment provider and site operator still have payment records.
+          {/* The one line that stays (k's wording, 2026-10-19): a privacy consequence of paying.
+              Always shown with the checkbox, never toggled with it, so ticking it moves nothing. */}
+          <p id={anonHelpId} className="-mt-2 sm:mt-1 pl-6 text-xs text-secondary">
+            The payment provider and site operator still have payment records.
           </p>
 
           {props.signedIn && (
             // ADR 0150. After the anonymous box, not before it: anonymous already hides the name
             // and the look, so ticking it greys this one out. Remembered per account.
-            <>
-              <label className="mt-3 flex items-center gap-2 text-xs text-secondary select-none cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hideStyling && !donateAnon}
-                  onChange={(e) => changeHideStyling(e.target.checked)}
-                  disabled={donateAnon || controlsDisabled}
-                  className="accent-emerald-500 disabled:opacity-50"
-                />
-                Hide my username styling
-              </label>
-            </>
+            <label className={`${CHECK_ROW} sm:mt-2`}>
+              <input
+                type="checkbox"
+                checked={hideStyling && !donateAnon}
+                onChange={(e) => changeHideStyling(e.target.checked)}
+                disabled={donateAnon || controlsDisabled}
+                className={CHECK_BOX}
+              />
+              Hide my username styling
+            </label>
           )}
         </>
       )}
@@ -438,7 +443,7 @@ export function TipForm(props: {
         locked={locked}
         onLockChange={setLocked}
         onCardSubmit={() => props.onSubmit(draft)}
-        onPaypalCaptured={() => props.onPaypalCaptured?.(draft)}
+        onPaypalCaptured={(held) => props.onPaypalCaptured?.(draft, held)}
         cardAvailable={props.cardAvailable ?? true}
       />
       {locked && (

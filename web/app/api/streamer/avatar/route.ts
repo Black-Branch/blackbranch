@@ -10,13 +10,12 @@ import { MEDIA_SAFETY_HEADERS } from "@/app/lib/mediaHeaders";
 //
 // The route survives rather than folding into /api/avatar/public/[id] because
 // its URL is baked into page.tsx's fallback chain
-// (STREAMER_AVATAR_URL ?? ytAvatar ?? "/api/streamer/avatar") and there is no
+// (streamer.picture ?? ytAvatar ?? "/api/streamer/avatar") and there is no
 // reason to make callers know the broadcaster's matrix id.
 //
-// Config: STREAMER_MEDIA_TOKEN (a long-lived MAS compatibility token — see
-// lib/publicAvatar for why a user session will not do), and optionally
-// STREAMER_MATRIX_ID / BROADCASTER_MATRIX_ID. Setting STREAMER_AVATAR_URL to a
-// plain public image URL bypasses this route entirely.
+// Config: MATRIX_READER_TOKEN (see lib/publicAvatar for why a user session will
+// not do) and the setting streamer.matrixId. The setting streamer.picture
+// bypasses this route entirely.
 
 export async function GET() {
   // The streamer's account — instance key streamer.matrixId (publicAvatar.ts).

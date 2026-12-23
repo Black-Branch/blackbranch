@@ -137,6 +137,7 @@ function createWsHub({ server, connectFrames = [], isInternalUpgrade = () => fal
     if (b.message) b.message = '';
     if (b.emoteUrl) b.emoteUrl = null;
     if (b.emoteName) b.emoteName = null;
+    if (b.gifs) b.gifs = null;
     stamp(b);
     history.invalidate();
   }

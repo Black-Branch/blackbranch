@@ -1,10 +1,8 @@
 // The player fold collapses over a transition instead of in one commit — and
 // EXPANDS over the same one (both directions animate).
 //
-// Source scans only. The lifecycle itself — what stays mounted, for how long,
-// and what releases it — is RUN in usePlayerFold.render.test.ts; a scan cannot
-// see a sequence of events over time (an unfold that cannot transition, or a
-// `transitionend` wait with no fallback, both pass a scan).
+// Source scans of style rules no renderer here can run. What a fold does to the player (it stays
+// mounted and playing; the close removes it) is RUN in app/components/playerFold.render.test.ts.
 //
 // Run: node --test app/lib/foldAnimation.test.ts
 
@@ -13,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { stripComments, stripCssComments, cssAtRuleBodies } from "./testSource.ts";
+import { stripCssComments, cssAtRuleBodies } from "./testSource.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const viewPath = join(here, "..", "components", "StreamView.tsx");
@@ -51,34 +49,6 @@ test("reduced motion collapses instantly — the declaration is INSIDE the media
   const outside = css.split(bodies[0]!).join("");
   assert.equal(/\.player-fold-region\s*\{[^}]*transition:\s*none/.test(outside), false,
     "an unconditional `transition: none` would make the media query meaningless");
-});
-
-test("the fold REGION is unconditional — only the player comes and goes", () => {
-  // The expand must animate too. A wrapper that unmounts while
-  // folded remounts on unfold already at `grid-template-rows: 1fr`, and an
-  // element with no prior computed value does not transition: the collapse
-  // would animate over 300ms and the expand snap in one frame. Keeping the region
-  // mounted is what gives the 0fr→1fr change something to interpolate FROM.
-  const src = stripComments(readFileSync(viewPath, "utf8"));
-  const region = src.indexOf('className="player-fold-region"');
-  assert.notEqual(region, -1, "the fold region must still exist");
-  const gate = src.indexOf("!folded || playerMounted");
-  assert.notEqual(gate, -1, "the player must still be gated on the fold lifecycle");
-  assert.ok(gate > region,
-    "the mount gate must sit INSIDE the region, not around it — a conditional region cannot transition open");
-  // The region's own JSX must carry no `&&` gate of its own.
-  assert.equal(/&&\s*\(\s*<div\s+className="player-fold-region"/.test(src), false,
-    "the region must not be conditionally rendered");
-});
-
-test("the player unmounts from the transition handler, not an effect", () => {
-  // react-hooks/set-state-in-effect is a hard error here, and an effect chasing
-  // a value already known is a cascading render.
-  const src = stripComments(readFileSync(viewPath, "utf8"));
-  assert.match(src, /onTransitionEnd=\{onRegionTransitionEnd\}/,
-    "the unmount must be driven by the transition ending, through the fold hook");
-  assert.match(src, /usePlayerFold\(folded\)/,
-    "the lifecycle lives in usePlayerFold so it can be RUN by a test, not scanned");
 });
 
 test("the fold region carries the mode sizing, because .player-area no longer can", () => {

@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/app/lib/http";
 import nextDynamic from "next/dynamic";
-import { Window } from "@/app/components/chrome";
+import { Card, Window } from "@/app/components/chrome";
 import ProfileEditor from "@/app/components/ProfileEditor";
 import LinkedAccountsInline from "@/app/components/LinkedAccountsInline";
 import PresenceStatusPicker from "@/app/components/PresenceStatusPicker";
@@ -98,13 +98,15 @@ function ProfileFields({ matrixId }: { matrixId: string }) {
  *  "stuck at Step 2 of 3 ... as if you're a first-time user again"). */
 function ProfileEdit({ matrixId, onDone }: { matrixId: string; onDone: () => void }) {
   return (
-    <section className="rounded-lg bg-surface-1 p-4 flex flex-col gap-3 min-w-0" data-profile-edit>
-      {/* No heading of its own: the editor's first line already says "Edit profile". */}
-      <ProfileFields matrixId={matrixId} />
-      <footer className="flex items-center gap-2 pt-1">
-        <button type="button" onClick={onDone} className={`font-semibold ${BTN}`}>Done</button>
-      </footer>
-    </section>
+    <Card data-profile-edit>
+      <div className="flex flex-col gap-3 min-w-0">
+        {/* No heading of its own: the editor's first line already says "Edit profile". */}
+        <ProfileFields matrixId={matrixId} />
+        <footer className="flex items-center gap-2 pt-1">
+          <button type="button" onClick={onDone} className={`font-semibold ${BTN}`}>Done</button>
+        </footer>
+      </div>
+    </Card>
   );
 }
 
@@ -125,50 +127,52 @@ export function StepView({ step, matrixId, encryptionReady = false, steps = SHIP
   const narrow = useNarrowViewport();
   const idx = steps.indexOf(step) + 1;
   return (
-    <section className="rounded-lg bg-surface-1 p-4 flex flex-col gap-3 min-w-0" data-signup-step={step}>
-      <header>
-        <p className="text-2xs text-muted">Step {idx} of {steps.length}</p>
-        <h2 className="text-base font-semibold text-strong">{TITLES[step]}</h2>
-      </header>
+    <Card data-signup-step={step}>
+      <div className="flex flex-col gap-3 min-w-0">
+        <header>
+          <p className="text-2xs text-muted">Step {idx} of {steps.length}</p>
+          <h2 className="text-base font-semibold text-strong">{TITLES[step]}</h2>
+        </header>
 
-      {step === 2 && (
-        <>
-          <LinkedAccountsInline />
-        </>
-      )}
-
-      {step === 3 && <ProfileFields matrixId={matrixId} />}
-
-      {step === 5 && encryptionReady && (
-        <p className="text-xs text-secondary" data-encryption-ready>
-          Encryption is already set up on this device — your DMs are end-to-end encrypted. Nothing to do here.
-        </p>
-      )}
-
-      {step === 5 && !encryptionReady && (
-        <>
-          <p className="text-xs text-secondary">You see the recovery key once: save it, or old DMs can&apos;t be read on a new device.</p>
-          <button type="button" onClick={() => setSecurity(true)} className={`self-start font-semibold ${BTN}`}>
-            {SETUP_ENCRYPTION}
-          </button>
-          {security && (
-            <Window presentation={narrow ? "panel" : "dialog"} kind="task" name="Security" title="Devices & Security" onClose={() => setSecurity(false)} width={480}>
-              <MatrixSettings onEncryptionChange={(s) => window.dispatchEvent(new CustomEvent("bb:encryption-status", { detail: s }))} />
-            </Window>
-          )}
-        </>
-      )}
-
-      <footer className="flex items-center gap-2 pt-1">
-        {prevShipped(step, steps) !== null && (
-          <button type="button" onClick={onBack} className={BTN}>Back</button>
+        {step === 2 && (
+          <>
+            <LinkedAccountsInline />
+          </>
         )}
-        <button type="button" onClick={onNext} className={`font-semibold ${BTN}`}>
-          {step === 5 ? "Done" : "Next"}
-        </button>
-        <button type="button" onClick={onSkipAll} className="ml-auto text-2xs text-muted hover:text-strong">Skip setup</button>
-      </footer>
-    </section>
+
+        {step === 3 && <ProfileFields matrixId={matrixId} />}
+
+        {step === 5 && encryptionReady && (
+          <p className="text-xs text-secondary" data-encryption-ready>
+            Encryption is already set up on this device — your DMs are end-to-end encrypted. Nothing to do here.
+          </p>
+        )}
+
+        {step === 5 && !encryptionReady && (
+          <>
+            <p className="text-xs text-secondary">You see the recovery key once: save it, or old DMs can&apos;t be read on a new device.</p>
+            <button type="button" onClick={() => setSecurity(true)} className={`self-start font-semibold ${BTN}`}>
+              {SETUP_ENCRYPTION}
+            </button>
+            {security && (
+              <Window presentation={narrow ? "panel" : "dialog"} kind="task" name="Security" title="Devices & Security" onClose={() => setSecurity(false)} width={480}>
+                <MatrixSettings onEncryptionChange={(s) => window.dispatchEvent(new CustomEvent("bb:encryption-status", { detail: s }))} />
+              </Window>
+            )}
+          </>
+        )}
+
+        <footer className="flex items-center gap-2 pt-1">
+          {prevShipped(step, steps) !== null && (
+            <button type="button" onClick={onBack} className={BTN}>Back</button>
+          )}
+          <button type="button" onClick={onNext} className={`font-semibold ${BTN}`}>
+            {step === 5 ? "Done" : "Next"}
+          </button>
+          <button type="button" onClick={onSkipAll} className="ml-auto text-2xs text-muted hover:text-strong">Skip setup</button>
+        </footer>
+      </div>
+    </Card>
   );
 }
 

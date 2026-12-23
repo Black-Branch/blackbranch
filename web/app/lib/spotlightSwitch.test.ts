@@ -59,11 +59,11 @@ test("the key: a live server bool, default off, in the Auto-pin card's shape and
   assert.equal(e.scope, "server");
   assert.equal(e.reload, "live");
   assert.equal(e.tier, "instance");
-  assert.deepEqual(e.packages, ["web"]);
+  // stream-api reads it too: the highlight a message read aloud makes obeys the same switch (chat-mod.js autoSpotlight).
+  assert.deepEqual(e.packages, ["web", "stream-api"]);
   const card = KEY_GROUPS.find((c) => c.keys.includes(SPOTLIGHT_OFF_KEY));
   assert.ok(card, "the switch has a card");
-  assert.equal(card.section, "site");
-  assert.equal(card.sub, "general", "beside Auto-pin, where the other stream dials are");
+  assert.equal(card.place, "chat", "beside Auto-pin, where the other chat dials are");
   assert.equal(card.title, "Streamer highlight");
 });
 

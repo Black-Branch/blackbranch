@@ -228,10 +228,8 @@ test('restart twice mid-night while OBS sits on the pause scene: the night keeps
   const first = await wired(fakeObs(PAUSE), pool);
   await settleBootSync(c);
   first.startNight({ endLocal: '+2h', seedSec: 60, priceCents: 1000 });
-  c.tick(5 * 60_000);
-  first.__test.heartbeatTick();
-  await first.__test.saved(); // saves leave one at a time (task 117): the tick's lands after the start's
-  assert.equal(pool.row().remaining_sec, -240, 'premise: four unpaid minutes persisted');
+  await first.__test.saved();
+  c.tick(5 * 60_000); // four unpaid minutes; the row (the start's) stays true by itself
 
   let gap = -240;
   for (const pass of [1, 2]) {
@@ -241,13 +239,12 @@ test('restart twice mid-night while OBS sits on the pause scene: the night keeps
     let s = timer.snapshot();
     assert.equal(s.running, true, `pass ${pass}: the boot scene sync must not pause a night`);
     assert.equal(s.night.gapSec, gap, `pass ${pass}: the negative gap came back intact`);
+    await timer.__test.saved(); // the load's own save: a negative gap, never clamped
+    assert.equal(pool.row().remaining_sec, gap + 2, `pass ${pass}: never clamp a negative remaining`);
     c.tick(60_000);
-    timer.__test.heartbeatTick();
-    await timer.__test.saved();
     gap -= 60;
     s = timer.snapshot();
     assert.equal(s.night.gapSec, gap, `pass ${pass}: the clock runs on`);
-    assert.equal(pool.row().remaining_sec, gap, `pass ${pass}: never clamp a negative remaining`);
     assert.equal(s.night.frontierSec, 60, `pass ${pass}: the frontier holds`);
   }
 });

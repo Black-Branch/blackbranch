@@ -20,7 +20,7 @@ function pinText(ev: MatrixEvent): string {
   if (ev.isDecryptionFailure() || ev.getType() === "m.room.encrypted") return "🔒 Message unavailable";
   if (ev.isRedacted()) return "Deleted message";
   const c = ev.getContent() as Record<string, unknown>;
-  return mediaKindLabel(ev.getType(), c.msgtype) ?? snippet(stripReplyFallback((c.body as string) ?? ""), 160);
+  return mediaKindLabel(ev.getType(), c.msgtype, c) ?? snippet(stripReplyFallback((c.body as string) ?? ""), 160);
 }
 
 export function PinnedMessages({

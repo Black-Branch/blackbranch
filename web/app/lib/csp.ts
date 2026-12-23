@@ -8,7 +8,9 @@
 //     https:/wss: already cover an https install's calls.
 // Both come from the one function below, so the two can only differ by the origins.
 
-export type CspOrigins = { api?: string; ws?: string; matrix?: string };
+/** `frame`: one more origin a page may frame — this install's PeerTube, for a past stream's page
+ *  (proxy.ts sends it on every page it serves; files never frame anything). */
+export type CspOrigins = { api?: string; ws?: string; matrix?: string; frame?: string };
 
 export function contentSecurityPolicy(o: CspOrigins = {}): string {
   // Each origin with its leading space, or nothing ("" when an origin is not known, as on files).
@@ -61,7 +63,7 @@ export function contentSecurityPolicy(o: CspOrigins = {}): string {
   // (live) or www.sandbox.paypal.com (sandbox credentials — the only
   // environment it can be verified in, so both hosts are required or the
   // button is invisible under test).
-  "frame-src https://stream.place https://www.youtube.com https://player.twitch.tv https://player.kick.com https://js.stripe.com https://checkout.stripe.com https://hooks.stripe.com https://www.paypal.com https://www.sandbox.paypal.com",
+  "frame-src https://stream.place https://www.youtube.com https://player.twitch.tv https://player.kick.com https://js.stripe.com https://checkout.stripe.com https://hooks.stripe.com https://www.paypal.com https://www.sandbox.paypal.com" + (o.frame ? ` ${o.frame}` : ""),
   "object-src 'none'",
   // No form on the site posts anywhere but here (every one is handled in script; Stripe and PayPal
   // run their own forms inside their own frames), so an injected <form> cannot send a viewer's

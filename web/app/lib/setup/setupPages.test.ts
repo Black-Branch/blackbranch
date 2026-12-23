@@ -4,13 +4,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHECK_VIA } from "./setupExtras.ts";
-import { MODULES } from "../instanceSchema.generated.mjs";
+import { MODULES, SETUP_CORE } from "../instanceSchema.generated.mjs";
 import { productModules, moduleSetupPage, fillTemplate, placeholderValues, coreSetupLists, moduleSetupKeys, coreSetupPage,
   wizardLists, wizardListPage, wizardListKeys, wizardSkipPrefix } from "./setupPages.ts";
 import { TWITCH_SCOPES, KICK_SCOPES, expandChosen } from "./setupExtras.ts";
+import { TWITCH_SUBS_SCOPE } from "../subscriptions/twitchSubs.ts";
 import { OWNER_WRITE_SCOPES } from "../streamInfo.ts";
 
 const addr = { origin: "https://example.test", apiOrigin: "https://api.example.test", matrixOrigin: "https://matrix.example.test", serverName: "example.test" };
+type RawList = { id: string; steps?: { id: string; explain: string }[]; setup?: { id: string; explain: string }[] };
+/** A step's explanation as the list writes it (it feeds the public docs; the pages no longer carry it). */
+const explainOf = (list: string, step: string) => {
+  const l = [...(MODULES as unknown as RawList[]), ...(SETUP_CORE as unknown as RawList[])].find((x) => x.id === list)!;
+  return (l.setup ?? l.steps)!.find((s) => s.id === step)!.explain;
+};
 
 test("every product module with a `setup` field renders a page for this install; owner plugins are never offered", () => {
   const withSetup = (MODULES as { id: string; kind: string; setup?: { id: string }[] }[]).filter((m) => Array.isArray(m.setup));
@@ -41,12 +48,12 @@ test("paste values are computed from this install's own addresses, and a hole is
 
 test("the product's own lists are released, and every value to paste is THIS install's", () => {
   const core = coreSetupLists();
-  assert.deepEqual(core.map((c) => c.id), ["twitch", "kick", "streamplace", "donations", "voice", "discord"]);
+  assert.deepEqual(core.map((c) => c.id), ["twitch", "kick", "streamplace", "donations", "voice", "gifs", "discord"]);
   assert.ok(core.every((c) => !c.later && c.label && c.description));
   const bb = { origin: "https://bb.test", apiOrigin: "https://api.bb.test", matrixOrigin: "https://matrix.bb.test", serverName: "bb.test" };
   const pastes = (page: ReturnType<typeof coreSetupPage>) => (page?.steps ?? []).flatMap((s) => s.paste.map((p) => [p.label, p.value]));
   assert.deepEqual(pastes(coreSetupPage("twitch", bb)), [["OAuth redirect URL", "https://bb.test/api/auth/link/twitch/callback"]]);
-  assert.deepEqual(pastes(coreSetupPage("kick", bb)), [["Redirect URL", "https://bb.test/api/auth/link/kick/callback"]]);
+  assert.deepEqual(pastes(coreSetupPage("kick", bb)), [["Redirect URL", "https://bb.test/api/auth/link/kick/callback"], ["Webhook URL", "https://bb.test/api/billing/kick/webhook"]]);
   assert.deepEqual(pastes(coreSetupPage("streamplace", bb)), [
     ["Client id (nothing to paste anywhere)", "https://bb.test/oauth/client-metadata.json"],
     ["Redirect URL", "https://bb.test/api/auth/link/streamplace/callback"],
@@ -89,31 +96,34 @@ test("the OBS guide is the rig page and the pause scene, on every install: the p
   assert.deepEqual(own.steps.map((s) => s.id), ["rig", "pause"], "nor on an install with a site plugin");
   assert.ok(!moduleSetupKeys("obs", { ownerPlugin: true }).has("obs.password"));
   assert.ok(pub.steps.every((s) => !("ownerOnly" in s)), "the flag is not part of the page");
-  assert.match(pub.steps[0]!.explain, /Control audio via OBS/);
-  assert.match(pub.steps[0]!.explain, /Advanced access to OBS/);
+  assert.match(explainOf("obs", "rig"), /Control audio via OBS/);
+  assert.match(explainOf("obs", "rig"), /Advanced access to OBS/);
 });
 
 // ── What the setup pages show on top of the lists ──────────────────────────────────────────────
 
-test("W5: the YouTube posting step (nothing to do) is drawn nowhere — not on the setup page, not in the Admin Panel guide; the channel step says it in one sentence", () => {
+test("W5: the YouTube posting step (nothing to do) is drawn nowhere — not on the setup page, not in the Admin Panel guide", () => {
   const raw = (MODULES as { id: string; setup?: { id: string }[] }[]).find((m) => m.id === "youtube")!.setup!.map((s) => s.id);
   assert.deepEqual(raw, ["channel"], "the manifest itself no longer carries the posting step");
   for (const page of [moduleSetupPage("youtube", addr), moduleSetupPage("youtube", addr, { wizard: true })]) {
     assert.deepEqual(page!.steps.map((s) => s.id), ["channel"]);
-    assert.match(page!.steps[0]!.help?.note ?? "", /Posting site chat into YouTube chat is not in this release/);
   }
 });
 
-test("W4: each platform's channel step says it can be added later in the Admin Panel, no restart", () => {
-  for (const [page, where] of [[moduleSetupPage("youtube", addr, { wizard: true }), "Platforms → YouTube"], [wizardListPage("twitch", addr), "Platforms → Twitch"], [wizardListPage("kick", addr), "Platforms → Kick"]] as const) {
-    const note = page!.steps.find((s) => s.id === "channel")?.help?.later ?? "";
-    assert.ok(note.includes(`Admin Panel → ${where}`), `${where}: ${note}`);
-    assert.match(note, /no restart/);
+test("no page carries a step's how-to: no explanation, and help only as values or the one kept warning", () => {
+  const pages = [
+    ...productModules().filter((m) => m.hasSetup).flatMap((m) => [moduleSetupPage(m.id, addr, { ownerPlugin: true }), moduleSetupPage(m.id, addr, { wizard: true })]),
+    ...coreSetupLists().filter((c) => !c.later).map((c) => coreSetupPage(c.id, addr)),
+    ...wizardLists().map((w) => wizardListPage(w.id, addr)),
+  ].filter((p) => p !== null);
+  assert.ok(pages.length >= 15, `vacuity: ${pages.length} pages`);
+  const notes: string[] = [];
+  for (const p of pages) for (const s of p.steps) {
+    assert.ok(!("explain" in s), `${p.id}/${s.id} carries its explanation`);
+    for (const k of Object.keys(s.help ?? {})) assert.ok(["note", "info", "extraPaste"].includes(k), `${p.id}/${s.id}: help.${k}`);
+    if (s.help?.note) notes.push(`${p.id}/${s.id}`);
   }
-  // In the Admin Panel's own guides that line would point at itself: it is the setup pages' alone.
-  for (const page of [moduleSetupPage("youtube", addr), coreSetupPage("twitch", addr), coreSetupPage("kick", addr)]) {
-    assert.equal(page!.steps.find((s) => s.id === "channel")?.help?.later, undefined, page!.id);
-  }
+  assert.deepEqual([...new Set(notes)], ["stripe/keys"], "the one warning kept: the full secret key");
 });
 
 test("contract 6: the Stripe list has the supporter price after the webhook, on the setup page AND in the Admin Panel guide and public docs (one list)", () => {
@@ -129,7 +139,7 @@ test("contract 6: the Stripe list has the supporter price after the webhook, on 
 });
 
 test("W11: Ko-fi, Patreon and Streamlabs are three separate choices, each its own page (Patreon's with the optional link step, task 71), skips still recorded under the list the Admin Panel shows", () => {
-  assert.deepEqual(wizardLists().map((l) => l.id), ["twitch", "kick", "streamplace", "kofi", "patreon", "streamlabs", "voice"]);
+  assert.deepEqual(wizardLists().map((l) => l.id), ["twitch", "kick", "streamplace", "kofi", "patreon", "streamlabs", "voice", "gifs"]);
   for (const [id, steps, keys] of [
     ["kofi", ["kofi"], ["kofi.verificationToken"]],
     ["patreon", ["patreon", "patreon-link"], ["patreon.webhookSecret", "patreon.clientId", "patreon.clientSecret", "patreon.creatorRefreshToken"]],
@@ -147,9 +157,9 @@ test("W11: Ko-fi, Patreon and Streamlabs are three separate choices, each its ow
   assert.deepEqual(expandChosen(["kofi", "donations"]), ["kofi", "patreon", "streamlabs"], "each once");
 });
 
-test("the read-aloud page takes the ElevenLabs key, both voices and the on switch (tts.enabled)", () => {
+test("the read-aloud page takes the ElevenLabs key, the voice and the on switch (tts.enabled)", () => {
   const page = wizardListPage("voice", addr)!;
-  assert.deepEqual(page.steps[0]!.fields.map((f) => f.key), ["elevenlabs.apiKey", "tts.voiceCasual", "tts.voiceLoud", "tts.enabled"]);
+  assert.deepEqual(page.steps[0]!.fields.map((f) => f.key), ["elevenlabs.apiKey", "tts.voiceCasual", "tts.enabled"]);
   assert.equal(page.steps[0]!.fields.find((f) => f.key === "tts.enabled")!.kind, "bool");
   assert.equal(page.steps[0]!.test, "elevenlabs.apiKey");
 });
@@ -158,7 +168,7 @@ test("the Kick page gains the optional chatroom and channel ids, with words that
   const ids = wizardListPage("kick", addr)!.steps.find((s) => s.id === "ids")!;
   assert.equal(ids.need, "optional");
   assert.deepEqual(ids.fields.map((f) => f.key), ["kick.chatroomId", "kick.channelId"]);
-  assert.match(ids.explain, /^Leave these empty\. Only if/);
+  assert.match(explainOf("kick", "ids"), /^Leave these empty\. Only if/);
   assert.ok(coreSetupPage("kick", addr)!.steps.some((s) => s.id === "ids"), "the Admin Panel guide and the docs carry it too: one list");
 });
 
@@ -178,18 +188,17 @@ test("W8/W9: the Twitch and Kick pages print the scopes the site asks for, equal
   assert.deepEqual([...TWITCH_SCOPES.everyone], twitch); assert.deepEqual([...TWITCH_SCOPES.moderators], twitchMod);
   assert.deepEqual([...KICK_SCOPES.everyone], kick); assert.deepEqual([...KICK_SCOPES.moderators], kickMod);
   // The streamer's own scopes are named in platformOAuth.ts by their one source, streamInfo.ts.
-  assert.match(src, /ownerScopes: \[OWNER_WRITE_SCOPES\.twitch\]/);
+  assert.match(src, /ownerScopes: \[OWNER_WRITE_SCOPES\.twitch, TWITCH_SUBS_SCOPE\]/);
   assert.match(src, /ownerScopes: \[OWNER_WRITE_SCOPES\.kick\]/);
-  assert.deepEqual([...TWITCH_SCOPES.streamer], [OWNER_WRITE_SCOPES.twitch]);
+  assert.deepEqual([...TWITCH_SCOPES.streamer], [OWNER_WRITE_SCOPES.twitch, TWITCH_SUBS_SCOPE]);
   assert.deepEqual([...KICK_SCOPES.streamer], [OWNER_WRITE_SCOPES.kick]);
   const twitchApp = wizardListPage("twitch", addr)!.steps.find((s) => s.id === "app")!;
   assert.equal(twitchApp.paste[0]!.value, "https://example.test/api/auth/link/twitch/callback");
   assert.equal(twitchApp.help!.extraPaste![0]!.value, TWITCH_SCOPES.everyone.join(" "));
-  assert.match(twitchApp.help!.note!, /7TV/);
   assert.equal(wizardListPage("kick", addr)!.steps.find((s) => s.id === "app")!.paste[0]!.value, "https://example.test/api/auth/link/kick/callback");
 });
 
-test("every setup page links its guide on blackbranch.app by slug; a page without one links the setup guide", async () => {
+test("every setup page and Admin Panel guide links its own guide on blackbranch.app by slug", async () => {
   const { PAGE_DOCS, SETUP_DOCS } = await import("./setupExtras.ts");
   const slug = /^https:\/\/blackbranch\.app\/docs\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/;
   for (const id of ["youtube", "stripe", "paypal"]) assert.match(moduleSetupPage(id, addr, { wizard: true })!.docs, slug, id);
@@ -198,7 +207,15 @@ test("every setup page links its guide on blackbranch.app by slug; a page withou
     assert.equal(page.docs, `https://blackbranch.app/docs/${PAGE_DOCS[id]}/`, id);
   }
   assert.equal(SETUP_DOCS, "install/the-setup-wizard");
-  assert.equal(moduleSetupPage("obs", addr)!.docs, "https://blackbranch.app/docs/install/the-setup-wizard/", "no page of its own: the setup guide");
+  for (const [id, slug] of [["obs", "platforms/obs"], ["announce", "features/announcements"]] as const) {
+    assert.equal(moduleSetupPage(id, addr)!.docs, `https://blackbranch.app/docs/${slug}/`, id);
+  }
+  assert.equal(coreSetupPage("donations", addr)!.docs, "https://blackbranch.app/docs/platforms/donations/");
+  // The voice page opens its guide at the heading that switches the voice on.
+  assert.equal(wizardListPage("voice", addr)!.docs, "https://blackbranch.app/docs/features/alerts-and-tts/#switching-tts-on");
+  // No guide falls back to the setup pages' own guide: each has a page of its own.
+  for (const c of coreSetupLists().filter((x) => !x.later)) assert.notEqual(coreSetupPage(c.id, addr)?.docs, `https://blackbranch.app/docs/${SETUP_DOCS}/`, c.id);
+  for (const m of productModules().filter((x) => x.hasSetup)) assert.notEqual(moduleSetupPage(m.id, addr)?.docs, `https://blackbranch.app/docs/${SETUP_DOCS}/`, m.id);
 });
 
 test("PayPal: the Supporter subscription through PayPal is a step of its own, its plan checked by shape", async () => {
@@ -211,8 +228,8 @@ test("PayPal: the Supporter subscription through PayPal is a step of its own, it
 });
 
 test("the setup lists say Check, as the pages and the Admin Panel's button do, never Test", () => {
-  const pages = [moduleSetupPage("stripe", addr)!, moduleSetupPage("paypal", addr)!, moduleSetupPage("youtube", addr)!, coreSetupPage("twitch", addr)!, coreSetupPage("kick", addr)!, coreSetupPage("streamplace", addr)!];
-  const words = pages.flatMap((p) => p.steps.map((s) => s.explain)).join(" ");
+  const lists = [...(MODULES as unknown as RawList[]), ...(SETUP_CORE as unknown as RawList[])].filter((l) => ["stripe", "paypal", "youtube", "twitch", "kick", "streamplace"].includes(l.id));
+  const words = lists.flatMap((l) => (l.setup ?? l.steps ?? []).map((s) => s.explain)).join(" ");
   assert.ok(words.length > 2000, "vacuity: the lists' words were read");
   assert.doesNotMatch(words, /\bTests?\b/);
   assert.match(words, /\bCheck\b/);
@@ -222,8 +239,8 @@ test("Streamplace: the setup page asks for the handle only; the DID is found fro
   const step = wizardListPage("streamplace", addr)!.steps.find((s) => s.id === "account")!;
   assert.deepEqual(step.fields.map((f) => f.key), ["platform.streamplace.channel"], "nothing to type but the handle");
   assert.equal(step.test, "platform.streamplace.did", "Check checks the account found from the handle");
-  assert.doesNotMatch(step.explain, /Paste your account.s DID/);
-  assert.match(step.explain, /handle/);
+  assert.doesNotMatch(explainOf("streamplace", "account"), /Paste your account.s DID/);
+  assert.match(explainOf("streamplace", "account"), /handle/);
   assert.ok(!wizardListKeys("streamplace").has("platform.streamplace.did"), "the page save never writes a typed DID");
   // The setup test route accepts the DID's check for a page that fills the handle.
   const server = readFileSync(new URL("./setupServer.ts", import.meta.url), "utf8");

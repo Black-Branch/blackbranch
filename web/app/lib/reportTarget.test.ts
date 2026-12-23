@@ -73,7 +73,7 @@ test("Reports are a Mod Panel place, read from the mod-scoped route; the menu an
   assert.match(support, /COALESCE\(cm\.message, cl\.message\) AS message_text/);
   assert.match(read("../components/MessageContextMenu.tsx"), /\{onReport && \(\s*<MenuItem onClick=\{\(\) => \{ onClose\(\); onReport\(\); \}\}>/);
   const chat = read("../features/chat/ChatMessage.tsx");
-  assert.match(chat, /const canReport = !!badgeState\.myMatrixId && msg\.id != null && \/\^\\d\+\$\/\.test\(String\(msg\.id\)\) && !msg\.system && msg\.matrixId !== badgeState\.myMatrixId;/);
+  assert.match(chat, /const canReport = !readOnly && !!badgeState\.myMatrixId && msg\.id != null && \/\^\\d\+\$\/\.test\(String\(msg\.id\)\) && !msg\.system && msg\.matrixId !== badgeState\.myMatrixId;/);
   assert.match(chat, /\{\(onPin \|\| onModDelete \|\| canReport\) && msg\.id != null && \(/, "the ⋯ is there for a viewer who can report");
   assert.match(read("../components/UserCard.tsx"), /openReportDialog\(\{ platform: msg\.platform, messageId: msg\.id, name: displayName \}\)/);
 });

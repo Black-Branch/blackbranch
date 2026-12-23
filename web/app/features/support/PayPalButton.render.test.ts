@@ -78,7 +78,7 @@ type Props = {
   valid: boolean;
   getDraft: () => TipDraft;
   onLockChange: (locked: boolean) => void;
-  onCaptured: () => void;
+  onCaptured: (held?: "echeck" | "review" | null) => void;
 };
 
 function mount(overrides: Partial<Props> = {}) {
@@ -414,6 +414,21 @@ test("onApprove POSTs { orderId } to the capture route and calls onCaptured on s
   assert.deepEqual(calls[0]!.body, { orderId: "8U481631H66031715" });
   assert.equal(captured, 1, "onCaptured must fire exactly once on a successful capture");
   assert.deepEqual(locks, [true], "a SUCCESSFUL capture must not unlock — the caller is expected to move on");
+  m.unmount();
+});
+
+test("a capture PayPal holds hands the hold to onCaptured (task 124) — a plain success hands nothing", async () => {
+  const h = harness((url) =>
+    url.includes("/api/billing/paypal/capture")
+      ? new Response(JSON.stringify({ ok: true, held: "echeck" }), { status: 200 })
+      : new Response(JSON.stringify({ orderId: "8U481631H66031715" }), { status: 200 }),
+  );
+  const got: unknown[] = [];
+  const m = mount({ onCaptured: (held) => { got.push(held ?? null); } });
+  const config = await ready(h);
+  act(() => { config.onClick(undefined, {}); });
+  await act(async () => { await config.onApprove({ orderID: "8U481631H66031715" }); });
+  assert.deepEqual(got, ["echeck"]);
   m.unmount();
 });
 

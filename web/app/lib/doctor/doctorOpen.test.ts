@@ -42,9 +42,9 @@ test("every place the doctor names exists in the Admin Panel, card and setting i
     assert.ok(t, `${words} → ${at}, which the panel does not have`);
   }
   // A card's words open that card, not only its page.
-  assert.equal(placeOf("Check it (Admin Panel → Site → Site, card Backups)."), "backups");
-  assert.equal(placeOf("Admin Panel → Payments → Connections, card Stripe: follow"), "stripe");
-  assert.equal(placeOf("Admin Panel → Payments → Connections"), "payment-connections");
+  assert.equal(placeOf("Check it (Admin Panel → System → Server settings, card Backups)."), "backups");
+  assert.equal(placeOf("Admin Panel → Payments → Stripe: follow"), "stripe");
+  assert.equal(placeOf("Admin Panel → Payments → Ko-fi, Patreon, Streamlabs"), "payments-services");
   assert.equal(placeOf("Run sudo blackbranch render."), null);
 });
 
@@ -56,7 +56,7 @@ const FACTS = {
     at: "2026-11-11T10:00:00Z",
     platforms: [{ id: "kick", label: "Kick", set: true, tested: true, ok: false, detail: "refused" }, { id: "twitch", label: "Twitch", set: true, tested: true, ok: true, detail: "" }],
     modules: [{ id: "stripe", on: true, servesMedia: false, owner: false, tests: [{ ok: false, detail: "bad key" }] }],
-    skipped: ["Card payments (Stripe): The webhook (Admin Panel → Payments → Connections)"],
+    skipped: ["Card payments (Stripe): The webhook (Admin Panel → Payments → Stripe)"],
   },
   siteError: null,
 };
@@ -69,7 +69,7 @@ test("a failing check opens the place its fix names; the judge's own place wins 
   assert.equal(row("modules.tests").open, "modules.stripe", "the failing module's own switch");
   assert.equal(row("signin.google").status, "fail");
   assert.equal(row("signin.google").open, "signin.google.enabled");
-  assert.equal(row("modules.skipped").open, "payment-connections", "the first skipped step's place");
+  assert.equal(row("modules.skipped").open, "stripe", "the first skipped step's place");
   // The words are untouched: the command prints exactly what it printed before.
   assert.match(row("platforms.credentials").fix, /^Admin Panel → Platforms → the platform's tab: correct the channel/);
   // A row whose fix names no place has no address, whatever its check's is.
@@ -81,7 +81,7 @@ test("a failing check opens the place its fix names; the judge's own place wins 
   }
   assert.ok(rows.filter((r) => r.open).length >= 8, "vacuity: rows with a place");
   // The printout carries no address: the words are the terminal's.
-  assert.doesNotMatch(DOCTOR.text(rows), /payment-connections|modules\.stripe|signin\.google\.enabled/);
+  assert.doesNotMatch(DOCTOR.text(rows), /payments-services|modules\.stripe|signin\.google\.enabled/);
 });
 
 test("the Admin Panel's Doctor shows Open it beside such a line, and says so when the place is not on this install", () => {

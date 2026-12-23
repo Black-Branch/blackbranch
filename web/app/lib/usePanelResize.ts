@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, type RefObject } from "react";
 import { lsGet, lsSet, lsRemove } from "@/app/lib/safeLocalStorage";
 import { useClientValue } from "@/app/lib/useClientState";
 import { snapZoneFor, type SnapZone } from "@/app/lib/panelSnap";
+import { useDivider } from "@/app/lib/useDivider";
 
 // Encapsulates the stream/chat panel resize + magnetic-snap state machine, so
 // StreamView does not carry it inline.
@@ -32,12 +33,14 @@ const ANIM_SLOW_MS = 300;
 const EDGE_GAP = 60;       // chat never visually exceeds viewport minus this
 
 export type ResizeHandlers = {
+  /** Ends a drag whose divider leaves the page (a mode switch by keyboard mid-drag). */
+  ref: (node: HTMLElement | null) => void | (() => void);
   onPointerDown: (e: React.PointerEvent) => void;
   onPointerMove: (e: React.PointerEvent) => void;
   onPointerUp: () => void;
-  /** A touch or pen drag the browser cancels, and a lost capture: the same release as a pointerup
-   *  (task 100 review: without them the column kept the dragged pixel width, which then beat
-   *  var(--chat-width) — Full did not fill and a window resize in Full did not follow). */
+  /** A touch or pen drag the browser cancels, and a lost capture: they end the drag like a pointerup
+   *  but snap nothing (task 100 review: without them the column kept the dragged pixel width, which
+   *  then beat var(--chat-width) — Full did not fill and a window resize in Full did not follow). */
   onPointerCancel: (e: React.PointerEvent) => void;
   onLostPointerCapture: (e: React.PointerEvent) => void;
 };
@@ -57,11 +60,8 @@ export function usePanelResize({
    *  first paint is already right; nothing here persists it. */
   defaultMode?: PanelMode;
 }) {
-  const isResizing = useRef(false);
-  // Tracks current width for clamping during drag — never drives React renders
+  // The chat's width: where a drag starts, and what it reached — never drives React renders
   const chatWidthRef = useRef(CHAT_DEFAULT);
-  // Unclamped drag position — runs past the visual clamps into the snap zones
-  const rawWidthRef = useRef(CHAT_DEFAULT);
   // Persisted mode restores hydration-safely (null during SSR → "normal");
   // after the first applyMode() the local override drives the value and the
   // localStorage writes below keep the persisted copy in sync.
@@ -95,7 +95,6 @@ export function usePanelResize({
         ? CHAT_DEFAULT
         : Math.min(window.innerWidth - EDGE_GAP, Math.max(CHAT_MIN, saved));
       chatWidthRef.current = w;
-      rawWidthRef.current = w;
       widthToWrite = w;
     } else {
       lsSet("panelMode", mode);
@@ -116,7 +115,6 @@ export function usePanelResize({
     const saved = parseInt(lsGet("chatWidth") ?? "", 10);
     const maxW = window.innerWidth - EDGE_GAP;
     chatWidthRef.current = isNaN(saved) ? CHAT_DEFAULT : Math.min(maxW, Math.max(CHAT_MIN, saved));
-    rawWidthRef.current = chatWidthRef.current;
   }, []);
 
   // Full mode stays width-driven (flex classes never change) so the snap
@@ -131,7 +129,6 @@ export function usePanelResize({
       const cs = getComputedStyle(root);
       const w = root.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       chatWidthRef.current = w;
-      rawWidthRef.current = w;
       document.documentElement.style.setProperty("--chat-width", w + "px");
       if (panelRef.current) panelRef.current.style.width = CHAT_WIDTH_VAR;
     };
@@ -140,61 +137,29 @@ export function usePanelResize({
     return () => window.removeEventListener("resize", apply);
   }, [panelMode, narrow, rootRef, panelRef]);
 
-  // ONE release for every way a drag ends: pointerup, pointercancel, lost capture, and the view
-  // unmounting mid-drag (the effect below). Idempotent: a cancel is followed by lostpointercapture.
-  // Only a pointerup commits a snap; any other ending keeps the width reached.
-  const snapZoneRef = useRef<SnapZone | null>(null);
-  const release = (commitSnap: boolean) => {
-    if (!isResizing.current) return;
-    isResizing.current = false;
-    // The width reached, written once where the column (and a snap's transition) reads it.
-    document.documentElement.style.setProperty("--chat-width", chatWidthRef.current + "px");
-    handBack();
-    const zone = snapZoneRef.current;
-    snapZoneRef.current = null;
-    if (commitSnap && zone) {
-      applyMode(zone);
-    } else {
-      lsSet("chatWidth", String(chatWidthRef.current));
-      setSnapZone(null);
-    }
-    rawWidthRef.current = chatWidthRef.current;
-  };
-  const releaseRef = useRef(release);
-  useEffect(() => { releaseRef.current = release; });
-  useEffect(() => () => releaseRef.current(false), []);
-
-  // Drag anchor: the pointer's x and the width at the press. The width comes from the absolute
-  // delta, as the Matrix and split dividers do: movementX drifts under fractional DPI and WebKit
-  // reports it as 0 for touch.
-  const anchorRef = useRef({ x: 0, w: CHAT_DEFAULT });
-
-  // Pointer handlers for the resize divider (rendered only in normal mode).
-  const resizeHandlers: ResizeHandlers = {
-    onPointerDown: (e) => {
-      isResizing.current = true;
-      rawWidthRef.current = chatWidthRef.current;
-      anchorRef.current = { x: e.clientX, w: chatWidthRef.current };
-      e.currentTarget.setPointerCapture(e.pointerId);
+  // The divider (rendered only in normal mode). How a drag ends is useDivider's: only a pointerup
+  // commits a snap; a cancel, lost capture or unmount keeps the width reached; Escape puts it back.
+  const resizeHandlers: ResizeHandlers = useDivider<SnapZone>({
+    axis: "x",
+    grow: -1, // the chat sits on the right: dragging left grows it
+    start: () => chatWidthRef.current,
+    min: () => CHAT_MIN,
+    max: () => window.innerWidth - EDGE_GAP,
+    apply: (px) => {
+      chatWidthRef.current = px;
+      if (panelRef.current) { panelRef.current.style.width = px + "px"; heldRef.current = true; }
+      else document.documentElement.style.setProperty("--chat-width", px + "px");
     },
-    onPointerMove: (e) => {
-      if (!isResizing.current) return;
-      const maxW = window.innerWidth - EDGE_GAP;
-      // Dragging left grows the chat (it sits on the right).
-      const raw = anchorRef.current.w - (e.clientX - anchorRef.current.x);
-      rawWidthRef.current = raw;
-      const next = Math.max(CHAT_MIN, Math.min(maxW, raw));
-      chatWidthRef.current = next;
-      if (panelRef.current) { panelRef.current.style.width = next + "px"; heldRef.current = true; }
-      else document.documentElement.style.setProperty("--chat-width", next + "px");
-      const zone = snapZoneFor(raw, window.innerWidth);
-      snapZoneRef.current = zone;
-      setSnapZone(zone);
+    zoneFor: (raw) => snapZoneFor(raw, window.innerWidth),
+    onZone: setSnapZone,
+    end: (px, how, zone) => {
+      // The width ended on, written once where the column (and a snap's transition) reads it.
+      document.documentElement.style.setProperty("--chat-width", px + "px");
+      handBack();
+      if (zone) applyMode(zone);
+      else if (how !== "reverted") lsSet("chatWidth", String(px));
     },
-    onPointerUp: () => release(true),
-    onPointerCancel: () => release(false),
-    onLostPointerCapture: () => release(false),
-  };
+  }).handleProps;
 
   return { panelMode, snapZone, snapping, applyMode, resizeHandlers };
 }

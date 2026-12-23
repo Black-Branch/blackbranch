@@ -11,7 +11,8 @@ import { getJson, postJsonOrThrow } from "@/app/lib/http";
 import type { UpdatesView } from "@/app/lib/updates/updatesServer";
 import { DoctorRowItem } from "./DoctorPanel";
 import { StateLabel } from "@/app/components/SettingRows";
-import { card, h2, h3, btn, chip, ago } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { btn, chip, ago } from "./parts";
 
 const POLL_MS = 3_000;
 const RESULT: Record<string, { label: string; cls: string }> = {
@@ -65,26 +66,22 @@ export default function UpdatesPanel() {
   const avail = check?.available ?? null;
   return (
     <>
-      <section className={card} aria-label="Updates">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className={h2}>Updates</h2>
-            {/* What is installed and when the feed was read, as values (task 103). */}
-            <p className="mt-0.5 text-xs text-muted" data-updates-current>
-              {view.bundle
-                ? <>
-                    {/* "local" = a box installed from a copy that carries no release name. */}
-                    {check?.current && check.current !== "local"
-                      ? <>Release <span className="font-mono text-body">{check.current}</span></>
-                      : <>Release with no name</>}
-                    {" · "}<span className="text-body">{check?.channel ?? "stable"}</span> channel{" · "}
-                    {check?.readAt ? <>feed read {ago(check.readAt)}</> : <>feed not read yet</>}
-                  </>
-                : <StateLabel>Not a bundle install</StateLabel>}
-            </p>
-          </div>
-          {view.bundle && <button type="button" className={btn} disabled={busy !== null || running} onClick={() => act("check")}>{busy === "check" ? "Checking…" : "Check now"}</button>}
-        </div>
+      <Card title="Updates" action={view.bundle
+        ? <button type="button" className={btn} disabled={busy !== null || running} onClick={() => act("check")}>{busy === "check" ? "Checking…" : "Check now"}</button>
+        : undefined}>
+        {/* What is installed and when the feed was read, as values (task 103). */}
+        <p className="text-xs text-muted" data-updates-current>
+          {view.bundle
+            ? <>
+                {/* "local" = a box installed from a copy that carries no release name. */}
+                {check?.current && check.current !== "local"
+                  ? <>Release <span className="font-mono text-body">{check.current}</span></>
+                  : <>Release with no name</>}
+                {" · "}<span className="text-body">{check?.channel ?? "stable"}</span> channel{" · "}
+                {check?.readAt ? <>feed read {ago(check.readAt)}</> : <>feed not read yet</>}
+              </>
+            : <StateLabel>Not a bundle install</StateLabel>}
+        </p>
         <ul className="mt-3 space-y-2.5">
           {view.rows.map((r) => <DoctorRowItem key={r.id} r={r} />)}
         </ul>
@@ -94,30 +91,27 @@ export default function UpdatesPanel() {
         )}
         {view.note && <p className="mt-2 text-xs text-amber-300 break-words">{view.note}</p>}
         {error && !away && <p className="mt-2 text-xs text-red-300 break-words">{error}</p>}
-      </section>
+      </Card>
 
       {view.bundle && running && (
-        <section className={card} aria-label="Update in progress" role="status">
-          <h3 className={h3}>Updating{state?.to ? ` to ${state.to}` : ""}</h3>
-          {away
-            ? <p className="mt-1 text-xs text-body-dim">Restarting…</p>
-            : <p className="mt-1 text-xs text-body-dim break-words">Step {state?.step ?? "?"} of {state?.steps ?? "?"}: {state?.words}</p>}
-        </section>
+        <div role="status">
+          <Card aria-label="Update in progress" title={`Updating${state?.to ? ` to ${state.to}` : ""}`}>
+            {away
+              ? <p className="text-xs text-body-dim">Restarting…</p>
+              : <p className="text-xs text-body-dim break-words">Step {state?.step ?? "?"} of {state?.steps ?? "?"}: {state?.words}</p>}
+          </Card>
+        </div>
       )}
 
       {view.bundle && !running && avail && (
-        <section className={card} aria-label="Release on offer">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className={h3}>Release {avail.version} {avail.security ? <span className={`${chip} text-amber-300`}>security</span> : <span className={`${chip} text-secondary`}>feature</span>}</h3>
-              <p className="mt-1 text-2xs text-muted">Published {ago(avail.published)}.</p>
-            </div>
-            {!check?.refused && (
-              <button type="button" className={btn} disabled={busy !== null || view.live === true} onClick={() => act("apply", avail.version)}>
-                {busy === "apply" ? "Starting…" : `Apply ${avail.version}`}
-              </button>
-            )}
-          </div>
+        <Card aria-label="Release on offer"
+          title={<>Release {avail.version} {avail.security ? <span className={`${chip} text-amber-300`}>security</span> : <span className={`${chip} text-secondary`}>feature</span>}</>}
+          action={check?.refused ? undefined : (
+            <button type="button" className={btn} disabled={busy !== null || view.live === true} onClick={() => act("apply", avail.version)}>
+              {busy === "apply" ? "Starting…" : `Apply ${avail.version}`}
+            </button>
+          )}>
+          <p className="text-2xs text-muted">Published {ago(avail.published)}.</p>
           {/* Apply is off while the stream is live: the reason is a state beside it (task 103). */}
           {view.live === true && !check?.refused && <p className="mt-2" data-live-hold><StateLabel tone="warn">Stream is live</StateLabel></p>}
           {avail.notes && <p className="mt-2 text-xs text-body-dim break-words whitespace-pre-line">{avail.notes}</p>}
@@ -125,13 +119,12 @@ export default function UpdatesPanel() {
             <p className="mt-2 text-xs text-amber-300 break-words" data-failed-here>This release failed its health check here {ago(last.at)}.</p>
           )}
           {check?.refused && <p className="mt-2 text-2xs text-muted break-words">It cannot be applied on this box: {check.refused}</p>}
-        </section>
+        </Card>
       )}
 
       {view.bundle && last && (
-        <section className={card} aria-label="Last update">
-          <h3 className={h3}>Last update</h3>
-          <p className="mt-1 text-xs break-words">
+        <Card title="Last update">
+          <p className="text-xs break-words">
             <span className="font-mono text-body">{last.from} → {last.to}</span>{" "}
             <span className={RESULT[last.result]?.cls ?? "text-muted"}>{RESULT[last.result]?.label ?? last.result}</span>{" "}
             <span className="text-muted">{ago(last.at)}</span>
@@ -145,7 +138,7 @@ export default function UpdatesPanel() {
               {last.snapshot ? <> Backup made before it: <span className="font-mono">{last.snapshot.slice(0, 8)}</span>.</> : null}
             </p>
           )}
-        </section>
+        </Card>
       )}
     </>
   );

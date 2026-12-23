@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { pinAuthor, type PinAuthorQuery } from "./pinAuthor.ts";
 
-type Row = { matrix_id: string | null; username_color: string | null; username_style: unknown; platform_color?: string | null };
+type Row = { matrix_id: string | null; username_color: string | null; username_style: unknown; platform_color?: string | null; is_member?: boolean };
 
 const answering = (rows: Row[], seen: { sql: string; params: unknown[] }[] = []): PinAuthorQuery =>
   async (sql, params) => { seen.push({ sql, params }); return { rows }; };
@@ -81,4 +81,16 @@ test("the native pin query reads the card's kind, payload and the account's name
   const seen: { sql: string; params: unknown[] }[] = [];
   await pinAuthor("native", 5, answering([], seen));
   assert.match(seen[0]!.sql, /m\.event_kind, m\.event_json, u\.display_name/);
+});
+
+test("a platform pin wears its own color only as far as the admin's choice for that platform allows", async () => {
+  const row = (is_member: boolean) => answering([{ matrix_id: null, username_color: null, username_style: null, platform_color: "#9147ff", is_member } as Row]);
+  const subs = { twitch: "subs" } as const;
+  assert.equal((await pinAuthor("twitch", 3, row(false), subs)).usernameColor, null, "a non-sub's pin takes the plain name");
+  assert.equal((await pinAuthor("twitch", 3, row(true), subs)).usernameColor, "#9147ff", "a sub's pin keeps its color");
+  assert.equal((await pinAuthor("twitch", 3, row(true), { twitch: "nobody" })).usernameColor, null);
+  assert.equal((await pinAuthor("kick", 3, row(false), subs)).usernameColor, "#9147ff", "another platform's choice is its own");
+  // The site account's own color is that person's choice, not the platform's: it is not refused.
+  const linked = answering([{ matrix_id: "@casey:site.test", username_color: "#00ccff", username_style: null, platform_color: "#9147ff", is_member: false } as Row]);
+  assert.equal((await pinAuthor("twitch", 3, linked, { twitch: "nobody" })).usernameColor, "#00ccff");
 });

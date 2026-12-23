@@ -13,7 +13,7 @@
 //        platform id it was linked to is recorded in stream.memory_opt_out_platform_ids (platform
 //        and id only — no name, no canonical, read by no public route), so a fresh identity those
 //        platform ids get later is never remembered either (memory.js reads it);
-//      - their linked platform lines in stream.chat_log are tombstoned (text, emotes and reply
+//      - their linked platform lines in stream.chat_log are tombstoned (text, emotes, GIFs and reply
 //        quotes removed, rows kept so threads stay intact, marked deleted); quotes of their lines,
 //        and their name, inside other people's replies are removed; their name is stripped from
 //        stream.support_events — it reads '(deleted)' (amount, date, platform and event id are kept);
@@ -30,6 +30,8 @@
 //      - their payments the ledger could not price or record (stream.unpriced_support) lose the
 //        name, the message and the platform id (amounts, currency, event id and status are kept),
 //        found by the platform ids captured BEFORE the links go;
+//      - their poll votes are deleted, and a poll they opened loses their account and name (its
+//        question and results stay); the open poll's live count and card follow after the commit;
 //   3. Live: their lines still in the replay buffer are redacted and a `purge` frame removes
 //      them from open screens — exactly a mod purge's live half; the identity cache forgets their
 //      platform ids and the sponsor pool drops their entries (name and aliases).
@@ -46,6 +48,7 @@
 const { NATIVE_SQL, NATIVE_PLATFORM } = require('./native-platform');
 const { AUTOMOD_HELD_RETENTION_DAYS } = require('./automod');
 const { DELETION_IN_PROGRESS } = require('./deletionInProgress.generated');
+const { pollVoterKey, UNNAMED_POLL } = require('./poll');
 
 // The name a kept payment record shows once its person is deleted (the column is NOT NULL).
 const ERASED_NAME = '(deleted)';
@@ -78,7 +81,7 @@ function restrictionEnd({ keepLinks, restrictionExpiresAt }, now = Date.now()) {
   return restrictionExpiresAt ?? new Date(now + AUTOMOD_HELD_RETENTION_DAYS * 86_400_000).toISOString();
 }
 
-function createAccountErase({ pool, memory, identity = null, sponsors = null, msgBuffer = [], broadcast = () => {}, redactBuffered = () => {}, log = console }) {
+function createAccountErase({ pool, memory, identity = null, sponsors = null, polls = null, msgBuffer = [], broadcast = () => {}, redactBuffered = () => {}, touchBuffered = () => {}, log = console }) {
   /**
    * The identities that are THIS account's alone: the account itself, and each platform identity
    * linked to it that no OTHER site account is linked to. A platform identity shared with another
@@ -125,7 +128,10 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
     });
     const client = await pool.connect();
     let rollbackErr = null;
-    const out = { memory: forgot.deleted, optOutCarried: 0, chatLog: 0, quotes: 0, supportEvents: 0, unpriced: 0, restrictionsKept: 0, links: 0, profiles: 0, sharedSkipped: ids.shared.length };
+    const voterKeys = [...ids.canonicalIds, pollVoterKey(matrixId)];
+    // The polls they opened, and those polls' stored card state once unnamed (for the live copies).
+    let openedPolls = [];
+    const out = { memory: forgot.deleted, optOutCarried: 0, pollVotes: 0, polls: 0, chatLog: 0, quotes: 0, supportEvents: 0, unpriced: 0, restrictionsKept: 0, links: 0, profiles: 0, sharedSkipped: ids.shared.length };
     let patreonIds = [];
     try {
       await client.query('BEGIN');
@@ -181,8 +187,8 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
             `UPDATE stream.chat_log SET reply_to_text = NULL, reply_to_username = NULL, is_deleted = true
               WHERE user_id = ANY($1) AND (reply_to_text IS NOT NULL OR is_deleted = false)`, [ids.canonicalIds])
           : await client.query(
-            `UPDATE stream.chat_log SET message = '', emotes = NULL, reply_to_text = NULL, reply_to_username = NULL, is_deleted = true
-              WHERE user_id = ANY($1) AND (message <> '' OR emotes IS NOT NULL OR reply_to_text IS NOT NULL OR is_deleted = false)`,
+            `UPDATE stream.chat_log SET message = '', emotes = NULL, gifs = NULL, reply_to_text = NULL, reply_to_username = NULL, is_deleted = true
+              WHERE user_id = ANY($1) AND (message <> '' OR emotes IS NOT NULL OR gifs IS NOT NULL OR reply_to_text IS NOT NULL OR is_deleted = false)`,
             [ids.canonicalIds]);
         out.chatLog = c.rowCount;
         // Other people's replies to them: the quoted words go, and the name they quote reads
@@ -237,6 +243,25 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
       // A purge's list of their messages still to remove on Kick or YouTube (task 112) names them by
       // the account or an identity of theirs alone: it goes (Remove the rest then has nothing left).
       await client.query(`DELETE FROM site.platform_purge_items WHERE target_id = $1 OR target_id = ANY($2)`, [matrixId, ids.canonicalIds]);
+      // Their poll votes go (poll results lose them): a vote is keyed by the canonical id of an
+      // identity of theirs alone, or by `matrix:<account>` when the site account had no identity
+      // (poll.js). A poll they opened keeps its question and results without their account or
+      // name, on the poll row and on its chat card (the card's name reads as an unnamed poll's).
+      const pv = await client.query(`DELETE FROM stream.poll_votes WHERE voter_key = ANY($1)`, [voterKeys]);
+      out.pollVotes = pv.rowCount;
+      const pc = await client.query(
+        `UPDATE stream.polls SET created_by = NULL, created_by_name = NULL WHERE created_by = $1 RETURNING id, card_id`, [matrixId]);
+      out.polls = pc.rowCount;
+      openedPolls = pc.rows.map((r) => Number(r.id));
+      const cards = pc.rows.map((r) => r.card_id).filter((id) => id != null);
+      if (cards.length) {
+        await client.query(
+          `UPDATE site.chat_messages SET event_json = jsonb_set(jsonb_set(event_json, '{username}', to_jsonb($2::text)), '{poll,createdByName}', 'null')
+            WHERE id = ANY($1) AND event_kind = 'poll' AND event_json ? 'poll'`,
+          [cards, UNNAMED_POLL]);
+      }
+      // An outward webhook they set up as an admin stays the install's; who set it up goes.
+      await client.query(`UPDATE stream.webhook_endpoints SET created_by = NULL WHERE created_by = $1`, [matrixId]);
       const l = await client.query(`DELETE FROM stream.links WHERE platform IN ${NATIVE_SQL} AND platform_id = $1`, [matrixId]);
       out.links = l.rowCount;
       // Their Patreon payments stay the streamer's payment records (the ledger lines, the pledge
@@ -292,11 +317,25 @@ function createAccountErase({ pool, memory, identity = null, sponsors = null, ms
     // name and aliases on the public credit frame). Best-effort — the rows are already gone.
     // The Patreon accounts they linked, whatever identity theirs sat on (the link is gone above).
     try { identity?.forgetPlatformIds?.('patreon', patreonIds); } catch (e) { log.warn(`[account] identity cache: ${e.message}`); }
+    try { polls?.forget?.({ voterKeys, createdBy: matrixId }); } catch (e) { log.warn(`[account] open poll: ${e.message}`); }
+    // The cards of polls they opened, still in the replay buffer, lose the name (touched, so a new
+    // connection gets the change). Nothing is broadcast for an ended poll: the stream's poll overlay
+    // shows any pollUpdate it receives, so a screen already open keeps the name until it reloads.
+    // The open poll's own update comes from the engine (forget above).
+    if (openedPolls.length) {
+      const opened = new Set(openedPolls);
+      for (const b of msgBuffer) {
+        if (!b || b.system !== 'poll' || !opened.has(Number(b.poll?.pollId))) continue;
+        b.username = UNNAMED_POLL;
+        b.poll = { ...b.poll, createdByName: null };
+        touchBuffered(b);
+      }
+    }
     if (ids.canonicalIds.length) {
       try { identity?.forgetCanonicals?.(ids.canonicalIds); } catch (e) { log.warn(`[account] identity cache: ${e.message}`); }
       try { sponsors?.erase?.({ canonicalIds: ids.canonicalIds, names: sponsorNames }); } catch (e) { log.warn(`[account] sponsor pool: ${e.message}`); }
     }
-    log.log(`[account] stream-side erase for a deleted account: ${out.memory} memory rows, ${out.chatLog} platform lines, ${out.quotes} quotes, ${out.supportEvents} support-event names, ${out.unpriced} unpriced payment(s), ${out.links} link(s), ${out.profiles} profile(s), ${out.optOutCarried} opt-out platform id(s)`);
+    log.log(`[account] stream-side erase for a deleted account: ${out.memory} memory rows, ${out.chatLog} platform lines, ${out.quotes} quotes, ${out.supportEvents} support-event names, ${out.unpriced} unpriced payment(s), ${out.pollVotes} poll vote(s), ${out.links} link(s), ${out.profiles} profile(s), ${out.optOutCarried} opt-out platform id(s)`);
     return out;
   }
 
@@ -347,4 +386,43 @@ async function deleteStreamUsers(client, ids) {
 const DELETION_IN_FLIGHT_SQL = `SELECT 1 FROM site.subscription_accounts sa
    WHERE sa.provider = $1 AND sa.provider_user_id = $2 AND ${DELETION_IN_PROGRESS.predicate('sa.matrix_id')}`;
 
-module.exports = { createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL };
+/**
+ * What a deletion does with every `stream.*` column that can hold a person (an id, a key, a name,
+ * a handle), declared in one place — the stream half's twin of web's DELETION_DECLARATION
+ * (web/app/lib/accountDeletion.ts). account-erase-coverage.test.js reads the generated baseline
+ * schema and fails when such a column is in none of these lists, or in two. Keys `table.column`.
+ *   erased    — deleted, blanked or moved onto the erased-person row by erase() above;
+ *   forgotten — deleted by the memory forget step (memory.js, and the bot's forget handler);
+ *   kept      — with the reason.
+ */
+const ERASE_DECLARATION = {
+  erased: [
+    'users.id', 'users.name', 'users.nickname', 'user_stats.user_id', 'user_stats.name',
+    'nameidx.canonical', 'nameidx.name_lower', 'links.platform_id', 'links.canonical',
+    'chat_log.user_id', 'chat_log.username', 'chat_log.reply_to_username',
+    'support_events.user_id', 'support_events.username',
+    'unpriced_support.user_id', 'unpriced_support.username',
+    'poll_votes.voter_key', 'polls.created_by', 'polls.created_by_name',
+    'webhook_endpoints.created_by',
+  ],
+  forgotten: [
+    'message_embeddings.username', 'message_embeddings.target_name',
+    'bot_impressions.user_id', 'bot_responses.user_name', 'bot_responses.target',
+  ],
+  kept: {
+    'erased_restrictions.platform_id': 'moderation record: a ban or an open case keeps holding the platform ids of a deleted account (mods only, pruned when it ends)',
+    'erased_restrictions.matrix_id': 'moderation record: the account the restriction was recorded for',
+    'memory_opt_out_platform_ids.platform_id': 'the memory opt-out outlives the account: platform and id only, read by no public route',
+    'patreon_pledges.member_id': "a payment record: Patreon's member id dedupes a redelivery and matches a refund; pruned by age",
+    'unpriced_support.raw': 'the amount as the payment service sent it, or why the ledger write failed: no person',
+    'webhook_deliveries.body': "a delivery record: what was sent to the owner's own endpoint, kept for its retries",
+    'webhook_endpoints.name': "the endpoint's label, not a person",
+    'platform_credentials.account': "the install's own platform account, not a viewer's",
+    'timer_state.paused_by': 'which part of the system holds the clock paused (timer.js PAUSE_OWNERS), never a person',
+    'transcript_lines.speaker': "the transcriber's label for who speaks on the stream, not a chat person",
+    'bot_memory.body': "the bot's shared community notes: one note can name several people, so only a moderator's forget removes one",
+    'bot_trace.username': "the bot's operational trace, deleted after 14 days",
+  },
+};
+
+module.exports = { createAccountErase, ERASE_DECLARATION, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL };

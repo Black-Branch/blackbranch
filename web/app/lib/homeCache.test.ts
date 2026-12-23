@@ -22,7 +22,7 @@ test("every widget's loader is wired through the shared readers, never a second 
   assert.match(src, /lastStream: \(\) => getLastStream\(pool\)/);
   // Each list carries its widget's largest size; the widget shows its own count.
   assert.match(src, /news: \(\) => \{ kickRefresh\(\); return listItems\(\{ limit: HOME_LIST_MAX\.news \}\)\.then\(\(items\) => newsFromRss\(items, HOME_LIST_MAX\.news\)\); \}/);
-  assert.match(src, /vods: \(\) => getVods\(\)\.then\(\(v\) => v\.slice\(0, HOME_LIST_MAX\.vods\)\)/);
+  assert.match(src, /vods: \(\) => pastStreams\(\)\.then\(\(v\) => v\.slice\(0, HOME_LIST_MAX\.vods\)\)/);
   assert.match(src, /threads: \(\) => forumReader\.rooms\(\)/);
   assert.match(src, /, HOME_LIST_MAX\.threads\)\),\s*\}\);/, "threads capped at the largest size");
   assert.doesNotMatch(src, /loadHighlights/, "the Highlights are never a loader of the 60 s body");

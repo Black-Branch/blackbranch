@@ -20,6 +20,7 @@ import { postJson, getJson } from "@/app/lib/http";
 import { storeSpendFailureCopy } from "@/app/lib/spendFailureCopy";
 import { DEFAULT_NAME_COLOR } from "@/app/lib/colors";
 import EmptyState from "@/app/components/EmptyState";
+import { Card, Inset, Tile } from "@/app/components/chrome";
 
 // The store's Spend tab: every coin sink in one place. Tiles grey out with a
 // reason instead of disappearing (a paid effect that can't run right now —
@@ -82,8 +83,6 @@ async function spend(url: string, body: Record<string, unknown>): Promise<string
   }
 }
 
-const sect = "rounded-xl border border-raised bg-panel/60 p-3 flex flex-col gap-2";
-const h = "text-xs font-semibold uppercase tracking-wide text-secondary";
 const buyBtn =
   "rounded px-2 py-1 text-2xs font-semibold bg-yellow-500/15 text-yellow-300 hover:bg-yellow-500/25 transition-colors disabled:opacity-40";
 
@@ -293,8 +292,8 @@ export default function StoreSpend() {
 
       {/* Admin: the one number every price is derived from. */}
       {badges.isAdmin && (
-        <section className={sect}>
-          <span className={h}>Earn rate (admin)</span>
+        <Card size="compact" title="Earn rate (admin)">
+          <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 text-xs text-body">
               {earnRate === null ? "—" : `${earnRate} ${currencyName(earnRate)} per stream`}
@@ -308,12 +307,13 @@ export default function StoreSpend() {
             </button>
           </div>
           {err.earnRate && <p role="alert" className="text-xs text-red-400">{err.earnRate}</p>}
-        </section>
+          </div>
+        </Card>
       )}
 
       {/* Badges */}
-      <section className={sect}>
-        <span className={h}>Badges</span>
+      <Card size="compact" title="Badges">
+        <div className="flex flex-col gap-2">
         {sellableBadges.length === 0 ? (
           <EmptyState>Nothing on sale yet.</EmptyState>
         ) : (
@@ -323,9 +323,7 @@ export default function StoreSpend() {
             {sellableBadges.map((b) => {
               const owned = unlockedSet.has(b.id);
               return (
-                <div key={b.id} className="flex items-center gap-2 rounded-lg bg-surface-1 px-2 py-1.5">
-                  <img src={b.imageUrl} alt="" className="h-5 w-5 shrink-0 rounded" />
-                  <span className="min-w-0 flex-1 truncate text-xs text-body">{b.name}</span>
+                <Tile key={b.id} trailing={<>
                   {owned ? (
                     <span className="text-2xs text-emerald-400">Owned</span>
                   ) : b.coinPrice != null ? (
@@ -351,7 +349,12 @@ export default function StoreSpend() {
                       ✎
                     </button>
                   )}
-                </div>
+                </>}>
+                  <div className="flex items-center gap-2">
+                    <img src={b.imageUrl} alt="" className="h-5 w-5 shrink-0 rounded" />
+                    <span className="min-w-0 flex-1 truncate text-xs text-body">{b.name}</span>
+                  </div>
+                </Tile>
               );
             })}
           </div>
@@ -376,11 +379,12 @@ export default function StoreSpend() {
           </button>
         </div>
         {err.slot && <p role="alert" className="text-xs text-red-400">{err.slot}</p>}
-      </section>
+        </div>
+      </Card>
 
       {/* Name styles — three combinable categories, previewed on YOUR color. */}
-      <section className={sect}>
-        <span className={h}>Name styles</span>
+      <Card size="compact" title="Name styles">
+        <div className="flex flex-col gap-2">
         {/* ── The preview row ──────────────────────────────────────────────────
             One full-width, un-clipped rendering of the style you are pointing
             at. It exists because the grid below CANNOT show a long name at full
@@ -397,16 +401,18 @@ export default function StoreSpend() {
             1.35× for a short name, shrunk for a long one. Scrolling instead
             would clip the tall faces top and bottom (overflow-x forces
             overflow-y). */}
-        <div className="flex min-h-14 items-center justify-center-safe rounded-lg bg-surface-1 px-3 py-2">
-          <StyledName
-            name={myName}
-            color={myColor ?? DEFAULT_NAME_COLOR}
-            style={previewStyle ?? styleState?.style ?? null}
-            badges={myBadges}
-            fit={1.35}
-            replay
-          />
-        </div>
+        <Inset fill>
+          <div className="flex min-h-10 items-center justify-center-safe">
+            <StyledName
+              name={myName}
+              color={myColor ?? DEFAULT_NAME_COLOR}
+              style={previewStyle ?? styleState?.style ?? null}
+              badges={myBadges}
+              fit={1.35}
+              replay
+            />
+          </div>
+        </Inset>
         {/* Order and headings come from STYLE_GROUPS, shared with the profile
             editor — a viewer meets these styles in both places, and a category
             called "Effects" here and something else there reads as two
@@ -526,7 +532,8 @@ export default function StoreSpend() {
         {USERNAME_STYLES.some((s) => err[`style-${s.id}`]) && (
           <p role="alert" className="text-xs text-red-400">{USERNAME_STYLES.map((s) => err[`style-${s.id}`]).find(Boolean)}</p>
         )}
-      </section>
+        </div>
+      </Card>
 
       {/* Voice messages and the soundboard are not store items.
             · Read aloud is a fixed 150-point product armed from the composer's

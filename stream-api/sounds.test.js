@@ -1,10 +1,46 @@
 // Unit tests for the soundboard manifest sanitizer. The path.basename() on
-// `file` is a path-traversal guard, so it's worth pinning. Run:
+// `file` is a path-traversal guard, so it's worth pinning. And a paid clip with
+// nothing to play it is answered not played (web refunds) and never queued. Run:
 //   node --test sounds.test.js
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sanitizeManifest } = require('./sounds');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.SOUNDS_ENABLED = '1'; // read once, at load
+const { sanitizeManifest, createSounds } = require('./sounds');
+const rigSink = require('./rig-sink');
+
+/** A clips folder with one made-up clip, and rig-sink's play() replaced by a recorder (no sound). */
+function soundsWith(t, which) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sounds-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'sounds.json'), JSON.stringify([{ id: 'horn', file: 'horn.mp3', price: 50 }]));
+  fs.writeFileSync(path.join(dir, 'horn.mp3'), 'not really audio');
+  const played = [];
+  const real = rigSink.play;
+  rigSink.play = (file) => { played.push(path.basename(file)); return { done: Promise.resolve(), kill() {} }; };
+  t.after(() => { rigSink.play = real; });
+  return { sounds: createSounds({ which, dir }), played };
+}
+
+test('a paid clip with nothing to play it → not played (web refunds), nothing queued', async (t) => {
+  const { sounds, played } = soundsWith(t, () => null);
+  assert.equal(await sounds.play('horn'), false);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(played, []);
+});
+
+test('a paid clip with a rig page or the satellite → played as before', async (t) => {
+  for (const out of ['rig', 'satellite']) {
+    const { sounds, played } = soundsWith(t, () => out);
+    assert.equal(await sounds.play('horn'), true, out);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(played, ['horn.mp3'], out);
+  }
+});
 
 test('non-array input yields an empty manifest', () => {
   assert.deepEqual(sanitizeManifest(null), []);

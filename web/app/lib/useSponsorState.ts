@@ -9,14 +9,9 @@ import type { Sponsor } from "./sponsorClock";
 // `sponsorState` (sponsors.js `buildFrame()`) — carrying the whole pool,
 // sorted biggest weight first.
 //
-// Pattern: a single-frame `useChatSocket` wrapper hook — but NOT called
-// per-consumer the way such a hook normally would be. This hook opens its own
-// `useChatSocket` subscription, so it must be called EXACTLY ONCE, from
-// `SponsorClockProvider` (SponsorClockContext.tsx) — mirrors BadgesContext.tsx's
-// shape for the same reason BadgesContext exists. Called per chat row, every
-// mounted row — up to MAX_SCROLLBACK of them — would open its own subscriber
-// to the shared socket's fan-out, each receiving every frame type; consumers
-// read via `useSponsorClock()` instead.
+// A single-frame `useChatSocket` wrapper hook that opens its own subscription, so it is
+// called once per page: today only by the credit overlay (CreditOverlay.tsx). Never call
+// it from something mounted per row; hoist it into a Provider, as BadgesContext.tsx does.
 //
 // keepIfEqual: the sponsor pool resyncs on a heartbeat even when unchanged
 // (sponsors.js's own change-detection is bucketed, and JSON.parse always

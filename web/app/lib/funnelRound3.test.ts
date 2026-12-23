@@ -51,34 +51,12 @@ test("8: the hub claims open-store only when it can actually host it", () => {
     "UserMenu passes onStore without an identity — a signed-out mount claims and renders nothing");
 });
 
-test("8: the Qorm pill falls back to sign-in when nothing hosts the store", () => {
-  const src = read("../components/StreamMetaBar.tsx");
-  assert.match(src, /dispatchClaimable\("bb:open-store"/,
-    "the pill still fires a blind CustomEvent — signed out, that click does nothing at all");
-  const at = src.indexOf('dispatchClaimable("bb:open-store"');
-  assert.match(src.slice(Math.max(0, at - 300), at + 300), /auth\/signin/,
-    "no sign-in fallback — the unclaimed dispatch is still a dead click");
-});
-
-test("8: a signed-out donation opens the guest flow, not the sign-in wall", () => {
-  // /api/billing/donate supports guests (matrix_id nullable, v-era design) —
-  // the ONLY thing refusing guest money was this client branch.
-  const src = read("../components/StreamView.tsx");
-  const fnAt = src.indexOf("function openSupport(");
-  assert.notEqual(fnAt, -1, "vacuity anchor: openSupport is gone from StreamView");
-  const fn = src.slice(fnAt, src.indexOf("\n  }", fnAt));
-  assert.match(fn, /section === "donation"/,
-    "openSupport does not branch on donation — guests still hit the sign-in wall with money in hand");
-  assert.match(src, /sections=\{\["donation"\]\}/,
-    "no guest donation surface renders — the branch has nowhere to go");
-});
-
+// The player's Support button (its guest window, the parked intent, the store's top-up) is run in
+// components/supportButton.render.test.ts.
 test("8: a signed-out subscribe keeps its intent across sign-in", () => {
   // The redirect keeps WHY the user was signing in — otherwise they come back
-  // to the home page and have to find the button again.
-  const view = read("../components/StreamView.tsx");
-  assert.match(view, /sessionStorage\.setItem\("bb_pending-support", section\)/,
-    "the sign-in redirect drops the support intent");
+  // to the home page and have to find the button again. The parking is run in
+  // supportButton.render.test.ts; its consumer is pinned here.
   const menu = read("../components/UserMenu.tsx");
   assert.match(menu, /sessionStorage\.getItem\("bb_pending-support"\)/,
     "nothing consumes the pending intent after sign-in — it is stored and forgotten");

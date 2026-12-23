@@ -32,6 +32,23 @@ test("offline, already folded from last visit: nothing to write, Home still open
   );
 });
 
+test("a fold the site makes is off: a player left folded and playing last time never plays hidden on a visit", () => {
+  // Offline: the site's fold, off.
+  assert.deepEqual(
+    foldForVisit({ live: false, narrow: false, storedPlayerMode: "folded", storedPanelMode: null }),
+    { player: "fold", chat: null, openHome: true },
+  );
+  // Theatre / full on desktop leave the player alone, except a hidden one: off.
+  assert.deepEqual(
+    foldForVisit({ live: false, narrow: false, storedPlayerMode: "folded", storedPanelMode: "theatre" }),
+    { player: "fold", chat: null, openHome: false },
+  );
+  // Live, a featured stream on, or a past stream's address: shown, as a stored "none" is.
+  for (const a of [{ live: true }, { live: false, community: true }, { live: false, replay: true }]) {
+    assert.equal(foldForVisit({ narrow: false, storedPlayerMode: "folded", storedPanelMode: null, ...a }).player, "unfold");
+  }
+});
+
 test("theatre and full stand ENTIRELY on desktop â€” the dock is not mounted there, so folding the player would leave a bar over nothing", () => {
   for (const mode of ["theatre", "full"]) {
     assert.deepEqual(
@@ -103,4 +120,17 @@ test("the first paint's tab is where the status poll's first answer goes: live â
     const edge = edgeTab({ live: false, primaryOn: false }, { live: c.live, primaryOn: c.live || c.community || c.playlist }, "radio");
     assert.equal(edge ?? "radio", paint.tab);
   }
+});
+
+test("the site's own last stream, offline with nothing featured: the first paint and the poll's edge both land on its Replay, folded", async () => {
+  const { firstPaintFor } = await import("./visitFold.ts");
+  const { edgeTab } = await import("./playerSource.ts");
+  for (const playlist of [false, true]) {
+    assert.deepEqual(firstPaintFor({ live: false, community: false, playlist, lastStream: true, offlineTab: "radio" }), { tab: "replay", playerMode: "none" });
+    assert.equal(edgeTab({ live: false, primaryOn: false }, { live: false, primaryOn: true, lastStream: true }, "radio"), "replay");
+  }
+  // A featured streamer or the owner live still wins.
+  assert.equal(firstPaintFor({ live: false, community: true, playlist: true, lastStream: true, offlineTab: "radio" }).tab, "community");
+  assert.equal(firstPaintFor({ live: true, community: false, playlist: false, lastStream: true, offlineTab: "radio" }).tab, "live");
+  assert.equal(edgeTab({ live: false, primaryOn: true }, { live: true, primaryOn: true, lastStream: true }, "radio"), "live");
 });

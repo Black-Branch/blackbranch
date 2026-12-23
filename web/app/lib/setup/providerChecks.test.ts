@@ -122,11 +122,15 @@ test("Stripe key: the account and every object type the site reads; a missing Re
   const get = (k: string) => ({ "stripe.secretKey": "rk_test_SECRET" } as Record<string, string>)[k] ?? null;
   const all = stub([[/billing_portal\/configurations/, PORTAL_SAVED], [/api\.stripe\.com\/v1\//, { status: 200, body: { data: [] } }]]);
   assert.equal(words(await check("stripe", get, all)), "accepted (test)");
-  assert.deepEqual(all.calls.map((c) => new URL(c.url).pathname), ["/v1/account", "/v1/customers", "/v1/subscriptions", "/v1/invoices", "/v1/payment_intents", "/v1/checkout/sessions", "/v1/billing_portal/configurations"]);
+  assert.deepEqual(all.calls.map((c) => new URL(c.url).pathname), ["/v1/account", "/v1/customers", "/v1/subscriptions", "/v1/invoices", "/v1/payment_intents", "/v1/checkout/sessions", "/v1/refunds", "/v1/disputes", "/v1/billing_portal/configurations"]);
   harmless(all.calls);
   const perm = { status: 403, body: { error: { message: "The provided key 'rk_test_***' does not have the required permissions for this endpoint." } } };
   const denied = stub([[/v1\/(subscriptions|payment_intents)/, perm], [/billing_portal\/configurations/, PORTAL_SAVED], [/api\.stripe\.com/, { status: 200, body: { data: [] } }]]);
   assert.equal(words(await check("stripe", get, denied)), "the key cannot read subscriptions, payment intents — give it those Read permissions");
+  // The webhook reads each refund and dispute from Stripe before it counts (stripeFreshEvent.ts): a
+  // key without them would leave every refund and dispute unapplied, so Check names them.
+  const noReversals = stub([[/v1\/(refunds|disputes)/, perm], [/billing_portal\/configurations/, PORTAL_SAVED], [/api\.stripe\.com/, { status: 200, body: { data: [] } }]]);
+  assert.equal(words(await check("stripe", get, noReversals)), "the key cannot read refunds, disputes — give it those Read permissions");
   assert.equal(words(await check("stripe", get, stub([[/stripe/, { status: 401, body: { error: { message: "Invalid API Key provided: rk_test_SECRET" } } }]]))), "rejected (HTTP 401)");
   assert.equal(words(await check("stripe", get, timeoutErr)), "timed out after 8 s");
   for (const c of [denied.calls, all.calls]) assert.ok(!JSON.stringify(c).includes("SECRET") || c.every((x) => !x.url.includes("SECRET")), "the key never travels in a URL");

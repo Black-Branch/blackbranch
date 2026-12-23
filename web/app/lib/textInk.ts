@@ -197,6 +197,9 @@ export function inkProps(i: InkInput, d: typeof INK_DESIGN): Record<string, stri
     const onInk = worst(W, fills) >= worst(K, fills) ? W : K;
     solved[ro] = hold(rgb(d.dark[ro]!, "#000000"), onInk, d.floor[ro]!, fills);
     out["--ink-" + scope] = hex(p.ink);
+    // A light surface (black ink) says so: the choice chips and fields drop their fixed dark fills
+    // there (globals.css "Choice chips and fields"). Never written on a dark one.
+    if (!dark) out["--ink-" + scope + "-light"] = hex(p.ink);
     for (let r = 0; r < d.roles.length; r++) out["--ink-" + scope + "-" + d.roles[r]] = hex(solved[r]!);
     // Platform marks (3:1, a mark): the palette's colour where it holds, else the ink.
     for (const k in marks) {

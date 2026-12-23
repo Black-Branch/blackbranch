@@ -29,7 +29,7 @@ function harness({ hub = true, ask = true }: { hub?: boolean; ask?: boolean } = 
       asked.push(calls.length);
       return ask ? { ok: true as const, requestedAt: ASKED_AT } : { ok: false as const, error: "the reconciler is off on this install" };
     },
-    retentionCapDays: () => 365,
+    retentionCapDays: () => 365, tiers: () => [],
     log: { log: () => {}, error: () => {} },
   };
   const writes = () => calls.filter((c) => /UPDATE site\.community_spaces/.test(c.sql));

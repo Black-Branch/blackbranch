@@ -17,6 +17,7 @@ import { StoreContent } from "@/app/features/store";
 import { type MenuTab } from "@/app/lib/settingsMenu";
 import { PAGES, PAGE_MIN_W, isPageKey, type PageKey } from "@/app/lib/accountPages";
 import { type CardPage } from "@/app/lib/cardStack";
+import type { SupportOutside } from "@/app/lib/useUserMenuEvents";
 import { currentAvatarVersion, bumpAvatarVersion, patchProfileCardMe } from "@/app/lib/profileCardPrefetch";
 
 // THE account card: one card with internal navigation. The profile card, chat
@@ -49,6 +50,7 @@ export default function AccountCard({
   onClose,
   giftTarget = null,
   supportSections = null,
+  supportOutside = null,
   storeTab = "topup",
   onOpenMod,
   onOpenAdmin,
@@ -65,6 +67,7 @@ export default function AccountCard({
   /** Scoped-open context, set by whichever event opened the page. */
   giftTarget?: string | null;
   supportSections?: SupportSection[] | null;
+  supportOutside?: SupportOutside | null;
   storeTab?: "topup" | "spend" | "history";
   /** Opens the host's ModWindow — the mod panel is a tool window, not a page. */
   onOpenMod: () => void;
@@ -145,6 +148,7 @@ export default function AccountCard({
               onClose={onClose}
               initialGiftRecipient={giftTarget}
               sections={supportSections}
+              outside={supportOutside}
               // AccountCard only ever mounts for a signed-in matrixId — see
               // its own props below.
               signedIn

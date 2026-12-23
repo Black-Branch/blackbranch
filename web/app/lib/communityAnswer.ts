@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { RoleRow } from "./community/desired";
 import type { MemberLadder } from "./memberGroups";
+import { getJson } from "./http.ts";
 
 // The community client's one read of GET /api/community/mods (route: app/lib/community/modsAnswer.ts).
 // Every field is optional on the wire: an older server sent only modIds and keepIds, and a member
@@ -72,8 +73,8 @@ let settled: CommunityAnswer | null = null;
  *  caller asks again. */
 export function fetchCommunityAnswer(): Promise<CommunityAnswer | null> {
   if (!pending) {
-    const p: Promise<CommunityAnswer | null> = fetch("/api/community/mods")
-      .then(async (res) => (res.ok ? parseCommunityAnswer(await res.json()) : null))
+    const p: Promise<CommunityAnswer | null> = getJson<unknown>("/api/community/mods")
+      .then(parseCommunityAnswer)
       .catch(() => null)
       .then((answer) => {
         if (!answer && pending === p) pending = null;

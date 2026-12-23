@@ -296,7 +296,7 @@ export function ThreadPanel({
         // axis to chain out to the outer pager.
         // mx-scroll: its top padding is the head row's hover-bar reach (globals.css) —
         // the root message is this scroller's first row.
-        className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar ${
+        className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar ${
           anchored ? "[overflow-anchor:none]" : "[overflow-anchor:auto]"
         }`}
       >

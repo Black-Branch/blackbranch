@@ -30,6 +30,7 @@ import { awaitPropagation, propagationLine } from "@/app/lib/modPropagation";
 import { moderateEverywhere, type ModAction } from "@/app/lib/matrixModerate";
 import { useSiteMod } from "@/app/lib/useSiteMod";
 import { TimeoutAction } from "@/app/components/TimeoutAction";
+import { Inset } from "@/app/components/chrome";
 import { findDmRoom, roomForSending, NOT_PRIVATE } from "@/app/lib/matrixDm";
 import { useMatrixClient } from "@/app/lib/MatrixClientContext";
 import { getDmRoomIds } from "@/app/lib/matrixRooms";
@@ -348,19 +349,21 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
           </button>
         )}
         {trust === "unverified" && askDm && (
-          <div className="rounded-md bg-surface-2 p-2 text-xs text-body-dim">
-            <p>Verifying opens a direct conversation with {memberName(member)}. Continue?</p>
-            <div className="mt-1.5 flex gap-1.5">
-              <button type="button" disabled={verifyBusy} onClick={() => void verify()}
-                className="flex-1 px-2 py-1 rounded-md text-on-accent font-semibold" style={{ backgroundColor: "var(--accent)" }}>
-                Continue
-              </button>
-              <button type="button" onClick={() => setAskDm(false)}
-                className="flex-1 px-2 py-1 rounded-md hover:bg-surface-3 transition-colors">
-                Cancel
-              </button>
+          <Inset fill>
+            <div className="text-xs text-body-dim">
+              <p>Verifying opens a direct conversation with {memberName(member)}. Continue?</p>
+              <div className="mt-1.5 flex gap-1.5">
+                <button type="button" disabled={verifyBusy} onClick={() => void verify()}
+                  className="flex-1 px-2 py-1 rounded-md text-on-accent font-semibold" style={{ backgroundColor: "var(--accent)" }}>
+                  Continue
+                </button>
+                <button type="button" onClick={() => setAskDm(false)}
+                  className="flex-1 px-2 py-1 rounded-md hover:bg-surface-3 transition-colors">
+                  Cancel
+                </button>
+              </div>
             </div>
-          </div>
+          </Inset>
         )}
         {verifyError && <p role="status" className="text-2xs text-red-300">{verifyError}</p>}
         <button type="button"
@@ -390,7 +393,8 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
               </button>
             )}
             {mayBan && !banned && pending === "ban" && (
-              <div className="flex flex-col gap-1 rounded-md bg-surface-2 p-2 text-2xs text-body-dim">
+              <Inset fill>
+              <div className="flex flex-col gap-1 text-2xs text-body-dim">
                 {/* A site moderator's tool: the site's ceiling decides whose history they may delete. */}
                 {isSiteMod && (
                   <label className="flex flex-col gap-0.5">
@@ -410,6 +414,7 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
                 )}
                 <p data-ban-confirm-text="">{banConfirmText(memberName(member), historyWindow, siteBanApplies && sitePurge)}</p>
               </div>
+              </Inset>
             )}
             {mayBan && !banned && (
               <button type="button" disabled={busy}
@@ -433,7 +438,8 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
               </button>
             )}
             {mayBan && banned && isSiteMod && pending === "history" && (
-              <div className="flex flex-col gap-1 rounded-md bg-surface-2 p-2 text-2xs text-body-dim">
+              <Inset fill>
+              <div className="flex flex-col gap-1 text-2xs text-body-dim">
                 <select aria-label="Delete message history" value={historyWindow}
                   onChange={(e) => setHistoryWindow(e.target.value as HistoryWindow)}
                   className="rounded-md bg-surface-1 border border-edge px-1.5 py-1 text-xs text-body outline-none">
@@ -441,6 +447,7 @@ export function MemberCard({ member, room, x, y, side, color, canMessage, onMess
                 </select>
                 <p data-ban-confirm-text="">{deleteConfirmText(memberName(member), historyWindow === "7d" ? "7d" : "1h")}</p>
               </div>
+              </Inset>
             )}
             {mayBan && banned && isSiteMod && (
               <button type="button" disabled={busy}

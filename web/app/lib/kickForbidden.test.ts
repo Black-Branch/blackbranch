@@ -123,7 +123,7 @@ test("deliveredPlatforms: where the route says the copy landed — the fan-out l
   assert.deepEqual(deliveredPlatforms({ ok: true, failed: [{ platform: "kick", error: "refused" }] }), []);
   assert.deepEqual(deliveredPlatforms(null), []);
   const hook = readFileSync(new URL("./useSendChatMessage.ts", import.meta.url), "utf8");
-  assert.match(hook, /recordDelivered\(deliveredPlatforms\(d\)\);/, "the send hook tells the refusal store what landed");
+  assert.match(hook, /const delivered = deliveredPlatforms\(d\);[\s\S]*recordDelivered\(delivered\);/, "the send hook tells the refusal store what landed");
   assert.match(hook.trimEnd(), /\}$/);
   const input = readFileSync(new URL("../features/chat/ChatInput.tsx", import.meta.url), "utf8");
   // Follow re-picks the platform, so the next line tries it: refusalAction gives a link action
@@ -174,9 +174,11 @@ test("wiring: the Kick sender asks the class rule first, then the status, then B
   assert.match(src, /\/api\/v2\/channels\/\$\{encodeURIComponent\(key\)\}\/users\/\$\{encodeURIComponent\(name\)\}`/, "the sender's standing");
   assert.doesNotMatch(src, /chatroom\?\.followers_mode/, "the stale channel-page boolean is gone from the decision");
   assert.doesNotMatch(src, /console\.error\("\[platformChat:kick\]", res\.status, text\)/, "the body text is no longer logged");
-  // The follow target comes from the install's settings, never a literal channel.
-  assert.match(src, /instanceString\("platform\.kick\.slug"\)/);
-  assert.match(src, /instanceString\("streamer\.displayName"\)/);
+  // The follow target comes from the install's settings, never a literal channel (followTarget.ts).
+  const follow = readFileSync(new URL("./followTarget.ts", import.meta.url), "utf8");
+  assert.match(follow, /instanceString\("platform\.kick\.slug"\)/);
+  assert.match(follow, /instanceString\("streamer\.displayName"\)/);
+  assert.match(src, /return withFollow\(result, followTarget\(platform, target\)\);/);
   // YouTube: an unread /live page with no earlier video is unavailable, not "not live".
   assert.match(src, /if \(!videoId && !pageRes\?\.ok\) \{/);
   assert.match(src, /code: "youtube\.live_page" \}/);

@@ -73,6 +73,8 @@ export function createSupportReversals(deps: {
     if (!invId) return null;
     const inv = await deps.stripe().invoices.retrieve(invId);
     if (inv.billing_reason === "subscription_cycle") return { kind: "sub", spendId: `renewal:${inv.id}`, gross: inv.amount_paid ?? null };
+    // A move up's prorated charge (subRenewal.ts kind "change").
+    if (inv.billing_reason === "subscription_update") return { kind: "sub", spendId: `change:${inv.id}`, gross: inv.amount_paid ?? null };
     const sub = idOf(inv.parent?.subscription_details?.subscription as string | { id: string } | null | undefined);
     if (inv.billing_reason === "subscription_create" && sub) return { kind: "sub", spendId: `sub:${sub}`, gross: inv.amount_paid ?? null };
     return null;

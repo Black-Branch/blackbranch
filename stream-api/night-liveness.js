@@ -62,35 +62,10 @@
 // (`lastLiveMs`) at or after it — and is inert before that. A new night (a new
 // `startedAtMs`) disarms; the previous night's proof does not carry over.
 //
-// ── Across a restart: the gap since the last proof of life ────────────────
-// A running night counts the time stream-api was down (timer.js init): a
-// deploy restart must not move the night's end. Viewer snapshots, the proof the
-// stream is on the air, reach the database ONLY through stream-api's own
-// POST /viewer-snapshot (lifecycle.js; stream-ingest's poller posts one a
-// minute while live, with no database access, no queue and no retry). So while
-// stream-api is down no proof is written, and the newest proof at a load is the
-// last one this service took before it stopped (`lastProofBefore`, read for the
-// running night only: at or after its start). The rule:
-//   • a gap of up to 10 minutes since that proof stands (lifecycle.js
-//     HEARTBEAT_MS, the window a stream counts as live by): a restart or a
-//     crash while live does not move the night's end.
-//   • a longer gap is given back from the last proof (timer.settleDowntime):
-//     nobody could pay and nothing was shown for that time. The clock keeps
-//     running; if the stream is still down the ordinary debounce below pauses
-//     it, and only the time since the load can come back then (timer.js
-//     restarts the stretch at the load). A machine off for hours: those hours
-//     are given back. A stream that stayed live through a long stream-api
-//     outage is given back too: nothing here can tell it from a dark one.
-//   • no proof inside the night (the arming rule below): nothing to give back,
-//     exactly as while stream-api runs. The known edge: a night whose stream-api
-//     died within its first minute, before the first snapshot, has no proof, so
-//     the whole outage stays counted; if the stream is live again at the
-//     restart, the ordinary debounce never pauses it either: those hours stay
-//     spent. Rare (it needs a stop inside a night's first minute) and kept.
-//   • the proof unreadable: nothing is decided, and the watchdog does nothing
-//     else until it can read it (a refund from the ordinary path first would
-//     pay the same stretch twice). The timer holds its outputs meanwhile, for a
-//     bounded wait (timer.js OUTPUT_HOLD_MS), then shows the clock as loaded.
+// ── Across a restart ─────────────────────────────────────────────────────
+// After a restart the ordinary path below does the work. A stream that is off
+// the air is paused after the debounce and given back from the last proof of
+// life, bounded by the saved stretch start (timer.js `runningSinceMs`).
 //
 // ── The fail-safe ────────────────────────────────────────────────────────
 // `getLive()` reads the database. A database that is unreachable is NOT
@@ -109,27 +84,9 @@
 // live, and stream-api writes it as a `stream.viewer_snapshots` row; the arming
 // rule in tick() reads that anchor with this much slack.
 const SNAPSHOT_GRANULARITY_MS = 90_000;
-const { HEARTBEAT_MS } = require('./lifecycle');
-
-/**
- * The proof of life across a restart (module header): the newest viewer snapshot recorded at or
- * before `toMs` and at or after `sinceMs` (the night's start), as ms; null when there is none.
- * Time-bounded, not stream-bounded: every snapshot inside the night is proof the stream was on
- * the air during it, whichever session wrote it.
- */
-function proofReader(pool) {
-  return async (toMs, sinceMs) => {
-    const r = await pool.query(
-      `SELECT MAX(recorded_at) AS at FROM stream.viewer_snapshots
-        WHERE recorded_at <= $1 AND recorded_at >= $2`,
-      [new Date(toMs), new Date(sinceMs)]);
-    const at = r.rows[0]?.at;
-    return at ? new Date(at).getTime() : null;
-  };
-}
 
 function createNightLiveness({
-  timer, getLive, lastProofBefore = async () => null,
+  timer, getLive,
   intervalMs = 30_000, debounceMs = 120_000, nowFn = Date.now,
 } = {}) {
   let handle = null;
@@ -172,56 +129,7 @@ function createNightLiveness({
     }
   }
 
-  // One settle at a time: the boot's call (index.js) and a tick can overlap.
-  let settling = null;
-  /**
-   * Check the time a running night counted while stream-api was down against
-   * the proof the stream was on the air (module header). Returns true once
-   * there is nothing left to settle.
-   */
-  function settleDowntime() {
-    if (!timer.downtime()) return Promise.resolve(true);
-    if (!settling) {
-      settling = (async () => {
-        const d = timer.downtime();
-        if (!d) return;
-        const startedAtMs = timer.snapshot().night.startedAtMs ?? null;
-        const downSec = Math.round((d.toMs - d.fromMs) / 1000);
-        if (startedAtMs == null) { // only a hand-edited row: disarmed, as in tick()
-          timer.settleDowntime(null);
-          console.log(`[night-liveness] the ${downSec}s stream-api was down count: the night has no start to read proof from`);
-          return;
-        }
-        let proofMs;
-        try {
-          const p = await lastProofBefore(d.toMs, startedAtMs);
-          proofMs = p == null ? null : Number(p);
-          if (proofMs != null && !Number.isFinite(proofMs)) throw new Error('an invalid result');
-        } catch (e) {
-          console.warn(`[night-liveness] proof of life for the time stream-api was down: ${e.message} — holding, retrying on the next poll`);
-          return;
-        }
-        if (!timer.downtime()) return; // ended or replaced while the read was out
-        // This night's proof only (the reader is bounded by the start; checked again here, so a
-        // reader that ignores the bound cannot arm the check on a previous stream's snapshot).
-        const armed = proofMs != null && proofMs >= startedAtMs;
-        if (!armed || d.toMs - proofMs <= HEARTBEAT_MS) {
-          timer.settleDowntime(null);
-          console.log(`[night-liveness] the ${downSec}s stream-api was down count: ` +
-            (armed ? 'the stream was on the air up to the restart' : 'the stream has not been live during this night'));
-          return;
-        }
-        const before = timer.snapshot().night.elapsedSec;
-        timer.settleDowntime(proofMs);
-        console.log(`[night-liveness] no proof the stream was on the air for the last ${Math.round((d.toMs - proofMs) / 1000)}s ` +
-          `before the restart: gave back ${before - timer.snapshot().night.elapsedSec}s`);
-      })().finally(() => { settling = null; });
-    }
-    return settling.then(() => !timer.downtime());
-  }
-
   async function tick() {
-    if (!(await settleDowntime())) return;
     const before = timer.snapshot();
     if (!before.night.active) {
       // Nothing to protect. Also clears state scoped to "this night". (The
@@ -376,9 +284,9 @@ function createNightLiveness({
   }
 
   return {
-    start, stop, settleDowntime,
+    start, stop,
     __test: { tick },
   };
 }
 
-module.exports = { createNightLiveness, proofReader };
+module.exports = { createNightLiveness };

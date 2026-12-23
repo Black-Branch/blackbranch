@@ -7,13 +7,14 @@ import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
 import EmptyState from "@/app/components/EmptyState";
-import { Chips } from "@/app/components/chrome";
+import { Card, Chips, Notice, Tile } from "@/app/components/chrome";
 import { platformLabel } from "@/app/lib/platforms";
 import { formatPrice, SITE_CURRENCY } from "@/app/lib/moneyFormat";
 import { siteName } from "@/app/lib/siteName";
 import type { PaymentRow } from "@/app/lib/paymentHistory";
 import type { OwedRow, CreditState } from "@/app/lib/ledgerCredits";
-import { card, h2, btn, timeAgo } from "../shared";
+import type { UnmatchedPayment } from "@/app/lib/unmatchedPayments";
+import { btn, timeAgo } from "../shared";
 import { StateLabel } from "@/app/components/SettingRows";
 
 // The stored outcome codes, in the words a reader uses (the codes stay the filter's values).
@@ -21,6 +22,7 @@ const OUTCOMES = [
   { key: "received", label: "Received" },
   { key: "failed", label: "Failed" }, { key: "refunded", label: "Refunded" }, { key: "refund_updated", label: "Refund changed" },
   { key: "dispute_opened", label: "Dispute opened" }, { key: "dispute_closed", label: "Dispute closed" }, { key: "renewal_failed", label: "Renewal failed" },
+  { key: "unmatched", label: "No account" },
 ] as const;
 const FILTERS = [{ key: "all", label: "All" }, ...OUTCOMES] as const;
 // A refused credit an admin settled by hand (task 108): a row of the history, not a filter of its own.
@@ -32,7 +34,8 @@ const sourceWord = (s: string) => (s === "" ? "every source" : s === "site" ? si
 const money = (cents: number | null, currency: string | null) =>
   cents == null ? "—" : formatPrice(cents, (currency || SITE_CURRENCY).toLowerCase(), "minor");
 
-type Reply = { rows: PaymentRow[]; nextBefore: string | null; last30: { count: number; cents: number } | null; owed?: OwedRow[] };
+type Reply = { rows: PaymentRow[]; nextBefore: string | null; last30: { count: number; cents: number } | null; owed?: OwedRow[]; unmatched?: UnmatchedPayment[] };
+const PROVIDER_WORD: Record<string, string> = { stripe: "Stripe", paypal: "PayPal" };
 
 // A payment the site recorded whose support-ledger credit the stream server has not taken yet
 // (ledgerCredits.ts): what it is, and where it stands, as a state label (task 104). Only a refused
@@ -70,6 +73,7 @@ export default function PaymentsSection({ onSetup }: { onSetup?: () => void }) {
   const [next, setNext] = useState<string | null>(null);
   const [last30, setLast30] = useState<Reply["last30"]>(null);
   const [owed, setOwed] = useState<OwedRow[]>([]);
+  const [unmatched, setUnmatched] = useState<UnmatchedPayment[]>([]);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,7 +92,7 @@ export default function PaymentsSection({ onSetup }: { onSetup?: () => void }) {
     return `/api/mod/payments${qs.size ? `?${qs}` : ""}`;
   }, [outcome, source]);
   useEffect(() => {
-    getJson<Reply>(url()).then((d) => { setRows(d.rows); setNext(d.nextBefore); setLast30(d.last30); setOwed(d.owed ?? []); }).catch(() => setRows([]));
+    getJson<Reply>(url()).then((d) => { setRows(d.rows); setNext(d.nextBefore); setLast30(d.last30); setOwed(d.owed ?? []); setUnmatched(d.unmatched ?? []); }).catch(() => setRows([]));
   }, [url, reload]);
   async function act(o: OwedRow, action: "resend" | "settle") {
     if (acting) return;
@@ -115,45 +119,64 @@ export default function PaymentsSection({ onSetup }: { onSetup?: () => void }) {
   const receivedCents = received.reduce((a, r) => a + (r.amount ?? 0), 0);
 
   return (
-    <section className={card}>
-      <h2 className={h2} data-repeats-place="">Payment history</h2>
+    <Card title="Payment history" data-repeats-place="">
       {box.length > 0 && (
-        <div className="mt-2 mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" data-owed>
-          <p className="text-body">
-            Owed to the support bar: {owed.length}
-          </p>
-          <ul className="mt-2 space-y-1.5">
-            {box.map((o) => {
-              const listed = owed.find((x) => x.spendId === o.spendId);
-              // Listed now: its live state (a second refusal included); gone from the list: how it ended.
-              const label = listed ? owedState(listed) : done[o.spendId] ?? owedState(o);
-              return (
-                <li key={o.spendId} className="text-xs text-secondary" data-owed-state={listed?.state ?? "done"}>
-                  <span className="text-body">{money(o.amountCents, o.currency)}</span>
-                  <span> · {KIND_WORD[o.kind] ?? o.kind}</span>
-                  <span title={new Date(o.since).toLocaleString()}> · since {timeAgo(o.since)}</span>
-                  <span className="ml-1.5 inline-flex align-middle"><StateLabel tone={label.tone}>{label.words}</StateLabel></span>
-                  <span className="block font-mono text-2xs text-muted break-all">{o.spendId}</span>
-                  {listed?.state === "refused" && (
-                    <span className="mt-1.5 flex flex-wrap gap-2" data-owed-actions="">
-                      {confirming === listed.spendId ? (
-                        <>
-                          <button type="button" ref={focusConfirm} className={`${btn} border-amber-500/50 text-amber-300`} disabled={acting !== null}
-                            onClick={() => { setConfirming(null); void act(listed, "settle"); }}>Confirm — settled by hand</button>
-                          <button type="button" className={btn} disabled={acting !== null} onClick={() => setConfirming(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <>
-                          <button type="button" className={btn} disabled={acting !== null} onClick={() => void act(listed, "resend")}>Send again</button>
-                          <button type="button" className={btn} disabled={acting !== null} onClick={() => setConfirming(listed.spendId)}>Settled by hand</button>
-                        </>
-                      )}
-                    </span>
-                  )}
+        <div className="mt-2 mb-3 text-sm">
+          <Notice tone="warn" data-owed>
+            <p className="text-body">
+              Owed to the support bar: {owed.length}
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {box.map((o) => {
+                const listed = owed.find((x) => x.spendId === o.spendId);
+                // Listed now: its live state (a second refusal included); gone from the list: how it ended.
+                const label = listed ? owedState(listed) : done[o.spendId] ?? owedState(o);
+                return (
+                  <li key={o.spendId} className="text-xs text-secondary" data-owed-state={listed?.state ?? "done"}>
+                    <span className="text-body">{money(o.amountCents, o.currency)}</span>
+                    <span> · {KIND_WORD[o.kind] ?? o.kind}</span>
+                    <span title={new Date(o.since).toLocaleString()}> · since {timeAgo(o.since)}</span>
+                    <span className="ml-1.5 inline-flex align-middle"><StateLabel tone={label.tone}>{label.words}</StateLabel></span>
+                    <span className="block font-mono text-2xs text-muted break-all">{o.spendId}</span>
+                    {listed?.state === "refused" && (
+                      <span className="mt-1.5 flex flex-wrap gap-2" data-owed-actions="">
+                        {confirming === listed.spendId ? (
+                          <>
+                            <button type="button" ref={focusConfirm} className={`${btn} border-amber-500/50 text-amber-300`} disabled={acting !== null}
+                              onClick={() => { setConfirming(null); void act(listed, "settle"); }}>Confirm — settled by hand</button>
+                            <button type="button" className={btn} disabled={acting !== null} onClick={() => setConfirming(null)}>Cancel</button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className={btn} disabled={acting !== null} onClick={() => void act(listed, "resend")}>Send again</button>
+                            <button type="button" className={btn} disabled={acting !== null} onClick={() => setConfirming(listed.spendId)}>Settled by hand</button>
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Notice>
+        </div>
+      )}
+      {unmatched.length > 0 && (
+        <div className="mt-2 mb-3 text-sm">
+          <Notice tone="bad" data-unmatched>
+            <p className="text-body">Paid, no account: {unmatched.length}</p>
+            <ul className="mt-2 space-y-1.5">
+              {unmatched.map((u) => (
+                <li key={`${u.provider}:${u.paymentId}`} className="text-xs text-secondary" data-unmatched-payment={u.paymentId}>
+                  <span className="text-body">{money(u.amountCents, u.currency)}</span>
+                  <span> · {PROVIDER_WORD[u.provider] ?? u.provider}</span>
+                  <span title={new Date(u.paidAt).toLocaleString()}> · {timeAgo(u.paidAt)}</span>
+                  {u.email && <span className="break-all"> · {u.email}</span>}
+                  <span className="block font-mono text-2xs text-muted break-all">{u.paymentId}</span>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </Notice>
         </div>
       )}
       <div className="mt-2 mb-2 -mx-2">
@@ -180,13 +203,13 @@ export default function PaymentsSection({ onSetup }: { onSetup?: () => void }) {
         <EmptyState>
           {outcome ? `No payment is marked “${outcomeWord(outcome)}”${source ? ` from ${sourceWord(source)}` : ""}.`
             : "No payments yet."}
-          {onSetup && !outcome && <> <button type="button" className="underline hover:text-strong" onClick={onSetup}>Set up payments (Payments → Connections)</button></>}
+          {onSetup && !outcome && <> <button type="button" className="underline hover:text-strong" onClick={onSetup}>Set up payments (Payments → Stripe)</button></>}
         </EmptyState>
       ) : (
         <>
           <ul className="space-y-2">
             {rows.map((r) => (
-              <li key={r.key} className="rounded-lg border border-edge p-3 text-sm" data-outcome={r.outcome}>
+              <Tile as="li" key={r.key} data-outcome={r.outcome}>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                   <span className={`rounded px-1.5 py-0.5 ${r.outcome === "received" ? "bg-emerald-500/15 text-emerald-300" : "bg-surface-2 text-body-dim"}`}>{outcomeWord(r.outcome)}</span>
                   <span className="text-body">{money(r.amount, r.currency)}{r.points ? " in points" : ""}</span>
@@ -196,13 +219,13 @@ export default function PaymentsSection({ onSetup }: { onSetup?: () => void }) {
                   <span title={new Date(r.time).toLocaleString()}>· {timeAgo(r.time)}</span>
                   {r.link && <a href={r.link} target="_blank" rel="noopener" className="ml-auto text-accent hover:underline">Stripe ↗</a>}
                 </div>
-                {r.reasonText && <p className="mt-1.5 text-body-dim">{r.reasonText}</p>}
-              </li>
+                {r.reasonText && <p className="mt-1.5 text-sm text-body-dim">{r.reasonText}</p>}
+              </Tile>
             ))}
           </ul>
           {next && <button type="button" className={`${btn} mt-3`} disabled={busy} onClick={() => void older()}>Show older</button>}
         </>
       )}
-    </section>
+    </Card>
   );
 }

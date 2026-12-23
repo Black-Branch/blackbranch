@@ -228,7 +228,7 @@ test('stream-side account erase against real Postgres', async (t) => {
   await t.test('the route is behind the bearer secret, never IP trust', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'account-erase.js'), 'utf8');
     assert.match(src, /app\.post\('\/account\/erase', requireSecret, wrap/);
-    assert.match(src, /module\.exports = \{ createAccountErase, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL \};\s*$/, 'vacuity: the file was read to its end');
+    assert.match(src, /module\.exports = \{ createAccountErase, ERASE_DECLARATION, ERASED_NAME, ERASED_CANONICAL, RESTRICTION_UPSERT_SQL, restrictionEnd, deleteStreamUsers, DELETION_IN_FLIGHT_SQL \};\s*$/, 'vacuity: the file was read to its end');
   });
 
   // A TIMEOUT's restriction ends when the timeout does; a case with its evidence (A3-06): web's end,

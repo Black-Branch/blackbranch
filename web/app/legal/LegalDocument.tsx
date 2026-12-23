@@ -76,6 +76,7 @@ function aiFeatureList(ai: LegalFacts["ai"], botName: string | null): string[] {
     ...(ai.automod ? ["automod, which checks chat messages and holds or flags risky ones for a moderator — it never removes anything by itself"] : []),
     ...(ai.memory ? ["memory, so the AI can recall earlier chat"] : []),
     ...(ai.plugin && !ai.bot ? ["further AI features of this install's own"] : []),
+    ...(ai.captions ? ["translation of the live subtitles into the language a viewer picks"] : []),
   ];
 }
 
@@ -305,7 +306,9 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             {` ${linkPlatforms}`}, we store the platform identifier and display name to link
             your identities, and the sign-in tokens that platform gives us, stored encrypted, so the
             site can act for you there (such as posting the messages you send) — never your
-            password. Unlinking the account deletes its tokens. {LINKING_IS_PRIVATE} {POSTING_IS_SEPARATE}{" "}
+            password. Unlinking the account deletes its tokens. If a subscription to our channel on
+            a linked platform counts here, we also keep its level and when it ends, until you unlink
+            the account or delete yours. {LINKING_IS_PRIVATE} {POSTING_IS_SEPARATE}{" "}
             The link is private by default: other people see each of your accounts under its own name and
             are not told they belong to the same person, and public chat and profiles carry a
             separate id for each platform. A message you send from {SITE_NAME} to a platform
@@ -313,12 +316,21 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             if you turn that on under Linked accounts. Moderators can see which accounts are
             linked, to moderate the chat. Unlinking an account, or turning the profile switch
             off, hides it again.
+            {facts.twitch && " When you send a message to Twitch, your browser usually posts it to Twitch itself, using your Twitch link's access token, which the site hands to it and which expires within hours, so Twitch sees your IP address."}
           </li>
           <li>
             <B>Chat &amp; activity:</B> messages you
             send in {SITE_NAME} chat, messages aggregated from connected public platform
             chats, reactions, votes, and moderation events.
           </li>
+          {facts.transcripts && (
+            <li>
+              <B>What is said on stream:</B> after a stream, we keep a transcript of what was said on it,
+              including by guests and videos heard on it, with the time each line was said. It puts
+              subtitles on the stream&apos;s recordings and lets anyone search what was said in a past
+              stream. It is kept with the stream&apos;s record.
+            </li>
+          )}
           <li>
             <B>Notifications:</B> if you turn on notifications on a device, we store the address
             your browser&apos;s push service gave that device, the keys that encrypt messages to it,
@@ -467,12 +479,27 @@ export function LegalDocument({ facts }: { facts: LegalFacts }) {
             <li>
               <B>{providerNames ?? "The AI service"}</B> — the chat messages the AI features work
               on are sent there to be processed;
+              {ai.captions && " what is said on the stream, including by guests heard on it, is sent there as subtitle text to be translated, and neither the live subtitles nor their translations are kept; after the stream, its kept transcript is sent there to be made easier to read and translated, and what comes back is kept with it;"}
             </li>
           )}
           {facts.cloudflare && (
             <li>
               <B>Cloudflare</B> — every request to {SITE_NAME} passes through Cloudflare’s
               network on its way to us, so Cloudflare sees your IP address and the pages you open;
+            </li>
+          )}
+          {facts.giphy.shown && (
+            <li>
+              <B>GIPHY</B> — GIFs shown in chat load from GIPHY’s servers, so GIPHY sees your IP
+              address when your browser fetches one (turn Show GIFs off in your settings to stop
+              that){facts.giphy.search ? "; what you type in the GIF picker’s search is sent to GIPHY too" : ""};
+            </li>
+          )}
+          {facts.klipy.shown && (
+            <li>
+              <B>KLIPY</B> — GIFs picked in the GIF picker load from KLIPY’s servers, so KLIPY sees your
+              IP address when your browser fetches one (turn Show GIFs off in your settings to stop
+              that){facts.klipy.search ? "; what you type in the GIF picker’s search is sent to KLIPY too" : ""};
             </li>
           )}
           <li>

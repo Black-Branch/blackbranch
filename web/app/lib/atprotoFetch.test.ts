@@ -152,7 +152,7 @@ test("a Request with no redirect mode (how the OAuth client's DPoP wrapper calls
 
 test("an OAuth client built the way atprotoClient.ts builds it uses the wrapped fetch, not globalThis.fetch", async () => {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  // The key as the site imports its own (atprotoClient.ts parses ATPROTO_PRIVATE_JWK into a plain object).
+  // The key as the site imports its own (atprotoClientKey.ts gives a plain object).
   const jwk: unknown = JSON.parse(JSON.stringify({ ...privateKey.export({ format: "jwk" }), kid: "key1" }));
   const key = await JoseKey.fromImportable(jwk as Parameters<typeof JoseKey.fromImportable>[0], "key1");
   const store = <V,>() => {

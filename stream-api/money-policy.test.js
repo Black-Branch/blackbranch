@@ -87,7 +87,7 @@ function harness({ poolQuery, ttsEnabled = true, supportBar, broadcast, fireStre
     },
     supportBar: supportBar || { add: (usd, who) => { log('supportBar.add', { usd, who }); return { deltaSeconds: 7 }; }, reset: () => {} },
     timer: { reset() {}, adjust() { return 0; }, set() { return 0; }, control() { return true; }, setConfig() { return { usdPerHour: 0, fillUsd: 0 }; } },
-    tts: { speak: (t) => log('tts.speak', { t }) },
+    tts: { speak: (t) => log('tts.speak', { t }), speakPaid: async (t) => { log('tts.speakPaid', { t }); return true; } },
     sounds: { play: async (id) => { log('sounds.play', { id }); return true; }, manifest: () => ({}) },
     cleanForTTS: (t) => t,
     persistEventCard: async () => { log('persist', {}); return 999; },
@@ -175,7 +175,7 @@ test('sinks move NOTHING: tts_msg / sound / highlight never touch bar, ledger, o
 test('paid TTS that cannot run is refused so the web route refunds — no card, no credit', async () => {
   const h = harness({ ttsEnabled: false });
   const res = await h.post({ kind: 'tts_msg', username: 'T', message: 'say this', coins: 100 });
-  assert.deepEqual(res.body, { ok: false, spoken: false });
+  assert.deepEqual(res.body, { ok: false, spoken: false, reason: 'voice', detail: 'off' });
   assert.ok(!h.calls.some((c) => c.fn === 'persist'), 'a card was posted for an effect that never ran');
 });
 

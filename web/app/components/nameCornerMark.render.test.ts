@@ -61,10 +61,9 @@ test("the message surfaces use the corner form, with nothing between the name an
   assert.match(read("./messageRowParts.tsx"), /\{a\.fromDiscord && <NameMark platform="discord" corner \/>\}/, "an emote line's mark");
   const forum = read("./forum/ForumMessage.tsx");
   assert.match(forum, /<span className="flex min-w-0 items-baseline">[\s\S]{0,400}<NickName name=\{label\} matrixId=\{personId\} \/>\s*<\/span>\s*\{fromDiscord && <NameMark platform="discord" corner \/>\}\s*<\/span>/, "a forum post's mark");
-  // No surface states its own corner numbers: the clock and the pronoun read the one rule.
-  for (const f of ["./PronounMark.tsx", "./SponsorClockBadge.tsx", "./PlatformIcon.tsx"]) {
+  // No surface states its own corner numbers: they read the one rule.
+  for (const f of ["./PronounMark.tsx", "./PlatformIcon.tsx"]) {
     assert.doesNotMatch(read(f), /"0\.45em"|"0\.12em"/, `${f} restates the corner rule`);
   }
-  assert.match(read("./SponsorClockBadge.tsx"), /verticalAlign: NAME_CORNER\.lift,\s*marginLeft: NAME_CORNER\.gap,/);
   assert.match(forum, /\}\s*$/, "vacuity anchor: ForumMessage.tsx read to its end");
 });

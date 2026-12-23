@@ -84,7 +84,8 @@ const TWITCH_DROP: Record<string, string> = {
   msg_verified_email: NEEDS_VERIFIED_EMAIL,
   msg_requires_verified_phone_number: NEEDS_VERIFIED_PHONE,
   msg_channel_suspended: CHANNEL_SUSPENDED,
-  msg_rejected: "held by AutoMod",
+  // No phrase for `msg_rejected`: Twitch's reference gives it as "could not be sent, see message for
+  // details", not an AutoMod hold (that is `automod_held`). Twitch's own sentence is shown instead.
   msg_rejected_mandatory: "blocked term",
   automod_held: "held by AutoMod",
 };
@@ -119,7 +120,8 @@ function tidy(text: unknown): string | undefined {
 type SendOutcome = { sent: true; id?: string } | { sent: false; reason?: string };
 
 /** Helix answers 200 with `is_sent: false` for a message it dropped (AutoMod,
- *  followers-only, duplicate…). That is a refusal, not a success. */
+ *  followers-only, duplicate…). That is a refusal, not a success.
+ *  @test-only a piece of twitchAnswer (its one caller), whose drop phrases are tested on their own. */
 export function twitchSendOutcome(body: unknown): SendOutcome {
   const row = (body as { data?: { message_id?: string; is_sent?: boolean; drop_reason?: { code?: string; message?: string } | null }[] } | null)?.data?.[0];
   if (row?.is_sent === false) {
@@ -147,13 +149,56 @@ const TWITCH_DROP_CODES: ReadonlySet<string> = new Set([
 /** Twitch's drop code (`drop_reason.code`) on a dropped message, for the operator's log
  *  (copyFailureLog.ts) — never the message text beside it, which can name people. A documented
  *  code as Twitch sent it; any other value is "unknown". Undefined when nothing was dropped or no
- *  code came. */
+ *  code came.
+ *  @test-only a piece of twitchAnswer (its one caller), whose allowlist is tested on its own. */
 export function twitchDropCode(body: unknown): string | undefined {
   const row = (body as { data?: { is_sent?: boolean; drop_reason?: { code?: unknown } | null }[] } | null)?.data?.[0];
   if (row?.is_sent !== false) return undefined;
   const code = row.drop_reason?.code;
   if (code == null) return undefined;
   return typeof code === "string" && TWITCH_DROP_CODES.has(code) ? code : "unknown";
+}
+
+/** An answer body as JSON, or null when it is not JSON (then it carries no words to show). */
+function parseJson(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** Helix Send Chat Message's answer, as the route reports a platform send. */
+export type TwitchAnswer =
+  | { ok: true; platformMsgId?: string }
+  | { ok: false; error: "refused"; reason?: string; dropCode?: string; httpStatus?: number; follow?: FollowTarget }
+  | { ok: false; error: "send_failed" }
+  | ({ ok: false } & Unavailable);
+
+/** THE rule for a followers-only refusal's Follow button, on every route a copy takes: the
+ *  server's send (platformChat.ts sendToPlatform) and the browser's (twitchCopy.ts), with the
+ *  target the server worked out (followTarget.ts). Any other answer is returned as it is. */
+export function withFollow<R extends { ok: boolean; error?: string; reason?: string }>(r: R, follow: FollowTarget | null | undefined): R {
+  return !r.ok && r.error === "refused" && r.reason === FOLLOWERS_ONLY && follow ? { ...r, follow } : r;
+}
+
+/**
+ * Helix Send Chat Message's answer, judged ONE way wherever the call was made: by the server
+ * (platformChat.ts) or by the sender's own browser (twitchCopy.ts). A 4xx in Twitch's own words is
+ * Twitch declining the message; a 429/5xx without words is Twitch, not the viewer; a 200 is not
+ * delivery (`is_sent: false` with a drop_reason). Any other answer, a 401 included, is a failure of
+ * this one line (`send_failed`, transient): it never marks the link as needing a reconnect.
+ */
+export function twitchAnswer(status: number, text: string): TwitchAnswer {
+  const body = parseJson(text);
+  if (status < 200 || status >= 300) {
+    const refusal = refusalByClass(status, body);
+    if (refusal) return { ok: false, error: "refused", reason: refusal.reason, httpStatus: status };
+    const down = httpUnavailable("twitch", status);
+    if (down) return { ok: false, ...down };
+    return { ok: false, error: "send_failed" };
+  }
+  const outcome = twitchSendOutcome(body);
+  // The drop code goes to the operator's log only (copyFailureLog.ts); failureOf never passes it on.
+  const dropCode = twitchDropCode(body);
+  if (!outcome.sent) return { ok: false, error: "refused", ...(outcome.reason ? { reason: outcome.reason } : {}), ...(dropCode ? { dropCode } : {}) };
+  return { ok: true, ...(outcome.id ? { platformMsgId: outcome.id } : {}) };
 }
 
 /** The platform's own words in an answer body, made safe to show, or null when it
@@ -349,6 +394,15 @@ export function thrownFailure(err: unknown, now: number = Date.now(), log: Pick<
     return { error: UNAVAILABLE, reason: "internal", code: "type_error" };
   }
   return { error: UNAVAILABLE, reason: "internal", code: "exception" };
+}
+
+/** A call from the sender's BROWSER that threw: our own abort, or the network (a refused
+ *  connection, a blocked request; a browser's fetch names no cause). Nothing of ours runs inside
+ *  that fetch, so it is never `internal`. */
+export function fetchRejection(err: unknown): Unavailable {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "TimeoutError" || name === "AbortError") return { error: UNAVAILABLE, reason: "timeout", code: "timeout" };
+  return { error: UNAVAILABLE, reason: "upstream", code: "network" };
 }
 
 /** A platform sender's failure as the route reports it — never its provider `code`. */

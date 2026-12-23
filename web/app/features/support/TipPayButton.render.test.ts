@@ -120,7 +120,7 @@ test("with a paypalClientId, the ▾ lists Card and PayPal; Venmo only once the 
   assert.equal(submitButton(m.host).textContent, "Tip $5", "the card-path label must not claim it is card-only");
   const toggle = toggleButton(m.host);
   assert.ok(toggle, "the ▾ must render when paypalClientId is set");
-  assert.ok(toggle!.className.includes("bg-emerald-500"), "with Card chosen the ▾ must match the emerald button");
+  assert.ok(toggle!.className.includes("bg-strong") && submitButton(m.host).className.includes("bg-strong"), "with Card chosen the ▾ must match the primary button");
   act(() => { toggle!.click(); });
 
   let items = menuItems(m.host);
@@ -162,7 +162,7 @@ test("a remembered \"paypal\" preference preselects PayPal, not Card, on mount",
   assert.ok(!submitButton(m.host), "the Card submit button must not render while paypal is selected");
   // The ▾ wears the colour of the button beside it.
   const cls = toggleButton(m.host)!.className;
-  assert.ok(cls.includes("bg-paypal") && !cls.includes("bg-emerald-500"), `the ▾ must be PayPal gold beside the PayPal button, got: ${cls}`);
+  assert.ok(cls.includes("bg-paypal") && !cls.includes("bg-strong"), `the ▾ must be PayPal gold beside the PayPal button, got: ${cls}`);
   m.unmount();
 });
 

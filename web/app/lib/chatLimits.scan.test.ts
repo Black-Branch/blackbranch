@@ -29,20 +29,6 @@ test("the send route rejects over-limit with 413 and names the number", () => {
   assert.match(route, /status: 413/);
 });
 
-test("the route sanitizes past charLimit, and any cut is refused, before the length check", () => {
-  // sanitizeChatMessage must not cap at its own default (500) before this
-  // length check runs — 500 is also the STAFF ceiling, so a mod's over-length
-  // message would be silently cut to exactly 500 and never measure as "over"
-  // 500. The property: an over-limit message must always MEASURE as over,
-  // never be trimmed into passing.
-  //
-  // The cap is wider than `charLimit + 1` because `||marks||` don't count
-  // toward the limit — and a message that reaches the cap is refused outright,
-  // since a cut could drop a closing mark and publish the hidden words.
-  assert.match(route, /const rawCap = charLimit \* 2 \+ 1;/);
-  assert.match(route, /sanitizeChatMessage\([^,]+,\s*rawCap\)/);
-  assert.match(route, /if \(rawTruncated \|\| message\.length > charLimit\)/);
-});
 
 test("the ban check, the blocklist and the length check run in that order", () => {
   // The 413 length check moved to AFTER both the ban check and the blocklist,

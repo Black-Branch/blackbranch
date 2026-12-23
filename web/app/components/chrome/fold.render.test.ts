@@ -59,9 +59,10 @@ test("every one-off fold is the one fold: <details> is left only where the brief
   };
   walk(join(web, "app"));
   // The sign-in page works before the script loads (a <details> opens without it); the Admin
-  // Panel's setting rows (KeyCards, its row Details fold in parts.tsx) are task 88's.
-  assert.deepEqual(left.sort(), ["app/(main)/auth/signin/SignInForm.tsx", "app/features/instance/KeyCards.tsx", "app/features/instance/parts.tsx"]);
-  for (const f of ["components/SetupStepGuide.tsx", "components/NotificationsPerson.tsx", "features/instance/DiscordImportStep.tsx",
+  // Panel's row Details fold (parts.tsx) is task 88's; Card's as="details" is the one folded card
+  // (KeyCards' data-folded-card).
+  assert.deepEqual(left.sort(), ["app/(main)/auth/signin/SignInForm.tsx", "app/components/chrome/Card.tsx", "app/features/instance/parts.tsx"]);
+  for (const f of ["components/NotificationsPerson.tsx", "features/instance/DiscordImportStep.tsx",
     "features/instance/SetupGuides.tsx", "features/instance/WebhooksPanel.tsx", "features/moderation/sections/SupportSection.tsx",
     "features/moderation/sections/WordListSection.tsx", "features/stream/StreamInfoCard.tsx", "features/stream/StreamPlatforms.tsx"])
     assert.match(stripComments(read(`app/${f}`)), /<Fold\b/, f);

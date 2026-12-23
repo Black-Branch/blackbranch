@@ -722,10 +722,10 @@ export function createForumReader({
       const changesWhatIsAForum = (r: SyncRoom) => r.timeline?.limited === true
         || (r.timeline?.events ?? []).some((e) => typeof e?.state_key === "string" && typeof e.type === "string" && FORUM_STATE.has(e.type));
       const before = new Set((await roomsCache.get()).map((r) => r.roomId));
-      if (since && (left.length > 0 || joined.some(([, r]) => changesWhatIsAForum(r)))) dropForums();
+      if (left.length > 0 || joined.some(([, r]) => changesWhatIsAForum(r))) dropForums();
       const after = new Set((await roomsCache.get()).map((r) => r.roomId));
       const touched = [...joined.filter(([, r]) => (r.timeline?.events?.length ?? 0) > 0).map(([id]) => id), ...left];
-      const rooms = since ? [...new Set(touched)].filter((id) => before.has(id) || after.has(id)) : [];
+      const rooms = [...new Set(touched)].filter((id) => before.has(id) || after.has(id));
       for (const id of rooms) {
         snapshots.get(id)?.invalidate();
         for (const k of threads.keys()) if (k.startsWith(`${id}\u0000`)) threads.delete(k);

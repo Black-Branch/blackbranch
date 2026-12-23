@@ -43,6 +43,9 @@ export type AnnouncerDeps = {
   send: (roomId: string, txnId: string, content: AnnouncementContent, token: string) => Promise<SendResult>;
   now?: () => number;
   log?: Pick<Console, "log" | "warn">;
+  /** A go-live post's final result on `golive/matrix` (deliveries.ts): sent, or given up after its own
+   *  retries (one alarms). A post the stream outran or the owner switched off is not a result. */
+  record?: (path: string, outcome: "ok" | "unexplained", d: { code?: string; noRetry?: boolean }) => unknown;
 };
 export type AnnouncementView = {
   id: string; kind: "golive" | "manual" | "test"; status: "pending" | "sent" | "failed" | "skipped" | "dropped";
@@ -133,7 +136,10 @@ export function createAnnouncer(deps: AnnouncerDeps) {
     if (kind === "golive") {
       const live = await deps.streamLive().catch(() => null);
       if (live === false) return finish(row.id, "dropped", { error: "the stream ended before it could be posted", tries: tries - 1 });
-      if (age > GOLIVE_MAX_AGE_MS) return finish(row.id, "failed", { error: `gave up after ${tries - 1} tries: ${String(row.last_error ?? "not sent")}`, tries: tries - 1 });
+      if (age > GOLIVE_MAX_AGE_MS) {
+        void deps.record?.("golive/matrix", "unexplained", { code: "gave_up", noRetry: true });
+        return finish(row.id, "failed", { error: `gave up after ${tries - 1} tries: ${String(row.last_error ?? "not sent")}`, tries: tries - 1 });
+      }
     } else if (kind === "manual" && age > MANUAL_MAX_AGE_MS) {
       return finish(row.id, "failed", { error: `gave up after ${tries - 1} tries: ${String(row.last_error ?? "not sent")}`, tries: tries - 1 });
     }
@@ -168,6 +174,7 @@ export function createAnnouncer(deps: AnnouncerDeps) {
         if (n > 0) sending.set(roomId!, n); else sending.delete(roomId!);
       }
     }
+    if (kind === "golive" && (r.ok || r.final === true)) void deps.record?.("golive/matrix", r.ok ? "ok" : "unexplained", r.ok ? {} : { code: "refused_final", noRetry: true });
     if (r.ok) {
       await finish(row.id, "sent", { tries, eventId: r.eventId });
       log.log(`[announce] ${kind} post ${String(row.id)} sent${tries > 1 ? ` on try ${tries}` : ""}`);

@@ -29,11 +29,14 @@ test('AUDIO_SATELLITE_URL set: the satellite, before anything else', { timeout: 
   assert.match(src, /module\.exports = \{ play, playClip, which \};\s*$/);
 });
 
-test('no satellite: a connected rig page takes the clip (kind kept); with none, this machine', { timeout: 10_000 }, async (t) => {
+test('no satellite: a connected rig page takes the clip (kind kept); with none and no pw-play, no output', { timeout: 10_000 }, async (t) => {
   delete process.env.AUDIO_SATELLITE_URL;
   const { rig } = require('./rig');
+  const realPath = process.env.PATH;
+  process.env.PATH = ''; // pw-play is looked for once, at load
   const sink = require('./rig-sink');
-  assert.equal(sink.which(), 'local');
+  process.env.PATH = realPath;
+  assert.equal(sink.which(), null);
   rig.init({ secret: 'sink-test-secret' });
   rig.start();
   const server = http.createServer();

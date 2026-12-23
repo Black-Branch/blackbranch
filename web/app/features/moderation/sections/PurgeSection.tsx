@@ -5,7 +5,8 @@
 
 import { useState } from "react";
 import { postJson } from "@/app/lib/http";
-import { card, h2, btn, shortName } from "../shared";
+import { Card, Notice } from "@/app/components/chrome";
+import { btn, shortName } from "../shared";
 import { matrixServerName } from "@/app/lib/matrixConfig";
 import { purgeRequest } from "@/app/lib/modRequests";
 import { readRefusal, purgeDone, actedOn, chosenTarget, type ModChoice } from "@/app/lib/modQuickActions";
@@ -52,8 +53,7 @@ export default function PurgeSection({ initialTarget }: { note?: (m: string) => 
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2}>Purge messages</h2>
+    <Card title="Purge messages">
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={target}
@@ -86,13 +86,16 @@ export default function PurgeSection({ initialTarget }: { note?: (m: string) => 
         {armed && <button className={btn} onClick={() => setArmed(false)}>Cancel</button>}
       </div>
       {result && (
-        <div data-purge-result="" role={result.failed ? "alert" : "status"}
-          className={`mt-2 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${result.failed ? "border-red-500/40 text-red-200" : "border-edge text-body"}`}>
-          <span className="flex-1 min-w-40">{result.text}</span>
-          {result.choices?.map((c) => (
-            <button key={c.id} className={btn} disabled={busy} onClick={() => void purge(c)}>{c.label}</button>
-          ))}
-          <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong" onClick={() => setResult(null)}>✕</button>
+        <div className="mt-2">
+          <Notice tone={result.failed ? "bad" : "plain"} data-purge-result="">
+            <div className={`flex flex-wrap items-center gap-2 text-sm ${result.failed ? "text-red-200" : "text-body"}`}>
+              <span className="flex-1 min-w-40">{result.text}</span>
+              {result.choices?.map((c) => (
+                <button key={c.id} className={btn} disabled={busy} onClick={() => void purge(c)}>{c.label}</button>
+              ))}
+              <button aria-label="Dismiss" title="Dismiss" className="text-xs text-muted hover:text-strong" onClick={() => setResult(null)}>✕</button>
+            </div>
+          </Notice>
         </div>
       )}
       {/* The side effect a person sees on Twitch, said at the confirm step (task 104 fix 1): where the
@@ -100,6 +103,6 @@ export default function PurgeSection({ initialTarget }: { note?: (m: string) => 
           messages are cleared by a one-second timeout (platformMod/index.ts). It says HOW, not that it
           will: this page cannot know whether it applies to this person. */}
       {armed && <p className="mt-2 text-xs text-secondary" data-purge-twitch="">On Twitch, a purge is a 1-second timeout.</p>}
-    </section>
+    </Card>
   );
 }

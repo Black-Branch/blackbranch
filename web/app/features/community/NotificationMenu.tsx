@@ -13,6 +13,7 @@ import { clampToViewport } from "@/app/lib/userCardLayout";
 import { useNotificationSetting, type PushClient } from "@/app/lib/useNotificationSetting";
 import type { NotifySetting } from "@/app/lib/pushRules";
 import { sendsReadReceipts } from "@/app/lib/matrixPrivacy";
+import { Notice } from "@/app/components/chrome";
 
 const CHOICES: { value: NotifySetting; label: string; hint: string }[] = [
   { value: "all", label: "All messages", hint: "Every message counts." },
@@ -85,12 +86,14 @@ export function NotificationMenu({
       className="fixed z-(--z-menu) glass rounded-xl overflow-hidden p-2"
       style={{ left, top, width: W }}>
       {accountOff && (
-        <div className="mb-1 px-2 py-1.5 rounded-md bg-amber-500/15">
-          <p className="text-2xs text-amber-300">Notifications are off for your whole account.</p>
-          <button type="button" onClick={turnAccountOn}
-            className="mt-1 text-2xs underline text-amber-300 hover:brightness-125">
-            Turn them on
-          </button>
+        <div className="mb-1">
+          <Notice tone="warn">
+            <p className="text-2xs text-amber-300">Notifications are off for your whole account.</p>
+            <button type="button" onClick={turnAccountOn}
+              className="mt-1 text-2xs underline text-amber-300 hover:brightness-125">
+              Turn them on
+            </button>
+          </Notice>
         </div>
       )}
 

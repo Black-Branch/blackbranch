@@ -77,8 +77,8 @@ test("module off: one plain line and the jump to the setup page; no switch, no b
     const line = m.el.querySelector("[data-announce-setup]");
     // Re-pinned by task 101: a state word and the jump, no sentence.
     assert.equal(text(line), "Off. Set up");
-    const jump = m.el.querySelector('[data-admin-jump="utility/announce"]');
-    assert.ok(jump, "a jump to Admin → Utility → Announcements");
+    const jump = m.el.querySelector('[data-admin-jump="announcements"]');
+    assert.ok(jump, "a jump to Admin → Announcements → Going live and devices");
     assert.equal(jump!.getAttribute("href"), "/admin?at=announcements");
     assert.equal(m.el.querySelectorAll('[role="switch"]').length, 0);
     assert.equal(m.el.querySelectorAll("textarea").length, 0);
@@ -91,7 +91,7 @@ test("setup red (no room): the Doctor's own words in the one line, and no switch
   const m = await mount();
   try {
     assert.match(text(m.el.querySelector("[data-announce-setup]")), /no room is chosen/);
-    assert.ok(m.el.querySelector('[data-admin-jump="utility/announce"]'));
+    assert.ok(m.el.querySelector('[data-admin-jump="announcements"]'));
     assert.equal(m.el.querySelectorAll('[role="switch"]').length, 0);
     assert.equal(m.el.querySelectorAll("textarea").length, 0);
   } finally { await m.done(); }

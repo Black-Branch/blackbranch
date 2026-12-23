@@ -7,7 +7,7 @@
 // notes, and the list finds one by number or words — a number not in the list is asked for, so a
 // resolved ticket is found too. Open / Resolved switches the list.
 
-import { Fold } from "@/app/components/chrome";
+import { Card, Fold, Tile } from "@/app/components/chrome";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
@@ -15,7 +15,7 @@ import { Toggle } from "@/app/components/SettingsControls";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
 import { useBotName } from "@/app/lib/useBotName";
 import { parseTicketNo, ticketMatches, ticketNo, numericId } from "@/app/lib/support/ticketNumber";
-import { card, h2, btn, input, timeAgo } from "../shared";
+import { btn, input, timeAgo } from "../shared";
 
 type Ticket = {
   id: number; kind: "bug" | "other"; body: string;
@@ -94,20 +94,16 @@ export default function SupportSection({ note }: { note: (m: string) => void }) 
 
   return (
     <>
-      <section className={card} aria-label="Forward to Black Branch" data-forwarding={canSend ? "available" : "later"}>
-        <h2 className={h2}>Forward to Black Branch</h2>
-        <div className="mt-2">
-          <SettingRow layout="line" name="Forward tickets" control={<>
-            <Toggle on={!!fwd?.on} onToggle={() => {}} disabled={!canSend || busy} label="Forward tickets to Black Branch" />
-            <button type="button" className={btn} disabled={!canSend || busy || unsent.length === 0} onClick={() => void forward({ all: true })} data-send-all>
-              Send all
-            </button>
-          </>} state={canSend ? undefined : <StateLabel>In a later release</StateLabel>} />
-        </div>
-      </section>
-      <section className={card}>
-        <h2 className={h2}>Support tickets</h2>
-        <div className="mb-3 mt-2 flex flex-wrap items-center gap-2">
+      <Card title="Forward to Black Branch" aria-label="Forward to Black Branch" data-forwarding={canSend ? "available" : "later"}>
+        <SettingRow layout="line" name="Forward tickets" control={<>
+          <Toggle on={!!fwd?.on} onToggle={() => {}} disabled={!canSend || busy} label="Forward tickets to Black Branch" />
+          <button type="button" className={btn} disabled={!canSend || busy || unsent.length === 0} onClick={() => void forward({ all: true })} data-send-all>
+            Send all
+          </button>
+        </>} state={canSend ? undefined : <StateLabel>In a later release</StateLabel>} />
+      </Card>
+      <Card title="Support tickets">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <input className={`${input} min-w-0 flex-1 basis-40`} type="search" value={find} onChange={(e) => setFind(e.target.value)}
             placeholder="Find #261 or words" aria-label="Find a ticket by number or words" data-ticket-find />
           {(["open", "resolved"] as const).map((v) => (
@@ -130,7 +126,7 @@ export default function SupportSection({ note }: { note: (m: string) => void }) 
         ) : (
           <ul className="space-y-3">
             {shown.map((t) => (
-              <li key={t.id} className="rounded-lg border border-edge p-3" data-ticket={t.id}>
+              <Tile as="li" key={t.id} data-ticket={t.id}>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <span className="select-all font-semibold tabular-nums text-body" data-ticket-no title="The ticket's number">{ticketNo(t.id)}</span>
                   <span className="rounded bg-surface-2 px-1.5 py-0.5 uppercase">{t.kind}</span>
@@ -168,11 +164,11 @@ export default function SupportSection({ note }: { note: (m: string) => void }) 
                   </Fold>
                   </div>
                 )}
-              </li>
+              </Tile>
             ))}
           </ul>
         )}
-      </section>
+      </Card>
 
     </>
   );

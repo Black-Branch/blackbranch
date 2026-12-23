@@ -89,7 +89,7 @@ test("schema entries are well-formed (vacuity floor on the key count)", () => {
     // Only the structured AI kinds go without an env name (JSON is not an env setting), and a
     // key with a declared writer must never be overridable from env.
     // (A process's own credential — push.vapidKey, made by stream-api — is such a writer key.)
-    const structured = ["aiRoute", "aiTasks", "aiConnections", "memoryState", "setupState"].includes(e.kind);
+    const structured = ["aiRoute", "aiTasks", "aiConnections", "memoryState", "setupState"].includes(e.kind) || (e.kind === "string" && e.json === true);
     const none = structured || !!e.writer;
     assert.ok(none ? e.env.length === 0 : e.env.length >= 1, `${e.key}: env names (${none ? "none for a structured or writer-only kind" : "at least one"})`);
     if (e.writer) assert.equal(e.env.length, 0, `${e.key}: a writer-only key cannot have an env override`);
@@ -293,7 +293,7 @@ test("the setup lists are well-formed, and a bad shape fails check:instance-sche
 
 test("the platform and payment lists — every product list released, paste values only from this install's addresses", () => {
   const ids = SETUP_CORE.map((c) => c.id);
-  assert.deepEqual(ids, ["twitch", "kick", "streamplace", "donations", "voice", "discord"]);
+  assert.deepEqual(ids, ["twitch", "kick", "streamplace", "donations", "voice", "gifs", "discord"]);
   for (const c of SETUP_CORE) assert.equal(c.release, "now", `${c.id} is released`);
   for (const id of ["youtube", "stripe", "paypal"]) {
     const m = MODULES.find((x) => x.id === id);

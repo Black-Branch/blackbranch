@@ -11,7 +11,7 @@
 // Format: `v1:<iv_b64url>:<authTag_b64url>:<ciphertext_b64url>` (AES-256-GCM).
 // Key: TOKEN_ENC_KEY = 64 hex chars (32 bytes). Server-only — never expose.
 
-import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "crypto";
 
 const PREFIX = "v1:";
 
@@ -23,6 +23,13 @@ function getKey(): Buffer | null {
     return null;
   }
   return Buffer.from(hex, "hex");
+}
+
+/** Bytes for another purpose, derived from the same key (HKDF, so neither tells anything of the
+ *  other): the same on every start, and lost only with the key itself. Null without a usable key. */
+export function deriveFromTokenKey(purpose: string, bytes: number): Buffer | null {
+  const key = getKey();
+  return key && Buffer.from(hkdfSync("sha256", key, "", purpose, bytes));
 }
 
 const b64u = (b: Buffer) => b.toString("base64url");

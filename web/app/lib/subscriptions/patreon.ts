@@ -540,7 +540,7 @@ async function bound(): Promise<ReturnType<typeof createPatreonSubscriptions>> {
     effects: async (viewer, r) => {
       const [{ grantSubscriberBadge }, { invalidateTier }, { notifyBadgesChanged }] = await Promise.all([
         import("../billingServer.ts"), import("../entitlements.ts"), import("../streamApi.ts")]);
-      if (r?.after.supporter) await grantSubscriberBadge(viewer);
+      if (r?.after.supporter) await grantSubscriberBadge(viewer, undefined, r.after.tier);
       invalidateTier(viewer);
       void notifyBadgesChanged();
     },
@@ -664,7 +664,7 @@ export function createPatreonLoop(d: LoopDeps) {
   let lastMap: string | null = null;
   let wasConfigured = false;
   let running = false;
-  const refusedWords = "Patreon REFUSED — check the client and the creator token in Admin → Payments → Connections";
+  const refusedWords = "Patreon REFUSED — check the client and the creator token in Admin → Payments → Ko-fi, Patreon, Streamlabs";
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   async function tick(): Promise<void> {

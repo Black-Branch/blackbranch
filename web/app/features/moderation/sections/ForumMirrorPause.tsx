@@ -6,7 +6,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
-import { card, h2, btn, timeAgo, shortName } from "../shared";
+import { Card } from "@/app/components/chrome";
+import { btn, timeAgo, shortName } from "../shared";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
 
 type State = { enabled: boolean; paused: boolean; pausedAt: string | null; pausedBy: string | null };
@@ -25,16 +26,17 @@ export default function ForumMirrorPause({ note }: { note: (m: string) => void }
     } catch { note("The site did not answer. Try again."); } finally { setBusy(false); load(); }
   };
   return (
-    <section className={`${card} mt-3 space-y-2`} aria-label="Forum mirror" data-forum-mirror-pause={s.paused ? "paused" : "running"}>
-      <h2 className={h2}>Forum mirror</h2>
-      <SettingRow layout="line" name="Site forum ↔ Discord" control={
-        <button type="button" className={btn} disabled={busy} onClick={() => void press(!s.paused)}>{s.paused ? "Resume the mirror" : "Pause the mirror"}</button>
-      } state={s.paused
-        ? <StateLabel tone="warn">{`Paused${s.pausedAt ? ` ${timeAgo(s.pausedAt)}` : ""}${s.pausedBy ? ` by ${shortName(s.pausedBy)}` : ""}`}</StateLabel>
-        : <StateLabel tone="good">Running</StateLabel>} />
-      {/* What Resume does, said before it is pressed (task 104 "stays"): it publishes what was held,
-          each post checked again (bans, the word filter), and drops what waited over a day. */}
-      {s.paused && <p className="text-xs text-secondary" data-resume-consequence="">Resume sends what was held, each post checked again; posts held over a day are dropped.</p>}
-    </section>
+    <Card title="Forum mirror" data-forum-mirror-pause={s.paused ? "paused" : "running"}>
+      <div className="space-y-2">
+        <SettingRow layout="line" name="Site forum ↔ Discord" control={
+          <button type="button" className={btn} disabled={busy} onClick={() => void press(!s.paused)}>{s.paused ? "Resume the mirror" : "Pause the mirror"}</button>
+        } state={s.paused
+          ? <StateLabel tone="warn">{`Paused${s.pausedAt ? ` ${timeAgo(s.pausedAt)}` : ""}${s.pausedBy ? ` by ${shortName(s.pausedBy)}` : ""}`}</StateLabel>
+          : <StateLabel tone="good">Running</StateLabel>} />
+        {/* What Resume does, said before it is pressed (task 104 "stays"): it publishes what was held,
+            each post checked again (bans, the word filter), and drops what waited over a day. */}
+        {s.paused && <p className="text-xs text-secondary" data-resume-consequence="">Resume sends what was held, each post checked again; posts held over a day are dropped.</p>}
+      </div>
+    </Card>
   );
 }

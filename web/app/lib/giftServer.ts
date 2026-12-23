@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 import pool from "../../lib/db.ts";
 import { invalidateTier } from "./entitlements.ts";
 import { grantSubscriberBadge } from "./billingServer.ts";
+import { SUPPORTER_ID } from "./tierList.ts";
 import { invalidateBadgeSnapshot } from "./badgeCache.ts";
 import { notifyBadgesChanged } from "./streamApi.ts";
 // The gift announce credits the bar with real money: its credit is OWED until stream-api takes it
@@ -588,7 +589,8 @@ export function createGiftRecorder(deps: {
 const recorder = createGiftRecorder({
   pool,
   priceCurrency: async () => (await supporterPrice())?.currency ?? null,
-  grantBadge: (db, matrixId) => grantSubscriberBadge(matrixId, db),
+  // A gift gives Supporter: its badge.
+  grantBadge: (db, matrixId) => grantSubscriberBadge(matrixId, db, SUPPORTER_ID),
   announce: announceGift,
   granted: (ids) => {
     for (const id of ids) invalidateTier(id);

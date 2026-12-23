@@ -62,7 +62,8 @@ test("the chat's YouTube send latches a spent day for the card, and changes noth
 test("the platform module speaks plain HTTP and imports no provider SDK", () => {
   const src = read("app/lib/streamInfoPlatforms.ts");
   const imports = [...src.matchAll(/^import\b[^;]*? from "([^"]+)";$/gm)].map((m) => m[1]);
-  // boundedBody: the reply-size cap (task 55), local — still no provider SDK.
-  assert.deepEqual(imports, ["./streamInfo.ts", "./sendDelivery.ts", "./boundedBody.ts"]);
+  // boundedBody: the reply-size cap (task 55); recordingChapters: the chapters write's one
+  // description function (task 125). Both local — still no provider SDK.
+  assert.deepEqual(imports, ["./streamInfo.ts", "./recordingChapters.ts", "./sendDelivery.ts", "./boundedBody.ts"]);
   assert.match(src, /export async function sendPlans/);
 });

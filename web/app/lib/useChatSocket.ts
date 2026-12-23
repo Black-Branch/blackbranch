@@ -18,6 +18,9 @@ export type ChatSocketEvent = StreamFrame;
 type ChatSocketOpts = {
   /** Fired on every successful (re)connect. */
   onOpen?: () => void;
+  /** Fired only when a connection really opens, never for a subscriber joining an open one: the
+   *  server's connect-time frames follow it. */
+  onConnect?: () => void;
   /** Fired whenever the socket drops (before the reconnect backoff starts). */
   onClose?: () => void;
 };
@@ -50,6 +53,7 @@ type ChatSocketOpts = {
 //   • `onOpen` fires on every real (re)connect, and synthetically for a
 //     subscriber attaching while the socket is already open — so connection
 //     badges (`setConnected(true)`) read correctly regardless of mount order.
+//     `onConnect` fires on a real (re)connect only, for a subscriber that must tell the two apart.
 //   • One reconnect backoff (1s → 30s) instead of one per consumer. It resets only when a
 //     FRAME arrives: an open that is closed again at once, or that then says nothing, is not
 //     proof of life, so a server refusing us is retried ever more slowly, never every second.
@@ -73,6 +77,7 @@ export const CHECK_MS = 15_000;
 type Subscriber = {
   onEvent: (data: ChatSocketEvent) => void;
   onOpen?: () => void;
+  onConnect?: () => void;
   onClose?: () => void;
 };
 
@@ -166,7 +171,7 @@ function connect(c: SharedConn) {
     c.lastFrame = Date.now();
     c.open = true;
     socketHealth.opens += 1; // device-health report: a connection that really opened
-    for (const s of Array.from(c.subs)) s.onOpen?.();
+    for (const s of Array.from(c.subs)) { s.onOpen?.(); s.onConnect?.(); }
   };
   ws.onclose = () => dropped(c, ws);
   ws.onerror = () => ws.close();
@@ -241,6 +246,7 @@ export function useChatSocket(
     return subscribe({
       onEvent: (d) => handlerRef.current(d),
       onOpen: () => optsRef.current?.onOpen?.(),
+      onConnect: () => optsRef.current?.onConnect?.(),
       onClose: () => optsRef.current?.onClose?.(),
     });
   }, []);

@@ -33,8 +33,6 @@ test("wiring: the stream page hands StreamView the rule's answer, not the raw DO
   assert.match(page, /donateUrl=\{donateTarget\(/);
   assert.doesNotMatch(page, /process\.env\.DONATE_URL/);
   assert.doesNotMatch(page, /streamlabs\.com/, "no third-party tip link in the fallback");
-  const meta = src("../components/StreamMetaBar.tsx");
-  assert.match(meta, /\{donateUrl !== null && <button/, "the Donate button renders only when there is somewhere to go");
 });
 
 test("wiring: /donate with no provider sends a visitor to the outside link instead of a dead end", () => {

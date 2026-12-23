@@ -5,6 +5,7 @@
 // tokens and calls these endpoints; stream-api never polls platforms itself.
 
 const { PLATFORM_LIVENESS: { RESUME_GRACE_MS } } = require('./platformLiveness.generated');
+const { instanceConfig } = require('./instance-config');
 
 // A stream is live while its newest viewer snapshot (stream-ingest's poller posts one a minute to
 // POST /viewer-snapshot below, the only writer of the table) is younger than this. night-liveness.js
@@ -27,6 +28,7 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
   // once for one session (two liveState() calls racing the self-heal, or a
   // resumed session ending again), so a hook must be idempotent.
   async function streamEnded(streamId) {
+    if (beat && beat.streamId === String(streamId)) beat = null;
     if (!onStreamEnd) return;
     try { await onStreamEnd(streamId); }
     catch (e) { console.warn('[lifecycle] onStreamEnd:', e.message); }
@@ -51,6 +53,10 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
   // In memory: a restart drops it, and liveState() then reads the record and the last stored
   // snapshot until the poller's next one (≤ 60 s) arrives.
   let liveYt = null;
+  // The last viewer snapshot's stream ({ streamId, at }): the open stream, without a query, while
+  // its heartbeat is fresh; cleared when it ends. In memory: after a restart the next snapshot sets it.
+  let beat = null;
+  const openStreamId = () => (beat && now() - beat.at < HEARTBEAT_MS ? beat.streamId : null);
   const activeForcedEnd = () =>
     forcedEnd && now() - forcedEnd.at <= FORCED_END_TTL_MS ? forcedEnd : null;
   // Heartbeat liveness, shared by /stream/current and /bot/stream-state. A
@@ -121,13 +127,18 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
 
   // Periodic "support the stream" bubble (Node replacement for support-reminder.cs),
   // only while live. Chat-link posting moves to stream-ingest's send-back later.
-  const SUPPORT_REMINDER_MS = Number(process.env.SUPPORT_REMINDER_MIN || 25) * 60_000;
+  // Every support.reminderMinutes (env SUPPORT_REMINDER_MIN), counted a minute at a time so a
+  // saved interval applies without a restart.
+  let sinceReminder = 0;
   const reminder = setInterval(async () => {
+    sinceReminder += 1;
+    if (sinceReminder < (instanceConfig.get('support.reminderMinutes') || 25)) return;
+    sinceReminder = 0;
     try { if ((await liveState()).live) broadcast({ type: 'showSupportBubble' }); }
     catch (e) { console.warn('[support-reminder]', e.message); }
-  }, SUPPORT_REMINDER_MS);
-  // The HTTP server keeps the process alive; this timer must not — it pinned
-  // `node --test lifecycle.test.js` open for 25 minutes.
+  }, 60_000);
+  // The HTTP server keeps the process alive; this timer must not — it would keep
+  // `node --test lifecycle.test.js` open.
   if (reminder.unref) reminder.unref();
   // NOTE: the viewer poller + stream lifecycle live in stream-ingest (it owns the
   // Twitch token + YouTube key) and call the /viewer-snapshot, /stream/start,
@@ -227,6 +238,7 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
       // before the other platforms, and the ended row must still name the
       // broadcast. A new broadcast mid-stream (YouTube restarted) replaces it:
       // the record is the stream's LAST YouTube broadcast.
+      beat = { streamId: String(streamId), at: now() };
       const id = youtubeVideoId(ytVideoId);
       liveYt = { streamId: String(streamId), id };
       if (id) {
@@ -245,7 +257,7 @@ function createLifecycle({ pool, broadcast, onStreamStart = null, onStreamEnd = 
     }));
   }
 
-  return { liveState, registerLifecycleRoutes };
+  return { liveState, openStreamId, registerLifecycleRoutes };
 }
 
 module.exports = { createLifecycle, HEARTBEAT_MS };

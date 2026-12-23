@@ -10,17 +10,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FIELD, Toggle } from "@/app/components/SettingsControls";
 import { LockMark } from "@/app/components/SettingRows";
+import { Card, Inset, Notice, Tile } from "@/app/components/chrome";
 import { deviceIdForSignIn } from "@/app/lib/deviceId";
 import type { SetupView } from "@/app/lib/setup/setupServer";
 import type { FormField } from "@/app/lib/setup/setupValidate";
 import type { SetupPage, SetupStepView } from "@/app/lib/setup/setupPages";
 import { previousStep } from "@/app/lib/setup/setupFlow";
 import { formatProblem, docsUrl, SETUP_DOCS } from "@/app/lib/setup/setupExtras";
-import SetupStepGuide from "@/app/components/SetupStepGuide";
+import SetupStepGuide, { GuideLink } from "@/app/components/SetupStepGuide";
 import { PRODUCT_MARK } from "@/app/lib/siteIcons";
 import { STARTING_CHANNELS, type SetupChannel } from "@/app/lib/community/setupChannels";
 
-const card = "rounded-xl border border-edge bg-surface-1 p-4 space-y-3";
 // The buttons' backgrounds are OPAQUE: in a browser theme that makes pages see-through (Zen's
 // transparent theme) a translucent surface left Back, Skip and Continue invisible.
 const btn = "h-6 shrink-0 px-2.5 rounded-md border border-edge-strong bg-raised hover:bg-control text-xs font-medium text-body transition-colors outline-none focus-visible:ring-1 focus-visible:ring-edge-bright disabled:opacity-40";
@@ -98,19 +98,20 @@ function NotYou({ adminExists }: { adminExists: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <section className={card}>
-      <h2 className="text-sm font-semibold text-body">This site is being set up</h2>
-      <p className="text-sm text-secondary">Come back soon — it opens once its owner has finished setting it up.</p>
-      {adminExists ? (
-        <div className="space-y-2 border-t border-edge pt-3">
-          <p className={hint}>Are you the owner? Sign in to carry on where you left off.</p>
-          <button className={btn} disabled={busy} onClick={async () => { setBusy(true); setErr(await startSignIn(null)); setBusy(false); }}>Sign in</button>
-          <Problem text={err} />
-        </div>
-      ) : (
-        <p className={`${hint} border-t border-edge pt-3`}>Owner: open the setup link the installer printed. On the server, <code className="text-body">sudo blackbranch setup-link</code> prints it again.</p>
-      )}
-    </section>
+    <Card title="This site is being set up">
+      <div className="space-y-3">
+        <p className="text-sm text-secondary">Come back soon — it opens once its owner has finished setting it up.</p>
+        {adminExists ? (
+          <div className="space-y-2 border-t border-edge pt-3">
+            <p className={hint}>Are you the owner? Sign in to carry on where you left off.</p>
+            <button className={btn} disabled={busy} onClick={async () => { setBusy(true); setErr(await startSignIn(null)); setBusy(false); }}>Sign in</button>
+            <Problem text={err} />
+          </div>
+        ) : (
+          <p className={`${hint} border-t border-edge pt-3`}>Owner: open the setup link the installer printed. On the server, <code className="text-body">sudo blackbranch setup-link</code> prints it again.</p>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -134,36 +135,38 @@ function FirstAdmin({ token, serverName, domain }: { token: string; serverName: 
   };
   if (made) {
     return (
-      <section className={card}>
-        <h2 className="text-sm font-semibold text-body">Account made: {made}</h2>
-        <p className="text-sm text-secondary">Taking you to sign in with it — the setup carries on right after.</p>
-        <Problem text={err} />
-        {err && <button className={btn} onClick={async () => setErr(await startSignIn(made))}>Sign in</button>}
-      </section>
+      <Card title={`Account made: ${made}`}>
+        <div className="space-y-3">
+          <p className="text-sm text-secondary">Taking you to sign in with it — the setup carries on right after.</p>
+          <Problem text={err} />
+          {err && <button className={btn} onClick={async () => setErr(await startSignIn(made))}>Sign in</button>}
+        </div>
+      </Card>
     );
   }
   return (
-    <form className={card} onSubmit={submit}>
-      <h2 className="text-sm font-semibold text-body">Make your admin account</h2>
-      <p className="text-sm text-secondary">This is the account you run the site with: it owns the community and opens the Admin Panel.</p>
-      <div className="space-y-1">
-        <label className={label} htmlFor="bb-user">User name</label>
-        <input id="bb-user" className={input} autoComplete="username" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} required maxLength={64} />
-        <p className={hint}>Your account will be <span className="text-body">@{name || "name"}:{serverName}</span>.</p>
+    <Card as="form" onSubmit={submit} title="Make your admin account">
+      <div className="space-y-3">
+        <p className="text-sm text-secondary">This is the account you run the site with: it owns the community and opens the Admin Panel.</p>
+        <div className="space-y-1">
+          <label className={label} htmlFor="bb-user">User name</label>
+          <input id="bb-user" className={input} autoComplete="username" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} required maxLength={64} />
+          <p className={hint}>Your account will be <span className="text-body">@{name || "name"}:{serverName}</span>.</p>
+        </div>
+        <div className="space-y-1">
+          <label className={label} htmlFor="bb-pw">Password</label>
+          <input id="bb-pw" className={input} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required minLength={8} />
+          <label className={label} htmlFor="bb-pw2">Password again</label>
+          <input id="bb-pw2" className={input} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} required minLength={8} />
+          <p className={hint}>A long one: the account server refuses passwords that are easy to guess.</p>
+        </div>
+        <p className={`${hint} border-t border-edge pt-3`}>
+          Good to know: the site&apos;s address (<span className="text-body">{domain}</span>) and the community&apos;s server name (<span className="text-body">{serverName}</span>) are permanent — they can never be changed.
+        </p>
+        <Problem text={err} />
+        <button className={primary} disabled={busy || !name || !pw}>{busy ? "Making the account…" : "Make the account"}</button>
       </div>
-      <div className="space-y-1">
-        <label className={label} htmlFor="bb-pw">Password</label>
-        <input id="bb-pw" className={input} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} required minLength={8} />
-        <label className={label} htmlFor="bb-pw2">Password again</label>
-        <input id="bb-pw2" className={input} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} required minLength={8} />
-        <p className={hint}>A long one: the account server refuses passwords that are easy to guess.</p>
-      </div>
-      <p className={`${hint} border-t border-edge pt-3`}>
-        Good to know: the site&apos;s address (<span className="text-body">{domain}</span>) and the community&apos;s server name (<span className="text-body">{serverName}</span>) are permanent — they can never be changed.
-      </p>
-      <Problem text={err} />
-      <button className={primary} disabled={busy || !name || !pw}>{busy ? "Making the account…" : "Make the account"}</button>
-    </form>
+    </Card>
   );
 }
 
@@ -190,31 +193,32 @@ function Recovery({ save }: { save: (data: Json) => Promise<void> }) {
     });
   }, []);
   return (
-    <form className={card} onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save({ saved }); setBusy(false); }}>
-      <h2 className="text-sm font-semibold text-body">Save your recovery sheet</h2>
-      <p className="text-sm text-secondary">
-        Your backups are locked with this passphrase. Without it a backup cannot be opened — nobody can recover it for you. It is shown here once.
-      </p>
-      {sheet ? (
-        <dl className="space-y-2">
-          <div>
-            <dt className={hint}>Backup passphrase</dt>
-            <dd className="mt-0.5 rounded-md border border-edge bg-surface-2 px-2 py-1.5 font-mono text-xs text-strong break-all select-all">{sheet.passphrase ?? "— not on this install —"}</dd>
-          </div>
-          <div>
-            <dt className={hint}>Every key and password of this install lives on the server in</dt>
-            <dd className="mt-0.5 font-mono text-xs text-body break-all">{sheet.envFile ?? ".env, beside the install"}</dd>
-          </div>
-        </dl>
-      ) : !err && <p className={hint}>Loading…</p>}
-      <p className={hint}>Write it down or keep it in a password manager, and keep a copy of that file somewhere other than the server.</p>
-      <label className="flex items-center gap-2 text-xs text-body">
-        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-        I have saved this
-      </label>
-      <Problem text={err} />
-      <Nav back={false} onBack={() => {}} busy={busy} disabled={!saved} />
-    </form>
+    <Card as="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save({ saved }); setBusy(false); }} title="Save your recovery sheet">
+      <div className="space-y-3">
+        <p className="text-sm text-secondary">
+          Your backups are locked with this passphrase. Without it a backup cannot be opened — nobody can recover it for you. It is shown here once.
+        </p>
+        {sheet ? (
+          <dl className="space-y-2">
+            <div>
+              <dt className={hint}>Backup passphrase</dt>
+              <dd className="mt-0.5 rounded-md border border-edge bg-surface-2 px-2 py-1.5 font-mono text-xs text-strong break-all select-all">{sheet.passphrase ?? "— not on this install —"}</dd>
+            </div>
+            <div>
+              <dt className={hint}>Every key and password of this install lives on the server in</dt>
+              <dd className="mt-0.5 font-mono text-xs text-body break-all">{sheet.envFile ?? ".env, beside the install"}</dd>
+            </div>
+          </dl>
+        ) : !err && <p className={hint}>Loading…</p>}
+        <p className={hint}>Write it down or keep it in a password manager, and keep a copy of that file somewhere other than the server.</p>
+        <label className="flex items-center gap-2 text-xs text-body">
+          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+          I have saved this
+        </label>
+        <Problem text={err} />
+        <Nav back={false} onBack={() => {}} busy={busy} disabled={!saved} />
+      </div>
+    </Card>
   );
 }
 
@@ -342,22 +346,23 @@ function FieldsForm({ title, intro, fields, values, back, onBack, save, footer }
   const tzGuessed = !tzTyped && !v.SITE_TIME_ZONE && !!guess;
   const shown = tzGuessed ? { ...v, SITE_TIME_ZONE: guess } : v;
   return (
-    <form className={card} onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save(shown); setBusy(false); }}>
-      <h2 className="text-sm font-semibold text-body">{title}</h2>
-      <div className="text-sm text-secondary">{intro}</div>
-      {fields.map((f) => (
-        <div key={f.name} className="space-y-1">
-          <label className={label} htmlFor={`bb-${f.name}`}>{f.label}{f.required ? "" : <span className="text-muted font-normal"> · optional</span>}</label>
-          {f.name === "SITE_TIME_ZONE"
-            ? <TimeZoneInput f={f} value={shown[f.name] ?? ""} guessed={tzGuessed} onChange={(x) => { setTzTyped(true); setV((cur) => ({ ...cur, [f.name]: x })); }} />
-            : <input id={`bb-${f.name}`} className={input} value={v[f.name] ?? ""} maxLength={f.max} placeholder={f.placeholder}
-                required={f.required} onChange={(e) => setV({ ...v, [f.name]: e.target.value })} />}
-          <p className={hint}>{f.description}</p>
-        </div>
-      ))}
-      {footer}
-      <Nav back={back} onBack={onBack} busy={busy} />
-    </form>
+    <Card as="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save(shown); setBusy(false); }} title={title}>
+      <div className="space-y-3">
+        <div className="text-sm text-secondary">{intro}</div>
+        {fields.map((f) => (
+          <div key={f.name} className="space-y-1">
+            <label className={label} htmlFor={`bb-${f.name}`}>{f.label}{f.required ? "" : <span className="text-muted font-normal"> · optional</span>}</label>
+            {f.name === "SITE_TIME_ZONE"
+              ? <TimeZoneInput f={f} value={shown[f.name] ?? ""} guessed={tzGuessed} onChange={(x) => { setTzTyped(true); setV((cur) => ({ ...cur, [f.name]: x })); }} />
+              : <input id={`bb-${f.name}`} className={input} value={v[f.name] ?? ""} maxLength={f.max} placeholder={f.placeholder}
+                  required={f.required} onChange={(e) => setV({ ...v, [f.name]: e.target.value })} />}
+            <p className={hint}>{f.description}</p>
+          </div>
+        ))}
+        {footer}
+        <Nav back={back} onBack={onBack} busy={busy} />
+      </div>
+    </Card>
   );
 }
 
@@ -372,57 +377,64 @@ function Modules({ data, back, onBack, save }: { data: Json; back: boolean; onBa
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <form className={card} onSubmit={async (e) => {
+    <Card as="form" onSubmit={async (e) => {
       e.preventDefault(); setErr(null);
       const problem = formatProblem("site.donateUrl", donateUrl);
       if (problem) { setErr(`Donate link: ${problem}`); return; }
       setBusy(true);
       await save({ modules: on, core: core.filter((c) => chosen[c.id]).map((c) => c.id), donateUrl: donateUrl.trim() });
       setBusy(false);
-    }}>
-      <h2 className="text-sm font-semibold text-body">Choose what your site runs</h2>
-      <p className="text-sm text-secondary">Each part can be switched on or off later in the Admin Panel. A part you switch on gets its own setup page next.</p>
-      {mods.length === 0 && <p className={hint}>No optional parts in this release.</p>}
-      {mods.map((m) => (
-        <div key={m.id} className="flex items-start gap-3 rounded-md border border-edge p-2">
-          <Toggle on={!!on[m.id]} onToggle={() => setOn({ ...on, [m.id]: !on[m.id] })} label={m.label} />
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-body">{m.label}</p>
-            <p className={hint}>{m.description}</p>
-          </div>
-        </div>
-      ))}
-      {elsewhere.map((t) => <p key={t} className={hint} data-elsewhere>{t}</p>)}
-      <div className="space-y-1 rounded-md border border-edge p-2">
-        <label className={label} htmlFor="bb-donate-url">Donate link <span className="text-muted font-normal"> · optional</span></label>
-        <input id="bb-donate-url" className={input} value={donateUrl} maxLength={512} spellCheck={false} autoComplete="off"
-          placeholder="https://ko-fi.com/yourname" onChange={(e) => setDonateUrl(e.target.value)} />
-        <p className={hint}>No card or PayPal payments here? A link to your Ko-fi, PayPal.me or similar page gives the Donate button and the !dono command somewhere to go. With a payment provider on, they use this site&apos;s own donate page instead.</p>
-      </div>
-      {core.length > 0 && (
-        <div className="space-y-2 border-t border-edge pt-3">
-          <p className="text-xs font-medium text-body">Where you stream, and other services</p>
-          <p className={hint}>Each one you tick gets its own short page next, with what to paste where. Untick it to leave it out of setup — the Admin Panel still has it.</p>
-          {core.map((c) => (
-            <div key={c.id} className="flex items-start gap-3 rounded-md border border-edge p-2">
-              <Toggle on={!!chosen[c.id]} onToggle={() => setChosen({ ...chosen, [c.id]: !chosen[c.id] })} label={c.label} />
+    }} title="Choose what your site runs">
+      <div className="space-y-3">
+        <p className="text-sm text-secondary">Each part can be switched on or off later in the Admin Panel. A part you switch on gets its own setup page next.</p>
+        {mods.length === 0 && <p className={hint}>No optional parts in this release.</p>}
+        {mods.map((m) => (
+          <Tile key={m.id}>
+            <div className="flex items-start gap-3">
+              <Toggle on={!!on[m.id]} onToggle={() => setOn({ ...on, [m.id]: !on[m.id] })} label={m.label} />
               <div className="min-w-0">
-                <p className="text-xs font-medium text-body">{c.label}</p>
-                <p className={hint}>{c.description}</p>
+                <p className="text-xs font-medium text-body">{m.label}</p>
+                <p className={hint}>{m.description}</p>
               </div>
             </div>
-          ))}
-        </div>
-      )}
-      {later.length > 0 && (
-        <div className="space-y-1 border-t border-edge pt-3">
-          <p className="text-xs font-medium text-body">Coming in a later release</p>
-          {later.map((c) => <p key={c.id} className={hint}><span className="text-body">{c.label}:</span> {c.description} Until then they are set in the Admin Panel.</p>)}
-        </div>
-      )}
-      <Problem text={err} />
-      <Nav back={back} onBack={onBack} busy={busy} />
-    </form>
+          </Tile>
+        ))}
+        {elsewhere.map((t) => <p key={t} className={hint} data-elsewhere>{t}</p>)}
+        <Inset>
+          <div className="space-y-1">
+            <label className={label} htmlFor="bb-donate-url">Donate link <span className="text-muted font-normal"> · optional</span></label>
+            <input id="bb-donate-url" className={input} value={donateUrl} maxLength={512} spellCheck={false} autoComplete="off"
+              placeholder="https://ko-fi.com/yourname" onChange={(e) => setDonateUrl(e.target.value)} />
+            <p className={hint}>No card or PayPal payments here? A link to your Ko-fi, PayPal.me or similar page gives the Donate button and the !dono command somewhere to go. With a payment provider on, they use this site&apos;s own donate page instead.</p>
+          </div>
+        </Inset>
+        {core.length > 0 && (
+          <div className="space-y-2 border-t border-edge pt-3">
+            <p className="text-xs font-medium text-body">Where you stream, and other services</p>
+            <p className={hint}>Each one you tick gets its own short page next, with what to paste where. Untick it to leave it out of setup — the Admin Panel still has it.</p>
+            {core.map((c) => (
+              <Tile key={c.id}>
+                <div className="flex items-start gap-3">
+                  <Toggle on={!!chosen[c.id]} onToggle={() => setChosen({ ...chosen, [c.id]: !chosen[c.id] })} label={c.label} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-body">{c.label}</p>
+                    <p className={hint}>{c.description}</p>
+                  </div>
+                </div>
+              </Tile>
+            ))}
+          </div>
+        )}
+        {later.length > 0 && (
+          <div className="space-y-1 border-t border-edge pt-3">
+            <p className="text-xs font-medium text-body">Coming in a later release</p>
+            {later.map((c) => <p key={c.id} className={hint}><span className="text-body">{c.label}:</span> {c.description} Until then they are set in the Admin Panel.</p>)}
+          </div>
+        )}
+        <Problem text={err} />
+        <Nav back={back} onBack={onBack} busy={busy} />
+      </div>
+    </Card>
   );
 }
 
@@ -438,23 +450,25 @@ const PAYMENT_KEY_STEP: Record<string, { provider: string; step: string }> = {
  *  pages, so this does not either. */
 function PaymentIdentityWarning({ provider }: { provider: string }) {
   return (
-    <section role="note" data-setup-warning="payment-identity" className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2">
-      <h3 className="text-sm font-semibold text-amber-300">Before you take real money: your name and home address</h3>
-      <p className="text-sm text-secondary">
-        When a viewer pays you, {provider} can show them the business details on your {provider} account: its public business
-        name, support address, phone and email, and the name on their card statement. If you gave the account your legal name
-        or your home address as those details, a paying viewer can see them.
-      </p>
-      <p className="text-sm text-secondary">
-        This site cannot change what {provider} prints on receipts, invoices or statements, and the Test buttons on this page
-        do not look at any of them.
-      </p>
-      <p className="text-sm text-secondary">
-        So before you paste live keys: in test mode, make one payment of each kind and look at the account&apos;s public
-        details, a receipt, an invoice and the statement name as a stranger would. Change anything personal at {provider} to
-        accurate details it allows. Then switch to live keys, and check your first real statement line too.
-      </p>
-    </section>
+    <Notice tone="warn" data-setup-warning="payment-identity">
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-amber-300">Before you take real money: your name and home address</h3>
+        <p className="text-sm text-secondary">
+          When a viewer pays you, {provider} can show them the business details on your {provider} account: its public business
+          name, support address, phone and email, and the name on their card statement. If you gave the account your legal name
+          or your home address as those details, a paying viewer can see them.
+        </p>
+        <p className="text-sm text-secondary">
+          This site cannot change what {provider} prints on receipts, invoices or statements, and the Test buttons on this page
+          do not look at any of them.
+        </p>
+        <p className="text-sm text-secondary">
+          So before you paste live keys: in test mode, make one payment of each kind and look at the account&apos;s public
+          details, a receipt, an invoice and the statement name as a stranger would. Change anything personal at {provider} to
+          accurate details it allows. Then switch to live keys, and check your first real statement line too.
+        </p>
+      </div>
+    </Notice>
   );
 }
 
@@ -509,7 +523,7 @@ function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data
   const [checks, setChecks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  if (!page) return <section className={card}><p className={hint}>This module has no setup page.</p><Nav back={back} onBack={onBack} busy={false} /></section>;
+  if (!page) return <Card><div className="space-y-3"><p className={hint}>This module has no setup page.</p><Nav back={back} onBack={onBack} busy={false} /></div></Card>;
   const payment = PAYMENT_KEY_STEP[stepId];
   const say = (key: string, words: string) => setChecks((c) => ({ ...c, [key]: words }));
   const check = async (s: SetupStepView, key: string) => {
@@ -536,31 +550,35 @@ function ModulePage({ stepId, data, back, onBack, save }: { stepId: string; data
       if (missing.length) { setErr(`fill "${missing[0]!.title}", or tick "skip for now"`); return; }
       setBusy(true); await save({ values: sent(), skipped }); setBusy(false);
     }}>
-      <section className={card}>
-        <h2 className="text-sm font-semibold text-body">{page.label}</h2>
-        <p className="text-sm text-secondary">{page.description}</p>
-        {page.docs && <p className="text-xs"><a href={page.docs} target="_blank" rel="noopener noreferrer" className="text-body-dim underline hover:text-strong" data-docs>Read the {page.label} guide</a></p>}
-      </section>
+      <Card title={page.label}>
+        <div className="space-y-3">
+          <p className="text-sm text-secondary">{page.description}</p>
+          {/* The page's one guide link; the header already links the setup pages' own guide. */}
+          {page.docs && page.docs !== docsUrl(SETUP_DOCS) && <GuideLink page={page} />}
+        </div>
+      </Card>
       {page.steps.map((s) => (
         <Fragment key={s.id}>
         {payment?.step === s.id && <PaymentIdentityWarning provider={payment.provider} />}
-        <section className={card}>
-          <SetupStepGuide step={s} />
-          {s.fields.map((f) => (
-            <FieldRow key={f.key} f={f} value={values[f.key] ?? ""} isSet={!!isSet[f.key]} locked={!!locked[f.key]} result={checks[f.key]}
-              onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} check={() => void check(s, f.key)} />
-          ))}
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="ml-auto flex items-center gap-1.5 text-2xs text-muted">
-              <input type="checkbox" checked={skipped.includes(s.id)} onChange={(e) => setSkipped(e.target.checked ? [...skipped, s.id] : skipped.filter((x) => x !== s.id))} />
-              skip for now (stays on the Admin Panel&apos;s list)
-            </label>
+        <Card>
+          <div className="space-y-3">
+            <SetupStepGuide step={s} />
+            {s.fields.map((f) => (
+              <FieldRow key={f.key} f={f} value={values[f.key] ?? ""} isSet={!!isSet[f.key]} locked={!!locked[f.key]} result={checks[f.key]}
+                onChange={(v) => setValues((cur) => ({ ...cur, [f.key]: v }))} check={() => void check(s, f.key)} />
+            ))}
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="ml-auto flex items-center gap-1.5 text-2xs text-muted">
+                <input type="checkbox" checked={skipped.includes(s.id)} onChange={(e) => setSkipped(e.target.checked ? [...skipped, s.id] : skipped.filter((x) => x !== s.id))} />
+                skip for now (stays on the Admin Panel&apos;s list)
+              </label>
+            </div>
           </div>
-        </section>
+        </Card>
         </Fragment>
       ))}
       <Problem text={err} />
-      <section className={card}><Nav back={back} onBack={onBack} busy={busy} /></section>
+      <Card><Nav back={back} onBack={onBack} busy={busy} /></Card>
     </form>
   );
 }
@@ -580,35 +598,37 @@ const CHANNEL_KINDS: { id: SetupChannel["kind"]; label: string }[] = [
 function ChannelList({ channels, setChannels, locked }: { channels: SetupChannel[]; setChannels: (c: SetupChannel[]) => void; locked: boolean }) {
   const set = (i: number, c: Partial<SetupChannel>) => setChannels(channels.map((x, j) => (j === i ? { ...x, ...c } : x)));
   return (
-    <fieldset className="space-y-1 rounded-md border border-edge p-2">
+    <Inset as="fieldset">
       <legend className="px-1 text-xs font-medium text-body">Channels</legend>
-      <ul className="space-y-1">
-        {STARTING_CHANNELS.map((c) => (
-          <li key={c.name} className="flex items-center gap-2 text-xs text-body">
-            <span className="min-w-0 flex-1 truncate">#{c.name}</span>
-            <span className={hint}>{c.kind === "forum" ? "Forum" : "Chat"} · made now</span>
-          </li>
-        ))}
-        {channels.map((c, i) => (
-          <li key={i} className="flex items-center gap-2">
-            <input className={input} value={c.name} maxLength={100} disabled={locked} aria-label={`Channel ${i + 1} name`}
-              onChange={(e) => set(i, { name: e.target.value })} />
-            <select className={`${FIELD} shrink-0 px-2 text-xs`} value={c.kind} disabled={locked} aria-label={`Channel ${i + 1} kind`}
-              onChange={(e) => set(i, { kind: e.target.value as SetupChannel["kind"] })}>
-              {CHANNEL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
-            </select>
-            {!locked && <button type="button" className={btn} aria-label={`Remove channel ${i + 1}`} onClick={() => setChannels(channels.filter((_, j) => j !== i))}>Remove</button>}
-          </li>
-        ))}
-      </ul>
-      {!locked && channels.length < 20 && (
-        <button type="button" className={btn} onClick={() => setChannels([...channels, { kind: "text", name: "" }])}>Add a channel</button>
-      )}
-      <p className={hint}>
-        {locked ? "The ones listed here are made after setup." : "#general and #forum are made with the community; the rest are made after setup."}
-        {" "}Everyone can see them. You can rename, add and remove channels later in the Admin Panel.
-      </p>
-    </fieldset>
+      <div className="mt-1 space-y-1">
+        <ul className="space-y-1">
+          {STARTING_CHANNELS.map((c) => (
+            <li key={c.name} className="flex items-center gap-2 text-xs text-body">
+              <span className="min-w-0 flex-1 truncate">#{c.name}</span>
+              <span className={hint}>{c.kind === "forum" ? "Forum" : "Chat"} · made now</span>
+            </li>
+          ))}
+          {channels.map((c, i) => (
+            <li key={i} className="flex items-center gap-2">
+              <input className={input} value={c.name} maxLength={100} disabled={locked} aria-label={`Channel ${i + 1} name`}
+                onChange={(e) => set(i, { name: e.target.value })} />
+              <select className={`${FIELD} shrink-0 px-2 text-xs`} value={c.kind} disabled={locked} aria-label={`Channel ${i + 1} kind`}
+                onChange={(e) => set(i, { kind: e.target.value as SetupChannel["kind"] })}>
+                {CHANNEL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+              </select>
+              {!locked && <button type="button" className={btn} aria-label={`Remove channel ${i + 1}`} onClick={() => setChannels(channels.filter((_, j) => j !== i))}>Remove</button>}
+            </li>
+          ))}
+        </ul>
+        {!locked && channels.length < 20 && (
+          <button type="button" className={btn} onClick={() => setChannels([...channels, { kind: "text", name: "" }])}>Add a channel</button>
+        )}
+        <p className={hint}>
+          {locked ? "The ones listed here are made after setup." : "#general and #forum are made with the community; the rest are made after setup."}
+          {" "}Everyone can see them. You can rename, add and remove channels later in the Admin Panel.
+        </p>
+      </div>
+    </Inset>
   );
 }
 
@@ -642,43 +662,48 @@ function Community({ data, back, onBack, save }: { data: Json; back: boolean; on
     }, 2000);
   };
   return (
-    <form className={card} onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save(registration ? { registration } : {}); setBusy(false); }}>
-      <h2 className="text-sm font-semibold text-body">Your community</h2>
-      <p className="text-sm text-secondary">
-        The site&apos;s chat community lives on its own homeserver: a space for your community and a <span className="text-body">#general</span> room, made as your account so they are yours.
-      </p>
-      <div className="flex items-start gap-3 rounded-md border border-edge p-2">
-        <Toggle on={federation} onToggle={() => setFederation(!federation)} label="Federation" disabled={state !== "idle"} />
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-body">Federation</p>
-          <p className={hint}>Off: only accounts on this site take part. On: people with accounts on other Matrix servers can join too. You can switch it on later at no cost — the server name ({String(data.serverName ?? "")}) never changes.</p>
-        </div>
+    <Card as="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await save(registration ? { registration } : {}); setBusy(false); }} title="Your community">
+      <div className="space-y-3">
+        <p className="text-sm text-secondary">
+          The site&apos;s chat community lives on its own homeserver: a space for your community and a <span className="text-body">#general</span> room, made as your account so they are yours.
+        </p>
+        <Tile>
+          <div className="flex items-start gap-3">
+            <Toggle on={federation} onToggle={() => setFederation(!federation)} label="Federation" disabled={state !== "idle"} />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-body">Federation</p>
+              <p className={hint}>Off: only accounts on this site take part. On: people with accounts on other Matrix servers can join too. You can switch it on later at no cost — the server name ({String(data.serverName ?? "")}) never changes.</p>
+            </div>
+          </div>
+        </Tile>
+        <Inset as="fieldset">
+          <legend className="px-1 text-xs font-medium text-body">Who can join?</legend>
+          <div className="mt-1 space-y-1">
+            <div className="space-y-1" role="radiogroup" aria-label="Who can join">
+              {JOIN_CHOICES.map((c) => (
+                <label key={c.id} className="flex items-start gap-2 text-xs text-body">
+                  <input type="radio" name="bb-join" className="mt-0.5" checked={registration === c.id} onChange={() => setRegistration(c.id)} />
+                  <span><span className="font-medium">{c.title}</span> <span className={hint}>— {c.blurb}</span></span>
+                </label>
+              ))}
+            </div>
+            <p className={hint}>Sign-up stays closed until setup is finished, then follows this. You can change it later in the Admin Panel.</p>
+          </div>
+        </Inset>
+        <ChannelList channels={channels} setChannels={setChannels} locked={state !== "idle"} />
+        {state === "done" ? (
+          <p className="text-xs text-body">✓ {made || "Made: your community's space and #general. They belong to your account, and you are in each."}</p>
+        ) : (
+          <button type="button" className={btn} onClick={() => void make()} disabled={state === "working" || data.hostRequests === false || !registration}>
+            {state === "working" ? "Making the community… (usually under half a minute)" : "Make the community"}
+          </button>
+        )}
+        {data.hostRequests === false && <p className={hint}>This install cannot ask its server for this; run <code className="text-body">sudo blackbranch matrix bootstrap</code> there.</p>}
+        {rooms.general && <p className={`${hint} break-all`}>#general: {rooms.general}</p>}
+        <Problem text={err} />
+        <Nav back={back} onBack={onBack} busy={busy} disabled={state !== "done" || !registration} />
       </div>
-      <fieldset className="space-y-1 rounded-md border border-edge p-2">
-        <legend className="px-1 text-xs font-medium text-body">Who can join?</legend>
-        <div className="space-y-1" role="radiogroup" aria-label="Who can join">
-          {JOIN_CHOICES.map((c) => (
-            <label key={c.id} className="flex items-start gap-2 text-xs text-body">
-              <input type="radio" name="bb-join" className="mt-0.5" checked={registration === c.id} onChange={() => setRegistration(c.id)} />
-              <span><span className="font-medium">{c.title}</span> <span className={hint}>— {c.blurb}</span></span>
-            </label>
-          ))}
-        </div>
-        <p className={hint}>Sign-up stays closed until setup is finished, then follows this. You can change it later in the Admin Panel.</p>
-      </fieldset>
-      <ChannelList channels={channels} setChannels={setChannels} locked={state !== "idle"} />
-      {state === "done" ? (
-        <p className="text-xs text-body">✓ {made || "Made: your community's space and #general. They belong to your account, and you are in each."}</p>
-      ) : (
-        <button type="button" className={btn} onClick={() => void make()} disabled={state === "working" || data.hostRequests === false || !registration}>
-          {state === "working" ? "Making the community… (usually under half a minute)" : "Make the community"}
-        </button>
-      )}
-      {data.hostRequests === false && <p className={hint}>This install cannot ask its server for this; run <code className="text-body">sudo blackbranch matrix bootstrap</code> there.</p>}
-      {rooms.general && <p className={`${hint} break-all`}>#general: {rooms.general}</p>}
-      <Problem text={err} />
-      <Nav back={back} onBack={onBack} busy={busy} disabled={state !== "done" || !registration} />
-    </form>
+    </Card>
   );
 }
 
@@ -744,58 +769,60 @@ function Backups({ data, onPassed }: { data: Json; onPassed: (passed: boolean) =
   };
   const testing = state === "testing";
   return (
-    <fieldset className="space-y-2 rounded-md border border-edge p-2" disabled={testing}>
+    <Inset as="fieldset" disabled={testing}>
       <legend className="px-1 text-xs font-medium text-body">Backups</legend>
-      <p className={hint}>Every night at the quiet hour the server backs up the database, the chat server&apos;s files and its keys, locked with your recovery sheet&apos;s passphrase. Once a week it checks that the newest backup really restores.</p>
-      <div className="space-y-1" role="radiogroup" aria-label="Where backups go">
-        {BACKUP_CHOICES.map((c) => (
-          <label key={c.id} className="flex items-start gap-2 text-xs text-body">
-            <input type="radio" name="bb-backup-target" className="mt-0.5" checked={target === c.id} onChange={() => { setTarget(c.id); changed(); }} />
-            <span><span className="font-medium">{c.title}</span> <span className={hint}>— {c.blurb}</span></span>
-          </label>
-        ))}
+      <div className="mt-2 space-y-2">
+        <p className={hint}>Every night at the quiet hour the server backs up the database, the chat server&apos;s files and its keys, locked with your recovery sheet&apos;s passphrase. Once a week it checks that the newest backup really restores.</p>
+        <div className="space-y-1" role="radiogroup" aria-label="Where backups go">
+          {BACKUP_CHOICES.map((c) => (
+            <label key={c.id} className="flex items-start gap-2 text-xs text-body">
+              <input type="radio" name="bb-backup-target" className="mt-0.5" checked={target === c.id} onChange={() => { setTarget(c.id); changed(); }} />
+              <span><span className="font-medium">{c.title}</span> <span className={hint}>— {c.blurb}</span></span>
+            </label>
+          ))}
+        </div>
+        {target !== "local" && (
+          <div className="space-y-1">
+            <label className={label} htmlFor="bb-backup-repo">Address</label>
+            <input id="bb-backup-repo" className={input} value={repository} spellCheck={false} autoComplete="off"
+              placeholder={target === "s3" ? "s3:https://s3.us-west-004.backblazeb2.com/my-bucket" : "sftp:backup@203.0.113.7:/srv/backups/site"}
+              onChange={(e) => { setRepository(e.target.value); changed(); }} />
+          </div>
+        )}
+        {target === "s3" && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className={label} htmlFor="bb-backup-akid">Access key id</label>
+              <input id="bb-backup-akid" className={input} value={accessKeyId} autoComplete="off" spellCheck={false} placeholder="leave empty to keep the saved one" onChange={(e) => { setAccessKeyId(e.target.value); changed(); }} />
+            </div>
+            <div className="space-y-1">
+              <label className={label} htmlFor="bb-backup-secret">Secret key</label>
+              <input id="bb-backup-secret" type="password" className={input} value={secretAccessKey} autoComplete="new-password" placeholder="leave empty to keep the saved one" onChange={(e) => { setSecretAccessKey(e.target.value); changed(); }} />
+            </div>
+            <div className="space-y-1">
+              <label className={label} htmlFor="bb-backup-region">Region <span className={hint}>(if the provider asks; R2: auto)</span></label>
+              <input id="bb-backup-region" className={input} value={region} spellCheck={false} onChange={(e) => { setRegion(e.target.value); changed(); }} />
+            </div>
+          </div>
+        )}
+        {target === "sftp" && (
+          <div className="space-y-1">
+            <p className={hint}>Add this server&apos;s key to the account on the other machine (its <code className="text-body">~/.ssh/authorized_keys</code>), then run the test.</p>
+            {publicKey
+              ? <pre className="whitespace-pre-wrap break-all rounded-md bg-surface-2 p-2 text-2xs text-body">{publicKey}</pre>
+              : <button type="button" className={btn} onClick={() => void askKey()}>Show this server&apos;s key</button>}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={btn} onClick={() => void test()} disabled={testing || data.hostRequests === false}>
+            {testing ? "Backing up and checking it restores… (a minute or two)" : state === "passed" ? "Run the test again" : "Run a test backup"}
+          </button>
+          {state === "passed" && <span className="text-xs text-body">✓ A backup was made and restored on the server.</span>}
+        </div>
+        {data.hostRequests === false && <p className={hint}>This install cannot ask its server for a backup; run <code className="text-body">sudo blackbranch backup</code> there.</p>}
+        <Problem text={err} />
       </div>
-      {target !== "local" && (
-        <div className="space-y-1">
-          <label className={label} htmlFor="bb-backup-repo">Address</label>
-          <input id="bb-backup-repo" className={input} value={repository} spellCheck={false} autoComplete="off"
-            placeholder={target === "s3" ? "s3:https://s3.us-west-004.backblazeb2.com/my-bucket" : "sftp:backup@203.0.113.7:/srv/backups/site"}
-            onChange={(e) => { setRepository(e.target.value); changed(); }} />
-        </div>
-      )}
-      {target === "s3" && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className={label} htmlFor="bb-backup-akid">Access key id</label>
-            <input id="bb-backup-akid" className={input} value={accessKeyId} autoComplete="off" spellCheck={false} placeholder="leave empty to keep the saved one" onChange={(e) => { setAccessKeyId(e.target.value); changed(); }} />
-          </div>
-          <div className="space-y-1">
-            <label className={label} htmlFor="bb-backup-secret">Secret key</label>
-            <input id="bb-backup-secret" type="password" className={input} value={secretAccessKey} autoComplete="new-password" placeholder="leave empty to keep the saved one" onChange={(e) => { setSecretAccessKey(e.target.value); changed(); }} />
-          </div>
-          <div className="space-y-1">
-            <label className={label} htmlFor="bb-backup-region">Region <span className={hint}>(if the provider asks; R2: auto)</span></label>
-            <input id="bb-backup-region" className={input} value={region} spellCheck={false} onChange={(e) => { setRegion(e.target.value); changed(); }} />
-          </div>
-        </div>
-      )}
-      {target === "sftp" && (
-        <div className="space-y-1">
-          <p className={hint}>Add this server&apos;s key to the account on the other machine (its <code className="text-body">~/.ssh/authorized_keys</code>), then run the test.</p>
-          {publicKey
-            ? <pre className="whitespace-pre-wrap break-all rounded-md bg-surface-2 p-2 text-2xs text-body">{publicKey}</pre>
-            : <button type="button" className={btn} onClick={() => void askKey()}>Show this server&apos;s key</button>}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={btn} onClick={() => void test()} disabled={testing || data.hostRequests === false}>
-          {testing ? "Backing up and checking it restores… (a minute or two)" : state === "passed" ? "Run the test again" : "Run a test backup"}
-        </button>
-        {state === "passed" && <span className="text-xs text-body">✓ A backup was made and restored on the server.</span>}
-      </div>
-      {data.hostRequests === false && <p className={hint}>This install cannot ask its server for a backup; run <code className="text-body">sudo blackbranch backup</code> there.</p>}
-      <Problem text={err} />
-    </fieldset>
+    </Inset>
   );
 }
 
@@ -805,11 +832,13 @@ type Signup = { state: string; words: string; place: string; label: string };
 function SignupLine({ signup }: { signup: Signup | undefined }) {
   if (!signup) return null;
   return (
-    <div className="space-y-0.5 rounded-md border border-edge p-2">
-      <p className="text-xs font-medium text-body">Who can join</p>
-      <p className="text-xs text-body">{signup.words}</p>
-      <p className={hint}>To change it: {signup.place} → <span className="text-body">{signup.label}</span>.</p>
-    </div>
+    <Inset>
+      <div className="space-y-0.5">
+        <p className="text-xs font-medium text-body">Who can join</p>
+        <p className="text-xs text-body">{signup.words}</p>
+        <p className={hint}>To change it: {signup.place} → <span className="text-body">{signup.label}</span>.</p>
+      </div>
+    </Inset>
   );
 }
 
@@ -851,60 +880,65 @@ function Finish({ data, back, onBack, siteName }: { data: Json; back: boolean; o
   };
   if (phase === "done") {
     return (
-      <section className={card}>
-        <h2 className="text-sm font-semibold text-body">Your site is ready</h2>
-        <p className="text-sm text-secondary">Setup is finished. Everything here can be changed later in the Admin Panel.</p>
-        <SignupLine signup={signup} />
-        <Link className={`${primary} inline-flex items-center`} href="/" prefetch={false}>Open the site</Link>
-      </section>
+      <Card title="Your site is ready">
+        <div className="space-y-3">
+          <p className="text-sm text-secondary">Setup is finished. Everything here can be changed later in the Admin Panel.</p>
+          <SignupLine signup={signup} />
+          <Link className={`${primary} inline-flex items-center`} href="/" prefetch={false}>Open the site</Link>
+        </div>
+      </Card>
     );
   }
   if (phase === "applying") {
     return (
-      <section className={card}>
-        <h2 className="text-sm font-semibold text-body">Applying your site&apos;s details</h2>
-        <p className="text-sm text-secondary">The site is restarting with its new name and details ({pending.join(", ") || "your values"}). This takes under a minute; the page may blink once while it comes back.</p>
-        <p className={hint}>Keep this page open.</p>
-      </section>
+      <Card title="Applying your site's details">
+        <div className="space-y-3">
+          <p className="text-sm text-secondary">The site is restarting with its new name and details ({pending.join(", ") || "your values"}). This takes under a minute; the page may blink once while it comes back.</p>
+          <p className={hint}>Keep this page open.</p>
+        </div>
+      </Card>
     );
   }
   return (
-    <form className={card} onSubmit={submit}>
-      <h2 className="text-sm font-semibold text-body">Last details</h2>
-      <div className="space-y-1">
-        <label className={label} htmlFor="bb-quiet">Quiet hour</label>
-        <select id="bb-quiet" className={`${FIELD} px-2 text-xs`} value={quiet} onChange={(e) => setQuiet(Number(e.target.value))}>
-          {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}
-        </select>
-        <p className={hint}>
-          When backups and security updates run each day — pick an hour you are never live. The hour is in{" "}
-          <span className="text-body">{typeof data.timeZone === "string" && data.timeZone ? data.timeZone : "(UTC) — no time zone was set on Your site"}</span>.
-        </p>
-      </div>
-      <SignupLine signup={signup} />
-      <fieldset className="space-y-2 rounded-md border border-edge p-2">
-        <legend className="px-1 text-xs font-medium text-body">Phone alerts <span className={hint}>(optional)</span></legend>
-        <p className={hint}>{alerts?.words}</p>
-        <p className={hint}>To have problems pushed to your phone, make a private topic in the <a className="underline" href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app and paste its full address. One topic is enough; a second keeps urgent problems apart from the rest. Anyone who knows a topic&apos;s address can read it, so make the names long and hard to guess. Leave both empty to skip.</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className={label} htmlFor="bb-alert-wake">Urgent topic</label>
-            <input id="bb-alert-wake" type="password" className={input} value={wake} autoComplete="off" spellCheck={false}
-              placeholder={alerts?.set?.wake ? "leave empty to keep the saved one" : "https://ntfy.sh/…"} onChange={(e) => setWake(e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <label className={label} htmlFor="bb-alert-quiet">Quiet topic</label>
-            <input id="bb-alert-quiet" type="password" className={input} value={quietTopic} autoComplete="off" spellCheck={false}
-              placeholder={alerts?.set?.quiet ? "leave empty to keep the saved one" : "https://ntfy.sh/…"} onChange={(e) => setQuietTopic(e.target.value)} />
-          </div>
+    <Card as="form" onSubmit={submit} title="Last details">
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <label className={label} htmlFor="bb-quiet">Quiet hour</label>
+          <select id="bb-quiet" className={`${FIELD} px-2 text-xs`} value={quiet} onChange={(e) => setQuiet(Number(e.target.value))}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}
+          </select>
+          <p className={hint}>
+            When backups and security updates run each day — pick an hour you are never live. The hour is in{" "}
+            <span className="text-body">{typeof data.timeZone === "string" && data.timeZone ? data.timeZone : "(UTC) — no time zone was set on Your site"}</span>.
+          </p>
         </div>
-      </fieldset>
-      <Backups data={data} onPassed={setBackupPassed} />
-      {pending.length > 0 && <p className={hint}>Finishing restarts the site once with your new name and details — under a minute.</p>}
-      {!backupPassed && data.hostRequests !== false && <p className={hint}>Finish opens once a test backup has passed.</p>}
-      <Problem text={err} />
-      <Nav back={back} onBack={onBack} busy={false} next={`Finish setting up ${siteName}`} disabled={!backupPassed && data.hostRequests !== false} />
-    </form>
+        <SignupLine signup={signup} />
+        <Inset as="fieldset">
+          <legend className="px-1 text-xs font-medium text-body">Phone alerts <span className={hint}>(optional)</span></legend>
+          <div className="mt-2 space-y-2">
+            <p className={hint}>{alerts?.words}</p>
+            <p className={hint}>To have problems pushed to your phone, make a private topic in the <a className="underline" href="https://ntfy.sh" target="_blank" rel="noreferrer">ntfy</a> app and paste its full address. One topic is enough; a second keeps urgent problems apart from the rest. Anyone who knows a topic&apos;s address can read it, so make the names long and hard to guess. Leave both empty to skip.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className={label} htmlFor="bb-alert-wake">Urgent topic</label>
+                <input id="bb-alert-wake" type="password" className={input} value={wake} autoComplete="off" spellCheck={false}
+                  placeholder={alerts?.set?.wake ? "leave empty to keep the saved one" : "https://ntfy.sh/…"} onChange={(e) => setWake(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <label className={label} htmlFor="bb-alert-quiet">Quiet topic</label>
+                <input id="bb-alert-quiet" type="password" className={input} value={quietTopic} autoComplete="off" spellCheck={false}
+                  placeholder={alerts?.set?.quiet ? "leave empty to keep the saved one" : "https://ntfy.sh/…"} onChange={(e) => setQuietTopic(e.target.value)} />
+              </div>
+            </div>
+          </div>
+        </Inset>
+        <Backups data={data} onPassed={setBackupPassed} />
+        {pending.length > 0 && <p className={hint}>Finishing restarts the site once with your new name and details — under a minute.</p>}
+        {!backupPassed && data.hostRequests !== false && <p className={hint}>Finish opens once a test backup has passed.</p>}
+        <Problem text={err} />
+        <Nav back={back} onBack={onBack} busy={false} next={`Finish setting up ${siteName}`} disabled={!backupPassed && data.hostRequests !== false} />
+      </div>
+    </Card>
   );
 }
 
@@ -967,11 +1001,12 @@ export function SetupWizard({ view, siteName, serverName, domain, token }: {
   if (view.phase === "closed") {
     return (
       <Shell siteName={siteName}>
-        <section className={card}>
-          <h2 className="text-sm font-semibold text-body">Setup is finished</h2>
-          <p className="text-sm text-secondary">This site is set up. Its settings are in the Admin Panel.</p>
-          <Link className={btn + " inline-flex items-center"} href="/" prefetch={false}>Go to the site</Link>
-        </section>
+        <Card title="Setup is finished">
+          <div className="space-y-3">
+            <p className="text-sm text-secondary">This site is set up. Its settings are in the Admin Panel.</p>
+            <Link className={btn + " inline-flex items-center"} href="/" prefetch={false}>Go to the site</Link>
+          </div>
+        </Card>
       </Shell>
     );
   }
@@ -979,10 +1014,9 @@ export function SetupWizard({ view, siteName, serverName, domain, token }: {
   if (view.phase === "unavailable" || (view.phase === "token" && token && view.linkOk === null)) {
     return (
       <Shell siteName={siteName}>
-        <section className={card}>
-          <h2 className="text-sm font-semibold text-body">Cannot check right now</h2>
+        <Card title="Cannot check right now">
           <p className="text-sm text-secondary">The site cannot read its settings at the moment, so it cannot tell whether this site is set up. Try again in a moment.</p>
-        </section>
+        </Card>
       </Shell>
     );
   }
@@ -990,12 +1024,11 @@ export function SetupWizard({ view, siteName, serverName, domain, token }: {
     if (!view.linkOk) {
       return (
         <Shell siteName={siteName}>
-          <section className={card}>
-            <h2 className="text-sm font-semibold text-body">{view.adminExists ? "This setup link no longer works" : "This setup link is not valid"}</h2>
+          <Card title={view.adminExists ? "This setup link no longer works" : "This setup link is not valid"}>
             <p className="text-sm text-secondary">{view.adminExists
               ? "The site's first admin account exists, so its setup link is used up. Sign in with that account to carry on."
               : "Check the link the installer printed. On the server, sudo blackbranch setup-link prints it again."}</p>
-          </section>
+          </Card>
           {view.adminExists && <NotYou adminExists />}
         </Shell>
       );

@@ -24,6 +24,10 @@ const CSP = contentSecurityPolicy();
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Next 16.5 otherwise writes an "upgrade reminders" block into AGENTS.md on `next dev` and, when an
+  // agent runs a build, asks its advisory feed and prints upgrade instructions. Upgrades here are jobs
+  // of their own (tools/release-check.mjs watches the advisories), so the workflow is off.
+  experimental: { agentUpgrade: false },
   // Don't advertise the framework/version in a response header (info leak).
   poweredByHeader: false,
   // Turbopack (Next.js 16 default). matrix-js-sdk loads WASM at runtime via fetch, so it needs

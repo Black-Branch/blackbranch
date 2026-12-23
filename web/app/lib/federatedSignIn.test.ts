@@ -10,6 +10,7 @@ import {
   completeFederatedCallback, federatedClientId, forgetFederatedClient, discoverServer, FED_STATE_TTL_S, type FedState, type Fetcher,
 } from "./federatedSignIn.ts";
 import { OWN_SERVER_SIGN_IN } from "./federatedSignInSwitch.ts";
+import { discoveredRevocationEndpoint } from "./matrixSessionCore.ts";
 
 const SECRET = "test-secret-not-a-real-one";
 const T0 = 1_800_000_000_000;
@@ -352,4 +353,105 @@ test("R2-6: matrix-initiate refuses a javascript: (or any non-https, or split-or
   assert.match(initiateEndpointsProblem({ ...good, authorizationEndpoint: "https://u:p@auth.gadget.test/a" }) ?? "", /authorizationEndpoint/);
   assert.match(initiateEndpointsProblem({ ...good, registrationEndpoint: "https://elsewhere.test/r" }) ?? "", /different origins/);
   assert.match(initiateEndpointsProblem({ ...good, registrationEndpoint: null }) ?? "", /missing registrationEndpoint/);
+});
+
+// ─── A server whose issuer is its domain, with every sign-in page on its matrix host ───────────
+// The Matrix spec allows it and the Matrix sign-in service is commonly run so. Every check after
+// discovery compares with the endpoints the vouching server publishes NOW, not the issuer's origin.
+
+const SPLIT_HS = "https://matrix.example.org";
+const SPLIT = {
+  issuer: "https://example.org/",
+  authorization_endpoint: "https://matrix.example.org/authorize",
+  token_endpoint: "https://matrix.example.org/oauth2/token",
+  revocation_endpoint: "https://matrix.example.org/oauth2/revoke",
+  registration_endpoint: "https://matrix.example.org/oauth2/registration",
+};
+const SPLIT_STATE: FedState = {
+  ...STATE,
+  tokenEndpoint: SPLIT.token_endpoint,
+  homeserver: SPLIT_HS,
+  serverName: "example.org",
+  registrationEndpoint: SPLIT.registration_endpoint,
+};
+
+function splitRoutes(overrides: Record<string, Route> = {}): Record<string, Route> {
+  return {
+    [SPLIT.token_endpoint]: json({ access_token: "at", refresh_token: "rt", expires_in: 300 }),
+    [`${SPLIT_HS}/_matrix/client/v3/account/whoami`]: json({ user_id: "@casey:example.org", device_id: STATE.deviceId }),
+    "https://example.org/.well-known/matrix/client": json({ "m.homeserver": { base_url: SPLIT_HS }, "m.authentication": { issuer: SPLIT.issuer } }),
+    [`${SPLIT_HS}/_matrix/client/v1/auth_metadata`]: json(SPLIT),
+    ...overrides,
+  };
+}
+
+const splitCallback = (fetch: Fetcher, st: FedState = SPLIT_STATE, over: Partial<Parameters<typeof completeFederatedCallback>[1]> = {}) =>
+  completeFederatedCallback({ code: "c", state: st.state, cookie: signFedState(st, SECRET, T0) }, deps(fetch, over));
+
+test("split setup: discovered from the server's name, passes initiate's checks, and the callback signs the account in", async () => {
+  const found = await discoverServer("example.org", stubFetch(splitRoutes()).fetch);
+  assert.ok(found.ok, JSON.stringify(found));
+  if (!found.ok) return;
+  assert.equal(found.homeserver, SPLIT_HS);
+  const { authorizationEndpoint, tokenEndpoint, registrationEndpoint } = found.metadata;
+  assert.deepEqual([authorizationEndpoint, tokenEndpoint, registrationEndpoint], [SPLIT.authorization_endpoint, SPLIT.token_endpoint, SPLIT.registration_endpoint]);
+  assert.equal(initiateEndpointsProblem({ authorizationEndpoint, tokenEndpoint, registrationEndpoint }), null);
+
+  const out = await splitCallback(stubFetch(splitRoutes()).fetch);
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.ok && out.matrixId, "@casey:example.org");
+  assert.equal(out.ok && out.tokenEndpoint, SPLIT.token_endpoint);
+  assert.equal(out.ok && out.revocationEndpoint, SPLIT.revocation_endpoint);
+});
+
+test("split setup through the older openid-configuration discovery is accepted too", async () => {
+  const wellKnown = { "m.authentication": { issuer: SPLIT.issuer } };
+  const { fetch } = stubFetch({
+    [`${SPLIT_HS}/_matrix/client/v1/auth_metadata`]: json({}, 404),
+    "https://example.org/.well-known/openid-configuration": json(SPLIT),
+  });
+  const found = await discoverIssuer(SPLIT_HS, wellKnown, fetch);
+  assert.equal(found.ok && found.metadata.tokenEndpoint, SPLIT.token_endpoint);
+});
+
+test("split setup: a state naming a token endpoint on the issuer's origin — not the published one — is refused", async () => {
+  // Proves the callback holds the state to the token endpoint the server publishes now: one on the
+  // issuer's own origin is not enough. (The old code refused this too, but only because it could not
+  // read the split document at all — so it also refused the genuine sign-in above.)
+  const st = { ...SPLIT_STATE, tokenEndpoint: "https://example.org/oauth2/token" };
+  const { fetch } = stubFetch(splitRoutes({ [st.tokenEndpoint]: json({ access_token: "at", expires_in: 0 }) }));
+  assert.deepEqual(await splitCallback(fetch, st), { ok: false, error: "issuer_mismatch" });
+});
+
+test("a server whose published endpoints moved to another origin since initiate: refused as issuer_mismatch, nothing returned to store", async () => {
+  const moved = { ...SPLIT, authorization_endpoint: "https://login.example.org/a", token_endpoint: "https://login.example.org/t", revocation_endpoint: "https://login.example.org/v", registration_endpoint: "https://login.example.org/r" };
+  const { fetch } = stubFetch(splitRoutes({ [`${SPLIT_HS}/_matrix/client/v1/auth_metadata`]: json(moved) }));
+  assert.deepEqual(await splitCallback(fetch), { ok: false, error: "issuer_mismatch" });
+});
+
+test("split setup, invalid_client: the registry entry is forgotten only when its registration endpoint is the published one", async () => {
+  const refused = splitRoutes({ [SPLIT.token_endpoint]: json({ error: "invalid_client" }, 401) });
+  assert.deepEqual(await splitCallback(stubFetch(refused).fetch), {
+    ok: false, error: "token_exchange_failed",
+    forgetClient: { registrationEndpoint: SPLIT.registration_endpoint, clientId: STATE.clientId },
+  });
+  // A registration endpoint on the issuer's origin is not the one the server publishes: nothing forgotten.
+  const st = { ...SPLIT_STATE, registrationEndpoint: "https://example.org/oauth2/registration" };
+  assert.deepEqual(await splitCallback(stubFetch(refused).fetch, st), { ok: false, error: "issuer_mismatch" });
+});
+
+test("a document spreading the sign-in endpoints over two origins is refused at discovery", async () => {
+  const wellKnown = { "m.authentication": { issuer: SPLIT.issuer } };
+  const { fetch } = stubFetch({
+    [`${SPLIT_HS}/_matrix/client/v1/auth_metadata`]: json({ ...SPLIT, token_endpoint: "https://other.example.org/oauth2/token" }),
+    "https://example.org/.well-known/openid-configuration": json({ ...SPLIT, authorization_endpoint: "https://other.example.org/authorize" }),
+  });
+  assert.deepEqual(await discoverIssuer(SPLIT_HS, wellKnown, fetch), { ok: false, error: "oidc_invalid" });
+});
+
+test("split setup at sign-out: a session from before v168 finds its revocation endpoint from the server's published token endpoint", async () => {
+  const discover = (server: string) => discoverServer(server, stubFetch(splitRoutes()).fetch);
+  assert.equal(await discoveredRevocationEndpoint("@casey:example.org", SPLIT.token_endpoint, discover), SPLIT.revocation_endpoint);
+  assert.equal(await discoveredRevocationEndpoint("@casey:example.org", "https://example.org/oauth2/token", discover), null,
+    "a token endpoint the server does not publish gets no refresh token sent anywhere");
 });

@@ -166,13 +166,11 @@ const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url),
 
 test("wiring: every Gift entry point is gated on Stripe's Supporter price, not on Stripe alone", () => {
   assert.match(read("app/components/SupportContent.tsx"), /const subsOn = stripeOn && supporter !== null;/);
-  // The player's Subscribe button reads the either-provider answer (subscribeButton.test.ts pins it);
-  // its Gift side still needs Stripe's price.
-  assert.match(read("app/features/support/subscribeButton.ts"), /const giftsOn = a\.billing\.stripe && a\.billing\.supporter !== null;/);
   const card = read("app/components/UserCard.tsx");
   assert.match(card, /const giftsOn = billing\.stripe && billing\.supporter !== null;/);
   assert.match(card, /\{giftsOn && <button/);
-  for (const route of ["app/api/billing/checkout/route.ts", "app/api/billing/gift/route.ts"]) {
+  // The subscription checkout is gated on each tier's own price: RUN in checkout/tierGate.test.ts.
+  for (const route of ["app/api/billing/gift/route.ts"]) {
     assert.match(read(route), /const price = await supporterPrice\(\);\n\s+if \(!price\) return new Response\("Subscriptions aren’t offered on this site\.", \{ status: 404 \}\);/, route);
   }
   // Vacuity anchor at the END of the card: the scan read the whole file.

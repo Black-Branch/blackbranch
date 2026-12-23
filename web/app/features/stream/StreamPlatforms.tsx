@@ -26,8 +26,7 @@ import type { SendResult } from "@/app/lib/streamInfoPlatforms";
 import { readersView, type LiveChip, type ReadersReply, type ReaderState } from "./ingestReaders";
 import { mergePlatformRows, stillLiveAlone, type MergedPlatformRow } from "./platformsView";
 import { AdminJump, placeFromAdminHref } from "./AdminJump";
-import { Fold } from "@/app/components/chrome";
-import { card, cardTitle } from "./StreamCharts";
+import { Card, Fold } from "@/app/components/chrome";
 
 const TITLE_POLL_MS = 2 * 60_000;
 const READER_POLL_MS = 30_000;
@@ -96,18 +95,18 @@ export function StreamPlatforms({ active }: { active: boolean }) {
   }
 
   return (
-    <section className={card} data-section="platforms">
-      <div className={cardTitle}>
-        <span>Platforms</span>
-        <button type="button" onClick={() => { loadSite(); loadReaders(); }} className="normal-case tracking-normal font-normal text-2xs text-muted underline hover:text-strong">Refresh</button>
-      </div>
+    // Each line below keeps its own top margin: which one comes first depends on what answered, and
+    // the first one's meets the title line's in the card's block flow (both 8 px).
+    <Card size="compact" title="Platforms"
+      action={<button type="button" onClick={() => { loadSite(); loadReaders(); }} className="text-2xs text-muted underline hover:text-strong">Refresh</button>}
+      data-section="platforms">
       {/* What the chat reader service said as a whole, above the rows it would have filled. */}
       {v.kind === "unreachable" ? (
         <p className="mt-2 text-xs text-red-400" data-readers="unreachable">The chat reader service did not answer — no platform chat is coming in through it. On a bundled install: blackbranch logs stream-ingest.</p>
       ) : v.kind === "unknown" ? (
         <p className="mt-2 text-2xs text-muted" data-readers="unknown">{readersFailed ? "Couldn't ask the chat reader service." : got ? "The chat reader service answered in a shape this page does not know." : "Checking the chat readers…"}</p>
       ) : v.rows.length === 0 ? (
-        <p className="mt-2 text-2xs text-muted" data-readers="none">No platform is set up to read chat from. <AdminJump place="platforms">Admin → Platforms</AdminJump></p>
+        <p className="mt-2 text-2xs text-muted" data-readers="none">No platform is set up to read chat from. <AdminJump place="youtube">Admin → Platforms</AdminJump></p>
       ) : null}
       {rows === null && <p className="mt-2 text-xs text-muted">{failed ? "Couldn't load the platforms." : "Loading…"}</p>}
       {merged.length > 0 && (
@@ -120,7 +119,7 @@ export function StreamPlatforms({ active }: { active: boolean }) {
       )}
       {error && <p className="mt-2 text-2xs text-red-400" role="alert">{error}</p>}
       {v.kind === "ok" && v.bot !== null && <p className="mt-2 text-2xs text-muted"><span data-bot>Chat bot: {v.bot === "running" ? "running" : "off"}</span></p>}
-    </section>
+    </Card>
   );
 }
 

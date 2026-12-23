@@ -19,7 +19,10 @@
 //               this module's routes.
 //   settings    the settings keys that configure the module.
 //   doneTest    what proves the switch works: 'boot:off' = stream-api boots with it off, its routes
-//               answer 404 and it logs nothing (modules-boot.db.test.js).
+//               answer 404 and it logs nothing (modules-boot.db.test.js) · 'web:moduleOff' = the
+//               website's routes and server functions, run with the switch off and on, drop what
+//               the description's "Off:" names and keep the rest (web/app/lib/moduleOff.test.ts,
+//               which also fails when a product module names no proof here).
 //   setup       (product modules only, optional) the setup pages' steps for this module — shown when
 //               the module is switched on during setup. The step shape and its check are in
 //               config/setup-core.mjs; a bad shape fails check:instance-schema.
@@ -33,6 +36,9 @@
 //   appliesLive (optional) its server process applies the switch on the settings load, not at its
 //               start (youtube: stream-ingest's platform starter reconciles on every load), so the
 //               switch is `reload: 'live'` and nothing waits for a restart.
+//   adminOnly   (optional) one sentence: the module is not part of setup (the setup pages leave it
+//               out and say this sentence instead); it is switched on and set up in the Admin Panel.
+//               The setup pages (web) and the public docs (tools/gen-platform-docs.mjs) both read it.
 //   helpdesk    (optional) what the help desk tells a viewer: `on` while the module is switched on;
 //               `off` (optional) while it is off, so it never says the part exists. A module with
 //               no `off` is not mentioned at all while off. stream-ingest/lib/helpdesk builds its
@@ -55,10 +61,11 @@ export const MODULES = [
     id: 'obs', label: 'OBS control', kind: 'module', defaultOn: false, packages: ['stream-api'],
     description: 'One browser source in OBS, the rig page, plays the bot\'s voice into your stream, draws the bot\'s avatar, switches scenes on request and pauses the timer on a scene. It connects out from OBS, so it works from any network. Off: the rig page is refused and nothing reaches OBS.',
     api: { files: ['obs.js', 'rig.js'] }, settings: ['obs.url', 'obs.password'], doneTest: ['boot:off'],
+    adminOnly: 'OBS is not part of setup. Once setup is finished, switch it on and add the rig page and the overlays in Admin Panel → Stream → Alerts and TTS control.',
     setup: [
       {
         id: 'rig', title: 'Add the rig page to OBS', need: 'required',
-        explain: 'In OBS: Sources → + → Browser. Paste the rig page address from Admin Panel → Utility → OBS (it carries this site\'s key, so keep it private), width 1920, height 1080. Tick "Control audio via OBS" so the voice reaches your stream. For scene switching, set "Page permissions" to "Advanced access to OBS". Put the source in every scene you stream from (or in a scene you nest into each). Nothing is installed on your computer.',
+        explain: 'In OBS: Sources → + → Browser. Paste the rig page address from Admin Panel → Stream → Alerts and TTS control (it carries this site\'s key, so keep it private), width 1920, height 1080. Tick "Control audio via OBS" so the voice reaches your stream. For scene switching, set "Page permissions" to "Advanced access to OBS". Put the source in every scene you stream from (or in a scene you nest into each). Nothing is installed on your computer.',
         links: [{ label: 'OBS: browser sources', url: 'https://obsproject.com/kb/browser-source' }],
         paste: [], fields: [], test: null,
       },
@@ -73,23 +80,42 @@ export const MODULES = [
     id: 'webhooks', label: 'Webhooks', kind: 'module', defaultOn: false, packages: ['stream-api'],
     description: 'Sends your alerts (subs, gifts, tips, cheers, stream start and end, the timer running low) to addresses you choose, as signed HTTP POSTs: lights in Home Assistant, an alert box, any tool that takes a webhook. Off: nothing is sent, and the endpoints you added are kept.',
     api: { files: ['webhook-out.js'] }, settings: [], doneTest: ['boot:off'],
+  },
+  {
+    id: 'captions', label: 'Live subtitles', kind: 'module', defaultOn: false, packages: ['stream-api'],
+    description: 'Subtitles from your transcriber over the site\'s player, for viewers who switch them on, and after each stream a subtitle track on its recordings. Off: nothing is received or shown.',
+    api: { files: ['captions.js', 'recording-subtitles.js', 'after-stream-text.js', 'recording-print.js', 'recording-hearing.js'] }, settings: ['captions.readAloud', 'captions.translateCapUsd', 'captions.translatePriceInPerM', 'captions.translatePriceOutPerM', 'captions.afterCapUsd', 'captions.readingPriceInPerM', 'captions.readingPriceOutPerM'], doneTest: ['boot:off'],
     setup: [
       {
-        id: 'endpoint', title: 'Add an endpoint', need: 'optional',
-        explain: 'Admin Panel → Utility → Webhooks: add the address your tool gives you (https only; never this server itself, loopback or link-local — a server on your home network is fine), tick the events it should get and copy the signing secret, which is shown once. "Send a test" sends one signed test event, and the page lists the last 50 deliveries. Each request carries X-BlackBranch-Signature (t=<time>,v1=<HMAC-SHA256 of "<time>.<body>" with the secret), X-BlackBranch-Event and X-BlackBranch-Delivery. A failed delivery is tried 4 more times over about an hour. The Webhooks page of the docs has the payload and a Home Assistant example.',
-        links: [{ label: 'Docs: webhooks', url: 'https://blackbranch.app/docs/webhooks/' }],
-        paste: [], fields: [], test: null,
+        id: 'token', title: 'The transcriber\'s token', need: 'required',
+        explain: 'Make a long random value (for example: openssl rand -hex 32), put it in /opt/blackbranch/.env as CAPTIONS_INGEST_TOKEN=<value> and run sudo blackbranch up, which starts the chat service again with it (a restart alone does not read .env). Give your transcriber the same value, sent as Authorization: Bearer <value>, and the address below. What it sends is on the Live subtitles page of the docs.',
+        links: [], paste: [{ label: 'Events address', value: '{apiOrigin}/captions/events' }], fields: [], test: null,
+      },
+    ],
+  },
+  {
+    id: 'peertube', label: 'PeerTube', kind: 'module', defaultOn: false, packages: ['stream-api', 'web'],
+    description: 'Your past streams from your own PeerTube: after each stream the site finds the recordings of your channel\'s lives and places them on the stream\'s timeline, and lets them be embedded on this site only. Viewers play them from your PeerTube; no video passes through this site. Off: nothing is read from PeerTube, and the sign-in and the recordings found are kept.',
+    api: { files: ['peertube.js'] }, settings: ['platform.peertube.url', 'platform.peertube.channel'], doneTest: ['boot:off'],
+    helpdesk: {
+      on: 'Past streams: the recordings of past streams come from the streamer\'s own PeerTube video server.',
+    },
+    setup: [
+      {
+        id: 'connect', title: 'Your PeerTube and its channel', need: 'required',
+        explain: 'The address of your PeerTube and the handle of the channel your live recordings are kept in. Then, on Admin Panel → Platforms → PeerTube, sign in once with the username and password of the account that owns the channel: the site keeps a sign-in token, never the password. Recordings it finds are set to play embedded on this site only.',
+        links: [], paste: [], fields: ['platform.peertube.url', 'platform.peertube.channel'], test: null,
       },
     ],
   },
   {
     id: 'announce', label: 'Go-live announcements', kind: 'module', defaultOn: false, packages: ['web'],
     description: 'Posts one line in a room of your community when the stream goes live (the title, the platforms that are up, the site\'s link), under your own account (one press, nothing to copy) or a separate account, with an @room ping if you want one. An admin can post an announcement there too. When the Discord bridge links that room to a Discord channel, the line reaches Discord as well and the ping arrives as @everyone. Off: nothing is posted.',
-    api: { files: [] }, settings: ['announce.roomId', 'announce.template', 'announce.onGoLive', 'announce.ping', 'announce.as', 'announce.meSession', 'announce.accountId', 'announce.matrixToken'], doneTest: [],
+    api: { files: [] }, settings: ['announce.roomId', 'announce.template', 'announce.onGoLive', 'announce.ping', 'announce.as', 'announce.meSession', 'announce.accountId', 'announce.matrixToken'], doneTest: ['web:moduleOff'],
     setup: [
       {
         id: 'account', title: 'Who it posts as', need: 'optional',
-        explain: 'By default the posts carry your own name and picture: on Admin Panel → Utility → Announcements, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as "Announcements (…)" in your devices, until Stop using my account). Only for A separate account: make one on your community\'s server, make a lasting sign-in for it there with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied out of a chat app stops working after five minutes), type its id and paste that token below; the community\'s runs give it only the power to post (by hand: 40, not a mod\'s 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab\'s Announcement card.',
+        explain: 'By default posts carry your name and picture: on Admin Panel → Announcements → Going live and devices, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as "Announcements (…)" in your devices, until Stop using my account). Only for A separate account: make one on your community\'s server, make a lasting sign-in for it with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied from a chat app stops working after five minutes), type its id and paste that token below; the community\'s runs give it only the power to post (by hand: 40, not a mod\'s 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab\'s Announcement card.',
         links: [], paste: [], fields: ['announce.accountId', 'announce.matrixToken'], test: null,
       },
     ],
@@ -97,13 +123,13 @@ export const MODULES = [
   {
     id: 'push', label: 'Notifications on devices', kind: 'module', defaultOn: true, packages: ['web'],
     description: 'Lets each signed-in person turn on notifications on their phone or computer, in Settings, for the stream going live and for an admin\'s announcement. They arrive with the site closed (on an iPhone, once the site is on the Home Screen). Nobody gets one without pressing the button on their own device. The site makes its own push keys and sends straight to each browser\'s push service; the message is encrypted to the device. Off: nothing is sent and the card says notifications are off on this site.',
-    api: { files: [] }, settings: ['push.vapidKey', 'push.extraHosts', 'push.ownAddress'], doneTest: [],
+    api: { files: [] }, settings: ['push.vapidKey', 'push.extraHosts', 'push.ownAddress'], doneTest: ['web:moduleOff'],
   },
   // ── Platform and payment modules ─────────────────────────────────────────────────────────
   {
     id: 'youtube', label: 'YouTube', kind: 'module', defaultOn: false, packages: ['web', 'stream-ingest'], legacyOn: true, appliesLive: true,
     description: 'Reads the chat of your YouTube live streams into site chat. Off: nothing is read from YouTube and no YouTube setup page is shown.',
-    api: { files: [] }, settings: ['platform.youtube.channelId', 'youtube.apiKey'], doneTest: [],
+    api: { files: [] }, settings: ['platform.youtube.channelId', 'youtube.apiKey'], doneTest: ['web:moduleOff'],
     helpdesk: {
       on: 'YouTube: messages from the live chat of the streamer\'s YouTube streams appear in the site chat.',
       off: 'YouTube chat is not read on this site: messages typed on YouTube do not appear here.',
@@ -124,7 +150,7 @@ export const MODULES = [
   {
     id: 'stripe', label: 'Card payments (Stripe)', kind: 'module', defaultOn: false, packages: ['web'], legacyOn: true,
     description: 'Card payments with your own Stripe account: subscriptions, gift subs, tips and points. You are the merchant; the money goes to your Stripe balance. Off: no card checkout, Stripe\'s webhook address answers "not found" (Stripe keeps its events and retries them for about three days), and card subscribers lose their Supporter perks at once while Stripe keeps charging them. Cancel their subscriptions in Stripe first, or switch back on.',
-    api: { files: [] }, settings: ['stripe.secretKey', 'stripe.publishableKey', 'stripe.webhookSecret'], doneTest: [],
+    api: { files: [] }, settings: ['stripe.secretKey', 'stripe.publishableKey', 'stripe.webhookSecret'], doneTest: ['web:moduleOff'],
     helpdesk: {
       on: 'Card payments: tips and points can be paid by card. When the site has set a subscription price, the Supporter subscription and gift subscriptions can be paid by card too.',
       off: 'Card payments are not offered on this site, so gift subscriptions cannot be bought here.',
@@ -132,11 +158,11 @@ export const MODULES = [
     setup: [
       {
         id: 'keys', title: 'A restricted key and the publishable key', need: 'required',
-        explain: 'In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record or the billing portal will work. The last step below proves them.',
+        explain: 'In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record, a change of tier or the billing portal will work. The last step below proves them.',
         links: [{ label: 'Stripe: API keys', url: 'https://dashboard.stripe.com/apikeys' }, { label: 'Stripe: restricted keys', url: 'https://docs.stripe.com/keys/restricted-api-keys' }],
         paste: [
-          { label: 'Permissions: Write', value: 'Checkout Sessions · Customers · Customer portal' },
-          { label: 'Permissions: Read', value: 'Subscriptions · Invoices · PaymentIntents · Webhook Endpoints · Account · Prices' },
+          { label: 'Permissions: Write', value: 'Checkout Sessions · Customers · Customer portal · Subscriptions' },
+          { label: 'Permissions: Read', value: 'Invoices · PaymentIntents · Charges and Refunds · Payment Disputes · Webhook Endpoints · Account · Prices' },
         ],
         fields: ['stripe.secretKey', 'stripe.publishableKey'], test: 'stripe.secretKey',
       },
@@ -149,7 +175,7 @@ export const MODULES = [
           // unset, so the SDK's default is what every request uses); a webhook destination on
           // another version sends payloads in a shape the handlers were not written for.
           // web/app/lib/stripeApiVersion.test.ts holds it equal to the installed SDK's.
-          { label: 'API version', value: '2026-07-29.dahlia' },
+          { label: 'API version', value: '2026-11-18.endive' },
           { label: 'Endpoint URL', value: '{origin}/api/billing/webhook' },
           { label: 'Events', value: 'checkout.session.completed · checkout.session.async_payment_succeeded · checkout.session.async_payment_failed · customer.subscription.created · customer.subscription.updated · customer.subscription.deleted · invoice.paid · invoice.payment_failed · payment_intent.payment_failed · refund.created · refund.updated · charge.dispute.created · charge.dispute.closed' },
         ],
@@ -176,7 +202,7 @@ export const MODULES = [
       },
       {
         id: 'trial', title: 'Before you take real money: one test purchase of each kind', need: 'optional',
-        explain: 'The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe\'s test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account. If one of them fails, Stripe\'s Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.',
+        explain: 'The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe\'s test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account; if you sell more than one tier, also change tier once up and once down. If one of them fails, Stripe\'s Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.',
         links: [{ label: 'Stripe: test cards', url: 'https://docs.stripe.com/testing' }],
         paste: [], fields: [], test: null,
       },
@@ -185,9 +211,9 @@ export const MODULES = [
   {
     id: 'paypal', label: 'PayPal and Venmo', kind: 'module', defaultOn: false, packages: ['web'], legacyOn: true,
     description: 'Tips and points purchases through your own PayPal Business account, with Venmo when PayPal offers it. Tips, points and, with a billing plan set, the Supporter subscription; gifts are card payments (Stripe). Off: no PayPal button, and PayPal\'s webhook address answers "not found", so PayPal keeps its events and retries them for about three days. PayPal subscribers (a billing plan set) lose their Supporter perks at once while PayPal keeps charging them. Cancel their subscriptions in PayPal first, or switch back on.',
-    api: { files: [] }, settings: ['paypal.env', 'paypal.clientId', 'paypal.clientSecret', 'paypal.webhookId', 'paypal.plans'], doneTest: [],
+    api: { files: [] }, settings: ['paypal.env', 'paypal.clientId', 'paypal.clientSecret', 'paypal.webhookId', 'paypal.plans'], doneTest: ['web:moduleOff'],
     helpdesk: {
-      on: 'PayPal: tips and points can be paid with PayPal, and with Venmo when PayPal offers it (mostly US buyers). When the site has set up a PayPal plan, the Supporter subscription can be paid with PayPal too, also on a site without card payments: press Subscribe under the player (or open Support from the account menu) and choose PayPal. Gift subscriptions are card payments only.',
+      on: 'PayPal: tips and points can be paid with PayPal, and with Venmo when PayPal offers it (mostly US buyers). When the site has set up a PayPal plan, the Supporter subscription can be paid with PayPal too, also on a site without card payments: press Support under the player (or open Support from the account menu) and choose PayPal. Gift subscriptions are card payments only.',
       off: 'PayPal and Venmo are not offered on this site.',
     },
     setup: [

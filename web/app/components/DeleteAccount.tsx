@@ -98,7 +98,7 @@ export default function DeleteAccount() {
       ) : check.activeSubscription ? (
         <p className="text-amber-300">You have an active subscription. Cancel it first (it stops future charges), then come back here.</p>
       ) : check.lastAdmin ? (
-        <p className="text-amber-300">You&apos;re this site&apos;s only admin. Make someone else an admin first (Admin Panel → Site → Moderators), then come back here.</p>
+        <p className="text-amber-300">You&apos;re this site&apos;s only admin. Make someone else an admin first (Admin Panel → Moderation → Moderators), then come back here.</p>
       ) : !check.fresh ? (
         <div className="space-y-1">
           <p className="text-amber-300">For your safety, sign in again first — deleting needs a sign-in from the last 15 minutes.</p>

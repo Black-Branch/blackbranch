@@ -17,6 +17,7 @@ import { packSecret, unpackSecret } from "./atprotoSecretStore";
 import { installValue } from "./installValues.ts";
 import { siteName } from "./siteName.ts";
 import { atprotoFetch } from "./atprotoFetch.ts";
+import { atprotoClientJwk } from "./atprotoClientKey.ts";
 
 // The client_id is a URL on this site, so it is the site's own origin (install key site.origin).
 const BASE_URL = installValue("site.origin");
@@ -89,9 +90,9 @@ let clientPromise: Promise<NodeOAuthClient> | null = null;
 export function getAtprotoClient(): Promise<NodeOAuthClient> {
   if (!clientPromise) {
     clientPromise = (async () => {
-      const raw = process.env.ATPROTO_PRIVATE_JWK;
-      if (!raw) throw new Error("ATPROTO_PRIVATE_JWK is not set");
-      const key = await JoseKey.fromImportable(JSON.parse(raw), "key1");
+      const jwk = atprotoClientJwk();
+      if (!jwk) throw new Error("TOKEN_ENC_KEY is not set");
+      const key = await JoseKey.fromImportable(jwk, "key1");
       return new NodeOAuthClient({
         clientMetadata: clientMetadata(),
         keyset: [key],

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
+import { useState, useRef, type RefObject } from "react";
+import { lsGet } from "@/app/lib/safeLocalStorage";
+import { useDivider } from "@/app/lib/useDivider";
 
 // ─── width-driven capacity model ──────────────────────────────────────────────
 //
@@ -30,6 +31,33 @@ function readPx(key: string, fallback: number): number {
 
 type PanelSide = "dir" | "mem" | "thread";
 
+type Side = {
+  min: number;
+  max: number;
+  key: string;
+  /** dir grows when dragged right; the right-hand panels when dragged left. */
+  grow: 1 | -1;
+};
+type PanelRef = RefObject<HTMLDivElement | null>;
+
+/** One side panel's divider (useDivider): the drag writes both of the panel's widths, no render. */
+function useSideDivider(wRef: RefObject<number>, outerRef: PanelRef, innerRef: PanelRef, s: Side, onResizing: (on: boolean) => void) {
+  return useDivider({
+    axis: "x",
+    grow: s.grow,
+    start: () => wRef.current,
+    min: () => s.min,
+    max: () => s.max,
+    apply: (px) => {
+      wRef.current = px;
+      if (outerRef.current) outerRef.current.style.width = px + "px";
+      if (innerRef.current) innerRef.current.style.width = px + "px";
+    },
+    storeKey: s.key,
+    onResizing,
+  }).handleProps;
+}
+
 // Adjustable side-panel widths (persisted) + the drag-to-resize divider. Widths
 // live in refs and the drag mutates the DOM directly — re-rendering the timeline
 // per pointermove would jank. React re-reads the refs on its next render. The
@@ -51,45 +79,17 @@ export function usePanelLayout() {
   const threadInnerRef = useRef<HTMLDivElement>(null);
   // Disables the slide transition while dragging so the drag stays 1:1
   const [panelResizing, setPanelResizing] = useState<null | PanelSide>(null);
-  const resizingRef = useRef<null | PanelSide>(null);
-  // Absolute drag anchor (pointer X + panel width at pointerdown). Width is
-  // derived from the cursor's absolute delta, not accumulated `movementX` —
-  // movementX drifts under fractional DPI / pointer capture and makes the
-  // divider jitter. Absolute tracking stays pixel-exact for the whole drag.
-  const dragAnchorRef = useRef({ x: 0, w: 0 });
-
-  const SIDE = {
-    dir: { wRef: dirWRef, outer: dirOuterRef, inner: dirInnerRef, min: 180, max: 420, key: "mxDirWidth" },
-    mem: { wRef: memWRef, outer: memOuterRef, inner: memInnerRef, min: 160, max: 360, key: "mxMemWidth" },
-    thread: { wRef: threadWRef, outer: threadOuterRef, inner: threadInnerRef, min: 260, max: 560, key: "mxThreadWidth" },
-  } as const;
+  const resizing = (side: PanelSide) => (on: boolean) => setPanelResizing(on ? side : null);
+  const handles: Record<PanelSide, ReturnType<typeof useSideDivider>> = {
+    dir: useSideDivider(dirWRef, dirOuterRef, dirInnerRef, { min: 180, max: 420, key: "mxDirWidth", grow: 1 }, resizing("dir")),
+    mem: useSideDivider(memWRef, memOuterRef, memInnerRef, { min: 160, max: 360, key: "mxMemWidth", grow: -1 }, resizing("mem")),
+    thread: useSideDivider(threadWRef, threadOuterRef, threadInnerRef, { min: 260, max: 560, key: "mxThreadWidth", grow: -1 }, resizing("thread")),
+  };
 
   const panelDivider = (side: PanelSide) => (
     <div
       className="w-1 shrink-0 cursor-col-resize flex justify-center group/divider touch-none"
-      onPointerDown={(e) => {
-        resizingRef.current = side;
-        setPanelResizing(side);
-        dragAnchorRef.current = { x: e.clientX, w: SIDE[side].wRef.current };
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }}
-      onPointerMove={(e) => {
-        if (resizingRef.current !== side) return;
-        const cfg = SIDE[side];
-        const anchor = dragAnchorRef.current;
-        // dir grows when dragging right; right panels grow when dragging left.
-        const delta = side === "dir" ? e.clientX - anchor.x : anchor.x - e.clientX;
-        const w = Math.max(cfg.min, Math.min(cfg.max, anchor.w + delta));
-        cfg.wRef.current = w;
-        if (cfg.outer.current) cfg.outer.current.style.width = w + "px";
-        if (cfg.inner.current) cfg.inner.current.style.width = w + "px";
-      }}
-      onPointerUp={() => {
-        if (resizingRef.current !== side) return;
-        resizingRef.current = null;
-        setPanelResizing(null);
-        lsSet(SIDE[side].key, String(Math.round(SIDE[side].wRef.current)));
-      }}
+      {...handles[side]}
     >
       <div className="w-px h-full bg-raised group-hover/divider:bg-surface-5 transition-colors" />
     </div>

@@ -15,7 +15,7 @@ export const SETTINGS_VERSION_KEY = "settingsVersion";
 // @test-only exported so tests can assert the current stamp value without
 // hardcoding "2" — every production caller only ever compares against
 // SETTINGS_VERSION_KEY's stored value, never against this literal directly.
-export const CURRENT_SETTINGS_VERSION = "2";
+export const CURRENT_SETTINGS_VERSION = "3";
 
 /** Keys v2 stops reading. The converter deletes them.
  *  @test-only exported so tests can iterate the exact removed-key list
@@ -39,16 +39,32 @@ const CARRY_V2: ReadonlyArray<readonly [from: string, to: string]> = [
   ["theme_videoOpacity", "theme_barStrength"],
 ];
 
+/** v3: the Alternating rows switch became a strength slider (percent white, 0 = off).
+ *  An old ON starts at today's stripe, an old OFF at zero. Written whenever the old key is
+ *  present, so an "ov:" keyspace that had it off never lazily seeds the site's strength. */
+const ALT_ROWS_V2 = "chatStyle_altRows";
+const ALT_ROWS_V3 = "chatStyle_altRowsStrength";
+/** Today's stripe (3 % white) — one of the slider's positions. */
+const ALT_ROWS_WAS_ON = "3";
+
 export function migrateSettingsBlob(input: Readonly<Record<string, unknown>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(input)) if (v != null) out[k] = String(v);
+  const from = Number(out[SETTINGS_VERSION_KEY] ?? "1");
   if (out[SETTINGS_VERSION_KEY] === CURRENT_SETTINGS_VERSION) return out;
 
   // v1 → v2. A v2 key that is already present wins over its v1 source.
-  for (const [from, to] of CARRY_V2) {
-    if (out[from] != null && out[to] == null) out[to] = out[from]!;
+  if (!(from >= 2)) {
+    for (const [carry, to] of CARRY_V2) {
+      if (out[carry] != null && out[to] == null) out[to] = out[carry]!;
+    }
+    for (const k of REMOVED_V2_KEYS) delete out[k];
   }
-  for (const k of REMOVED_V2_KEYS) delete out[k];
+  // v2 → v3. A strength already present wins over the old switch.
+  if (out[ALT_ROWS_V2] != null) {
+    if (out[ALT_ROWS_V3] == null) out[ALT_ROWS_V3] = out[ALT_ROWS_V2] === "1" ? ALT_ROWS_WAS_ON : "0";
+    delete out[ALT_ROWS_V2];
+  }
   out[SETTINGS_VERSION_KEY] = CURRENT_SETTINGS_VERSION;
   return out;
 }
@@ -59,14 +75,17 @@ export interface KeyStore {
   removeItem(k: string): void;
 }
 
-/** Every key the v1→v2 step can read or write — the only keys a store pass touches. */
-const TOUCHED: readonly string[] = [...REMOVED_V2_KEYS, ...CARRY_V2.map(([, to]) => to)];
+/** Every key a step can read or write — the only keys a store pass touches. */
+const TOUCHED: readonly string[] = [...REMOVED_V2_KEYS, ...CARRY_V2.map(([, to]) => to), ALT_ROWS_V2, ALT_ROWS_V3];
 
 /** Convert one localStorage keyspace in place. `prefix` is "" (site) or "ov:"
  *  (the /chat window + OBS overlay). Returns true when it converted. */
 export function migrateStore(store: KeyStore, prefix = ""): boolean {
   if (store.getItem(prefix + SETTINGS_VERSION_KEY) === CURRENT_SETTINGS_VERSION) return false;
   const before: Record<string, string> = {};
+  // The store's stamp goes in too, so only the steps it has not had run.
+  const stamp = store.getItem(prefix + SETTINGS_VERSION_KEY);
+  if (stamp != null) before[SETTINGS_VERSION_KEY] = stamp;
   for (const k of TOUCHED) {
     const v = store.getItem(prefix + k);
     if (v != null) before[k] = v;

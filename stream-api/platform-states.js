@@ -27,7 +27,7 @@ function silenceAfterMs(nextInMs) {
   return Math.min(SILENCE_MAX_MS, Math.max(SILENCE_MIN_MS, 3 * n));
 }
 
-function createPlatformStates({ broadcast, now = Date.now }) {
+function createPlatformStates({ broadcast, now = Date.now, onReport = null }) {
   // The last report: its public platforms, when it arrived, and how long it is believed.
   let last = null; // { platforms, receivedAt, silentAt }
   let lastSent = JSON.stringify({}); // the platforms of the last broadcast frame (or the empty start)
@@ -64,12 +64,18 @@ function createPlatformStates({ broadcast, now = Date.now }) {
     const p = body.platforms;
     if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
     const receivedAt = now();
+    const afterSilence = !!last && receivedAt >= last.silentAt;
     last = {
       platforms: PLATFORM_LIVENESS.publicSnapshot(p, receivedAt).platforms,
       receivedAt,
       silentAt: receivedAt + silenceAfterMs(body.nextInMs),
     };
     maybeBroadcast();
+    // The platform-offline watcher (platform-offline.js). Never fails the poller's report.
+    if (onReport) {
+      try { onReport(last.platforms, receivedAt, afterSilence); }
+      catch (e) { console.warn('[platform-states] onReport:', e.message); }
+    }
     return true;
   }
 

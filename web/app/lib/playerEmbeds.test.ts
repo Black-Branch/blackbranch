@@ -23,7 +23,6 @@ const STATUS = "app/lib/streamStatus.ts";
 const MANAGER = "app/components/CommunityEmbedManager.tsx";
 const EMBED_ROUTE = "app/api/mod/embed/route.ts";
 const AREA = "app/features/player/StreamPlayerArea.tsx";
-const TWITCH = "app/features/player/TwitchPlayer.tsx";
 const BAR = "app/components/StreamEmbedBar.tsx";
 const STREAM_VIEW = "app/components/StreamView.tsx";
 const META = "app/components/StreamMetaBar.tsx";
@@ -65,31 +64,10 @@ test("no Kick in the community embed — not a player, not a routing handle", ()
 
 // ─── the iframes ─────────────────────────────────────────────────────────────
 
-test("every player iframe carries a title, the referrer policy and the allow list", () => {
+// Each rendered frame's title, referrer policy and allow list: playerSsr.render.test.ts renders
+// every source and reads them off the frames themselves.
+test("every player call site threads the shared allow list and referrer policy", () => {
   const src = read(AREA, /<\/div>\s*\);\s*}\s*$/);
-  const twitch = read(TWITCH, /<\/>\s*\);\s*}\s*$/);
-
-  // YouTube and Twitch each build their OWN <iframe> ONCE now (task 7's
-  // adapter wiring) and reuse it from every call site through props, rather
-  // than repeating the literal at each mount point — YouTubeFrame's and
-  // TwitchPlayer's own headers say why ("four copies of this wiring is the
-  // shape that rots"). So the raw <iframe> literal count in THIS file is
-  // stream.place's and Kick's (no adapter path exists for either) plus
-  // YouTubeFrame's one shared <iframe ref>; Twitch's no-script fallback iframe
-  // lives in TwitchPlayer.tsx instead, checked separately below.
-  const areaFrames = src.match(/<iframe[\s\S]*?\/>/g) ?? [];
-  assert.equal(areaFrames.length, 3,
-    `expected stream.place's iframe + Kick's iframe + YouTubeFrame's shared iframe, found ${areaFrames.length}`);
-  const twitchFrames = twitch.match(/<iframe[\s\S]*?\/>/g) ?? [];
-  assert.equal(twitchFrames.length, 1,
-    `expected TwitchPlayer's one no-script fallback iframe, found ${twitchFrames.length}`);
-
-  for (const f of [...areaFrames, ...twitchFrames]) {
-    assert.match(f, /\btitle=/, `an iframe without an accessible name: ${f.slice(0, 60)}…`);
-    assert.match(f, /referrerPolicy=\{(IFRAME_REFERRER|referrerPolicy)\}/, `YouTube refuses a missing Referer (error 153): ${f.slice(0, 60)}…`);
-    assert.match(f, /allow=\{(IFRAME_ALLOW|allow)\}/, `the allow list must be the shared one: ${f.slice(0, 60)}…`);
-    assert.match(f, /allowFullScreen/);
-  }
 
   // The seven logical player surfaces (VOD replay, stream.place, YouTube,
   // Twitch, Kick, playlist, community) each thread the SAME shared constants
@@ -184,9 +162,11 @@ test("the meta bar keys its community block on the SELECTED source and names the
   assert.doesNotMatch(src, /!live && community/,
     "gating on Casey being offline put the featured streamer's avatar and 'Visit Channel' under the Gadget Radio title");
   assert.match(src, /const onCommunity = tab === "community";/);
-  assert.match(src, /"Featured playlist"/);
-  // Its second line says when it plays, not "Community" — that word is the channels and DMs (task 61/65).
-  assert.match(src, /\) : playlist \? \(\s*<span className="mr-1\.5">While the stream is offline<\/span>/);
+  // The playlist names the video playing and its channel, as YouTube's player reports them; nothing
+  // until it answers — no stand-in words.
+  assert.match(src, /: playlist \? \(playlistVideo\?\.title \?\? ""\)/);
+  assert.match(src, /playlistVideo\?\.channel \? <span className="font-semibold text-body">\{playlistVideo\.channel\}<\/span> : null/);
+  assert.doesNotMatch(src, /Featured playlist|While the stream is offline/);
   assert.doesNotMatch(src, /selectedVod \? selectedVod\.title/, "only the Replay tab shows a VOD title");
 });
 

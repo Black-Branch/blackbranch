@@ -6,7 +6,9 @@ import { feedDecisions } from "./outsideChangesServer.ts";
 import { readDesired, type DesiredState, type RoleRow, type RoomRow, type SpaceRow } from "./desired.ts";
 import { columnEntitledSql, subscriptionSources } from "../subscriptions/entitlement.ts";
 import type { Provider } from "../subscriptions/types.ts";
-import { instanceBool, instanceList, instanceResolve, instanceString } from "../instanceConfigServer.ts";
+import { tierList, tiersWithPerk } from "../tiers.ts";
+import { SUPPORTER_ID } from "../tierList.ts";
+import { instanceBool, instanceList, instanceResolve, instanceState, instanceString } from "../instanceConfigServer.ts";
 import { matrixServerName } from "../matrixConfig.ts";
 import { internalBearerOk } from "../internalSecret.ts";
 import { SITE_BAN_REASON } from "../siteBanReason.ts";
@@ -35,6 +37,9 @@ export type DesiredFeed = {
   people: { userId: string; level: number }[];
   /** Entitled now: a subscription record, an unexpired gift, or a staff account. Banned people are left out. */
   supporters: string[];
+  /** For each tier a live channel is set to (rooms' seeTier / postTier): who is entitled at that tier
+   *  or one ranked above it, through a tier carrying the `rooms` perk; staff as in `supporters`. */
+  tierSupporters: Record<string, string[]>;
   banned: string[];
   timedOut: { userId: string; until: string }[];
   putBack: boolean;
@@ -82,6 +87,11 @@ export type FeedEnv = {
   /** Accounts at the Bot level: bot.matrixId and the extra staff accounts. */
   botIds: string[];
   sources: readonly Provider[];
+  /** The tiers whose holders the "Supporters and above" rooms admit: those carrying the `rooms`
+   *  perk (tiers.ts tiersWithPerk). Absent = read from the settings now. */
+  roomTiers?: readonly string[];
+  /** Every tier's id, lowest first. Absent = read from the settings now. */
+  tierOrder?: readonly string[];
   putBack: boolean;
   retentionCapDays: number;
   /** community.bridgeAccounts as saved. */
@@ -110,17 +120,18 @@ const PEOPLE_SQL = `
     FROM site.users
    WHERE deleted_at IS NULL AND (is_admin OR is_staff OR is_mod OR is_bot)`;
 
-// Supporter = an entitling subscription record (the one predicate) OR an unexpired gift, as the
-// site's own entitlement reads it (entitlements.ts); the staff accounts are added from settings.
+// Supporter = an entitling subscription record (the one predicate) at a tier carrying the `rooms`
+// perk ($2) OR an unexpired gift while Supporter carries it ($3), as the site's own entitlement
+// reads it (entitlements.ts); the staff accounts are added from settings.
 // The billing grace (spec §4.3 "removes after the billing grace on lapse") is already in that
 // predicate: access_until = the reported period end + GRACE_DAYS (subscriptions/grace.ts). No second grace here.
 const SUPPORTERS_SQL = `
   SELECT u.matrix_id
     FROM site.users u
    WHERE u.deleted_at IS NULL
-     AND (${columnEntitledSql("u.matrix_id", "$1")}
-          OR EXISTS (SELECT 1 FROM site.gift_subscriptions g
-                      WHERE g.recipient_matrix_id = u.matrix_id AND g.expires_at > now()))
+     AND (${columnEntitledSql("u.matrix_id", "$1", "$2")}
+          OR ($3::boolean AND EXISTS (SELECT 1 FROM site.gift_subscriptions g
+                      WHERE g.recipient_matrix_id = u.matrix_id AND g.expires_at > now())))
    ORDER BY u.matrix_id`;
 
 // §4.11: a ban with no end is a room ban; one with an end is the one timeout (level −1 until then).
@@ -147,9 +158,17 @@ const sorted = (ids: Iterable<string>) => [...new Set(ids)].sort();
  *  @test-only exported for the fixture and real-Postgres tests; the route reaches it through desiredFeedResponse */
 export async function buildDesiredFeed(db: Queryable, env: FeedEnv, bridge: BridgeAccounts = NO_BRIDGE, links: BridgeLinks | null = NO_LINKS): Promise<DesiredFeed> {
   const desired = await readDesired(db);
-  const [people, supporters, bans, decided] = await Promise.all([
+  const roomTiers = env.roomTiers ?? tiersWithPerk("rooms");
+  const tierOrder = env.tierOrder ?? tierList().map((t) => t.slug);
+  // The tiers a live channel names (a tier no longer in the list admits nobody but staff).
+  const named = [...new Set(desired.rooms.filter((r) => !r.archived).flatMap((r) => [r.seeTier, r.postTier]).filter((t): t is string => !!t))].sort();
+  const andAbove = (tier: string) => (tierOrder.includes(tier) ? tierOrder.slice(tierOrder.indexOf(tier)).filter((t) => roomTiers.includes(t)) : []);
+  // A gift gives Supporter: it admits while Supporter is among the tiers asked for.
+  const entitledAt = async (tiers: readonly string[]) => (await db.query<IdRow>(SUPPORTERS_SQL, [env.sources, tiers, tiers.includes(SUPPORTER_ID)])).rows.map((r) => r.matrix_id);
+  const [people, supporters, tierHolders, bans, decided] = await Promise.all([
     db.query<PersonRow>(PEOPLE_SQL),
-    db.query<IdRow>(SUPPORTERS_SQL, [env.sources]),
+    entitledAt(roomTiers),
+    Promise.all(named.map((t) => entitledAt(andAbove(t)))),
     db.query<BanRow>(BANS_SQL, [env.ghostPattern ?? null]),
     // The owner's Unbans and Adopts (outsideChangesServer.ts). Unreadable, none this run: that only
     // waits (nothing is lifted or imported on a guess), and it is said.
@@ -192,7 +211,7 @@ export async function buildDesiredFeed(db: Queryable, env: FeedEnv, bridge: Brid
   for (const id of env.botIds) raise(id, BOT);
 
   const staff = [env.streamerId, ...env.botIds].filter((s): s is string => !!s);
-  const supporterIds = [...supporters.rows.map((r) => r.matrix_id), ...staff].filter((id) => !hidden.has(id) && !bannedSet.has(id));
+  const admitted = (ids: readonly string[]) => sorted([...ids, ...staff].filter((id) => !hidden.has(id) && !bannedSet.has(id)));
 
   const hubRoomId = hubRoomIdOf(desired.spaces, env);
   return {
@@ -204,7 +223,8 @@ export async function buildDesiredFeed(db: Queryable, env: FeedEnv, bridge: Brid
     rooms: desired.rooms,
     roles: desired.roles,
     people: sorted(levels.keys()).map((userId) => ({ userId, level: levels.get(userId)! })),
-    supporters: sorted(supporterIds),
+    supporters: admitted(supporters),
+    tierSupporters: Object.fromEntries(named.map((t, i) => [t, admitted(tierHolders[i]!)])),
     banned,
     timedOut,
     putBack: env.putBack,
@@ -368,6 +388,14 @@ export function feedEnv(): FeedEnv {
     announcer: announcerOf(),
     ghostPattern: discordGhostPattern(),
   };
+}
+
+/** The reconciler's settings: feedEnv(), refused (the route answers 503 and that run changes nothing)
+ *  until this process has read the settings once. Before that the tier list is the built-in one, and
+ *  a run would remove a channel's paying members from it. */
+export function settledFeedEnv(): FeedEnv {
+  if (!instanceState().loaded) throw new Error("settings not read yet");
+  return feedEnv();
 }
 
 /** The separate announcements account's seat. Posting as the owner's own account seats nobody: the

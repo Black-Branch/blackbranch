@@ -9,6 +9,7 @@ The repository's own checks, generators and release tool. Run each from the repo
 | `literals.json` | The literal gate's configuration: the patterns it looks for, and every exclusion with its reason. |
 | `owner-literals.baseline.json` | The literal gate's per-file counts, which may only go down. |
 | `check-owner-seam.mjs` | The plugin-seam gate: each package reaches an optional plugin folder through one file only, so it builds and runs without one. |
+| `check-env-names.mjs` | The environment-name gate: a package's code reads only names an install can set (the settings schema, `install/compose.yaml`, `install/.env.example`) or names on its own short list, each with why. Part of `check:instance-schema`. |
 | `gen-instance-schema.mjs` | Writes each package's generated copies of the shared lists in `config/` (the settings schema, the doctor's checks, the AI adapter); `--check` fails when a copy differs. |
 | `gen-platform-docs.mjs` | Writes `docs/public/platforms/*.md` from the setup lists in `config/`; `--check` fails when a page differs. |
 | `check-migration-commit.mjs` | Fails when anything follows a migration's own `COMMIT`. |
@@ -18,3 +19,4 @@ The repository's own checks, generators and release tool. Run each from the repo
 | `secrets-scan.sh` | Scans a directory for secrets with gitleaks, pinned by version and checksum. |
 | `tmp-guard.mjs` | Runs a test suite in a temp folder of its own and removes it however the run ends; anything left in it fails the run, named. Every package's `npm test` goes through it. |
 | `public-suites.sh` | Runs every package's test suite the way CI does, with no production database in reach. |
+| `install-shards.mjs` | Splits the install suite's test files into shards of about equal run time (`public-suites.sh install:<n>/<of>`); every file is in exactly one. |

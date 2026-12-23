@@ -151,7 +151,7 @@ export function ForumMessage({ kind, msg, quote, viewer, emotes, acts, bodyOverr
       {caption && <div className="mt-1.5">{caption}</div>}
     </>
   ) : built.body;
-  const cards = rowPreviewCards(previewUrls, { fromDiscord, msgtype: content.msgtype, htmlTree });
+  const cards = rowPreviewCards(previewUrls, { fromDiscord, htmlTree });
   // Who reacted is not in the public model (forumJoins.ts): a pill lists no one.
   const nameOf = (id: string) => senderLabel(id.replace(/^@/, "").replace(/:.*$/, ""), id).label;
   const mayEdit = canEdit(viewer, msg);

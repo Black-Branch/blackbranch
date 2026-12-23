@@ -42,7 +42,7 @@ type YouTubePlayer = {
   isMuted(): boolean;
   playVideo(): void;
   destroy(): void;
-  getVideoData?(): { video_id?: string } | undefined;
+  getVideoData?(): { video_id?: string; title?: string; author?: string } | undefined;
 };
 
 type YouTubeApi = {
@@ -57,6 +57,7 @@ export function createYouTubeAdapter(deps: { YT: YouTubeApi; element: unknown })
   // Set while WE move the playhead, so our own seek is never read as a rewind.
   let selfSeeking = false;
   let sawRewind = false;
+  let lastVideo: string | null = null;
 
   const player = new deps.YT.Player(deps.element, {
     events: {
@@ -66,7 +67,14 @@ export function createYouTubeAdapter(deps: { YT: YouTubeApi; element: unknown })
         emit({ kind: "error", code, reason: YT_ERROR_REASON[code] ?? "This video can't play here." });
       },
       onAutoplayBlocked: () => emit({ kind: "blocked" }),
-      onStateChange: () => {
+      onStateChange: (e) => {
+        if (e?.data === 0) emit({ kind: "ended" }); // YT.PlayerState.ENDED
+        // A new video (a playlist moving on): its own title and channel, once YouTube knows them.
+        const v = safe(() => player.getVideoData?.(), undefined);
+        if (v?.video_id && v.title && v.video_id !== lastVideo) {
+          lastVideo = v.video_id;
+          emit({ kind: "video", title: v.title, channel: v.author ?? "" });
+        }
         // YouTube publishes no seek event. A backward discontinuity across a
         // state change is the only signal a viewer rewound — and a seek always
         // produces state changes (buffering, then playing), so sampling here
@@ -131,6 +139,21 @@ export function createYouTubeAdapter(deps: { YT: YouTubeApi; element: unknown })
     },
 
     play() { safe(() => player.playVideo(), undefined); },
+
+    seek(seconds) {
+      safe(() => {
+        selfSeeking = true;
+        player.seekTo(seconds, true);
+        lastTime = seconds;
+      }, undefined);
+    },
+
+    currentTime() {
+      return safe(() => {
+        const t = player.getCurrentTime();
+        return Number.isFinite(t) ? t : null;
+      }, null);
+    },
 
     nowPlaying() {
       return safe(() => {

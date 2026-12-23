@@ -13,9 +13,9 @@
 //   /_matrix/media/v3/thumbnail/...              404  (Matrix 1.11 media freeze)
 //   /_matrix/media/v3/download/...               404
 //   /_matrix/client/v1/media/thumbnail/...       401
-// So a cache cannot fill itself without a credential. STREAMER_MEDIA_TOKEN is a
-// long-lived MAS compatibility token for a service account (issued with
-// `mas-cli manage issue-compatibility-token`), NOT a user session — borrowing a
+// So a cache cannot fill itself without a credential. It uses the forum reader's
+// (MATRIX_READER_TOKEN, forumReader.ts): an account with no powers whose long-lived
+// sign-in the site already holds on every install, NOT a user session — borrowing a
 // user session as a service credential expires silently and dies on a logout.
 //
 // ALLOWLIST ONLY. Serving arbitrary ids from here would turn avatars into a
@@ -86,7 +86,7 @@ export function __resetPublicAvatarCache(): void {
 }
 
 async function fetchAvatar(matrixId: string): Promise<CachedAvatar | null> {
-  const token = process.env.STREAMER_MEDIA_TOKEN ?? "";
+  const token = process.env.MATRIX_READER_TOKEN ?? "";
   if (!token) return null;
 
   // The profile lookup is genuinely public; only the media needs the token.

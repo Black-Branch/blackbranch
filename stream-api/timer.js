@@ -9,22 +9,18 @@
 //   - scene pause: the marathon pauses on the pause scene (timer.pauseScene), plays otherwise;
 //     a night ignores the scene (applyScene).
 //
-// Persistence: while running, live remaining = remaining_sec - (now -
-// updated_at); every mutation re-anchors both, and the row carries the anchor
-// the numbers are true at (updated_at, this process's clock). On startup:
-//   - a RUNNING NIGHT keeps its stored anchor, so the time the process was down
-//     counts as streamed time (task 110 fix round, the owner: "if I say I want
-//     the stream to end at 2am then the dot on the bar reaches the end and the
-//     timer hits 0 (if completely paid) at 2am"). Time the stream was off the
-//     air during it is night-liveness.js's to give back, by its own rule, once;
-//     `running_since` is saved so that refund can reach back across a restart.
-//   - a paused night and the plain countdown re-anchor to now: nothing ran.
-// stop() saves the clock as the process stops (index.js shutdown), so a deploy
-// restart loses nothing; a crash falls back to the last 15 s heartbeat save.
-//
-// Who paused the clock (`paused_by`: hand · liveness · scene) is saved with it,
-// so after a restart the liveness watchdog still knows a pause is its own and
-// resumes it when the stream is back, and never resumes one pressed by hand.
+// Persistence, one rule: the row (stream.timer_state) holds facts and the moment
+// they were true (`updated_at`). A running clock's live numbers are the stored
+// ones moved by `now - updated_at`, so the row stays true between events:
+//   - it is written only when something happens (every emit()), never because
+//     time passed;
+//   - at a load a running clock keeps its saved anchor (the time stream-api was
+//     down counts, night or marathon); a paused one re-anchors to now; an anchor
+//     in the future counts nothing;
+//   - saves leave one at a time, and a failed one is retried by the heartbeat
+//     tick until one lands. Nothing is written before the load has read the row.
+// Who paused the clock (`paused_by`) and the stretch start (`running_since`) are
+// saved with it, for night-liveness.js.
 //
 // ── Fund the Night ─────────────────────────────────────────────────────────
 // A night is a fixed stretch of streamed time that donations pay for block by
@@ -220,11 +216,6 @@ const TIMER_ROW_SQL = 'INSERT INTO stream.timer_state (id) VALUES (1) ON CONFLIC
 const SAVED_COLUMNS = [...SAVE_SQL.matchAll(/(\w+)=\$\d+/g)].map((m) => m[1]);
 // The newest migration a saved column comes from: what the start-up refusal names.
 const TIMER_MIGRATION = 'migrations/migrate-v195.sql';
-// How long a load that counted time down holds the timer's outputs (frames, webhook edges) for the
-// start-up check against the proof of life (night-liveness.js settleDowntime). The check is one
-// query; 10 s is two of the pool's 5 s connection waits. Past it the clock goes out as loaded and
-// the watchdog keeps trying on its polls.
-const OUTPUT_HOLD_MS = 10_000;
 
 function createTimer({
   broadcast, obs, pool, outputs = null, getBarTotal = () => 0,
@@ -240,9 +231,8 @@ function createTimer({
     remainingSec: 10800,      // 3h base
     updatedAt: Date.now(),    // ms anchor for remainingSec
     // When the current unbroken running stretch began (null while paused).
-    // Saved (`running_since`): a running night's stretch continues across a
-    // restart, because the time the process was down is counted (init). Read by
-    // pauseRetroactive() alone, as the bound on what an outage can give back.
+    // Saved (`running_since`): a running stretch continues across a restart.
+    // Read by pauseRetroactive() alone, as the bound on what an outage can give back.
     // `updatedAt` cannot stand in: every mutation re-anchors mid-stretch.
     runningSinceMs: null,
     // Who paused the clock, while it is paused: 'hand' (the Mod Panel, the
@@ -488,33 +478,17 @@ function createTimer({
     lowGlowMax: Number(st.lowGlowMax),
   });
 
-  // True only while init() is retrying a read that FAILED — see init().
-  let loadRetrying = false;
   // True once init() has read the row (or found none). Until then the state is
-  // the coded defaults, and nothing may write them over a night: not stop(), not
-  // persist() (task 117: index.js starts the scene sync and the heartbeat beside
-  // init(), so a first read that answers slowly let them save the defaults over
-  // the row, and the load then read those back). A timer with no database has no
-  // row to load: its coded defaults are its state from the start.
+  // the coded defaults, and nothing may write them over the row. A timer with no
+  // database has no row to load: its coded defaults are its state from the start.
   let loaded = !pool;
-  // The last scene OBS reported before the load: applied to the LOADED clock (the
-  // marathon follows it), never to the defaults the load replaces.
-  let sceneBeforeLoad = null;
-  // stop() ran: the next process owns the row now, and any write from this one
-  // would land after the final save and roll the clock back.
-  let stopped = false;
-  // Saves leave ONE AT A TIME (task 117). Two UPDATEs on two pool connections can commit in either
-  // order and the statement has no ordering guard, so with saves overlapping an older state could
-  // land last; on a paused night the heartbeat then sees an unchanged frame and never saves again,
-  // and a restart would load a row missing a payment's seconds. `saving` is the save in flight (it
-  // never rejects: a failure is reported by saveFailed); `saveAgain` says a save was asked for
-  // meanwhile, and it is written when the one in flight has ended, from the state AT THAT MOMENT
-  // (write() reads the state when it is called), so it carries every change made before it left.
-  // A failed save does not hold up the next. A hung one is bounded by the pool (db-pool.js: 5 s to
-  // get a connection, 60 s per statement on the server, 65 s client side), and the save behind it
-  // carries the newer state anyway.
+  // Saves leave ONE AT A TIME: two UPDATEs on two pool connections can commit in either order, so
+  // an older state could land last. `saving` is the save in flight (it never rejects); `ahead` says
+  // memory is ahead of the row: a save clears it as it starts, writing the state at that moment,
+  // and sets it again when it fails, for the heartbeat tick to retry. A hung save is bounded by the
+  // pool (db-pool.js).
   let saving = null;
-  let saveAgain = false;
+  let ahead = false;
 
   /**
    * The row as it must be written NOW: the numbers and the anchor they are
@@ -564,55 +538,34 @@ function createTimer({
   }
 
   function persist() {
-    if (!pool || stopped) return;
-    // Before the load the state is the coded defaults (no night): never a row. The
-    // load's own emit() is the first save.
-    if (!loaded) return;
-    // While the load is retrying the in-memory state is the coded defaults, and
-    // writing them would overwrite the row the retry is trying to read. The
-    // heartbeat runs on its own clock, so its first tick after the database
-    // returns could land before the read does.
-    // Kept as it is (task 117 re-review): unreachable since the `loaded` check above, harmless.
-    if (loadRetrying) return;
-    if (saving) { saveAgain = true; return; }
+    if (!pool || !loaded) return; // before the load the state is the coded defaults: never a row
+    ahead = true;
+    if (saving) return;
     saving = (async () => {
       try {
-        do {
-          saveAgain = false;
-          // A failed save forgets the heartbeat's last-seen frame: on a paused clock nothing else
-          // changes, so without this the row would stay behind memory until the next change or a
-          // clean stop. The next tick (15 s) saves again, and each one after until a save lands.
-          await write().catch((e) => { hbKey = null; saveFailed('save', e); });
-          // Once stopped, stop() writes the final state itself, after this one: nothing more here.
-        } while (saveAgain && !stopped);
+        while (ahead) {
+          ahead = false;
+          try { await write(); } catch (e) { ahead = true; saveFailed('save', e); return; }
+        }
       } finally { saving = null; } // never left set: a stuck flag would hold every later save
     })();
   }
 
   /**
    * The process is stopping (index.js shutdown, after the HTTP drain and before
-   * the pool ends): save the clock as it stands, as the last write this process
-   * makes. The next process counts from this anchor, so a deploy restart moves
-   * a running night's end by nothing.
+   * the pool ends): wait for the save in flight, and write once more if memory
+   * is still ahead of the row. A write landing after this is harmless: every
+   * row is a true statement.
    */
   async function stop() {
-    if (stopped) return;
-    stopped = true;
-    // `loadRetrying` kept as it is (task 117 re-review): unreachable since `loaded`, harmless.
-    if (!pool || !loaded || loadRetrying) return;
-    // The save in flight lands (or fails) first; one asked for behind it is not written (`stopped`):
-    // the final save below reads the state after this wait, so it carries that one's changes too.
-    // The wait is bounded by the pool's timeouts (above). A save hung longer than what is left of
-    // index.js's drain grace (30 s for the whole drain) ends in that drain's forced exit, and the row
-    // keeps the last save that landed, as after a crash; writing on past a hung save instead could
-    // let it land after the final one.
-    if (saving) await saving;
+    if (!pool || !loaded) return;
+    while (saving) await saving;
     try {
-      await write();
+      if (ahead) { ahead = false; await write(); }
       const now = Date.now();
       console.log(`[timer] saved at stop: running=${st.running} remaining=${Math.round(wireRemaining(now))}s` +
         (st.night.active ? ` night elapsed=${Math.round(liveElapsed(now))}s` : ''));
-    } catch (e) { saveFailed('save at stop', e); }
+    } catch (e) { ahead = true; saveFailed('save at stop', e); }
   }
 
   /**
@@ -636,60 +589,23 @@ function createTimer({
   let hbSkipped = 0;
   const HB_RESYNC_EVERY = 4; // paused: still broadcast every 4th tick (60s at 15s ticks)
 
-  // ── The output hold (round 2 of task 110b, item 4a) ───────────────────────
-  // A load that counted time down (anchorAfterLoad) holds every output — the frames, a connecting
-  // overlay's frame and the webhook edges — until the start-up check has settled that time
-  // (settleDowntime) or OUTPUT_HOLD_MS has passed, whichever is first: the unsettled clock may be
-  // the one about to be corrected, and an overlay or a room light must not see it. The save is not
-  // held (a payment's seconds must reach the row). Nothing is held when nothing was counted.
-  // Known and accepted (task 113b): the "+N" pop-ups of the hold are ONE sum, so two payments inside
-  // it show as one combined "+N"; a payment and a moderator's subtraction inside it can add up to
-  // zero and show no pop-up at all; and a stop during the hold loses the pop-up (every total is
-  // already saved). The hold lasts seconds and only follows a restart.
-  let holdOutputsUntil = 0;
-  let holdTimer = null;
-  // The seconds frames carried while held (a payment's "+N"): the frame that releases the hold
-  // carries them, so the pop-up is delayed, never dropped (task 113).
-  let heldDelta = 0;
-  const takeHeldDelta = () => { const d = heldDelta; heldDelta = 0; return d; };
-  const outputsHeld = () => downtimeRecord() != null && Date.now() < holdOutputsUntil;
-  function holdOutputs(ms) {
-    holdOutputsUntil = Date.now() + ms;
-    if (holdTimer) clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => {
-      holdTimer = null;
-      if (!downtimeRecord()) return; // settled, ended or replaced: already sent by that path
-      console.warn(`[timer] the start-up check has not settled the time down within ${ms} ms: sending the clock as loaded (the watchdog keeps trying)`);
-      broadcast(snapshot(takeHeldDelta()));
-    }, ms);
-    if (holdTimer.unref) holdTimer.unref();
-  }
-  /** The frame for a (re)connecting client (ws-hub connectFrames); null while the outputs are held. */
-  const connectFrame = () => (outputsHeld() ? null : snapshot());
-
   function emit(deltaSec = 0) {
-    const held = outputsHeld();
-    if (held) heldDelta += deltaSec;
-    const frame = snapshot(held ? deltaSec : deltaSec + takeHeldDelta());
-    if (!held) broadcast(frame);
+    const frame = snapshot(deltaSec);
+    broadcast(frame);
     persist();
     hbKey = JSON.stringify(frame.deltaSec === 0 ? frame : { ...frame, deltaSec: 0 });
     hbSkipped = 0;
   }
 
-  // One heartbeat tick. Change → broadcast + persist, as ever. Unchanged →
-  // skip, EXCEPT every HB_RESYNC_EVERY-th tick still broadcasts (no persist):
-  // the heartbeat exists for a (re)connecting overlay whose timerState aged
-  // out of the WS replay buffer, and skipping forever would strand it — 60s
-  // bounds its wait, while a paused overnight timer stops writing the DB
-  // ~5,760 times a day to re-state itself.
+  // One heartbeat tick: retry a save that failed, then broadcast on change, and
+  // every HB_RESYNC_EVERY-th unchanged tick (for a (re)connecting overlay whose
+  // timerState aged out of the WS replay buffer). Time passing writes nothing.
   function heartbeatTick() {
-    if (outputsHeld()) return; // the save waits too: emit() already saved the load
+    if (ahead) persist();
     const frame = snapshot();
     const key = JSON.stringify(frame);
     if (key !== hbKey) {
       broadcast(frame);
-      persist();
       hbKey = key;
       hbSkipped = 0;
       return;
@@ -760,10 +676,9 @@ function createTimer({
   }
 
   const LOAD_RETRY_MS = 5000;
-  // Two of the pool's 5 s connection waits, as the output hold's bound (OUTPUT_HOLD_MS).
-  const SLOW_LOAD_WARN_MS = 10_000;
+  const SLOW_LOAD_WARN_MS = 10_000; // two of the pool's 5 s connection waits
 
-  async function init({ retryMs = LOAD_RETRY_MS, outputHoldMs = OUTPUT_HOLD_MS, slowLoadWarnMs = SLOW_LOAD_WARN_MS } = {}) {
+  async function init({ retryMs = LOAD_RETRY_MS, slowLoadWarnMs = SLOW_LOAD_WARN_MS } = {}) {
     if (pool) {
       // A failed read is not an empty one. Until this query returns we cannot
       // know whether a night is in progress, and carrying on with the defaults
@@ -789,8 +704,7 @@ function createTimer({
             // (it throws, and retries below). No `fields` (a test double) proves nothing either way.
             const have = Array.isArray(r.fields) ? new Set(r.fields.map((f) => f && f.name)) : null;
             const missing = have ? SAVED_COLUMNS.filter((c) => !have.has(c)) : [];
-            if (missing.length) {
-              stopped = true; // nothing is saved against a schema this process refuses
+            if (missing.length) { // `loaded` stays false: nothing is saved against this schema
               console.error(`[FATAL] [timer] stream.timer_state has no column ${missing.join(', ')}: ` +
                 `apply ${TIMER_MIGRATION} (and every migration before it), then start stream-api again`);
               exit(1);
@@ -803,22 +717,18 @@ function createTimer({
             else await pool.query(TIMER_ROW_SQL).catch((e) => saveFailed('restore of the missing row', e));
             break;
           } catch (e) {
-            loadRetrying = true;
             console.warn(`[timer] load failed (retry in ${retryMs}ms, NOT defaulting):`, e.message);
             await new Promise((resolve) => setTimeout(resolve, retryMs));
           }
         }
       } finally { clearTimeout(slowLoad); }
-      loadRetrying = false;
       // Memory IS the row from here (or the defaults over an empty table): saving is on before
-      // anything else runs, so nothing that could throw below can leave the clock not saving
-      // (task 117 re-review). No save can leave in between: the rest of init() is synchronous.
+      // anything below could throw. The rest of init() is synchronous.
       loaded = true;
       anchorAfterLoad(row);
     } else {
       anchorAfterLoad(null);
     }
-    if (downtime) holdOutputs(outputHoldMs);
     const n = st.night;
     const now = Date.now();
     const nightDesc = n.active
@@ -827,80 +737,25 @@ function createTimer({
         `price=${Math.round(n.priceCents)}c overflow=${Math.round(n.overflowCents)}c`
       : 'off';
     const downSec = Math.round((now - st.updatedAt) / 1000);
-    const downDesc = downSec > 0 ? ` (counted ${downSec}s while stream-api was down: a running night keeps time)` : '';
+    const downDesc = downSec > 0 ? ` (counted ${downSec}s while stream-api was down: a running clock keeps time)` : '';
     console.log(`[timer] loaded running=${st.running} remaining=${Math.round(wireRemaining(now))}s cap=${st.capEnabled ? st.capSec + 's' : 'off'} $${st.usdPerHour}/hr fill=$${st.fillUsd} night=${nightDesc}${downDesc}`);
-    // OBS is still on the scene it reported before the load: the loaded marathon follows it (a
-    // night ignores it, as ever). Then the load's own frame and save.
-    const scene = sceneBeforeLoad;
-    sceneBeforeLoad = null;
-    if (scene != null) applyScene(scene);
     emit();
   }
 
-  /**
-   * Where the clock stands after a load. A RUNNING NIGHT keeps the anchor its
-   * numbers were saved at, so the time the process was down counts: the stream
-   * goes on without stream-api, and the night ends at the clock time the owner
-   * set. The part of that time the stream was off the air is the liveness
-   * watchdog's to give back (night-liveness.js, after its debounce): its refund
-   * is bounded by `runningSinceMs`, which is therefore the saved stretch start
-   * (or the stored anchor, for a row from before it was saved), never later
-   * than the anchor, so the refund can reach back across the restart exactly as
-   * far as the clock ran, and no further.
-   *
-   * Everything else re-anchors to now, as before: a paused clock ran nothing,
-   * and the plain countdown keeps its downtime-not-counted rule. An anchor in
-   * the future (a clock stepped back) counts nothing.
-   */
+  // Where the clock stands after a load: a running clock keeps the anchor its numbers were saved
+  // at (the stretch start never later than it, so a liveness refund can reach back across the
+  // restart as far as the clock ran); a paused one re-anchors to now. An anchor in the future
+  // counts nothing.
   function anchorAfterLoad(row) {
     const now = Date.now();
     const saved = row ? parseTs(row.updated_at) : null;
-    downtime = null;
-    if (st.running && st.night.active && saved) {
+    if (st.running && saved) {
       st.updatedAt = Math.min(now, saved.getTime());
       st.runningSinceMs = Math.min(st.runningSinceMs ?? st.updatedAt, st.updatedAt);
-      if (now > st.updatedAt) {
-        downtime = { fromMs: st.updatedAt, toMs: now, runningSinceMs: st.runningSinceMs };
-      }
       return;
     }
     st.updatedAt = now;
     st.runningSinceMs = st.running ? now : null;
-  }
-
-  // The time a running night counted while stream-api was down, until the liveness watchdog has
-  // checked it against the proof the stream was on the air (night-liveness.js settleDowntime):
-  // { fromMs: the saved anchor, toMs: the load, runningSinceMs: the stretch start at the load }.
-  // null when nothing was counted, once settled, and once the night has ended or been replaced.
-  let downtime = null;
-  const downtimeRecord = () => (downtime && st.night.active ? { ...downtime } : null);
-
-  /**
-   * Settle the counted downtime, once. `proofMs` null: it stands (the last proof of life this
-   * service took is within 10 minutes of the load, or there is none inside the night). Otherwise
-   * `proofMs` is that last proof, and everything the clock counted after it is given back,
-   * the way pauseRetroactive gives back a dropped stream: the ember moves back and the gap forward
-   * by the same amount, so the frontier (what money bought) does not move. Bounded by the stretch
-   * the clock ran (a Play pressed after a pause starts a new one) and by the ember. The clock keeps
-   * running: whether the stream is live NOW is the watchdog's next read. The stretch is restarted at
-   * the load, so a later pauseRetroactive against the same proof cannot give the same time back.
-   */
-  function settleDowntime(proofMs) {
-    const d = downtimeRecord();
-    downtime = null; // this also releases the output hold: the emit below is the first frame out
-    if (!d) return snapshot();
-    const now = Date.now();
-    const refund = proofMs == null || !Number.isFinite(Number(proofMs)) ? 0 : Math.max(0, Math.min(
-      (d.toMs - Math.max(Number(proofMs), d.runningSinceMs ?? d.fromMs)) / 1000,
-      liveElapsed(now)));
-    if (refund > 0) {
-      reanchor(now);
-      st.night.elapsedSec -= refund;
-      st.remainingSec = clampRemaining(st.remainingSec + refund, now);
-      if (st.running && st.runningSinceMs != null) st.runningSinceMs = Math.max(st.runningSinceMs, d.toMs);
-    }
-    emit();
-    return snapshot();
   }
 
   // ── mutations ─────────────────────────────────────────────────────────────
@@ -942,16 +797,20 @@ function createTimer({
     // stretch, which is what makes "how long has it been running" answerable
     // at all (applyScene fires on every scene change, not just the two that
     // matter).
+    // One journal line per change, saying who: a hand pause once left no trace and a night's
+    // missing minutes could not be explained.
+    const say = (what) => console.log(`[timer] ${what} by ${by}, ${Math.round(st.remainingSec)}s remaining`);
     const now = Date.now();
     if (action === 'pause' && st.running) {
-      reanchor(now); st.running = false; st.runningSinceMs = null; st.pausedBy = by; emit();
+      reanchor(now); st.running = false; st.runningSinceMs = null; st.pausedBy = by; emit(); say('pause');
     } else if (action === 'pause' && by === 'hand' && st.night.active && st.pausedBy !== 'hand') {
       // A hand pause on a night something else is holding (the liveness
       // watchdog, the stream off the air) takes the pause over: the owner said
       // "keep it paused", so the stream coming back must not resume it.
-      st.pausedBy = 'hand'; emit();
+      const from = st.pausedBy;
+      st.pausedBy = 'hand'; emit(); say(`pause taken over from ${from}`);
     } else if (action === 'play' && !st.running) {
-      reanchor(now); st.running = true; st.runningSinceMs = now; st.pausedBy = null; emit();
+      reanchor(now); st.running = true; st.runningSinceMs = now; st.pausedBy = null; emit(); say('play');
     }
     return true;
   }
@@ -1139,8 +998,8 @@ function createTimer({
    *
    * @param {object} o
    * @param {string} o.endLocal "4am" | "4:30am" | "04:30" | "+8h"
-   * @param {string} [o.tz] IANA zone; the system zone when omitted. The env
-   *   (`TIMER_TZ`) is the CALLER's business — this takes the value, not the env,
+   * @param {string} [o.tz] IANA zone; the system zone when omitted. The setting
+   *   (site.timeZone) is the CALLER's business — this takes the value,
    *   which is what makes the duration math testable.
    * @param {number} [o.requiredCentsPerDay] a daily need to price against
    *   (the route passes none); the price is the larger of it and the $24/h floor over the WHOLE clock
@@ -1195,7 +1054,6 @@ function createTimer({
     st.running = true;
     st.runningSinceMs = at;
     st.pausedBy = null;
-    downtime = null; // the last night's downtime is not this night's
     emit();
     return snapshot();
   }
@@ -1317,7 +1175,7 @@ function createTimer({
     if (!st.night.active) return snapshot();
     const now = Date.now();
     reanchor(now);
-    st.night.active = false; // the counted downtime goes with it (downtimeRecord reads `active`)
+    st.night.active = false;
     // `active` is already false, so `clampRemaining` takes its legacy branch
     // (floor 0, ceiling `capSec`). The inner `Math.max(0, …)` is redundant and
     // kept deliberately, so "the deficit dies with the night" is legible at the
@@ -1395,7 +1253,6 @@ function createTimer({
   // scene change never resumes a hand pause either. The minutes a night spends on the pause scene are
   // streamed minutes: they burn the seed first, and the frontier (what money bought) never moves.
   function applyScene(sceneName) {
-    if (!loaded) { sceneBeforeLoad = sceneName; return; } // init() applies it to the loaded clock
     if (st.night.active) return;
     const pause = pauseScene();
     if (!pause) return;
@@ -1420,7 +1277,7 @@ function createTimer({
     setTimeout(trySync, 2000);
   }
 
-  // Heartbeat: change-aware re-broadcast + persist (see heartbeatTick above).
+  // Heartbeat: change-aware re-broadcast and the failed-save retry (see heartbeatTick above).
   function startHeartbeat(ms = 15000) {
     const t = setInterval(heartbeatTick, ms);
     if (t.unref) t.unref();
@@ -1451,7 +1308,7 @@ function createTimer({
   function edgeTick() {
     // Not before the load: the coded defaults (3 h) would count as a clock seen above zero, and a
     // restart onto a clock already at zero would then send timer.zero.
-    if (!outputs || !loaded || outputsHeld()) return;
+    if (!outputs || !loaded) return;
     // The raw gap, deliberately: a night's negative gap answers `<= 0` the way a clamped 0 would.
     const remaining = liveGap(Date.now());
     if (remaining > 0) { firedZero = false; sawPositive = true; }
@@ -1475,18 +1332,15 @@ function createTimer({
   }
 
   return {
-    init, stop, adjust, set, control, pauseOwner, downtime: downtimeRecord, settleDowntime, addMoney, reset, setConfig, wireScenePause,
-    startHeartbeat, startEdges, snapshot, connectFrame, config, parseDuration,
+    init, stop, adjust, set, control, pauseOwner, addMoney, reset, setConfig, wireScenePause,
+    startHeartbeat, startEdges, snapshot, config, parseDuration,
     startNight, extendNight, endNight, repriceNight, convertNotional, pauseRetroactive,
     __test: {
       edgeTick, heartbeatTick,
       st,
       // Settles once no save is in flight or asked for: the row holds what memory held when it did.
       saved: () => saving || Promise.resolve(),
-      // The ONE seam past the start-up load (task 117): the timer counts as loaded over an empty
-      // table, as init() would leave it, without init()'s reads of the wall clock. Only for a
-      // harness whose stepped clock cannot take those reads (timer-clock.test.js jumpingNight).
-      // Kept as it is (task 117 re-review): no production caller; production never calls __test.
+      // Loaded over an empty table without init()'s clock reads (timer-clock.test.js jumpingNight).
       assumeLoaded: () => { loaded = true; },
       // One reading each, as a caller takes it.
       frontierSec: () => frontierSec(Date.now()), conversionFrontier: () => conversionFrontier(Date.now()),

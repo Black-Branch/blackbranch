@@ -162,3 +162,71 @@ test('a malformed arm is refused', async (t) => {
     assert.equal((await post('/chat/echo-copies', bad)).status, 400, JSON.stringify(bad));
   }
 });
+
+// ── Two lines out at once with the same words on the platform ────────────────
+// The sender's browser queues its copies, so two lines (`||one|| hi`, `||two|| hi`) can be armed
+// before the first copy lands. Each copy belongs to its own line, or a delete reaches the wrong one.
+const armOf = (nativeMsgId, message = 'held words here') => ({ ...held({ message }), nativeMsgId });
+const landed = (n) => echo({ platformMsgId: `twitch-new-id-${n}` });
+
+test('two lines with the same words: each copy is recorded for its own line, in the order sent', async (t) => {
+  const h = await harness(t);
+  const post = await h.start();
+  await post('/chat/echo-copies', armOf(1));
+  await post('/chat/echo-copies', armOf(2, 'Held  WORDS here'));
+  assert.equal((await post('/chat', landed(1))).body?.id, 1);
+  assert.equal((await post('/chat', landed(2))).body?.id, 2);
+  assert.deepEqual(h.copies, [[1, 'twitch', 'twitch-new-id-1'], [2, 'twitch', 'twitch-new-id-2']]);
+  assert.ok(!(await post('/chat', landed(3))).body?.suppressed, 'a third is a new line');
+});
+
+test('the first copy failed: the next one to land is the second line\'s', async (t) => {
+  const h = await harness(t);
+  const post = await h.start();
+  await post('/chat/echo-copies', armOf(1));
+  await post('/chat/echo-copies', armOf(2));
+  assert.equal((await post('/chat/echo-copies', { nativeMsgId: 1, heldCopyFailed: true })).status, 202);
+  await post('/chat', landed(1));
+  // "Failed" can be a timeout whose copy landed after all: it is still known, after the others.
+  await post('/chat', landed(2));
+  assert.deepEqual(h.copies, [[2, 'twitch', 'twitch-new-id-1'], [1, 'twitch', 'twitch-new-id-2']]);
+  assert.equal((await post('/chat/echo-copies', { nativeMsgId: 'x', heldCopyFailed: true })).status, 400);
+});
+
+test('a moderator allows a line whose copy was reported failed: it is taken as that line\'s again', async (t) => {
+  const h = await harness(t);
+  const post = await h.start();
+  for (const n of [1, 2]) {
+    await post('/chat/echo-copies', armOf(n));
+    await post('/chat/echo-copies', { nativeMsgId: n, heldCopyFailed: true });
+  }
+  await post('/chat/echo-copies', armOf(2));
+  await post('/chat', landed(1));
+  assert.deepEqual(h.copies, [[2, 'twitch', 'twitch-new-id-1']]);
+});
+
+test('a cancel takes back its own line only, and a line armed under two texts is taken once', async (t) => {
+  const h = await harness(t);
+  const post = await h.start();
+  await post('/chat/echo-copies', armOf(1));
+  await post('/chat/echo-copies', armOf(2));
+  await post('/chat/echo-copies', { ...armOf(1), cancel: true });
+  // A reply: the words alone, and with the "@name " Twitch may add.
+  await post('/chat/echo-copies', armOf(2, '@sam held words here'));
+  await post('/chat/echo-copies', armOf(3, '@sam held words here'));
+  await post('/chat', landed(1));
+  await post('/chat', echo({ message: '@sam held words here', platformMsgId: 'twitch-new-id-2' }));
+  assert.deepEqual(h.copies, [[2, 'twitch', 'twitch-new-id-1'], [3, 'twitch', 'twitch-new-id-2']]);
+});
+
+test('the first line\'s time is over: the copy that lands is the second line\'s', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const h = await harness(t);
+  const post = await h.start();
+  await post('/chat/echo-copies', armOf(1));
+  t.mock.timers.tick(20_000);
+  await post('/chat/echo-copies', armOf(2));
+  t.mock.timers.tick(11_000);
+  await post('/chat', landed(1));
+  assert.deepEqual(h.copies, [[2, 'twitch', 'twitch-new-id-1']]);
+});

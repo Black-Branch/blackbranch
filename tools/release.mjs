@@ -5,7 +5,25 @@
 //   node tools/release.mjs keygen --out <dir>
 //       an Ed25519 pair: <dir>/release-signing.key (PKCS#8 PEM, mode 600 — keep it OFFLINE and
 //       backed up; it is the only thing that can sign a release every install will run) and
-//       <dir>/release-key.pub ("ed25519:<base64>", the line install/release-key.pub holds).
+//       <dir>/release-key.pub ("ed25519:<base64>", the line install/release-key.pub holds). Run from a
+//       terminal it asks for a passphrase first (typed twice, not shown), so the key is never written
+//       plain; left empty, or run with no terminal (a script, a rehearsal), the key is plain and it says so.
+//   node tools/release.mjs protect-key --key <signing key>
+//       puts a passphrase on the signing key, or changes it (the current one is asked first): the new
+//       one typed twice, never empty, no other rule. The same key is written encrypted (PKCS#8, PBES2:
+//       scrypt N=2^14 r=8 p=1 and AES-256-CBC) to a new file beside it, read back with that passphrase
+//       to the same public key, flushed, then renamed over it, mode 600 (a link to the key is followed;
+//       a key file with a second, hard-linked name is refused). Prints the public key and fingerprint,
+//       unchanged. Older copies of the plain file (backups, snapshots) are not changed by it.
+//
+//   The passphrase. Every command that signs (cut, resign) asks for it once, on the terminal itself
+//   (/dev/tty), not shown, when the key file is encrypted. It is never taken from an argument, the
+//   environment, a file or piped input: with no terminal the run stops, and so does a wrong
+//   passphrase, before anything is written. The opened key stays inside the process. A plain key
+//   still signs (rehearsals, tests, throwaway keys), with one line on stderr saying it has no passphrase.
+//   A passphrase stops a copied key file from signing; it does not stop a program that runs as the
+//   key's owner and can watch the terminal or change this tool.
+//
 //   node tools/release.mjs image --version 1.2.3 [--tree <dir> | --ref <git ref>] [--web-image <repository>] [--push]
 //       [--digests <file.json>]
 //       every image the project builds itself, for the release (APP_IMAGE_NAMES: the site, stream-api,
@@ -95,10 +113,11 @@
 //
 // The verifier the box runs is the same module (install/update/release.mjs).
 import { execFileSync, spawnSync } from "node:child_process";
-import { generateKeyPairSync, createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { createCipheriv, createHash, createPrivateKey, generateKeyPairSync, randomBytes, scryptSync } from "node:crypto";
+import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ReadStream } from "node:tty";
 import { fileURLToPath } from "node:url";
 import { APP_IMAGE_NAMES, IMAGE_NAMES, isVersion, manifestProblems, openFeed, pinAppImages, pinProblems, publicKeyString, resignProblems, signFeed } from "../install/update/release.mjs";
 import { allowedSignersLine, sha256Line, signInstaller, sshFingerprint, verifyInstaller } from "../install/update/sshsig.mjs";
@@ -129,6 +148,148 @@ const opts = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]]
 const flag = (name) => args.includes(`--${name}`);
 const die = (msg) => { process.stderr.write(`release: ${msg}\n`); process.exit(1); };
 
+// The signing key's passphrase is typed on the terminal itself (/dev/tty), never echoed, and never
+// taken from the command line, the environment, a file or piped input: a program that can run this
+// tool cannot hand it one. → the typed bytes (the caller zeroes them), or null when this process has
+// no terminal. Ctrl-C stops the run.
+async function askTerminal(prompt) {
+  let fd;
+  try { fd = openSync("/dev/tty", "r+"); } catch { return null; }
+  const input = new ReadStream(fd);
+  const restore = () => { try { input.setRawMode(false); } catch { /* already closed */ } };
+  process.once("exit", restore);
+  input.setRawMode(true);
+  writeSync(fd, prompt);
+  const typed = await new Promise((resolve) => {
+    let bytes = Buffer.alloc(0);
+    input.on("data", (chunk) => {
+      for (const b of chunk) {
+        if (b === 0x0d || b === 0x0a) { resolve(bytes); return; }
+        if (b === 0x03) { resolve(null); return; } // Ctrl-C
+        if (b === 0x7f || b === 0x08) { // backspace: one whole UTF-8 character
+          let n = bytes.length;
+          while (n > 0 && (bytes[n - 1] & 0xc0) === 0x80) n--;
+          bytes = bytes.subarray(0, Math.max(0, n - 1));
+        } else if (b >= 0x20) bytes = Buffer.concat([bytes, Buffer.from([b])]);
+      }
+    });
+  });
+  restore();
+  writeSync(fd, "\n");
+  input.destroy(); // closes fd
+  process.removeListener("exit", restore);
+  if (typed === null) die("stopped — nothing was written");
+  return Buffer.from(typed);
+}
+const NO_TERMINAL = "the signing key has a passphrase, and this run has no terminal to type it on (it is read from the terminal only, never from an argument, the environment or piped input) — nothing was written";
+// The armor label of an encrypted PKCS#8 key. Its BEGIN and END lines are put together from it where they
+// are needed, so this file holds neither whole: a secret scanner reads a whole armor line as a key.
+const ENCRYPTED_LABEL = "ENCRYPTED PRIVATE KEY";
+const hasPassphrase = (pem) => pem.includes(`-----BEGIN ${ENCRYPTED_LABEL}-----`);
+
+// The signing key, opened: a KeyObject that stays in this process (no file, never printed). A key with a
+// passphrase (encrypted PKCS#8, "ENCRYPTED PRIVATE KEY") asks for it once; a plain one still signs
+// (rehearsals, tests, throwaway keys) and says on stderr that it has none.
+async function openSigningKey(file) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch { die(`${file} cannot be read`); }
+  let key;
+  if (hasPassphrase(text)) {
+    const pass = await askTerminal(`passphrase for ${path.basename(file)}: `);
+    if (pass === null) die(NO_TERMINAL);
+    try { key = createPrivateKey({ key: text, format: "pem", passphrase: pass }); } catch { key = null; }
+    pass.fill(0);
+    if (!key) die("the passphrase does not open the signing key — nothing was written");
+  } else {
+    try { key = createPrivateKey(text); } catch { die("--key is not an ed25519 private key (PEM)"); }
+    process.stderr.write(`release: note: the signing key has no passphrase — node tools/release.mjs protect-key --key ${file} puts one on it\n`);
+  }
+  if (key.asymmetricKeyType !== "ed25519") die("--key is not an ed25519 private key (PEM)");
+  return key;
+}
+
+// A new passphrase, typed twice. → the bytes, or an empty buffer when the first is left empty and
+// `allowEmpty` (keygen: a plain key); null with no terminal.
+async function askNewPassphrase(allowEmpty) {
+  const first = await askTerminal(allowEmpty ? "new passphrase (empty: none): " : "new passphrase: ");
+  if (first === null) return null;
+  if (first.length === 0) {
+    if (allowEmpty) return first;
+    die("an empty passphrase is refused here — nothing was written");
+  }
+  const again = await askTerminal("the same again: ");
+  const same = again !== null && again.equals(first);
+  again?.fill(0);
+  if (!same) { first.fill(0); die("the two passphrases differ — nothing was written"); }
+  return first;
+}
+
+// The key as an encrypted PKCS#8 PEM: PBES2 with scrypt (N 2^14, r 8, p 1, `openssl pkcs8 -scrypt`'s
+// own) and AES-256-CBC. Node's own export with a passphrase derives the AES key with PBKDF2 at 2,048
+// rounds, cheap to guess at; node:crypto has scrypt but its export cannot choose it, so the few DER
+// fields are written here and the result is read back by OpenSSL (createPrivateKey) before it is used.
+const der = (tag, ...parts) => {
+  const body = Buffer.concat(parts);
+  const n = body.length;
+  const len = n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
+  return Buffer.concat([Buffer.from([tag]), len, body]);
+};
+const derInt = (v) => { const h = v.toString(16).padStart(2, "0"); const b = Buffer.from(h.length % 2 ? `0${h}` : h, "hex"); return der(0x02, b[0] & 0x80 ? Buffer.concat([Buffer.from([0]), b]) : b); };
+const OID_PBES2 = Buffer.from("06092a864886f70d01050d", "hex"); // 1.2.840.113549.1.5.13
+const OID_SCRYPT = Buffer.from("06092b06010401da47040b", "hex"); // 1.3.6.1.4.1.11591.4.11
+const OID_AES256CBC = Buffer.from("060960864801650304012a", "hex"); // 2.16.840.1.101.3.4.1.42
+const SCRYPT = { N: 16384, r: 8, p: 1 };
+function encryptedPem(key, pass) {
+  const plain = key.export({ format: "der", type: "pkcs8" });
+  const salt = randomBytes(16), iv = randomBytes(16);
+  const aesKey = scryptSync(pass, salt, 32, SCRYPT);
+  const cipher = createCipheriv("aes-256-cbc", aesKey, iv);
+  const sealed = Buffer.concat([cipher.update(plain), cipher.final()]);
+  aesKey.fill(0); plain.fill(0);
+  const kdf = der(0x30, OID_SCRYPT, der(0x30, der(0x04, salt), derInt(SCRYPT.N), derInt(SCRYPT.r), derInt(SCRYPT.p), derInt(32)));
+  const info = der(0x30, der(0x30, OID_PBES2, der(0x30, kdf, der(0x30, OID_AES256CBC, der(0x04, iv)))), der(0x04, sealed));
+  return `-----BEGIN ${ENCRYPTED_LABEL}-----\n${info.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END ${ENCRYPTED_LABEL}-----\n`;
+}
+// The file a key path really names: a symbolic link is followed, so the file that holds the key is the
+// one replaced (replacing the link would leave the real file plain). A file with another name (a hard
+// link) is refused: that name would keep the old bytes. A path not there yet: its folder, resolved.
+function realKeyPath(file) {
+  let st;
+  try { st = lstatSync(file); } catch { st = null; }
+  if (!st) {
+    try { return path.join(realpathSync(path.dirname(file)), path.basename(file)); } catch { die(`${path.dirname(file)} cannot be reached — nothing was written`); }
+  }
+  let real;
+  try { real = realpathSync(file); } catch { die(`${file} is a link to nothing — nothing was changed`); }
+  if (statSync(real).nlink > 1) die(`${real} has another name (a hard link), which would keep the old key bytes: remove that name first — nothing was changed`);
+  return real;
+}
+// Writes the key to `file` (a new file beside it, flushed, then renamed over it, mode 600), encrypted
+// when `pass` is not empty, after proving the written file opens with it to the same public key. A
+// failed write ends with one line, the old file as it was and no new file left behind.
+function writeKeyFile(file, key, pass) {
+  const real = realKeyPath(file);
+  const pem = pass.length ? encryptedPem(key, pass) : key.export({ format: "pem", type: "pkcs8" });
+  const next = `${real}.new-${process.pid}`;
+  let created = false;
+  try {
+    const fd = openSync(next, "wx", 0o600);
+    created = true;
+    try { writeSync(fd, pem); fchmodSync(fd, 0o600); fsyncSync(fd); } finally { closeSync(fd); }
+  } catch (e) {
+    if (created) rmSync(next, { force: true });
+    die(`the key could not be written beside ${real} (${e.code ?? "error"}) — ${existsSync(real) ? "it is unchanged" : "nothing was written"}`);
+  }
+  let back;
+  try { back = createPrivateKey(pass.length ? { key: readFileSync(next, "utf8"), format: "pem", passphrase: pass } : readFileSync(next, "utf8")); } catch { back = null; }
+  if (!back || publicKeyString(back) !== publicKeyString(key)) { rmSync(next, { force: true }); die("the written key does not open to the same key — nothing was changed"); }
+  try { renameSync(next, real); } catch (e) { rmSync(next, { force: true }); die(`the key could not be put in place of ${real} (${e.code ?? "error"}) — it is unchanged`); }
+  // The rename itself reaches the disk: a power loss after this line cannot bring the old name back empty.
+  try { const dir = openSync(path.dirname(real), "r"); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { /* a folder that cannot be flushed: the file itself was */ }
+  if ((statSync(real).mode & 0o077) !== 0) die("the signing key is readable by others");
+  return real;
+}
+
 // Where each pinned name is written in the repo: [manifest name, how the repo writes the reference].
 // The reading is tools/release-check-lib.mjs's: the pre-release check compares the same list with upstream.
 function repoImageRefs(tree) {
@@ -154,14 +315,17 @@ function refuseUnchecked(phase, commit, digests = null) {
 // The project's key is the one this tool's own tree holds (install/release-key.pub beside tools/), read
 // as a file, so a copy outside any checkout guards it the same. A rehearsal runs a tool whose tree
 // holds the project's key against a --tree trusting a throwaway one (install/ci/release-candidate.sh).
-function refuseProjectKeyOnRehearsal(key) {
+// Read before the signing key is opened (a run refused anyway never asks for its passphrase); compared
+// with the key once it is.
+function projectKey() {
   const file = path.join(repo, "install/release-key.pub");
   let project;
   try { project = readFileSync(file, "utf8").split("\n")[0].trim(); } catch { project = ""; }
   if (!project) die(`a cut from --tree is a rehearsal, and the project's key it must never be signed with cannot be read (${file}) — nothing was written`);
-  let signer;
-  try { signer = publicKeyString(key); } catch { return; } // the key check below says what is wrong with it
-  if (signer === project) die("a cut from --tree is a rehearsal: it has no commit for the pre-release check to have passed, and the project's key never signs one — cut the commit (--ref, or HEAD) — nothing was written");
+  return project;
+}
+function refuseProjectKeyOnRehearsal(key, project) {
+  if (publicKeyString(key) === project) die("a cut from --tree is a rehearsal: it has no commit for the pre-release check to have passed, and the project's key never signs one — cut the commit (--ref, or HEAD) — nothing was written");
 }
 
 // Names an older box's verifier requires that this release no longer pins, each written as an image
@@ -179,6 +343,9 @@ function sizeOf(ref, pinnedRef, table) {
 }
 
 function resolveDigest(ref, table) {
+  // A ref the repo already pins by digest (postgres) is used as it stands: no lookup.
+  const pinned = /@(sha256:[0-9a-f]{64})$/.exec(ref);
+  if (pinned) return pinned[1];
   if (table) {
     const e = table[ref], d = typeof e === "object" && e !== null ? e.digest : e;
     if (!/^sha256:[0-9a-f]{64}$/.test(d ?? "")) die(`--digests has no sha256 for ${ref}`);
@@ -297,18 +464,17 @@ function image() {
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
-function cut() {
+async function cut() {
   const version = opt("version"), channel = opt("channel"), keyFile = opt("key"), out = opt("out") && path.resolve(opt("out"));
   if (!isVersion(version)) die("--version must be a version like 1.2.3 or 1.2.3-beta.1");
   if (!["stable", "beta"].includes(channel)) die("--channel must be stable or beta");
   if (!keyFile || !out) die("--key and --out are required");
-  const key = readFileSync(keyFile, "utf8");
   const days = Number(opt("expires-days") ?? 30);
   if (!(days >= 1 && days <= 365)) die("--expires-days must be 1–365");
   const table = opt("digests") ? JSON.parse(readFileSync(opt("digests"), "utf8")) : null;
   const commit = releaseCommit();
   if (commit) refuseUnchecked("source", commit);
-  else refuseProjectKeyOnRehearsal(key);
+  const project = commit ? null : projectKey();
 
   const base = opt("base-url") ?? DEFAULT_BASE_URL;
   if (!/^https?:\/\/[A-Za-z0-9._~:/%-]+$/.test(base)) die("--base-url must be the http(s) address the release's files are served at");
@@ -319,19 +485,16 @@ function cut() {
   try {
     const stage = stageTree(work, version);
     // The key a fresh install of this release trusts is the one it ships (install/release-key.pub,
-    // read by install.sh): a feed signed by any other key is one those installs refuse. Checked
-    // before anything is written to --out.
+    // read by install.sh): a feed signed by any other key is one those installs refuse. Compared
+    // with the signing key once it is opened, before anything is written to --out.
     const trusted = readFileSync(path.join(stage, "install/release-key.pub"), "utf8").split("\n")[0].trim();
-    if (trusted !== publicKeyString(key)) {
-      die(`the signing key is not the one this release trusts: --key is ${publicKeyString(key)}, install/release-key.pub is ${trusted || "(empty)"} — nothing was written`);
-    }
 
     // Pin every image by digest, in the files the box reads: the third-party ones where the repo
     // names them by tag, and each of the project's own prebuilt images in place of its build (one
     // set of images for every install: the box pulls them and builds nothing).
     const refs = { ...repoImageRefs(stage), ...appRefs };
     const images = {};
-    for (const name of [...new Set([...IMAGE_NAMES, ...APP_IMAGE_NAMES])]) images[name] = `${refs[name]}@${resolveDigest(refs[name], table)}`;
+    for (const name of [...new Set([...IMAGE_NAMES, ...APP_IMAGE_NAMES])]) images[name] = `${refs[name].split("@")[0]}@${resolveDigest(refs[name], table)}`;
     for (const [legacy, name] of Object.entries(LEGACY_IMAGE_NAMES)) images[legacy] = images[name];
     // Every image the box runs: the project's own and the third-party ones, each as the check saw it.
     if (commit) refuseUnchecked("images", commit, Object.fromEntries([...APP_IMAGE_NAMES, ...THIRD_PARTY_IMAGES].map((n) => [n, images[n].split("@")[1]])));
@@ -364,6 +527,14 @@ function cut() {
     writeFileSync(path.join(stage, "install/compose.yaml"), compose);
     writeFileSync(path.join(stage, "install/Dockerfile"), docker);
 
+    // Every refusal that needs no key is behind us: only now is the key opened (its passphrase asked),
+    // so a run refused anyway never asks for it.
+    const key = await openSigningKey(keyFile);
+    if (project !== null) refuseProjectKeyOnRehearsal(key, project);
+    if (trusted !== publicKeyString(key)) {
+      die(`the signing key is not the one this release trusts: --key is ${publicKeyString(key)}, install/release-key.pub is ${trusted || "(empty)"} — nothing was written`);
+    }
+
     mkdirSync(out, { recursive: true });
     const tarName = `blackbranch-${version}.tar.gz`;
     const tarPath = path.join(out, tarName);
@@ -378,7 +549,7 @@ function cut() {
       schema: 1, product: "blackbranch", version, channel,
       published: iso(published), expires: iso(new Date(published.getTime() + days * 86_400_000)),
       security: flag("security"), notes: opt("notes") ?? "",
-      postgresMajor: Number(/:pg(\d+)$/.exec(refs.postgres)?.[1] ?? NaN),
+      postgresMajor: Number(/:pg(\d+)$/.exec(refs.postgres.split("@")[0])?.[1] ?? NaN),
       source: { url: tarName, sha256: createHash("sha256").update(tarBytes).digest("hex"), size: tarBytes.length },
       images,
       ...(Object.keys(imageSizes).length ? { imageSizes } : {}),
@@ -443,26 +614,61 @@ function digests() {
   for (const ref of Object.values(repoImageRefs(tree))) {
     const digest = resolveDigest(ref, null);
     // --sizes: each image's size on a box's disk too (pulled here when this machine has none), for cut.
-    table[ref] = flag("sizes") ? { digest, size: sizeOf(ref, `${ref}@${digest}`, null) } : digest;
+    // A ref the repo already pins by digest (postgres) carries it: the size is read at ONE digest, as cut's.
+    table[ref] = flag("sizes") ? { digest, size: sizeOf(ref, `${ref.split("@")[0]}@${digest}`, null) } : digest;
   }
   const text = `${JSON.stringify(table, null, 2)}\n`;
   if (opt("out")) writeFileSync(path.resolve(opt("out")), text);
   else process.stdout.write(text);
 }
 
-function keygen() {
+async function keygen() {
   const out = opt("out");
   if (!out) die("--out <dir> is required");
-  mkdirSync(out, { recursive: true, mode: 0o700 });
   const priv = path.join(out, "release-signing.key");
-  if (existsSync(priv)) die(`${priv} exists — a signing key is never replaced by accident`);
+  let there = true;
+  try { lstatSync(priv); } catch { there = false; } // a link, even one to nothing, counts as there
+  if (there) die(`${priv} exists — a signing key is never replaced by accident`);
+  // Asked only when run from a terminal (stdin one too, though the answer is read from /dev/tty): a
+  // script or a test that makes a throwaway key, a rehearsal's machine, gets a plain one, as an empty
+  // passphrase makes it.
+  const pass = (process.stdin.isTTY ? await askNewPassphrase(true) : null) ?? Buffer.alloc(0);
+  mkdirSync(out, { recursive: true, mode: 0o700 });
   const { privateKey } = generateKeyPairSync("ed25519");
-  const pem = privateKey.export({ format: "pem", type: "pkcs8" });
-  writeFileSync(priv, pem, { mode: 0o600 });
-  chmodSync(priv, 0o600);
-  writeFileSync(path.join(out, "release-key.pub"), `${publicKeyString(pem)}\n`);
-  if ((statSync(priv).mode & 0o077) !== 0) die("the signing key is readable by others");
-  process.stdout.write(`signing key: ${priv} (mode 600 — back it up offline)\npublic key:  ${publicKeyString(pem)}\n`);
+  writeKeyFile(priv, privateKey, pass);
+  const protectedKey = pass.length > 0;
+  pass.fill(0);
+  writeFileSync(path.join(out, "release-key.pub"), `${publicKeyString(privateKey)}\n`);
+  process.stdout.write(`signing key: ${priv} (mode 600 — back it up offline)\npublic key:  ${publicKeyString(privateKey)}\n`);
+  if (!protectedKey) process.stdout.write(`note: the signing key has no passphrase — node tools/release.mjs protect-key --key ${priv} puts one on it\n`);
+}
+
+// A passphrase put on the signing key, or changed: the same key, encrypted, in place of the file.
+async function protectKey() {
+  if (!opt("key")) die("--key <signing key file> is required");
+  if (!existsSync(opt("key"))) die(`${path.resolve(opt("key"))} cannot be read`);
+  // The file the path really names (a link followed, a second hard-linked name refused) before anything is asked.
+  const file = realKeyPath(path.resolve(opt("key")));
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch { die(`${file} cannot be read`); }
+  let key;
+  if (hasPassphrase(text)) {
+    const current = await askTerminal("current passphrase: ");
+    if (current === null) die(NO_TERMINAL);
+    try { key = createPrivateKey({ key: text, format: "pem", passphrase: current }); } catch { key = null; }
+    current.fill(0);
+    if (!key) die("the passphrase does not open the signing key — nothing was changed");
+  } else {
+    try { key = createPrivateKey(text); } catch { die(`${file} is not a private key (PEM)`); }
+  }
+  if (key.asymmetricKeyType !== "ed25519") die(`${file} is not an ed25519 private key`);
+  const pass = await askNewPassphrase(false);
+  if (pass === null) die("this run has no terminal to type the new passphrase on — nothing was changed");
+  writeKeyFile(file, key, pass);
+  pass.fill(0);
+  const pub = publicKeyString(key);
+  process.stdout.write(`the signing key now has a passphrase: ${file} (mode 600)\npublic key:  ${pub} (unchanged)\nfingerprint: ${sshFingerprint(pub)}\n`
+    + "older copies of the plain key file (backups, snapshots) are not changed by this\n");
 }
 
 // The installer beside its two files: the sha256 line names it and matches, the signature is the key's.
@@ -534,10 +740,6 @@ async function resign() {
   const days = Number(opt("expires-days") ?? 30);
   if (!(days >= 1 && days <= 365)) die("--expires-days must be 1–365");
   if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length)) die(`${out} is not empty: --out must be a new folder (everything in it is published)`);
-  const key = readFileSync(keyFile, "utf8");
-  let signer;
-  try { signer = publicKeyString(key); } catch { die("--key is not an ed25519 private key (PEM)"); }
-
   let text, dir = null;
   if (opt("from")) {
     dir = path.resolve(opt("from"));
@@ -547,6 +749,10 @@ async function resign() {
   } else {
     try { text = await readFeedFrom(opt("feed")); } catch (e) { die(`${e.message} — nothing was written`); }
   }
+  // The feed is read first (a run refused for want of it never asks for the passphrase); what follows
+  // checks the feed and the release against the key itself.
+  const key = await openSigningKey(keyFile);
+  const signer = publicKeyString(key);
   const opened = openFeed(text, signer);
   if (!opened.ok) die(`the published feed does not open with the signing key: ${opened.reason} — nothing was written`);
   const prev = opened.manifest;
@@ -628,11 +834,12 @@ async function feedAge() {
   process.exitCode = level;
 }
 
-if (cmd === "cut") cut();
+if (cmd === "cut") await cut();
 else if (cmd === "resign") await resign();
 else if (cmd === "feed-age") await feedAge();
 else if (cmd === "image") image();
-else if (cmd === "keygen") keygen();
+else if (cmd === "keygen") await keygen();
+else if (cmd === "protect-key") await protectKey();
 else if (cmd === "verify") verify();
 else if (cmd === "digests") digests();
 else if (cmd === "ssh-key") sshKey();

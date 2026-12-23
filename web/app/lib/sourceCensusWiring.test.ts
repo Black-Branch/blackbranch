@@ -12,8 +12,6 @@ import { stripComments } from "./testSource.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const routePath = join(here, "..", "api", "stream", "status", "route.ts");
 const storePath = join(here, "sourceCensusStore.ts");
-const pollPath = join(here, "useStreamStatusPoll.ts");
-const streamViewPath = join(here, "..", "components", "StreamView.tsx");
 const modRoutePath = join(here, "..", "api", "mod", "player-sources", "route.ts");
 
 test("the status route resolves the live status before the census call, and never awaits the census", () => {
@@ -28,21 +26,11 @@ test("the status route resolves the live status before the census call, and neve
     "the census call must NOT be awaited — an await lets a hang strand this route's caller");
   assert.match(src, /recordAndMaybeFlush\([^;]*\)\s*\.catch\(/,
     "the census call must be fire-and-forget with its own .catch");
-  assert.match(src, /return Response\.json\(status\)/,
-    "the status answer must still be returned");
+  // That the status answer is still returned is run, not scanned: app/api/stream/status/noStore.test.ts.
 });
 
-test("the empty-census early return happens BEFORE the flush gate, so an empty minute never consumes its stamp", () => {
-  // recordSample, then the freshness check,
-  // THEN the gate. Reversing the last two would let a quiet arrival still
-  // consume the gate's stamp and delay the first real row by up to a full
-  // interval. hasFreshEntry, not a countSources call + all-zero check, is
-  // used here so this early return does not pay for a full walk of
-  // the map on every request — see sourceCensus.ts's hasFreshEntry docblock.
-  const src = stripComments(readFileSync(storePath, "utf8"));
-  assert.match(src, /if \(source && tab\) recordSample\(census, tab, source, now\);[\s\S]{0,300}?if \(!hasFreshEntry\(census, now\)\) return;[\s\S]{0,300}?if \(!flushGate\.beginIfDue\(now\)\) return;/,
-    "the freshness check must run and return BEFORE the flush gate is consulted");
-});
+// "The empty-census early return happens BEFORE the flush gate" is run, not scanned:
+// app/api/stream/status/censusStore.test.ts.
 
 test("the double-write decision is delegated to the flush gate, which is finished in a finally around the INSERT", () => {
   // The gate's OWN behaviour (serialising two overlapping flushes, and the
@@ -94,47 +82,11 @@ test("the INSERT's column list and value array line up element-wise, including t
   });
 });
 
-test("the poll sends both parameters", () => {
-  const src = stripComments(readFileSync(pollPath, "utf8"));
-  assert.match(src, /src=\$\{encodeURIComponent\(sourceRef\.current\)\}/);
-  assert.match(src, /tab=\$\{encodeURIComponent\(tabId\(\)\)\}/);
-});
+// What the poll asks — the bare URL with no source yet, else both parameters — is run, not
+// scanned: statusPollUrl in app/lib/playerDelay.test.ts.
 
-test("a poll with no known source fetches the bare status URL, and casts no vote — the ternary's truthy branch is bound to carrying both parameters, not asserted separately from its shape", () => {
-  // The rule: the first poll of a page load runs before any effect has
-  // written sourceRef, so it has nothing honest to report. It must fetch the
-  // bare endpoint rather than vote "none" on a guess — that vote is
-  // load-bearing (sourceCensusStore's own comment says the same thing).
-  // Folded into ONE regex spanning the whole ternary, so the assertion
-  // binds the truthy branch to its actual contents (both src= and tab=)
-  // rather than checking the branch's shape and the parameters' presence as
-  // two independent facts that could each pass while the other is wrong.
-  const src = stripComments(readFileSync(pollPath, "utf8"));
-  assert.match(
-    src,
-    /sourceRef\.current\s*\?\s*`\/api\/stream\/status\?src=\$\{encodeURIComponent\(sourceRef\.current\)\}&tab=\$\{encodeURIComponent\(tabId\(\)\)\}`\s*:\s*"\/api\/stream\/status"/,
-    "an empty sourceRef must fetch the bare URL; a non-empty one must fetch a URL carrying both src and tab in the ternary's own truthy branch",
-  );
-});
-
-test("StreamView writes sourceRef from folded/currentSource in an effect, and passes that same ref into useStreamStatusPoll", () => {
-  // Deleting the one-line effect that writes sourceRef makes every poll take
-  // the bare-URL branch above — the whole feature produces zero data for the
-  // rest of its life, with every other test in this repo still green and no
-  // symptom anywhere, because nothing else in the suite opens
-  // StreamView.tsx.
-  const src = stripComments(readFileSync(streamViewPath, "utf8"));
-  assert.match(
-    src,
-    /useEffect\(\(\) => \{\s*sourceRef\.current = folded \? "none" : \(currentSource \?\? "none"\);\s*\}, \[folded, currentSource\]\);/,
-    "the effect must set sourceRef.current from folded and currentSource, with both listed as deps",
-  );
-  assert.match(
-    src,
-    /useStreamStatusPoll\([^)]*sourceRef, offlineTab, initialPlayer\)/,
-    "sourceRef must be passed into useStreamStatusPoll — the poll hook has no other way to see what this tab is watching",
-  );
-});
+// What StreamView's poll reports (the source playing, "none" only while the player is off) is run
+// in app/components/playerFold.render.test.ts.
 
 test("every census source has its column: the INSERT writes it and the mod readout's history reads it", async () => {
   const { countSources } = await import("./sourceCensus.ts");
@@ -151,7 +103,7 @@ test("every census source has its column: the INSERT writes it and the mod reado
 
 test("VACUITY ANCHOR: the scanned files were read to the END", () => {
   for (const [label, p] of [
-    ["route", routePath], ["store", storePath], ["poll", pollPath], ["streamView", streamViewPath], ["modRoute", modRoutePath],
+    ["route", routePath], ["store", storePath], ["modRoute", modRoutePath],
   ] as const) {
     const raw = readFileSync(p, "utf8");
     assert.match(raw.trimEnd().slice(-40), /[}\);]\s*$/, `${label} was read truncated`);

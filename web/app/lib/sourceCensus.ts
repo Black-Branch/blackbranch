@@ -30,9 +30,11 @@
 // cannot detect, so it is written here rather than left to be discovered.
 import type { PlayerSource } from "./playerSource.ts";
 import { normalizePlatform } from "./nativePlatform.ts";
+import type { DelaySample } from "./delayCensus.ts";
 
 export type CensusSource = PlayerSource | "none";
-export type CensusMap = Map<string, { source: CensusSource; at: number }>;
+/** `delay`: the tab's latest delay behind live, when its poll carried one (app/lib/delayCensus.ts). */
+export type CensusMap = Map<string, { source: CensusSource; at: number; delay?: DelaySample }>;
 
 // Every player the live row can show (LiveSource) plus the featured streamer, the radio and "none".
 // kick since v171 (the Kick embed, decision 0135): before it a Kick viewer cast no vote, and one who
@@ -45,10 +47,8 @@ const SOURCES: readonly CensusSource[] = [
  * How long one poll keeps a viewer counted. Three times the client's 30s
  * interval, so a single dropped poll never drops a viewer — undercounting
  * exactly when the network is worst is the failure mode worth spending a
- * minute of staleness to avoid.
- * @test-only sourceCensus.test.ts pins both the exact-ms expiry edge and the
- * 60s-floor invariant against this constant; production reads it in-module,
- * inside recordSample and countSources, so no other file imports it yet.
+ * minute of staleness to avoid. sourceCensusStore.ts reads it too, for the
+ * delay lines' freshness (delayCensus.ts), so a delay expires with its tab.
  */
 export const SAMPLE_TTL_MS = 90_000;
 
@@ -136,13 +136,13 @@ export function parseTabId(raw: string | null): string | null {
  * map is at MAP_CAP — an id already tracked still refreshes, so it never
  * loses its place to the refusal.
  */
-export function recordSample(map: CensusMap, tabId: string, source: CensusSource, now: number): void {
+export function recordSample(map: CensusMap, tabId: string, source: CensusSource, now: number, delay?: DelaySample | null): void {
   if (map.size > EVICT_ABOVE && now - lastSweepAt >= SWEEP_EVERY_MS) {
     lastSweepAt = now;
     for (const [k, v] of map) if (now - v.at >= SAMPLE_TTL_MS) map.delete(k);
   }
   if (map.size >= MAP_CAP && !map.has(tabId)) return;
-  map.set(tabId, { source, at: now });
+  map.set(tabId, delay ? { source, at: now, delay } : { source, at: now });
 }
 
 /**

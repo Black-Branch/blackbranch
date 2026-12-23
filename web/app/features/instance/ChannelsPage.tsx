@@ -9,9 +9,11 @@
 import { useState, type DragEvent } from "react";
 import { ArrowDown, ArrowUp, ChatsCircle, Hash, Megaphone } from "@phosphor-icons/react/dist/ssr";
 import { orderKeyBetween, type RoomKind, type RoomRow, type SpaceRow } from "@/app/lib/community/desired";
-import { keepWords, rulesSentence } from "@/app/lib/community/communityWords";
+import { keepWords, rulesSentence, type TierName } from "@/app/lib/community/communityWords";
+import { StateLabel } from "@/app/components/SettingRows";
+import { Card, Inset } from "@/app/components/chrome";
 import ChannelDialog, { type ChannelValues } from "./ChannelDialog";
-import { btn, card, chip, h2, iconBtn, input, ROW_ICON } from "./parts";
+import { btn, chip, iconBtn, input, ROW_ICON } from "./parts";
 
 /** Sends one change; resolves true when it was saved. */
 export type Save = (url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) => Promise<boolean>;
@@ -58,8 +60,10 @@ type Ask = { kind: "archive" | "delete"; room: RoomRow } | null;
  *  no days of its own (the server's limit). Said once above the list. */
 const CHANNEL_DEFAULT = { see: "everyone", post: "everyone" } as const;
 
-export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
-  spaces: readonly SpaceRow[]; rooms: readonly RoomRow[]; cap: number; save: Save; note: (m: string) => void;
+export default function ChannelsPage({ spaces, rooms, cap, tiers, save, note, refused }: {
+  spaces: readonly SpaceRow[]; rooms: readonly RoomRow[]; cap: number; tiers: readonly TierName[]; save: Save; note: (m: string) => void;
+  /** The channels the last apply run could not change, with that run's line(s) for each, by row id. */
+  refused?: ReadonlyMap<number, string>;
 }) {
   const groups = groupsOf(spaces);
   const [dialog, setDialog] = useState<"new" | RoomRow | null>(null);
@@ -102,37 +106,41 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
 
   async function submitChannel(v: ChannelValues, room?: RoomRow): Promise<boolean> {
     if (!room) return save("/api/admin/community/rooms", "POST", v);
-    const { name, topic, see, post, retentionDays } = v;
-    return save(`/api/admin/community/rooms/${room.id}`, "PATCH", { name, topic, see, post, retentionDays });
+    const { name, topic, see, post, seeTier, postTier, retentionDays } = v;
+    return save(`/api/admin/community/rooms/${room.id}`, "PATCH", { name, topic, see, post, seeTier, postTier, retentionDays });
   }
 
   const defaultSpaceId = places[0]?.id ?? 0;
 
   return (
-    <section className={card} aria-label="Channels and categories">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className={`${h2} mr-auto`}>Channels and categories</h2>
-        <button type="button" className={btn} onClick={() => setNewCat("")}>New category</button>
-        <button type="button" className={btn} disabled={!places.length} onClick={() => setDialog("new")}>New channel</button>
-      </div>
+    <Card title="Channels and categories" aria-label="Channels and categories" action={<>
+      <button type="button" className={btn} onClick={() => setNewCat("")}>New category</button>
+      <button type="button" className={btn} disabled={!places.length} onClick={() => setDialog("new")}>New channel</button>
+    </>}>
       {/* What every channel shares, said once (the row rules' rule 7); a channel says only what differs. */}
-      <p className="mt-1 text-xs text-secondary" data-channel-defaults>Unless a channel says otherwise: {rulesSentence(CHANNEL_DEFAULT)} · {keepWords(null, cap)}</p>
+      <p className="text-xs text-secondary" data-channel-defaults>Unless a channel says otherwise: {rulesSentence(CHANNEL_DEFAULT)} · {keepWords(null, cap)}</p>
 
       {newCat !== null && (
-        <form role="dialog" aria-label="New category" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-edge bg-surface-2 p-3"
+        <form role="dialog" aria-label="New category" className="mt-3"
           onSubmit={(e) => {
             e.preventDefault();
             void save("/api/admin/community/spaces", "POST", { name: newCat.trim(), parentId: hub?.id ?? null }).then((ok) => { if (ok) setNewCat(null); });
           }}>
-          <input className={input} value={newCat} maxLength={100} aria-label="Category name" placeholder="Stream" onChange={(e) => setNewCat(e.target.value)} />
-          <button type="button" className={btn} onClick={() => setNewCat(null)}>Cancel</button>
-          <button type="submit" className={btn} disabled={!newCat.trim()}>Make category</button>
+          <Inset>
+            <div className="flex flex-wrap items-center gap-2">
+              <input className={input} value={newCat} maxLength={100} aria-label="Category name" placeholder="Stream" onChange={(e) => setNewCat(e.target.value)} />
+              <button type="button" className={btn} onClick={() => setNewCat(null)}>Cancel</button>
+              <button type="submit" className={btn} disabled={!newCat.trim()}>Make category</button>
+            </div>
+          </Inset>
         </form>
       )}
 
       {dialog && (
-        <ChannelDialog room={dialog === "new" ? undefined : dialog} places={places} defaultSpaceId={defaultSpaceId} cap={cap}
-          onCancel={() => setDialog(null)} onSubmit={(v) => submitChannel(v, dialog === "new" ? undefined : dialog)} />
+        <div className="mt-3">
+          <ChannelDialog room={dialog === "new" ? undefined : dialog} places={places} defaultSpaceId={defaultSpaceId} cap={cap} tiers={tiers}
+            onCancel={() => setDialog(null)} onSubmit={(v) => submitChannel(v, dialog === "new" ? undefined : dialog)} />
+        </div>
       )}
 
       {!groups.length && (
@@ -187,6 +195,7 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                         {r.encrypted && <span className={chip}>Encrypted</span>}
                         {r.discordChannelId && <span className={chip}>Linked to Discord</span>}
                         {r.archived && <span className={chip}>Archived</span>}
+                        {refused?.has(r.id) && <StateLabel tone="warn" title={refused.get(r.id)}>Refused</StateLabel>}
                         <span className="ml-auto flex flex-wrap items-center gap-1">
                           <button type="button" className={iconBtn} aria-label={`Move ${r.name} up`} disabled={i === 0} onClick={() => void move(r, r.spaceId, i - 1)}><ArrowUp size={ROW_ICON} /></button>
                           <button type="button" className={iconBtn} aria-label={`Move ${r.name} down`} disabled={i === list.length - 1} onClick={() => void move(r, r.spaceId, i + 1)}><ArrowDown size={ROW_ICON} /></button>
@@ -204,25 +213,27 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
                           {!r.matrixRoomId && <button type="button" className={btn} onClick={() => { setAsk({ kind: "delete", room: r }); setTyped(""); }}>Delete</button>}
                         </span>
                       </div>
-                      {(r.see !== CHANNEL_DEFAULT.see || r.post !== CHANNEL_DEFAULT.post) && <p data-sentence className="mt-0.5 text-2xs text-secondary">{rulesSentence(r)}</p>}
+                      {(r.see !== CHANNEL_DEFAULT.see || r.post !== CHANNEL_DEFAULT.post) && <p data-sentence className="mt-0.5 text-2xs text-secondary">{rulesSentence(r, tiers)}</p>}
                       {r.retentionDays !== null && <p className="text-2xs text-muted">{keepWords(r.retentionDays, cap)}</p>}
                       {ask?.room.id === r.id && (
-                        <div role="dialog" aria-label={`${ask.kind === "archive" ? "Archive" : "Delete"} #${r.name}`} className="mt-1.5 rounded-md border border-edge bg-surface-2 p-2">
-                          {ask.kind === "archive" ? (
-                            <p className="text-xs text-body">Hide #{r.name} from the community and keep its messages? People can no longer post in it.</p>
-                          ) : (
-                            <>
-                              <p className="text-xs text-body">Delete #{r.name} and its messages for everyone? Type the channel name to confirm.</p>
-                              <input className={`${input} mt-1.5 w-full`} value={typed} aria-label="Channel name to confirm" onChange={(e) => setTyped(e.target.value)} />
-                            </>
-                          )}
-                          <div className="mt-1.5 flex justify-end gap-2">
-                            <button type="button" className={btn} onClick={() => setAsk(null)}>Cancel</button>
-                            {ask.kind === "archive"
-                              ? <button type="button" className={btn} onClick={() => void save(`/api/admin/community/rooms/${r.id}/archive`, "POST").then((ok) => { if (ok) setAsk(null); })}>Archive</button>
-                              : <button type="button" className={btn} disabled={typed !== r.name}
-                                  onClick={() => void save(`/api/admin/community/rooms/${r.id}`, "DELETE", { confirm: typed }).then((ok) => { if (ok) setAsk(null); })}>Delete</button>}
-                          </div>
+                        <div className="mt-1.5">
+                          <Inset fill role="dialog" aria-label={`${ask.kind === "archive" ? "Archive" : "Delete"} #${r.name}`}>
+                            {ask.kind === "archive" ? (
+                              <p className="text-xs text-body">Hide #{r.name} from the community and keep its messages? People can no longer post in it.</p>
+                            ) : (
+                              <>
+                                <p className="text-xs text-body">Delete #{r.name} and its messages for everyone? Type the channel name to confirm.</p>
+                                <input className={`${input} mt-1.5 w-full`} value={typed} aria-label="Channel name to confirm" onChange={(e) => setTyped(e.target.value)} />
+                              </>
+                            )}
+                            <div className="mt-1.5 flex justify-end gap-2">
+                              <button type="button" className={btn} onClick={() => setAsk(null)}>Cancel</button>
+                              {ask.kind === "archive"
+                                ? <button type="button" className={btn} onClick={() => void save(`/api/admin/community/rooms/${r.id}/archive`, "POST").then((ok) => { if (ok) setAsk(null); })}>Archive</button>
+                                : <button type="button" className={btn} disabled={typed !== r.name}
+                                    onClick={() => void save(`/api/admin/community/rooms/${r.id}`, "DELETE", { confirm: typed }).then((ok) => { if (ok) setAsk(null); })}>Delete</button>}
+                            </div>
+                          </Inset>
                         </div>
                       )}
                     </li>
@@ -233,6 +244,6 @@ export default function ChannelsPage({ spaces, rooms, cap, save, note }: {
           );
         })}
       </div>
-    </section>
+    </Card>
   );
 }

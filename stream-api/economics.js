@@ -8,82 +8,192 @@
 // The tier tables were ported from an earlier normalizer, which is why they read the
 // way they do; this file is the definition, so change it on evidence.
 //
-// Pure + side-effect-free → unit-tested in
-// `economics.test.js`, and the accounting model is pinned by `money-policy.test.js`.
+// The prices and shares of subscriptions bought somewhere else (Twitch subs, Kick subs, YouTube
+// memberships, Patreon pledges) are this install's: the instance setting `money.countsAs`, edited
+// in the Admin Panel's "Counts as" table and read at CALL time (a change applies to the next
+// event, no restart). Everything else here is a fixed figure. Every function takes the resolved
+// rates as an optional last argument, so tests inject them; production reads the setting.
+// Unit-tested in `economics.test.js`; the accounting model is pinned by `money-policy.test.js`.
 
 'use strict';
 
-// ── Twitch sub tiers (USD gross). Prime is billed as a Tier 1. ──────────────
-const TWITCH_TIERS = { 'tier 1': 4.99, 'tier 2': 9.99, 'tier 3': 24.99, prime: 4.99 };
+// ── What `money.countsAs` falls back to, field by field ─────────────────────
+// Platform facts, not an install's values: a field missing or invalid in the setting is this.
+// Twitch: Prime is billed as a Tier 1; the creator's share is 50% (subs, gifts, upgrades).
+// Kick: a sub is $4.99 and the creator keeps 95% ($4.74 take-home, confirmed from the dashboard).
+// YouTube: memberships carry NO scraped price, so a new or gifted member is credited at the
+// price the table names for its level (stream-ingest reads the level off the banner); a level
+// the table does not name, or none at all, at the lowest named price, else $4.99. 70% is
+// Google's share rule. Renewals are silent (no chat event) and cannot be caught.
+// Patreon: 8% + ~7% processing ≈ 15%.
+const COUNTS_AS_DEFAULTS = Object.freeze({
+  twitch: { share: 0.5, levels: { tier1: 4.99, tier2: 9.99, tier3: 24.99, prime: 4.99 } },
+  kick: { share: 0.95, levels: { sub: 4.99 } },
+  youtube: { share: 0.7, base: 4.99 },
+  patreon: { share: 0.85 },
+});
 
-// ── Revenue-share / fee multipliers ────────────────────────────────────────
+// ── Fixed shares and rates (not in the table) ──────────────────────────────
 const SHARE = {
-  twitch: 0.50,     // Twitch 50% revenue share (subs, gifts, upgrades)
-  bitsPerBit: 0.01, // $0.01 per bit (flat)
-  youtube: 0.70,    // Google takes 30% on Super Chat / Super Sticker
-  kofi: 0.95,       // Ko-fi: no platform fee, ~5% processing
-  patreon: 0.85,    // Patreon 8% + ~7% processing ≈ 15% total
-  kick: 0.95,       // Kick 95% creator split — confirmed from KPP dashboard
-                    //   ($4.74 take-home / $4.99 sub = 0.95)
+  bitsPerBit: 0.01,  // $0.01 per bit (flat)
+  youtubeSuper: 0.70, // Google takes 30% on Super Chat / Super Sticker
+  kofi: 0.95,        // Ko-fi: no platform fee, ~5% processing
+  kicks: 0.95,       // Kick's creator split on Kicks (its tipping currency)
 };
-// Kick sub price (gross USD) + Kicks tipping rate. Confirmed: 1 sub = $4.99 → $4.74
-// take-home. "Kicks" (tipping currency) ≈ $0.01 each — an estimate, configurable.
-const KICK_SUB_USD = Number(process.env.KICK_SUB_USD || 4.99);
-const KICK_USD_PER_KICK = Number(process.env.KICK_USD_PER_KICK || 0.01);
+// "Kicks" ≈ $0.01 each — Kick's own rate, the same for every channel.
+const KICK_USD_PER_KICK = 0.01;
 // Streamlabs (PayPal): 2.9% + $0.30 fixed → max(0, usd*0.971 - 0.30)
 const STREAMLABS_PCT = 0.971;
 const STREAMLABS_FIXED = 0.30;
-// YouTube memberships carry NO scraped price, but a new/gifted member IS paying —
-// so credit an estimated base tier (×70% like super chats) so they fill the timer.
-// Configurable; recurring renewals are silent (no chat event) and can't be caught.
-const YOUTUBE_MEMBERSHIP_USD = Number(process.env.YOUTUBE_MEMBERSHIP_USD || 4.99);
-// Optional per-level prices: YOUTUBE_MEMBERSHIP_TIERS is JSON, level name → gross USD, e.g.
-// {"<level name>": 4.99, "<other level>": 9.99}. stream-ingest reads the level name off the
-// membership banner and sends it as `level`; a level the map does not name (or no level at
-// all) is credited at YOUTUBE_MEMBERSHIP_USD, with one log line. Names are matched
-// case-insensitively and trimmed. Read once, at load (a change needs a restart).
-const YOUTUBE_MEMBERSHIP_TIERS = parseMembershipTiers(process.env.YOUTUBE_MEMBERSHIP_TIERS);
 
-/** level name (lower-cased, trimmed) → USD; a malformed variable is an empty map, said once. */
-function parseMembershipTiers(raw) {
-  const out = new Map();
-  if (!raw || !String(raw).trim()) return out;
-  let obj;
-  try { obj = JSON.parse(raw); } catch (e) {
-    console.error('[economics] YOUTUBE_MEMBERSHIP_TIERS is not valid JSON — every level is credited at the base price: %s', e.message);
-    return out;
+const validUsd = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+const validShare = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : null);
+const plainObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+/**
+ * The `money.countsAs` value (JSON text, an object, or null) resolved to the rates the take-home
+ * math uses. Every field missing or invalid is its platform default; what was refused is listed
+ * in `refused` (field paths, never a value) so the caller can say so once.
+ * `{"twitch":{"share":0.5,"levels":{"tier1":{"usd":4.99,"tier":null},…,"prime":{…}}},
+ *   "kick":{"share":0.95,"levels":{"sub":{"usd":4.99,"tier":null}}},
+ *   "youtube":{"share":0.7,"levels":{"<level name>":{"usd":4.99,"tier":null}}},"patreon":{"share":0.85}}`
+ * (`tier` is what the level counts as on the site: stored and shown, not read here.)
+ */
+function resolveCountsAs(raw) {
+  const refused = [];
+  let obj = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) obj = null;
+    else { try { obj = JSON.parse(raw); } catch { obj = null; refused.push('(not JSON)'); } }
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-    console.error('[economics] YOUTUBE_MEMBERSHIP_TIERS must be a JSON object of level name → USD — ignored');
+  if (obj != null && !plainObject(obj)) { refused.push('(not an object)'); obj = null; }
+  const root = obj || {};
+  const share = (p) => {
+    const v = plainObject(root[p])?.share;
+    if (v === undefined) return COUNTS_AS_DEFAULTS[p].share;
+    const ok = validShare(v);
+    if (ok === null) refused.push(`${p}.share`);
+    return ok ?? COUNTS_AS_DEFAULTS[p].share;
+  };
+  const levelsOf = (p) => plainObject(plainObject(root[p])?.levels) || {};
+  const fixedLevels = (p) => {
+    const given = levelsOf(p);
+    const out = {};
+    for (const [name, def] of Object.entries(COUNTS_AS_DEFAULTS[p].levels)) {
+      const v = plainObject(given[name])?.usd;
+      const ok = v === undefined ? def : validUsd(v);
+      if (ok === null) refused.push(`${p}.levels.${name}.usd`);
+      out[name] = ok ?? def;
+    }
     return out;
-  }
-  for (const [name, usd] of Object.entries(obj)) {
-    const n = Number(usd);
+  };
+  const yt = new Map();
+  for (const [name, row] of Object.entries(levelsOf('youtube'))) {
     const key = String(name).trim().toLowerCase();
-    if (key && Number.isFinite(n) && n > 0) out.set(key, n);
-    else console.error('[economics] YOUTUBE_MEMBERSHIP_TIERS entry %j has no usable price — ignored', name);
+    const usd = validUsd(plainObject(row)?.usd);
+    if (key && usd !== null) yt.set(key, usd);
+    else refused.push('youtube.levels.(a level)');
   }
-  return out;
+  return {
+    twitch: { share: share('twitch'), usd: fixedLevels('twitch') },
+    kick: { share: share('kick'), usd: fixedLevels('kick') },
+    youtube: { share: share('youtube'), levels: yt, base: yt.size ? Math.min(...yt.values()) : COUNTS_AS_DEFAULTS.youtube.base },
+    patreon: { share: share('patreon') },
+    refused,
+  };
+}
+
+// The setting, resolved once per distinct value; what it refused is said once per value.
+let cachedRaw;
+let cachedRates = null;
+function currentRates() {
+  let raw = null;
+  try {
+    // Required here, not at the top: this file stays loadable without the settings layer (tools,
+    // tests), and instance-config.js never requires it back.
+    raw = require('./instance-config.js').instanceConfig.get('money.countsAs');
+  } catch (e) {
+    console.error('[economics] money.countsAs could not be read — the platform defaults apply: %s', e.message);
+  }
+  const key = raw == null ? null : typeof raw === 'string' ? raw : JSON.stringify(raw);
+  if (cachedRates && key === cachedRaw) return cachedRates;
+  cachedRates = resolveCountsAs(raw);
+  cachedRaw = key;
+  if (cachedRates.refused.length) {
+    console.error('[economics] money.countsAs: %s not usable — the platform default applies there', cachedRates.refused.join(', '));
+  }
+  return cachedRates;
 }
 
 /**
- * The gross USD price of one YouTube membership at `level`, from the owner's map, else the base
- * price. `tiers` is injectable for tests; production reads the env map above.
+ * The legacy environment (YOUTUBE_MEMBERSHIP_USD, YOUTUBE_MEMBERSHIP_TIERS, KICK_SUB_USD,
+ * KICK_USD_PER_KICK — read by this file until the "Counts as" table) as a `money.countsAs` value
+ * that prices every event the same. `value` is null when the environment set none of them;
+ * `notes` lists what cannot be carried exactly (an unnamed YouTube level now takes the lowest
+ * named price, Kicks a fixed rate). Pure: the one-shot carry (owner/carry-counts-as.js) calls it.
+ */
+const LEGACY_COUNTS_AS_ENV = ['YOUTUBE_MEMBERSHIP_USD', 'YOUTUBE_MEMBERSHIP_TIERS', 'KICK_SUB_USD', 'KICK_USD_PER_KICK'];
+
+/** The one start-up line for an install whose environment still sets the old price names while the
+ *  "Counts as" table is unset: those names are no longer read, so its figures are the platforms'.
+ *  Null when there is nothing to say. Pure: index.js logs it after the settings' first load. */
+function legacyCountsAsEnvWarning(env, countsAs) {
+  if (countsAs != null && String(countsAs).trim() !== '') return null;
+  const set = LEGACY_COUNTS_AS_ENV.filter((k) => env[k] != null && String(env[k]).trim() !== '');
+  if (!set.length) return null;
+  return `[economics] ${set.join(', ')} ${set.length === 1 ? 'is' : 'are'} set but no longer read: the Counts as table (money.countsAs) is unset, so subscriptions and memberships are at the platforms' own figures`;
+}
+
+function countsAsFromLegacyEnv(env) {
+  const notes = [];
+  const out = {};
+  const num = (v) => (v == null || String(v).trim() === '' ? null : Number(v));
+  const base = num(env.YOUTUBE_MEMBERSHIP_USD);
+  const levels = {};
+  const rawTiers = env.YOUTUBE_MEMBERSHIP_TIERS;
+  if (rawTiers && String(rawTiers).trim()) {
+    let obj = null;
+    try { obj = JSON.parse(rawTiers); } catch { notes.push('YOUTUBE_MEMBERSHIP_TIERS is not JSON: the old code priced every level at the base price'); }
+    if (obj && !plainObject(obj)) { notes.push('YOUTUBE_MEMBERSHIP_TIERS is not an object: ignored'); obj = null; }
+    for (const [name, usd] of Object.entries(obj || {})) {
+      const n = Number(usd);
+      if (String(name).trim() && Number.isFinite(n) && n > 0) levels[String(name).trim()] = { usd: n, tier: null };
+    }
+  }
+  const named = Object.values(levels).map((l) => l.usd);
+  const oldBase = base !== null && Number.isFinite(base) ? base : COUNTS_AS_DEFAULTS.youtube.base;
+  const newBase = named.length ? Math.min(...named) : COUNTS_AS_DEFAULTS.youtube.base;
+  if (oldBase !== newBase) notes.push(`a YouTube level the table does not name was credited at $${oldBase}; it will be at $${newBase}`);
+  if (named.length) out.youtube = { levels };
+  const kick = num(env.KICK_SUB_USD);
+  if (kick !== null) {
+    if (validUsd(kick) !== null) out.kick = { levels: { sub: { usd: kick, tier: null } } };
+    else notes.push('KICK_SUB_USD is not a price: the old code credited nothing for a Kick sub');
+  }
+  const perKick = num(env.KICK_USD_PER_KICK);
+  if (perKick !== null && perKick !== KICK_USD_PER_KICK) notes.push(`Kicks were credited at $${perKick} each; they will be at $${KICK_USD_PER_KICK}`);
+  return { value: Object.keys(out).length ? out : null, notes };
+}
+
+/**
+ * The gross USD price of one YouTube membership at `level`: the table's price for it, else the
+ * lowest named price, else $4.99.
  */
 // Said once per level name per process: a gift runs this once per event, and every gift at an
-// unmapped level would otherwise repeat the same line. Bounded: past the cap, nothing new
+// unnamed level would otherwise repeat the same line. Bounded: past the cap, nothing new
 // is remembered and the line is simply said again.
 const warnedLevels = new Set();
 const WARNED_LEVELS_MAX = 200;
-function youtubeMembershipUsd(level, tiers = YOUTUBE_MEMBERSHIP_TIERS) {
+function youtubeMembershipUsd(level, rates = currentRates()) {
   const key = typeof level === 'string' ? level.trim().toLowerCase() : '';
-  if (key && tiers.has(key)) return tiers.get(key);
+  const { levels, base } = rates.youtube;
+  if (key && levels.has(key)) return levels.get(key);
   if (!warnedLevels.has(key)) {
     if (warnedLevels.size < WARNED_LEVELS_MAX) warnedLevels.add(key);
-    console.warn('[economics] YouTube membership level %s is not in YOUTUBE_MEMBERSHIP_TIERS — credited at the base price $%s (said once per level)',
-      key ? JSON.stringify(key) : '(none on the banner)', YOUTUBE_MEMBERSHIP_USD);
+    console.warn('[economics] YouTube membership level %s is not in the Counts as table — credited at $%s (said once per level)',
+      key ? JSON.stringify(key) : '(none on the banner)', base);
   }
-  return YOUTUBE_MEMBERSHIP_USD;
+  return base;
 }
 
 // Ko-fi event types that are a PURCHASE (a shop sale, a commission), not support: they are
@@ -119,9 +229,11 @@ function round2(n) {
   return Math.round((Number(n) + 1e-9) * 100) / 100;
 }
 
-function tierAmount(tier) {
-  const key = String(tier || '').toLowerCase().trim();
-  return TWITCH_TIERS[key] ?? TWITCH_TIERS['tier 1'];
+// A Twitch tier as stream-ingest sends it ('tier 1' … 'tier 3', 'prime') → its gross USD; anything
+// else is a Tier 1.
+function tierAmount(tier, rates = currentRates()) {
+  const key = String(tier || '').toLowerCase().replace(/\s+/g, '');
+  return Object.hasOwn(rates.twitch.usd, key) ? rates.twitch.usd[key] : rates.twitch.usd.tier1;
 }
 
 // Convert a gross amount in `currency` to USD. Rounds to cents.
@@ -158,17 +270,17 @@ function formatUSD(v) {
 }
 
 // ── Per-event take-home (USD, number) ───────────────────────────────────────
-// Twitch new sub / gift sub: tier × months × 50%.
-function twitchSubTakeHome({ tier, months = 1 } = {}) {
-  return round2(tierAmount(tier) * Math.max(1, Number(months) || 1) * SHARE.twitch);
+// Twitch new sub / gift sub: tier × months × the table's share (50%).
+function twitchSubTakeHome({ tier, months = 1 } = {}, rates = currentRates()) {
+  return round2(tierAmount(tier, rates) * Math.max(1, Number(months) || 1) * rates.twitch.share);
 }
 // Twitch single-tier events: resub, gift-paid-upgrade, pay-it-forward, prime-upgrade.
-function twitchFlatTakeHome({ tier } = {}) {
-  return round2(tierAmount(tier) * SHARE.twitch);
+function twitchFlatTakeHome({ tier } = {}, rates = currentRates()) {
+  return round2(tierAmount(tier, rates) * rates.twitch.share);
 }
-// Twitch gift bomb: tier × count × 50%.
-function twitchGiftbombTakeHome({ tier, count = 1 } = {}) {
-  return round2(tierAmount(tier) * Math.max(1, Number(count) || 1) * SHARE.twitch);
+// Twitch gift bomb: tier × count × the table's share.
+function twitchGiftbombTakeHome({ tier, count = 1 } = {}, rates = currentRates()) {
+  return round2(tierAmount(tier, rates) * Math.max(1, Number(count) || 1) * rates.twitch.share);
 }
 // Twitch cheer: $0.01 per bit.
 function twitchBitsTakeHome({ bits = 0 } = {}) {
@@ -176,16 +288,16 @@ function twitchBitsTakeHome({ bits = 0 } = {}) {
 }
 // YouTube Super Chat / Super Sticker: usd × 70%.
 function youtubeSuperTakeHome({ amount, currency } = {}) {
-  return round2(toUSD(amount, currency) * SHARE.youtube);
+  return round2(toUSD(amount, currency) * SHARE.youtubeSuper);
 }
 // Ko-fi donation / membership: usd × 95%.
 function kofiTakeHome({ amount, currency } = {}) {
   return round2(toUSD(amount, currency) * SHARE.kofi);
 }
-// Patreon pledge (amount arrives as integer cents): (cents/100) × rate × 85%.
-function patreonTakeHome({ cents, currency } = {}) {
+// Patreon pledge (amount arrives as integer cents): (cents/100) × rate × the table's share (85%).
+function patreonTakeHome({ cents, currency } = {}, rates = currentRates()) {
   const usd = toUSD((Number(cents) || 0) / 100, currency);
-  return round2(usd * SHARE.patreon);
+  return round2(usd * rates.patreon.share);
 }
 // Streamlabs (PayPal tip): max(0, usd × 0.971 − $0.30).
 function streamlabsTakeHome({ amount, currency } = {}) {
@@ -199,42 +311,57 @@ function stripeNet(usdGross) {
   return round2(Math.max(0, (Number(usdGross) || 0) * STREAMLABS_PCT - STREAMLABS_FIXED));
 }
 
+// The events takeHome prices from the "Counts as" table; every other one has a fixed rate, or none.
+// alert.js holds these until the setting has been read (a restart is in progress), so none is
+// credited at the platform defaults. Held equal to takeHome by alert-startup-price.test.js.
+const TABLE_PRICED = {
+  twitch: new Set(['sub', 'giftsub', 'giftbomb', 'resub', 'gift-paid-upgrade', 'pay-it-forward', 'prime-upgrade']),
+  youtube: new Set(['membership-new', 'membership-gift']),
+  kick: new Set(['sub', 'giftsub']),
+};
+function pricedFromTable(platform, eventType) {
+  const p = String(platform || '').toLowerCase();
+  if (p === 'patreon') return true;
+  return Object.hasOwn(TABLE_PRICED, p) && TABLE_PRICED[p].has(String(eventType || '').toLowerCase());
+}
+
 // Dispatcher keyed on the catalog (platform, eventType). Returns take-home USD
-// (number). YouTube memberships carry no payment data → 0. Unknown pairs → 0.
-function takeHome(platform, eventType, params = {}) {
+// (number). Unknown pairs → 0. `rates` (the resolved "Counts as" table) is read from the
+// setting at call time unless a test hands it in.
+function takeHome(platform, eventType, params = {}, rates = currentRates()) {
   const p = String(platform || '').toLowerCase();
   const e = String(eventType || '').toLowerCase();
   if (p === 'twitch') {
     switch (e) {
       case 'sub':
-      case 'giftsub': return twitchSubTakeHome(params);
-      case 'giftbomb': return twitchGiftbombTakeHome(params);
+      case 'giftsub': return twitchSubTakeHome(params, rates);
+      case 'giftbomb': return twitchGiftbombTakeHome(params, rates);
       case 'bits': return twitchBitsTakeHome(params);
       case 'resub':
       case 'gift-paid-upgrade':
       case 'pay-it-forward':
-      case 'prime-upgrade': return twitchFlatTakeHome(params);
+      case 'prime-upgrade': return twitchFlatTakeHome(params, rates);
       default: return 0;
     }
   }
   if (p === 'youtube') {
     if (e === 'superchat' || e === 'supersticker') return youtubeSuperTakeHome(params);
-    // A NEW signup or a GIFT is a real payment (estimated base price, ×70%); a
+    // A NEW signup or a GIFT is a real payment (the level's price × the table's share); a
     // milestone is just a loyalty post (the monthly renewal is silent) → 0.
-    if (e === 'membership-new') return round2(youtubeMembershipUsd(params.level) * SHARE.youtube);
-    if (e === 'membership-gift') return round2(youtubeMembershipUsd(params.level) * SHARE.youtube * Math.max(1, Number(params.count) || 1));
+    if (e === 'membership-new') return round2(youtubeMembershipUsd(params.level, rates) * rates.youtube.share);
+    if (e === 'membership-gift') return round2(youtubeMembershipUsd(params.level, rates) * rates.youtube.share * Math.max(1, Number(params.count) || 1));
     return 0; // membership-milestone / -upgrade: no fresh payment
   }
   if (p === 'kick') {
-    // Subs + gifted subs at $4.99 × 95% = $4.74 each (gifts scale by count);
-    // Kicks tipping at the configured per-Kick rate × 95%.
-    if (e === 'sub') return round2(KICK_SUB_USD * SHARE.kick);
-    if (e === 'giftsub') return round2(KICK_SUB_USD * SHARE.kick * Math.max(1, Number(params.count) || 1));
-    if (e === 'kicks') return round2((Number(params.kicks) || 0) * KICK_USD_PER_KICK * SHARE.kick);
+    // Subs + gifted subs at the table's price × share (gifts scale by count);
+    // Kicks tipping at Kick's per-Kick rate × 95%.
+    if (e === 'sub') return round2(rates.kick.usd.sub * rates.kick.share);
+    if (e === 'giftsub') return round2(rates.kick.usd.sub * rates.kick.share * Math.max(1, Number(params.count) || 1));
+    if (e === 'kicks') return round2((Number(params.kicks) || 0) * KICK_USD_PER_KICK * SHARE.kicks);
     return 0;
   }
   if (p === 'kofi') return KOFI_PURCHASES.has(e) ? 0 : kofiTakeHome(params);
-  if (p === 'patreon') return patreonTakeHome(params);
+  if (p === 'patreon') return patreonTakeHome(params, rates);
   if (p === 'streamlabs') return streamlabsTakeHome(params);
   return 0;
 }
@@ -262,7 +389,7 @@ function unpricedNative(platform, eventType, params = {}) {
   return { amount, currency };
 }
 
-// The RATE TABLES are deliberately not exported: TWITCH_TIERS, SHARE and
+// The RATE TABLES are deliberately not exported: COUNTS_AS_DEFAULTS, SHARE and
 // CURRENCY_RATES are the inputs this module exists to apply, and nothing
 // outside it read them. A second reader of a rate table is a second place the
 // split can be computed, which is the shape `no_column_for_a_derivable_invariant`
@@ -283,7 +410,10 @@ module.exports = {
   streamlabsTakeHome,
   stripeNet,
   takeHome,
+  pricedFromTable,
   unpricedNative,
   youtubeMembershipUsd,
-  parseMembershipTiers,
+  resolveCountsAs,
+  countsAsFromLegacyEnv,
+  legacyCountsAsEnvWarning,
 };

@@ -17,7 +17,8 @@ import { siteName } from "@/app/lib/siteName";
 import { getJson } from "@/app/lib/http";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { LoadingState } from "@/app/components/Spinner";
-import { card, h2, btn, timeAgo } from "../shared";
+import { Card } from "@/app/components/chrome";
+import { btn, timeAgo } from "../shared";
 import EmptyState from "@/app/components/EmptyState";
 import PlatformIcon from "@/app/components/PlatformIcon";
 import { NickName } from "@/app/lib/adminNicknames";
@@ -193,14 +194,11 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
   const rows = msgs ? weave(msgs, mods, applied.user.trim()) : null;
 
   return (
-    <section className={`${card} ${popout ? "flex min-h-0 flex-1 flex-col" : ""}`}>
-      <div className="mb-2 flex items-center gap-2">
-        {/* The pop-out's window band already says "Chat history". */}
-        {!popout && <h2 className={h2} data-repeats-place="">Chat history</h2>}
-        {onPopout && !popout && (
-          <button type="button" className={`${btn} ml-auto`} onClick={onPopout} title="Pop out">Pop out ↗</button>
-        )}
-      </div>
+    // The pop-out's window band already says "Chat history". In the compact picker the title hides
+    // (it repeats the place) and Pop out stays: the mark is on the title, not on the card.
+    <Card fill={popout}
+      title={popout ? undefined : <span data-repeats-place="">Chat history</span>}
+      action={onPopout && !popout ? <button type="button" className={btn} onClick={onPopout} title="Pop out">Pop out ↗</button> : undefined}>
       <form className="flex flex-wrap items-center gap-2 mb-2" onSubmit={(e) => { e.preventDefault(); void snapshot(draft, null); }}>
         <input value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })}
           placeholder="message contains…" aria-label="Message contains" className={`${input} flex-1 min-w-40`} />
@@ -330,6 +328,6 @@ export default function ChatHistorySection({ popout = false, onPopout }: {
         />
       )}
       <ModUndoToast />
-    </section>
+    </Card>
   );
 }

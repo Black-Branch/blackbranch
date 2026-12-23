@@ -10,8 +10,9 @@ import { useState } from "react";
 import type { RoleRow } from "@/app/lib/community/desired";
 import { ColorInput, Toggle } from "@/app/components/SettingsControls";
 import type { Save } from "./ChannelsPage";
-import { SettingRow, CardTitle } from "@/app/components/SettingRows";
-import { btn, card, chip, input } from "./parts";
+import { SettingRow } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
+import { btn, chip, input } from "./parts";
 
 /** What each built-in rung may do, in a few words: part of the role's own label (task 101 review B —
  *  a choice of privilege needs its meaning, as the label, not as a paragraph under it). Each rung
@@ -96,9 +97,8 @@ function RoleEditor({ role, save, onDone }: { role: RoleRow; save: Save; onDone:
 export default function RolesPage({ roles, save }: { roles: readonly RoleRow[]; save: Save }) {
   const [editing, setEditing] = useState<string | null>(null);
   return (
-    <section className={card} aria-label="Roles">
-      <CardTitle title="Roles" />
-      <ul className="mt-2">
+    <Card title="Roles" aria-label="Roles">
+      <ul>
         <li className="py-1.5" data-role="creator">
           <SettingRow layout="line" name={<RoleName label="Creator" powers="everything, never listed" />} />
         </li>
@@ -117,6 +117,6 @@ export default function RolesPage({ roles, save }: { roles: readonly RoleRow[]; 
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   );
 }

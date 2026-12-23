@@ -163,11 +163,11 @@ test("Compact and Bubbles keep their spacing; Message gap spaces people there to
   await g.unmount();
   const h = await mount({ ev: ev("$c2") });
   assert.equal(cs(h.q(".mx-row")!).getPropertyValue("--mx-head-pad").trim(), "0.25rem");
-  assert.equal(cs(h.q(".mx-row")!).paddingBottom, "0.125rem", "a Compact head keeps its 2 px under the line");
+  assert.equal(cs(h.q(".mx-row")!).paddingBottom, "2px", "a Compact head keeps its 2 px under the line"); // 0.125rem; jsdom 30 computes in px
   await h.unmount();
   layout("bubbles");
   const b = await mount({ ev: ev("$b1"), grouped: true });
-  assert.equal(cs(b.q(".mx-row")!).paddingTop, "0.125rem", "a bubble's grouped line keeps its 2 px a side");
+  assert.equal(cs(b.q(".mx-row")!).paddingTop, "2px", "a bubble's grouped line keeps its 2 px a side");
   assert.doesNotMatch(cs(b.q(".mx-row")!).marginTop, /chat-msg-gap/, "no transparent seam inside a bubble");
   await b.unmount();
   layout("cozy");

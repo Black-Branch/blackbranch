@@ -35,7 +35,8 @@ export function currentEmotes(): EmoteMap {
 function fetchFresh(): Promise<EmoteMap | null> {
   if (!freshFetch) {
     emoteReadiness.advance("catalog", "active");
-    freshFetch = getJson<EmoteMap>("/api/emotes")
+    // The route caches on purpose.
+    freshFetch = getJson<EmoteMap>("/api/emotes", { cache: "default" })
       .then((data) => {
         // An empty manifest is not a failure — the site works without emotes.
         emoteReadiness.advance("catalog", "done");

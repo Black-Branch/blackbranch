@@ -71,7 +71,7 @@ test("no channel: the failed nightly backup is in the log only, and the backup's
     assert.equal(r.status, 1, "the backup still fails");
     assert.match(r.stderr, /nothing was backed up: the target is not usable/);
     assert.match(r.stderr, /ALERT: example\.test: the nightly backup failed\n {3}The nightly backup failed at \S+\. The last good backup: none yet\./);
-    assert.match(r.stdout + r.stderr, /no alert channel is set \(no alerts topic in Admin Panel → Site → Site, card Alerts to your phone, and no BB_ALERT_NTFY_URL or BB_ALERT_EMAIL_COMMAND in \.env\): this alert is in the log only/);
+    assert.match(r.stdout + r.stderr, /no alert channel is set \(no alerts topic in Admin Panel → System → Server settings, card Alerts to your phone, and no BB_ALERT_NTFY_URL or BB_ALERT_EMAIL_COMMAND in \.env\): this alert is in the log only/);
     assert.equal(h.curlArgv(), "", "nothing was sent anywhere");
   } finally { rmSync(h.home, { recursive: true, force: true }); }
 });
@@ -94,7 +94,7 @@ test("ntfy: the failed nightly backup is published once, in fixed words; the top
   } finally { n.close(); rmSync(h.home, { recursive: true, force: true }); }
 });
 
-// The site's own alerts topic (Admin Panel → Site → Site, card Alerts to your phone) is the box's
+// The site's own alerts topic (Admin Panel → System → Server settings, card Alerts to your phone) is the box's
 // channel too when .env names no topic: read inside the stream-api image (alerts/topic.cjs), the last
 // one read kept root-only for when the database is down.
 const storedTopic = (h, wake, quiet = "") => writeFileSync(path.join(h.fake, "alert-topic-out"), `NTFY_WAKE=${wake}\nNTFY_QUIET=${quiet}\n`);
@@ -125,7 +125,7 @@ test("the site's topics: urgent alerts to the urgent one, the rest to the quiet 
     let r = await h.run({}, "alerts", "test");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(quiet.got.length, 1, "a test alert (priority 3) goes to the quiet topic"); assert.equal(wake.got.length, 0);
-    r = await failingBackup(h);
+    await failingBackup(h);
     assert.equal(wake.got.length, 1, "a failed backup (priority 4) goes to the urgent topic");
     // Restart with the database down: the reader cannot run; the topics last read still carry the alert.
     rmSync(path.join(h.fake, "alert-topic-out"));
@@ -159,7 +159,8 @@ test("alerts/topic.cjs resolves the two topics as stream-api does (env > stored,
     const secrets = [{ key: "ntfy.quietUrl", ciphertext: encryptSecret("ntfy.quietUrl", "https://ntfy.example.test/quiet-topic", mk) }];
     mkdirSync(path.join(app, "node_modules/pg"), { recursive: true });
     writeFileSync(path.join(app, "node_modules/pg/index.js"), `const secrets = ${JSON.stringify(secrets)};
-class Pool { async query(sql) { return { rows: sql.includes("instance_secrets") ? secrets : [] }; } async end() {} }
+const config = process.env.SAVED_SWITCH ? [{ key: "ops.notifyEnabled", value: JSON.parse(process.env.SAVED_SWITCH) }] : [];
+class Pool { async query(sql) { return { rows: sql.includes("instance_secrets") ? secrets : sql.includes("instance_config") ? config : [] }; } async end() {} }
 module.exports = { Pool };\n`);
     const run = (env) => spawnSync(process.execPath, [path.join(here, "alerts/topic.cjs")], { encoding: "utf8", env: { PATH: process.env.PATH, BB_APP_DIR: app, ...env } });
     let r = run({ INSTANCE_MASTER_KEY: mk.toString("hex") });
@@ -170,6 +171,15 @@ module.exports = { Pool };\n`);
     // Not an http(s) address: not a topic.
     r = run({ INSTANCE_MASTER_KEY: mk.toString("hex"), NTFY_WAKE_URL: "file:///etc/passwd" });
     assert.equal(r.stdout, "NTFY_WAKE=https://ntfy.example.test/quiet-topic\nNTFY_QUIET=https://ntfy.example.test/quiet-topic\n");
+    // The card's switch off: no topic at all, whatever is saved (env > stored, off only when exactly false).
+    const NONE = "NTFY_WAKE=\nNTFY_QUIET=\n";
+    const good = { INSTANCE_MASTER_KEY: mk.toString("hex") };
+    r = run({ ...good, SAVED_SWITCH: "false" });
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, NONE);
+    assert.equal(run({ ...good, OPS_NOTIFY_ENABLED: "0" }).stdout, NONE);
+    for (const on of [{ SAVED_SWITCH: "true" }, { SAVED_SWITCH: "false", OPS_NOTIFY_ENABLED: "1" }, { OPS_NOTIFY_ENABLED: "maybe" }]) {
+      assert.match(run({ ...good, ...on }).stdout, /quiet-topic\nNTFY_QUIET=.*quiet-topic\n$/, JSON.stringify(on));
+    }
     // A key that does not decrypt is an error (the host then uses the topic last read), never an empty topic.
     r = run({ INSTANCE_MASTER_KEY: randomBytes(32).toString("hex") });
     assert.notEqual(r.status, 0); assert.equal(r.stdout, "");
@@ -210,7 +220,7 @@ test("a channel that fails is said, the other still sends, and what raised the a
     // Retry: the channel works again; the next failure is sent.
     writeFileSync(path.join(h.home, ".env"), h.env().replace(/^BB_ALERT_EMAIL_COMMAND=.*$/m, `BB_ALERT_EMAIL_COMMAND=${EMAIL(h)}`), { mode: 0o600 });
     rmSync(h.mail, { force: true });
-    r = await failingBackup(h);
+    await failingBackup(h);
     assert.match(h.file(h.mail), /the nightly backup failed/);
   } finally { n.close(); rmSync(h.home, { recursive: true, force: true }); }
 });
@@ -291,13 +301,13 @@ test("the daily check (second review): marks resolved in a finished update send 
     assert.equal(r.status, 0, r.stderr); assert.equal(n.got.length, 0, "history is not an alarm");
     writeFileSync(path.join(jdir, "journal.jsonl"), '\n{"v":1,"id":"a"}\n');
     writeFileSync(path.join(sdir, "status.json"), '{"v":1,"kept":3,"applied":2,"waiting":1,"notOurs":0,"forgedMarks":1,"markHeld":1,"doneAt":null}\n');
-    r = await h.run({}, "alerts", "check");
+    await h.run({}, "alerts", "check");
     assert.equal(n.got.length, 1);
     assert.match(n.got[0].body, /^1 line\(s\) in the money journal need a person: not written by this install, or held because applying them again could count them twice\. Look at them: sudo blackbranch status$/m);
     rmSync(path.join(jdir, "journal.jsonl"));
     writeFileSync(path.join(sdir, "status.json"), '{"v":1,"kept":0,"applied":0,"waiting":0,"doneAt":"y"}\n');
     writeFileSync(path.join(sdir, "key.json"), '{"v":1,"writer":"stream-api","ok":false,"problem":"unreadable"}\n');
-    r = await h.run({}, "alerts", "check");
+    await h.run({}, "alerts", "check");
     assert.equal(n.got.length, 2);
     assert.match(n.got[1].body, /^Payments that arrive during the next update will be refused \(their senders send them again\) until the money journal's key is readable: stream-api \(unreadable\)\. Run: sudo blackbranch render, then sudo blackbranch restart stream-api and sudo blackbranch restart web$/m);
   } finally { n.close(); rmSync(h.home, { recursive: true, force: true }); }
@@ -328,7 +338,7 @@ test("the daily check: all well sends nothing; low disk, a certificate near its 
 
     // Retry: the next day, fixed, sends nothing (and a certificate that cannot be read is said).
     h = dailyHome(n, { end: null });
-    r = await h.run({}, "alerts", "check");
+    await h.run({}, "alerts", "check");
     assert.equal(n.got.length, 2);
     assert.match(n.got[1].body, /^No certificate could be read for example\.test\. Check: sudo blackbranch doctor$/m);
     rmSync(h.home, { recursive: true, force: true });

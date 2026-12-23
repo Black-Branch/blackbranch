@@ -36,7 +36,34 @@ const FORMS = [
 
 const RE = new RegExp(`\\b(?:${FORMS.join("|")})\\b`, "gi");
 
-/** `text` with every listed swear word replaced by asterisks of its length. */
+// Characters that draw nothing: Unicode's format characters (zero-width joiner and non-joiner, the
+// direction marks, the soft hyphen, the word joiner…) and the variation selectors. Chat lines keep
+// them as written (since 2026-12-14), so one inside a word would split it for the match; the words
+// are found in the text with them taken out (2026-12-16).
+const INVISIBLE = /[\p{Cf}︀-️\u{E0100}-\u{E01EF}]/u;
+
+/** `text` with every listed swear word replaced by asterisks of its length. Everything else is
+ *  drawn as written, invisible characters included. */
 export function maskProfanity(text: string): string {
-  return text.replace(RE, (w) => "*".repeat(w.length));
+  if (!INVISIBLE.test(text)) return text.replace(RE, (w) => "*".repeat(w.length));
+  // The visible text, and where each of its code units sits in the original.
+  const at: number[] = [];
+  let seen = "";
+  let i = 0;
+  for (const ch of text) {
+    if (!INVISIBLE.test(ch)) {
+      seen += ch;
+      for (let k = 0; k < ch.length; k++) at.push(i + k);
+    }
+    i += ch.length;
+  }
+  let out = "";
+  let from = 0;
+  for (const m of seen.matchAll(RE)) {
+    const start = at[m.index]!;
+    const end = at[m.index + m[0].length - 1]! + 1;
+    out += text.slice(from, start) + "*".repeat(m[0].length);
+    from = end;
+  }
+  return out + text.slice(from);
 }

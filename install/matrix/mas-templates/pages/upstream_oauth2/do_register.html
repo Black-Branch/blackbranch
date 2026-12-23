@@ -1,4 +1,4 @@
-{# Modified by Black Branch, 2026-12-02 (AGPL-3.0 section 5a): the lines marked bb are its changes; every other line is MAS 1.30.0's, unchanged. #}{#bb#}
+{# Modified by Black Branch, 2026-12-22 (AGPL-3.0 section 5a): the lines marked bb are its changes; every other line is MAS 1.31.1's, unchanged. #}{#bb#}
 {#
 Copyright 2024, 2025 New Vector Ltd.
 Copyright 2022-2024 The Matrix.org Foundation C.I.C.
@@ -8,6 +8,10 @@ Please see LICENSE files in the repository root for full details.
 -#}
 
 {% extends "base.html" %}
+
+{% block title -%}
+  {{ _("app.page_title", page=_("mas.register.create_account.heading"), service=branding.service_name) }}
+{%- endblock title %}
 
 {% from "components/idp_brand.html" import logo %}
 

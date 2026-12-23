@@ -5,7 +5,8 @@ import { homeLayoutFromCookies, homeCardFactsFromCookies } from "@/app/lib/homeL
 import { auth } from "@/auth";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { getChannelAvatar } from "@/app/lib/communityLive";
-import { getVods } from "@/app/lib/vods";
+import { pastStream, pastStreams, peertubeOrigin } from "@/app/lib/pastStreamsServer";
+import { readReplayAddress } from "@/app/lib/replayAddress";
 import { getHomePayloadWithin, homeSignInPlatforms } from "@/app/lib/homeCache";
 import { twitchAppToken, twitchClientId } from "@/app/lib/twitch";
 import { latestChatHistory } from "@/app/api/chat/history/route";
@@ -138,14 +139,22 @@ async function getTwitchInfo(isLive: boolean): Promise<{
   }
 }
 
-export default async function StreamPage() {
+type PageProps = { searchParams: Promise<{ stream?: string | string[]; t?: string | string[] }> };
+
+export default async function StreamPage({ searchParams }: PageProps) {
   // Each read chains off its OWN dependency instead of a staged waterfall:
   // the platform-info reads need only `status`, the signed-in reads only
   // `session`, so a signed-in load never waits for Twitch/YouTube before
   // touching the DB. One barrier at the end.
   const sessionP = auth();
   const statusP = getStreamStatus();
-  const vodsP = getVods();
+  const vodsP = pastStreams();
+  // A past stream's address (`?stream=<id>&t=…`, replayAddress.ts): the player opens on it. A
+  // stream that is not there (or a read that fails) is the page as usual.
+  const replayP = searchParams.then(readReplayAddress).then(async (a) => {
+    const stream = a ? await pastStream(a.streamId).catch(() => null) : null;
+    return a && stream ? { stream, startAt: a.t, peertube: peertubeOrigin() } : null;
+  });
   // The Home body, so the tab's first frame is the page — waited
   // on briefly: a cold cache (a Matrix read) must not hold the page.
   // With the person's Active threads order and forum and News source (task 102), from the same
@@ -205,11 +214,11 @@ export default async function StreamPage() {
   const emotesP = Promise.all([historyP, manifestWithin().catch(() => ({}))])
     .then(([rows, manifest]) => emotesUsedBy(rows.map((m) => m.message), manifest));
 
-  const [session, status, vods, [twitchInfo, liveRows, ytSubscribers, ytAvatar], userCtx, messages, initialEmotes, home, off, support, cookieStore, player, narrow, badges, signInPlatforms] =
-    await Promise.all([sessionP, statusP, vodsP, infoP, userP, historyP, emotesP, homeP, offP, supportP, cookies(), playerP, narrowP, badgesP, platformsP]);
+  const [session, status, vods, [twitchInfo, liveRows, ytSubscribers, ytAvatar], userCtx, messages, initialEmotes, home, off, support, cookieStore, player, narrow, badges, signInPlatforms, replay] =
+    await Promise.all([sessionP, statusP, vodsP, infoP, userP, historyP, emotesP, homeP, offP, supportP, cookies(), playerP, narrowP, badgesP, platformsP, replayP]);
 
   const isLive = !!status?.live;
-  const streamTitle = watchTitle({ live: isLive, twitchLive: twitchInfo.title, rows: liveRows, fallback: process.env.STREAM_TITLE ?? "" });
+  const streamTitle = watchTitle({ live: isLive, twitchLive: twitchInfo.title, rows: liveRows, fallback: instanceString("player.fallbackTitle") ?? "" });
   // Viewer count = stream-ingest's 60s snapshots via stream-api (all four
   // platforms combined); the Twitch API count is only a fallback. This seeds
   // the render — StreamView keeps it fresh via the 30s status poll.
@@ -232,7 +241,7 @@ export default async function StreamPage() {
       <BadgesSeed initial={badges}>
       <StreamView
         isLive={isLive}
-        initialPlayer={isLive || !player ? null : { community: player.community, communities: player.communities, loopVideos: player.loopVideos ?? [] }}
+        initialPlayer={isLive || !player ? null : { community: player.community, communities: player.communities, loopVideos: player.loopVideos ?? [], lastStream: player.lastStream ?? null }}
         vods={vods}
         homeInitial={home}
         streamTitle={streamTitle}
@@ -247,7 +256,7 @@ export default async function StreamPage() {
         ytChannelId={instanceString("platform.youtube.channelId") ?? ""}
         twitchChannel={instanceString("platform.twitch.channel") ?? ""}
         streamerName={instanceString("streamer.displayName") ?? ""}
-        streamerAvatar={process.env.STREAMER_AVATAR_URL ?? ytAvatar ?? "/api/streamer/avatar"}
+        streamerAvatar={instanceString("streamer.picture") ?? ytAvatar ?? "/api/streamer/avatar"}
         isSignedIn={!!session?.user}
         userId={session?.user?.id ?? null}
         canonicalId={canonicalId}
@@ -266,6 +275,7 @@ export default async function StreamPage() {
           kickSlug: instanceString("platform.kick.slug") ?? "",
         })}
         kickChannel={instanceString("platform.kick.slug") ?? ""}
+        initialReplay={replay}
       />
       </BadgesSeed>
       </NarrowHintProvider>

@@ -597,7 +597,7 @@ EOF
   if [ -n "${MX_CLIENT_NAME:-}" ]; then echo "    client_name: \"$MX_CLIENT_NAME\""; fi
   if [ -n "${MX_CLIENT_URI:-}" ]; then echo "    client_uri: \"$MX_CLIENT_URI\""; fi
   cat <<EOF
-# MAS's own page templates (1.30.0) with the lines Black Branch adds — a person who already has an
+# MAS's own page templates (1.31.1) with the lines Black Branch adds — a person who already has an
 # account is offered "sign in to it" instead of a second account. Every render copies them into this
 # config folder (mx_install_mas_templates), so an update carries them with the release.
 templates:
@@ -715,7 +715,7 @@ mx_generate_mas_keys() {
   rm -f "$tmp" "$err"; mx_die "MAS key generation produced no keys, twice (the last: $why)"; return 1
 }
 
-# MAS's page templates the config names (templates.path, mx_render_mas): MAS 1.30.0's own folder
+# MAS's page templates the config names (templates.path, mx_render_mas): MAS 1.31.1's own folder
 # with the lines Black Branch adds, kept in this release at install/matrix/mas-templates (each added
 # line is marked {#bb#}; mas-templates.sha256 holds the untouched originals, checked by a test).
 # mx_install_mas_templates <dest> [uid] — <dest> becomes an exact copy (a file the release no longer

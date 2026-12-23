@@ -208,13 +208,13 @@ test("break the text in a real file: one hint line added to a settings page fail
   const path = "app/components/SettingRows.tsx";
   const src = readFileSync(join(WEB, path), "utf8");
   const before = countFile(src, path, CONFIG.allow).count;
-  const withHint = src.replace("return <h2 className={className}>{title}</h2>;", "return <><h2 className={className}>{title}</h2><p>Kept on this device only, never on the server.</p></>;");
-  assert.notEqual(withHint, src, "premise: the card title is where it was");
+  const withHint = src.replace("data-state-label=\"\" title={title} aria-description={title}>{children}</span>;", "data-state-label=\"\" title={title} aria-description={title}>{children}<p>Kept on this device only, never on the server.</p></span>;");
+  assert.notEqual(withHint, src, "premise: the state label is where it was");
   const after = countFile(withHint, path, CONFIG.allow).count;
   assert.equal(after, before + 1);
   const piecesOf = (src2) => countFile(src2, path, CONFIG.allow).items.map((i) => i.hash);
   assert.equal(judge({ [path]: piecesOf(withHint) }, { [path]: piecesOf(src) }).added[path]?.length, 1);
-  const asProp = src.replace("export function CardTitle({ title, className", "const NOTE = { whisper: \"Kept on this device only, never on the server.\" };\nexport function CardTitle({ title, className");
+  const asProp = src.replace("export function StateLabel({", "const NOTE = { whisper: \"Kept on this device only, never on the server.\" };\nexport function StateLabel({");
   assert.equal(countFile(asProp, path, CONFIG.allow).count, before + 1, "the same sentence in a data field under any name");
 });
 

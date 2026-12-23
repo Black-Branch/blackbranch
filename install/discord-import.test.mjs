@@ -195,7 +195,7 @@ test("doctor discord.bot: the bot can see the server the community was imported 
   assert.match(judge({ ...ok, guild: null }).detail, /no Discord server imported yet/);
   const absent = judge({ ...ok, guild: "absent" });
   assert.equal(absent.status, "fail");
-  assert.match(absent.fix, /Add it again with the link on Admin Panel → Site → Discord/);
+  assert.match(absent.fix, /Add it again with the link on Admin Panel → Community → Discord/);
   assert.equal(judge({ ...ok, guild: "present", members: false }).status, "warn");
   assert.match(judge({ ...ok, guild: "present", content: false }).detail, /Message Content/);
   assert.deepEqual([judge({ checked: true, ok: false, status: 401 }).status, judge({ checked: true, ok: false, status: 401 }).detail],

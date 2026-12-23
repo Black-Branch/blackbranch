@@ -11,7 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { storeSpendFailureCopy, stickerSendFailureCopy } from "./spendFailureCopy.ts";
+import { storeSpendFailureCopy, stickerSendFailureCopy, notSpokenCopy } from "./spendFailureCopy.ts";
 
 test("store: a 4xx refusal may truthfully say nothing was charged", () => {
   assert.match(storeSpendFailureCopy(400, {}), /nothing was charged/i);
@@ -36,6 +36,24 @@ test("store: an unclassifiable 5xx must NOT claim nothing was charged", () => {
 
 test("store: an explicit *_unconfirmed error keeps the unconfirmed copy at any status", () => {
   assert.match(storeSpendFailureCopy(502, { error: "sound_unconfirmed" }), /confirm/i);
+});
+
+test("a read-aloud not spoken: nothing to say, the voice service refusing, and the voice failing (or no reason) each say so", () => {
+  assert.equal(storeSpendFailureCopy(502, { error: "not_spoken", reason: "refused" }),
+    "The voice service refused that text. You were refunded.");
+  assert.equal(notSpokenCopy("refused", "Your Gadgets were refunded."),
+    "The voice service refused that text. Your Gadgets were refunded.");
+  assert.equal(notSpokenCopy("something_new", "Your Gadgets were refunded."),
+    "That couldn't be read aloud. Your Gadgets were refunded.");
+  assert.equal(storeSpendFailureCopy(502, { error: "not_spoken", reason: "empty" }),
+    "Nothing to read aloud — a link or emotes alone don't have words. You were refunded.");
+  assert.equal(storeSpendFailureCopy(502, { error: "not_spoken", reason: "voice" }),
+    "That couldn't be read aloud. You were refunded.");
+  assert.equal(storeSpendFailureCopy(502, { error: "not_spoken" }),
+    "That couldn't be read aloud. You were refunded.");
+  assert.equal(notSpokenCopy("voice", "Your Gadgets were refunded."), "That couldn't be read aloud. Your Gadgets were refunded.");
+  assert.equal(notSpokenCopy("empty", "Your Gadgets were refunded."),
+    "Nothing to read aloud — a link or emotes alone don't have words. Your Gadgets were refunded.");
 });
 
 test("sticker: refusals keep their specific truthful copy", () => {

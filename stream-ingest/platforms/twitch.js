@@ -6,10 +6,12 @@ import {
   createTmiClientFactory,
 } from '../vendor/socialstream/providers/twitch/chatClient.js';
 import { processMessage } from '../lib/pipeline.js';
-import { twitchTokenProvider } from '../lib/twitchToken.js';
+import { getAccessToken, noteLoginFailure, twitchTokenProvider } from '../lib/twitchToken.js';
 import { normalizeTwitchEvent } from '../lib/alerts.js';
 import { postAlert, postPlatformDelete } from '../lib/api.js';
 import { instanceConfig } from '../lib/instanceConfig.js';
+import { createReaderGap } from '../lib/readerGap.js';
+import { GIF_ADDRESS } from '../lib/gifAddress.generated.js';
 
 const TWITCH_CDN = (id) =>
   `https://static-cdn.jtvnw.net/emoticons/v2/${id}/default/dark/3.0`;
@@ -70,6 +72,35 @@ export function buildEmoteMap(tags, rawMessage) {
   return out;
 }
 
+// A Twitch GIF's chat line: the text keeps Twitch's bracketed placeholder ("[Yes GIF by …]") and the
+// `gifs` tag says where it sits and what it is (`gif` read too: Twitch's docs name it both ways).
+// Entries are `<start>-<end>|<id>|<url>` joined by commas; an address may itself hold a comma, so a
+// comma splits only where the next part starts like an entry. Positions are code points, as the
+// emote tag's (buildEmoteMap). Each entry is held to the GIF address rule; Twitch's address is kept
+// exactly as given. Returns { "<placeholder>": { id, url } }, at most GIF_ADDRESS.MAX_GIFS.
+export function buildGifMap(tags, rawMessage) {
+  const out = {};
+  const raw = tags?.gifs ?? tags?.gif;
+  if (typeof raw !== 'string' || !raw || !rawMessage) return out;
+  const cps = Array.from(rawMessage);
+  let n = 0;
+  for (const entry of raw.split(/,(?=\d+-\d+\|)/)) {
+    if (n >= GIF_ADDRESS.MAX_GIFS) break;
+    const m = /^(\d+)-(\d+)\|([^|]*)\|(.*)$/s.exec(entry);
+    if (!m) continue;
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (end < start || end >= cps.length) continue;
+    const key = GIF_ADDRESS.placeholder(cps.slice(start, end + 1).join(''));
+    const id = GIF_ADDRESS.gifId(m[3]);
+    const url = GIF_ADDRESS.gifUrl(m[4]);
+    if (!key || !id || !url || out[key]) continue;
+    out[key] = { id, url };
+    n++;
+  }
+  return out;
+}
+
 // The user id a message resolves under. tmi's echo of a SELF message (the
 // account this process is logged in as) carries no `user-id` tag. Sent as '',
 // stream-api — which never adopts identity by name — would mint a NEW person
@@ -97,8 +128,10 @@ export async function startTwitch(opts = {}) {
   const onMessage = opts.onMessage || null;
   const tag = onMessage ? 'twitch:relay' : 'twitch';
 
-  if (!onMessage && !process.env.TWITCH_OAUTH_TOKEN) {
-    console.warn('[twitch] no TWITCH_OAUTH_TOKEN set — connecting anonymously (cannot reply to commands)');
+  // Whether this start signs in: the connected account's token, else the .env one (lib/twitchToken.js).
+  const tokenUsed = !onMessage && Boolean(getAccessToken());
+  if (!onMessage && !tokenUsed) {
+    console.warn('[twitch] no bot account signed in — connecting anonymously (cannot reply to commands)');
   }
 
   const client = createTwitchChatClient({
@@ -125,8 +158,8 @@ export async function startTwitch(opts = {}) {
 
   client.on(client.EVENTS.MESSAGE, (m) => {
     // Keep "self" (the bot's) messages — stream-ingest is logged in AS the bot, so
-    // tmi marks the bot's own chat as self. We want it in the feed; the bot is in
-    // BOT_USERNAMES so it's logged (is_bot) but never scored.
+    // tmi marks the bot's own chat as self. We want it in the feed, marked as a bot's
+    // (`isBot`): logged but never scored, whatever the account is called.
     const tags = m.raw?.tags || {};
     const normalized = {
       platform: 'twitch',
@@ -136,12 +169,18 @@ export async function startTwitch(opts = {}) {
       // pronoun lookup keys on it (stream-api pronouns.js).
       login: tags.username || tags.login || undefined,
       message: m.rawMessage || '',
+      ...(m.isSelf ? { isBot: true } : {}),
       isMod: m.isModerator,
       isBroadcaster: Boolean(tags.badges?.broadcaster),
       isVip: tags.vip === true || tags.vip === '1' || Boolean(tags.badges?.vip),
-      isMember: m.isSubscriber,
-      tier: tags.badges?.subscriber || '',
+      // A subscriber shows the `subscriber` badge, or the `founder` badge in its place (one of the
+      // channel's first subscribers; Twitch shows it only while they stay subscribed). The
+      // chat client reads only the first, so a founder read as not subscribed.
+      isMember: Boolean(m.isSubscriber || tags.badges?.founder),
+      // The badge's version (its months, with the tier in front for Tier 2/3 badges), not the tier.
+      tier: tags.badges?.subscriber || (tags.badges?.founder ? 'founder' : ''),
       emotes: buildEmoteMap(tags, m.rawMessage || ''),
+      gifs: buildGifMap(tags, m.rawMessage || ''),
       replyToUsername: tags['reply-parent-display-name'] || tags['reply-parent-user-login'] || null,
       replyToText: tags['reply-parent-msg-body'] || null,
       platformMsgId: tags.id || undefined,
@@ -181,24 +220,33 @@ export async function startTwitch(opts = {}) {
     });
   }
 
-  client.on(client.EVENTS.STATUS, ({ status }) => console.log(`[${tag}] ${status} (${channel})`));
-  client.on(client.EVENTS.ERROR, (e) => console.warn(`[${tag}] error:`, e?.message || e));
+  // Home connection only: each stretch without the chat connection is a recorded fact (lib/readerGap.js).
+  const gap = onMessage ? null : createReaderGap('twitch');
+  client.on(client.EVENTS.STATUS, ({ status, meta }) => {
+    console.log(`[${tag}] ${status} (${channel})`);
+    if (status === 'connected') gap?.up();
+    if (!onMessage && status === 'disconnected') noteLoginFailure(meta?.reason);
+    if (status === 'disconnected' || status === 'error') gap?.down(status === 'error' ? 'error' : `disconnected ${String(meta?.reason ?? '').slice(0, 60)}`.trim());
+  });
+  client.on(client.EVENTS.ERROR, (e) => {
+    console.warn(`[${tag}] error:`, e?.message || e);
+    if (!onMessage) noteLoginFailure(e);
+  });
 
-  // The home connection with a token: a refused FIRST login does not fail the start. The first
-  // connect is seeded with the .env token, which may have expired; the chat client has already
+  // The home connection with a token: a refused FIRST login does not fail the start. The
+  // token it starts with may have expired; the chat client has already
   // scheduled its reconnect, which asks the token provider again — and that refreshes. Rejecting
   // here would leave that reconnecting client running with no handle, so the bot's Twitch sender
   // would be gone until a restart (which hits the same stale seed). The anonymous connection
   // (no token, or a relay) is unchanged: its failure has no refresh to wait for.
-  const tokenUsed = !onMessage && Boolean(process.env.TWITCH_OAUTH_TOKEN);
   try {
     await client.connect();
   } catch (err) {
     if (!tokenUsed) throw err;
     const why = err?.message || String(err);
-    console.warn(`[twitch] first login failed (${why}) — the .env access token is probably stale; reconnecting with a refreshed token`);
+    console.warn(`[twitch] first login failed (${why}) — the access token is probably stale; reconnecting with a refreshed token`);
   }
   // Expose the sender for the home (non-relay) connection so the site plugin's bot
   // can reply on Twitch. Relay connections are anonymous/read-only — never expose a sender.
-  return { stop: () => client.destroy(), sendMessage: onMessage ? null : reply, channel };
+  return { stop: () => { gap?.stop(); return client.destroy(); }, sendMessage: onMessage ? null : reply, channel };
 }

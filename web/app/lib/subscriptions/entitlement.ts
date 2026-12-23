@@ -15,18 +15,22 @@
 import { paypalModuleOn } from "../paypalClient.ts";
 import { stripeModuleOn } from "../stripe.ts";
 import { patreonPerksOn } from "./patreonSettings.ts";
+import { platformCountsNow } from "./platformSettings.ts";
 import { highestTier } from "../tiers.ts";
 import type { Entitlement, Provider } from "./types.ts";
 
-/** The services that can count: the two the site sells itself (D26), and Patreon — which counts
- *  only once the streamer maps a Patreon tier to a site tier (task 71; off by default). */
-const DEFAULT_SOURCES: readonly Provider[] = ["stripe", "paypal", "patreon"];
+/** The services that can count: the two the site sells itself (D26), and Patreon, Twitch, Kick and
+ *  YouTube — each only once the streamer maps one of its levels to a site tier (off by default). */
+const DEFAULT_SOURCES: readonly Provider[] = ["stripe", "paypal", "patreon", "twitch", "kick", "youtube"];
 
 /** The module switch for each service that has one. A service with no switch here is never on. */
 const MODULE_ON: Partial<Record<Provider, () => boolean>> = {
   stripe: stripeModuleOn,
   paypal: paypalModuleOn,
   patreon: patreonPerksOn,
+  twitch: () => platformCountsNow("twitch"),
+  kick: () => platformCountsNow("kick"),
+  youtube: () => platformCountsNow("youtube"),
 };
 
 /** The sources that count right now: DEFAULT_SOURCES ∩ modules on. Read at call time, like every
@@ -85,10 +89,11 @@ export function entitledRecordsSql(alias: string, sourcesParam: string): string 
           AND ${alias}.period_end > now() - interval '${TRIAL_END_BRIDGE}')))`;
 }
 
-/** Every viewer a subscription record entitles right now — the badge map's and the badge
- *  re-point's set (gifts are unioned by the caller, as before). `$1` = the sources. */
+/** Every viewer a subscription record entitles right now, with that record's tier — the badge
+ *  map's set (gifts are unioned by the caller, as before); a viewer with several records has a row
+ *  each, and the reader takes the highest tier. `$1` = the sources. */
 export const ENTITLED_VIEWERS_SQL =
-  `SELECT DISTINCT r.matrix_id FROM site.subscription_records r WHERE ${entitledRecordsSql("r", "$1")}`;
+  `SELECT DISTINCT r.matrix_id, r.tier FROM site.subscription_records r WHERE ${entitledRecordsSql("r", "$1")}`;
 
 /** Does a subscription record entitle viewer `viewerParam` right now? An EXISTS for one viewer. */
 export function viewerEntitledSql(viewerParam: string, sourcesParam: string): string {
@@ -100,11 +105,16 @@ export function viewerEntitledSql(viewerParam: string, sourcesParam: string): st
 const COLUMN = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
 
 /** Does a subscription record entitle the viewer named by a COLUMN of an outer query
- *  (`u.matrix_id`) right now? The community gift's "not already a Supporter". */
-export function columnEntitledSql(column: string, sourcesParam: string): string {
-  if (!COLUMN.test(column) || !PARAM.test(sourcesParam)) throw new Error("columnEntitledSql: column and parameter only");
+ *  (`u.matrix_id`) right now? The community gift's "not already a Supporter". With `tiersParam`
+ *  (a text[] of tier ids: tiers.ts tiersWithPerk), only a record at one of those tiers counts —
+ *  the room access's "a tier carrying the rooms perk". */
+export function columnEntitledSql(column: string, sourcesParam: string, tiersParam?: string): string {
+  if (!COLUMN.test(column) || !PARAM.test(sourcesParam) || (tiersParam !== undefined && !PARAM.test(tiersParam))) {
+    throw new Error("columnEntitledSql: column and parameter only");
+  }
+  const tiers = tiersParam ? ` AND r.tier = ANY(${tiersParam}::text[])` : "";
   return `EXISTS (SELECT 1 FROM site.subscription_records r
-    WHERE r.matrix_id = ${column} AND ${entitledRecordsSql("r", sourcesParam)})`;
+    WHERE r.matrix_id = ${column} AND ${entitledRecordsSql("r", sourcesParam)}${tiers})`;
 }
 
 /** The end of the period the viewer has paid for, across every entitling record (NULL when none):
@@ -150,8 +160,10 @@ export async function entitlementOf(db: Queryable, viewer: string, sources: read
 export async function subscribedElsewhere(db: Queryable, viewer: string, except: Provider, sources: readonly Provider[]): Promise<{ provider: Provider; periodEnd: string | null } | null> {
   const others = sources.filter((p) => p !== except);
   if (!others.length) return null;
+  // The date is a renewal's ("renews Nov 3"): a subscription not known to renew (a Kick sub, a YouTube
+  // membership read from the chat, a cancelled one) is named without one.
   const { rows } = await db.query<{ provider: Provider; period_end: Date | null }>(
-    `SELECT r.provider, r.period_end FROM site.subscription_records r
+    `SELECT r.provider, CASE WHEN r.renews THEN r.period_end END AS period_end FROM site.subscription_records r
       WHERE r.matrix_id = $1 AND ${subscribedRecordsSql("r", "$2")}
       ORDER BY r.period_end DESC NULLS LAST LIMIT 1`,
     [viewer, others]);

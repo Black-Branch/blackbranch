@@ -494,8 +494,11 @@ test("after a ban with its purge, the status line says what each place removed, 
   await act(async () => { trackPropagation("Banned", { batchId: "c", platforms: ["twitch", "kick", "youtube"], purged: 5 }); });
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   const line = [...dom.window.document.querySelectorAll("[data-propagation]")].find((e) => /Messages:/.test(e.textContent ?? ""));
-  assert.equal(line?.querySelector("[data-propagation-text]")?.textContent, "Banned · Twitch: done · Kick: not on Kick · YouTube: done" +
-    "Messages: 5 removed here · Twitch clears them with the ban · YouTube can't remove their earlier messages from here");
+  // Two lines in the DOM, so their text runs together with no space between them.
+  assert.equal(line?.querySelector("[data-propagation-text]")?.textContent, [
+    "Banned · Twitch: done · Kick: not on Kick · YouTube: done",
+    "Messages: 5 removed here · Twitch clears them with the ban · YouTube can't remove their earlier messages from here",
+  ].join(""));
   await cleanup();
 });
 

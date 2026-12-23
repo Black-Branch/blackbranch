@@ -21,10 +21,9 @@ test("the donate route's cap is the tier for the amount, and it rejects rather t
   assert.match(route, /sanitizeChatMessage\([^,]+, maxMessage \+ 1\)/);
 });
 
-test("the form caps the box at the tier, shows the readout, and holds the button on an over-long draft", () => {
+test("the form caps the box at the tier, shows the counter, and holds the button on an over-long draft", () => {
   assert.match(form, /const ttsChars = donationTtsChars\(validAmount \? effective : 0\)/);
   assert.match(form, /maxLength=\{ttsChars\}/);
-  assert.match(form, /donationTtsLine\(validAmount \? effective : 0\)/);
   assert.match(form, /<CharCounter length=\{message\.length\} max=\{ttsChars\}/);
   assert.match(form, /\|\| messageTooLong/);
   assert.doesNotMatch(form, /MAX_MESSAGE/);

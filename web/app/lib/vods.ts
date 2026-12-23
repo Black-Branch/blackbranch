@@ -1,5 +1,6 @@
 import { instanceString } from "./instanceConfigServer.ts";
 import { vodPlaylist } from "./vodPlaylist.ts";
+import { fmtWhen, type PiecePlatform } from "./pastStreamTimeline.ts";
 // Past-broadcast VODs, mirrored from the install's YouTube playlist
 // (platform.youtube.vodPlaylist — none set = no VODs, and no YouTube call).
 // Curation lives in the playlist itself — add/remove a VOD by managing the
@@ -25,6 +26,14 @@ export type Vod = {
   duration: string | null;
   /** Relative recency like "22h ago" / "3 days ago", or null. */
   when: string | null;
+  /** A stream of the site's own (pastStreams.ts): its id; the player joins its recordings. `id` is
+   *  then "stream:<streamId>", never a YouTube id. */
+  streamId?: string;
+  /** For a row with `streamId`: its YouTube recording's id (the still), when it has one. */
+  youtubeId?: string | null;
+  /** For a row with `streamId`: the platforms holding a recording the player plays. A row without
+   *  `streamId` is the playlist's own video: YouTube (vodRow.ts). */
+  platforms?: PiecePlatform[];
 };
 
 // Playlist scrape is stable across requests; cache it for 30 min so the offline
@@ -162,21 +171,6 @@ function fmtDuration(iso: string | undefined): string | null {
   const mm = String(min).padStart(h ? 2 : 1, "0");
   const ss = String(s).padStart(2, "0");
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-// Relative recency in the same style the playlist scrape surfaced ("22h ago",
-// "4 days ago", "2 weeks ago", "1 month ago").
-function fmtWhen(iso: string): string | null {
-  const ms = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  const h = ms / 3_600_000;
-  const d = h / 24;
-  if (h < 1) return `${Math.max(1, Math.floor(ms / 60_000))}m ago`;
-  if (d < 1) return `${Math.floor(h)}h ago`;
-  if (d < 14) return `${Math.floor(d)} day${Math.floor(d) === 1 ? "" : "s"} ago`;
-  if (d < 30) return `${Math.floor(d / 7)} weeks ago`;
-  if (d < 365) return `${Math.floor(d / 30)} month${Math.floor(d / 30) === 1 ? "" : "s"} ago`;
-  return `${Math.floor(d / 365)} year${Math.floor(d / 365) === 1 ? "" : "s"} ago`;
 }
 
 const MAX_VODS = 40;

@@ -1,6 +1,7 @@
 // What the PayPal/Venmo button says and records when a step refuses (task 89: five refused tips in
 // a night left no trace, and the person saw "Something went wrong. Try again." whether or not money
-// had moved). Pure: PayPalButton.tsx is the caller.
+// had moved). Pure: PayPalButton.tsx and PayPalSubscribeButton.tsx (the Supporter subscription:
+// step "subscribe" is our server creating it, for=subscription) are the callers.
 //
 //   - The row it records (site.client_errors, source "paypal") is the step, the outcome and PayPal's
 //     error CLASS — plus PayPal's own UPPER_CASE code when its text carries one. Never PayPal's text
@@ -13,10 +14,10 @@
 
 export type PaypalVia = "paypal" | "venmo";
 export type PaypalTraceInput = {
-  step: "order" | "sdk" | "capture" | "cancel";
+  step: "order" | "subscribe" | "sdk" | "capture" | "cancel";
   outcome: "error" | "refused" | "cancel";
   via: PaypalVia;
-  purpose: "tip" | "points";
+  purpose: "tip" | "points" | "subscription";
   cls?: string;
   code?: string | null;
   status?: number | null;
@@ -57,6 +58,22 @@ export function notChargedSentence(via: PaypalVia, cardAvailable: boolean): stri
 /** Money may have moved: check before paying again. */
 export function unsureSentence(via: PaypalVia): string {
   return `We couldn't confirm this payment with ${brand(via)}. Check your ${brand(via)} account before you try again, so you aren't charged twice.`;
+}
+
+/** A capture PayPal accepted but holds (task 124): a bank payment still clearing, or PayPal's review. */
+export type PaypalHeld = "echeck" | "review";
+
+/** The hold in our capture route's success answer, if any (capture/route.ts). */
+export function captureHeld(body: unknown): PaypalHeld | null {
+  const held = (body as { held?: unknown } | null)?.held;
+  return held === "echeck" || held === "review" ? held : null;
+}
+
+/** What every done view shows, in place of its success words, for a held payment. */
+export function heldSentence(held: PaypalHeld): string {
+  return held === "echeck"
+    ? "PayPal is holding this until your bank payment clears, usually a few days. It shows up here when it does. You do not need to send it again."
+    : "PayPal is reviewing this payment. It shows up here when PayPal releases it. You do not need to send it again.";
 }
 
 /** What our capture route's answer says about money (capture/route.ts): 400/429/503 are ours and

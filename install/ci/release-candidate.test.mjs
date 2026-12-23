@@ -121,6 +121,7 @@ case "$a" in
     if [ "$SCENARIO" = built-image ] || [ "$SCENARIO" = rollback-built-image ]; then echo "blackbranch/$svc:$v"; exit 0; fi
     d=$(node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]]; process.stdout.write(t.digest)' "$RC_WORK/digests.json" "localhost:5000/blackbranch/$svc:$v")
     echo "localhost:5000/blackbranch/$svc:$v@$d" ;;
+  *" exec -T mas mas-cli manage issue-compatibility-token rcadmin "*) echo "token: mct_standin" ;;
   *) echo "stand-in docker: $*" >&2; exit 9 ;;
 esac
 `);
@@ -236,8 +237,10 @@ printf '{"digest":"sha256:%s"}\\n' "$(printf '%s' "$4" | sha256sum | cut -d' ' -
     assert.equal(Object.keys(table).length, 8, Object.keys(table).join(" "));
     for (const [ref, d] of Object.entries(table)) {
       assert.ok(compose.includes(`image: ${ref}`) || docker.includes(ref), `${ref} is not how the repo writes it`);
-      assert.equal(d, `sha256:${createHash("sha256").update(ref).digest("hex")}`);
+      // A ref the repo already pins by digest (the database) keeps it; the others are the registry's answer.
+      assert.equal(d, ref.split("@")[1] ?? `sha256:${createHash("sha256").update(ref).digest("hex")}`);
     }
+    assert.ok(Object.keys(table).some((ref) => /^pgvector\/pgvector:pg18@sha256:[0-9a-f]{64}$/.test(ref)), "the database's pinned ref is in the table as the repo writes it");
     // A registry that does not answer is a refusal, never a table with a hole in it.
     writeFileSync(path.join(bin, "docker"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
     const bad = spawnSync(process.execPath, [path.join(root, "tools", "release.mjs"), "digests", "--tree", root, "--out", path.join(w, "bad.json")],
@@ -355,11 +358,29 @@ test("🔴 the update-from-published verdict: green only when the published rele
     const s = standIn(w, ["0.1.0-preview.5", "0.1.0-preview.5.ci.4"]);
     mkdirSync(path.join(w, "work", "published"), { recursive: true });
     writeFileSync(path.join(w, "work", "published", "version"), "0.1.0-preview.5\n");
+    // The homeserver, as curl sees it: a room, a message kept in a file and read back (LOSES: it is not).
+    writeFileSync(path.join(s.bin, "curl"), `#!/usr/bin/env bash
+cat >/dev/null
+case "$*" in
+  */createRoom) echo '{"room_id":"!r:bb.test"}' ;;
+  */send/m.room.message/*) [ -n "\${LOSES:-}" ] || printf '%s\\n' "$*" > "$RC_WORK/said"; echo '{"event_id":"$e"}' ;;
+  */messages*) cat "$RC_WORK/said" 2>/dev/null || echo '{"chunk":[]}' ;;
+  *) exit 9 ;;
+esac
+`);
+    chmodSync(path.join(s.bin, "curl"), 0o755);
     s.on("0.1.0-preview.5");
+    process.env.LOSES = "1";
     let r = runStep(w, s, "update-from-published", "good");
+    delete process.env.LOSES;
+    assert.notEqual(r.status, 0, "a homeserver that loses the message went green"); assert.match(r.stderr, /does not read back/);
+    s.on("0.1.0-preview.5");
+    r = runStep(w, s, "update-from-published", "good");
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.match(r.stdout, /the update recorded: updated, 0\.1\.0-preview\.5 → 0\.1\.0-preview\.5\.ci\.4/);
     assert.match(r.stdout, /the box runs 0\.1\.0-preview\.5\.ci\.4/);
+    assert.match(r.stdout, /a message sent to the homeserver reads back/);
+    assert.doesNotMatch(r.stdout + r.stderr, /mct_/, "the token is never printed");
     for (const [scenario, why] of Object.entries({ rollback: /the update from the published 0\.1\.0-preview\.5 to 0\.1\.0-preview\.5\.ci\.4 failed/, "no-signin": /did not sign the first admin in/ })) {
       s.on("0.1.0-preview.5");
       r = runStep(w, s, "update-from-published", scenario);
@@ -486,6 +507,32 @@ test("the release-candidate workflows: not on every push, pinned, and the same s
   assert.match(steps[0], /logs \| [^|]*published \| [^|]*prepare \| [^|]*cut E \| [^|]*install-published \| [^|]*check-published \| [^|]*rollback-to-published \| [^|]*cut D \| [^|]*update-from-published \| [^|]*usage report \| [^|]*logs$/);
   for (const s of steps) assert.equal(s, steps[0], "the two workflows run different steps");
   assert.match(readFileSync(files[0], "utf8"), existsSync(path.join(root, "public-root")) ? /CHECKS=0 tools\/public-export\.sh/ : /prepare \./);
+});
+
+test("ports: beside another loopback address's 443, Docker publishes on 127.0.0.1 and keeps its other settings; on a free machine nothing changes", () => {
+  const w = tmp("ports");
+  try {
+    const conf = path.join(w, "daemon.json"), bin = path.join(w, "bin"), calls = path.join(w, "calls");
+    const before = '{"exec-opts":["native.cgroupdriver=systemd"]}';
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "ss"), '#!/bin/sh\n[ -z "$HELD" ] || printf "LISTEN 0 4096 %s 0.0.0.0:*\\n" "$HELD"\n');
+    writeFileSync(path.join(bin, "systemctl"), `#!/bin/sh\necho "$*" >> "${calls}"\n`);
+    for (const f of ["ss", "systemctl"]) chmodSync(path.join(bin, f), 0o755);
+    const run = (held) => rc(["ports"], { RC_WORK: w, RC_SUDO: "", RC_DOCKER_CONF: conf, HELD: held, PATH: `${bin}:${process.env.PATH}` });
+    for (const held of ["", "0.0.0.0:443", "127.0.0.1:443"]) {
+      writeFileSync(conf, before);
+      const r = run(held);
+      assert.equal(r.status, 0, r.stderr); assert.equal(readFileSync(conf, "utf8"), before, held); assert.equal(existsSync(calls), false);
+    }
+    const opts = { bridge: { "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1" } };
+    let r = run("127.0.0.2:443");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(conf, "utf8")), { ...JSON.parse(before), "default-network-opts": opts });
+    assert.equal(readFileSync(calls, "utf8"), "restart docker\n");
+    rmSync(conf); // a machine with no settings file
+    r = run("127.0.0.2:443");
+    assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(readFileSync(conf, "utf8")), { "default-network-opts": opts });
+  } finally { rmSync(w, { recursive: true, force: true }); }
 });
 
 test("vacuity anchor: the script ends where it should", () => {

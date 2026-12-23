@@ -2,8 +2,15 @@
 // chip, threads list). Every site calls this so the set of kinds lives once.
 
 import { isPollStartType } from "./pollStart.ts";
+import { matrixGif } from "./matrixGif.ts";
 
-export function mediaKindLabel(evType: string, msgtype: unknown): string | null {
+/** `content` given (a one-line preview): a GIF sent from the site's picker is named by its
+ *  bracketed title, as the live chat's line names it ("[Wave GIF by …]"), never its address. */
+export function mediaKindLabel(evType: string, msgtype: unknown, content?: Record<string, unknown>): string | null {
+  if (content) {
+    const gif = matrixGif(content);
+    if (gif) return gif.title;
+  }
   if (evType === "m.sticker") return "📷 Image";
   if (isPollStartType(evType)) return "📊 Poll";
   switch (msgtype) {

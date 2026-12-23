@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { siteName } from "./siteName.ts";
 import assert from "node:assert/strict";
 import {
-  PLAYER_MODE_KEY, railModes, MODE_LABEL, parsePlayerMode, modeForTab, railTone, modeDetail,
+  PLAYER_MODE_KEY, railModes, MODE_LABEL, parsePlayerMode, foldOf, modeForTab, railTone, modeDetail,
   modeHasMenu, liveOptions, communityOptions,
 } from "./playerMode.ts";
 
@@ -12,19 +12,29 @@ test("the key sits beside player_live_source and parses only known values", () =
   assert.equal(parsePlayerMode("live"), "live");
   assert.equal(parsePlayerMode("radio", ["radio"]), "radio", "a registered fallback's mode");
   assert.equal(parsePlayerMode("radio"), null, "…and not one with no plugin to play it");
-  assert.equal(parsePlayerMode("replay"), null);
+  assert.equal(parsePlayerMode("replay"), "replay", "a fold made over a replay");
   assert.equal(parsePlayerMode(null), null);
+  assert.equal(parsePlayerMode("folded"), "folded");
 });
 
-test("the rail is Live · Community, then each registered fallback", () => {
+test("folded hides the picture and keeps the player; off removes it; a 'none' stored before the split reads as off", () => {
+  assert.deepEqual(foldOf(parsePlayerMode("folded")), { folded: true, off: false });
+  assert.deepEqual(foldOf(parsePlayerMode("none")), { folded: true, off: true }, "nobody hears a player they had turned off");
+  assert.deepEqual(foldOf(parsePlayerMode("live")), { folded: false, off: false });
+  assert.deepEqual(foldOf(parsePlayerMode(null)), { folded: false, off: false });
+  assert.deepEqual(foldOf(parsePlayerMode("garbage")), { folded: false, off: false });
+});
+
+test("the rail is Live · Community, then each registered fallback; Replay after Live while one plays", () => {
   assert.deepEqual(railModes([]), ["live", "community"]);
   assert.deepEqual(railModes(["radio"]), ["live", "community", "radio"]);
-  assert.deepEqual(MODE_LABEL, { live: "Live", community: "Featured" });
+  assert.deepEqual(railModes(["radio"], true), ["live", "replay", "community", "radio"]);
+  assert.deepEqual(MODE_LABEL, { live: "Live", replay: "Replay", community: "Featured" });
 });
 
-test("a VOD replay sits under Live's slot; every tab maps to a rail mode", () => {
+test("a replay is its own mode; every tab maps to a rail mode", () => {
   assert.equal(modeForTab("live"), "live");
-  assert.equal(modeForTab("replay"), "live");
+  assert.equal(modeForTab("replay"), "replay");
   assert.equal(modeForTab("community"), "community");
   assert.equal(modeForTab("radio"), "radio");
 });
@@ -42,7 +52,7 @@ test("tone table: grey nothing · white available · red live", () => {
 });
 
 test("the expanded item's detail names the current option, plain", () => {
-  const d = { liveSource: "twitch" as const, communityName: "icebeans", hasPlaylist: true, replay: false };
+  const d = { liveSource: "twitch" as const, communityName: "icebeans", hasPlaylist: true, replaySource: null };
   assert.equal(modeDetail("live", d), "Twitch");
   assert.equal(modeDetail("live", { ...d, liveSource: "native" }), `${siteName()} player`);
   // Community never names the channel: the featured streamer's name is the
@@ -53,15 +63,10 @@ test("the expanded item's detail names the current option, plain", () => {
   assert.equal(modeDetail("community", { ...d, hasPlaylist: false }), null, "a live channel still shows no name");
   assert.equal(modeDetail("community", { ...d, communityName: null, hasPlaylist: false }), null);
   assert.equal(modeDetail("radio", d), null);
-  // A replay plays in Live's slot, so without this the rail said "Live · Twitch"
-  // over a recording — the name of a source that is not what is playing. The
-  // VOD's own title is the bottom bar's job, so this is just the word.
-  assert.equal(modeDetail("live", { ...d, replay: true }), "Replay");
-  assert.equal(modeDetail("live", { ...d, liveSource: "native", replay: true }), "Replay");
-  // Replay only ever sits under Live; it must not leak into the other two.
-  assert.equal(modeDetail("community", { ...d, replay: true }), null);
-  assert.equal(modeDetail("community", { ...d, communityName: null, replay: true }), "Playlist");
-  assert.equal(modeDetail("radio", { ...d, replay: true }), null);
+  // A replay names the platform playing it; Live keeps naming its own source.
+  assert.equal(modeDetail("replay", { ...d, replaySource: "PeerTube" }), "PeerTube");
+  assert.equal(modeDetail("live", { ...d, replaySource: "PeerTube" }), "Twitch");
+  assert.equal(railTone("replay", { live: true, communityLive: false, hasPlaylist: false, fallbackUp: false }), "available");
 });
 
 test("Live always has a menu; Community only when there is a choice; Radio never", () => {

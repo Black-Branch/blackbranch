@@ -15,6 +15,7 @@ const { twitchProfileImage } = require('./twitch-app.js');
 const { parseSelfStatement } = require('./pronouns');
 const { NATIVE_SQL, NATIVE_PLATFORM, isNativePlatform } = require('./native-platform');
 const { publicIdFor } = require('./pseudonym');
+const { GIF_ADDRESS } = require('./gifAddress.generated.js');
 const {
   capMap, normText, normTextWithPath, decodeHtmlEntities,
   decideEchoSuppression, echoIdKey, ECHO_ID_TTL,
@@ -81,7 +82,11 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
   //     no copy recorded, so a site delete could never reach them). Armed by the Allow itself from
   //     the durable held row (a restart of either process loses nothing that matters), keyed on
   //     platform + the sender's platform account + the text; taken ONCE, and recorded as the copy.
-  const heldCopies = new Map();     // `${platform}:${platformUserId}:${normText}` → { siteMsgId, ts }
+  //     The same arm announces a copy the sender's own browser is about to send (web twitchSend.ts).
+  //     One entry per site line, in the order armed: two lines can be out with the same words, and
+  //     each copy that lands belongs to the first of them still waiting. A line whose copy was
+  //     reported failed steps behind the others; it is not dropped, because a timeout may have landed.
+  let heldCopies = [];              // { key: `${platform}:${platformUserId}:${normText}`, siteMsgId, ts, failed }
   const HELD_COPY_TTL = 30_000;     // the copy follows the Allow within a second; never longer
   const HELD_COPIES_MAX = 500;
   const heldCopyKey = (h) => {
@@ -92,6 +97,13 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     if (!plat || isNativePlatform(plat) || !uid || !text) return null;
     return `${plat}:${uid}:${text}`;
   };
+  function takeHeldCopy(key) {
+    const waiting = heldCopies.filter((h) => h.key === key && Date.now() - h.ts <= HELD_COPY_TTL);
+    const taken = waiting.find((h) => !h.failed) || waiting[0];
+    // Every entry of that line goes: a reply is armed under two texts, and one copy comes.
+    if (taken) heldCopies = heldCopies.filter((h) => h.siteMsgId !== taken.siteMsgId);
+    return taken;
+  }
   const ALL_REPLY_TTL    = 60_000;  // keep entry around so reply lookback resolves
   const MAX_DEDUP_ALIASES = 100;    // cap learned reply aliases per entry (anti-flood)
   // The bot's native identity — instance key bot.matrixId (env BOT_MATRIX_ID, else the
@@ -145,9 +157,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       if (e.ts < idCutoff) echoIds.delete(k);
     }
     const heldCutoff = Date.now() - HELD_COPY_TTL;
-    for (const [k, e] of heldCopies) {
-      if (e.ts < heldCutoff) heldCopies.delete(k);
-    }
+    heldCopies = heldCopies.filter((h) => h.ts >= heldCutoff);
   }, 30_000)
   // The HTTP server keeps the process alive; this sweep must not, or it pins
   // `node --test` open forever.
@@ -189,7 +199,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
   app.post('/chat', requireInternal, wrap(async (req, res) => {
     let { platform, userId, username, message, streamId,
           isBot, isMod, isBroadcaster, isVip, isMember, tier, cleanWordCount, avatarUrl,
-          emotes: bodyEmotes, replyToUsername: bodyReplyUser, replyToText: bodyReplyText,
+          emotes: bodyEmotes, gifs: bodyGifs, replyToUsername: bodyReplyUser, replyToText: bodyReplyText,
           platformMsgId, usernameColor, releaseHold, login } = req.body;
     if (typeof avatarUrl === 'string' && avatarUrl.length > 500) avatarUrl = null;
     // Boundary caps (chat-dedup.js) — before the text reaches identity, the DB,
@@ -200,6 +210,13 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     bodyReplyText = clampLen(bodyReplyText, MAX_REPLY_TEXT_LEN);
     if (!platform || !username || !message)
       return res.status(400).json({ error: 'platform, username, message required' });
+    // A line read back after a reader's gap (stream-ingest platforms/kick.js): stored with the time
+    // it was said, once (by the platform's message id, against what is stored and what the site sent
+    // there), and nothing reacts to it: no broadcast (so no bot answer, no copy onward, no sound), no
+    // poll vote, no first-line mark. Only a platform line with its id and its time can be one.
+    const caughtAt = req.body.caughtUp === true && typeof req.body.at === 'string' ? Date.parse(req.body.at) : NaN;
+    const caughtUp = Number.isFinite(caughtAt) && !!platformMsgId && !isNativePlatform(String(platform).toLowerCase());
+    if (req.body.caughtUp === true && !caughtUp) return res.status(400).json({ error: 'a caught-up line needs platformMsgId and at' });
     // ── Lockdown: ingest paused for this platform ────────────────────────────
     // FIRST, before any lookup or write: a paused platform's chat is not taken in at all — not
     // stored, not scored, not broadcast. 200 like the word filter, so stream-ingest does not retry
@@ -288,9 +305,8 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     const _dedupKey = normText(message);
     if (!isNativePlatform(_plat) && userId) {
       const hk = `${_plat}:${String(userId).slice(0, 200)}:${_dedupKey}`;
-      const held = heldCopies.get(hk);
-      if (held && Date.now() - held.ts <= HELD_COPY_TTL) {
-        heldCopies.delete(hk); // exactly once: the same words typed again are a new line
+      const held = takeHeldCopy(hk); // exactly once: the same words typed again are a new line
+      if (held) {
         if (platformMsgId) {
           pool.query(
             `INSERT INTO site.chat_message_platform_copies (site_msg_id, platform, platform_msg_id)
@@ -344,7 +360,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     // chatter's vote (upsert — typing a different number moves it) and is NOT stored or shown
     // (pollVoteOf). Runs after echo suppression so an all-send echo can't double-vote on behalf
     // of the sender. `suppressed: true` tells stream-ingest there is no row to score.
-    const pollN = pollVoteOf(message);
+    const pollN = caughtUp ? null : pollVoteOf(message);
     if (pollN != null) {
       pollEngine.vote({ voterKey: canonicalId, platform: platform.toLowerCase(), optionN: pollN })
         .catch((e) => console.warn('[poll] chat vote failed:', e.message));
@@ -416,6 +432,9 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     const emoteMap = (bodyEmotes && typeof bodyEmotes === 'object' && Object.keys(bodyEmotes).length)
       ? bodyEmotes
       : null;
+    // A Twitch GIF's map (stream-ingest platforms/twitch.js), every entry held to the GIF address
+    // rule again here, at the door of the store, the broadcast and the history.
+    const gifMap = GIF_ADDRESS.gifMap(bodyGifs);
 
     // Strip Twitch Cheermote prefix tokens (e.g. "Cheer100", "Cheer 100100") so the
     // stored/broadcast message contains only the viewer's actual text. Preserves
@@ -529,14 +548,28 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     // Combine the chat_log INSERT with the caller's stats lookup into ONE
     // round-trip: a CTE inserts the row, then we LEFT JOIN the sender's cached
     // aggregate stats off the returned id, rather than two serial queries per message.
-    const result = await pool.query(
-      `WITH ins AS (
-         INSERT INTO stream.chat_log
+    // A caught-up line carries its own time and is inserted only when neither the reader nor the
+    // site's own copy already put that platform message id in the store.
+    const insert = caughtUp
+      ? `INSERT INTO stream.chat_log
            (user_id, platform, username, message, stream_id,
             is_bot, is_mod, is_vip, is_member, tier, clean_word_count,
             reply_to_id, reply_to_username, reply_to_text, emotes,
-            platform_msg_id, username_color)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+            platform_msg_id, username_color, gifs, created_at)
+         SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::boolean, $7::boolean, $8::boolean, $9::boolean,
+                $10::text, $11::smallint, $12::bigint, $13::text, $14::text, $15::jsonb, $16::text, $17::text, $18::jsonb,
+                $19::timestamptz
+          WHERE NOT EXISTS (SELECT 1 FROM stream.chat_log WHERE platform = $2 AND platform_msg_id = $16)
+            AND NOT EXISTS (SELECT 1 FROM site.chat_message_platform_copies WHERE platform = $2 AND platform_msg_id = $16)`
+      : `INSERT INTO stream.chat_log
+           (user_id, platform, username, message, stream_id,
+            is_bot, is_mod, is_vip, is_member, tier, clean_word_count,
+            reply_to_id, reply_to_username, reply_to_text, emotes,
+            platform_msg_id, username_color, gifs)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`;
+    const result = await pool.query(
+      `WITH ins AS (
+         ${insert}
          RETURNING id, user_id
        )
        SELECT ins.id, s.karma, s.activity, s.streams,
@@ -547,8 +580,16 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
        cleanWordCount != null ? parseInt(cleanWordCount) : null,
        replyToId, replyToUsername, replyToText,
        emoteMap ? JSON.stringify(emoteMap) : null,
-       platformMsgId || null, usernameColor || null]
+       platformMsgId || null, usernameColor || null,
+       gifMap ? JSON.stringify(gifMap) : null,
+       ...(caughtUp ? [new Date(caughtAt)] : [])]
     );
+
+    if (caughtUp) {
+      const row = result.rows[0];
+      if (!row) return res.json({ ok: true, canonicalId, suppressed: true, caughtUp: true });
+      return res.json({ id: parseInt(row.id, 10), canonicalId, caughtUp: true });
+    }
 
     const stats = result.rows[0];
     const chatLogId = parseInt(result.rows[0].id, 10);
@@ -582,6 +623,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       ...(avatarUrl && { avatarUrl }),
       ...(senderPronouns && { pronouns: senderPronouns }),
       ...(emoteMap && { emotes: emoteMap }),
+      ...(gifMap && { gifs: gifMap }),
       ...(replyToUsername && {
         reply_to_id:       replyToId,
         reply_to_username: replyToUsername,
@@ -611,18 +653,24 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
   // Or { nativeMsgId, heldCopy: { platform, platformUserId, message }, cancel? } — a copy a
   // platform's own AutoMod HELD, which a mod is allowing now (web automod/resolve, just before it
   // asks the platform). The platform posts it then, under an id we were never given; see
-  // `heldCopies` below. `cancel` takes the arm back when the platform refused the Allow.
+  // `heldCopies` above. `cancel` takes the arm back when the platform refused the Allow.
+  //
+  // Or { nativeMsgId, heldCopyFailed: true } — the sender's browser reported that line's copy failed.
   app.post('/chat/echo-copies', requireInternal, wrap(async (req, res) => {
-    const { nativeMsgId, copies, heldCopy, cancel } = req.body || {};
+    const { nativeMsgId, copies, heldCopy, cancel, heldCopyFailed } = req.body || {};
+    if (heldCopyFailed === true) {
+      if (!Number.isSafeInteger(nativeMsgId) || nativeMsgId <= 0) return res.status(400).json({ error: 'nativeMsgId required' });
+      for (const h of heldCopies) if (h.siteMsgId === nativeMsgId) h.failed = true;
+      return res.status(202).json({ ok: true });
+    }
     if (heldCopy !== undefined) {
       const key = heldCopyKey(heldCopy);
       if (!Number.isSafeInteger(nativeMsgId) || nativeMsgId <= 0 || !key)
         return res.status(400).json({ error: 'nativeMsgId and heldCopy { platform, platformUserId, message } required' });
-      if (cancel === true) heldCopies.delete(key);
-      else {
-        heldCopies.delete(key);
-        heldCopies.set(key, { siteMsgId: nativeMsgId, ts: Date.now() });
-        capMap(heldCopies, HELD_COPIES_MAX);
+      heldCopies = heldCopies.filter((h) => h.key !== key || h.siteMsgId !== nativeMsgId);
+      if (cancel !== true) {
+        heldCopies.push({ key, siteMsgId: nativeMsgId, ts: Date.now(), failed: false });
+        heldCopies = heldCopies.slice(-HELD_COPIES_MAX);
       }
       return res.status(202).json({ ok: true });
     }
@@ -801,6 +849,9 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
     // msgBuffer/broadcast/history the same way the note above forbids for
     // `message` itself. Computed null outright rather than filtered later.
     const nativeEmotes = encText ? null : sanitizeNativeEmotes(req.body.emotes);
+    // The site's own GIFs: the same map and the same rule as a platform line's, and never on an
+    // encrypted row (its keys are the line's words, as an emote map's are).
+    const nativeGifs = encText ? null : GIF_ADDRESS.gifMap(req.body.gifs);
     // Anything but a UUID is no key at all: the line posts as it always did.
     const clientMsgId = typeof req.body.clientMsgId === 'string' && UUID_RE.test(req.body.clientMsgId)
       ? req.body.clientMsgId.toLowerCase() : null;
@@ -932,11 +983,11 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       // after a timeout, or one racing the first — inserts nothing and is answered with the first
       // row's id, never broadcast again. The unique index is the guard, not a read before the write.
       const r = await pool.query(
-        `INSERT INTO site.chat_messages (matrix_id, message, reply_to_id, reply_to_username, reply_to_text, dest_platform, dest_platforms, encrypted_text, emotes, client_msg_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+        `INSERT INTO site.chat_messages (matrix_id, message, reply_to_id, reply_to_username, reply_to_text, dest_platform, dest_platforms, encrypted_text, emotes, client_msg_id, gifs, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
          ON CONFLICT (matrix_id, client_msg_id) WHERE client_msg_id IS NOT NULL DO NOTHING
          RETURNING id`,
-        [matrixId, message, reply_to_id ?? null, reply_to_username ?? null, reply_to_text ?? null, dest, destListStr, encText, nativeEmotes, clientMsgId]
+        [matrixId, message, reply_to_id ?? null, reply_to_username ?? null, reply_to_text ?? null, dest, destListStr, encText, nativeEmotes, clientMsgId, nativeGifs ? JSON.stringify(nativeGifs) : null]
       );
       if (r.rows.length === 0) {
         const prior = await pool.query(
@@ -1030,6 +1081,7 @@ function createChat({ pool, resolveOrCreate, resolveCanonical, pronouns = NO_PRO
       reply_to_text:    reply_to_text ?? null,
       ...(senderPronouns && { pronouns: senderPronouns }),
       ...(nativeEmotes && { emotes: nativeEmotes }),
+      ...(nativeGifs && { gifs: nativeGifs }),
     };
     bufferPush(msg);
     broadcast(msg);

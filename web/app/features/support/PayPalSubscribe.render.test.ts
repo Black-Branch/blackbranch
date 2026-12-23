@@ -48,6 +48,7 @@ const { AppRouterContext } = await import("next/dist/shared/lib/app-router-conte
 const { default: SupportContent } = await import("../../components/SupportContent.tsx");
 const { _resetPaypalSdkForTests } = await import("./PayPalButton.tsx");
 const { _resetPaypalSubscribeSdkForTests } = await import("./PayPalSubscribeButton.tsx");
+const { _resetClientErrorThrottle } = await import("../../lib/clientError.ts");
 const { createRoot } = await import("react-dom/client");
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -178,6 +179,49 @@ test("a stale page: the card checkout's 409 subscribed_elsewhere brings the warn
     assert.equal(h.querySelector('[role="alert"]'), null, "a warning, not an error");
   } finally {
     state.checkoutAnswer = { status: 503, body: {} };
+  }
+});
+
+// Each refused step leaves ONE site.client_errors row in the tip button's shape (paypalOutcome.ts):
+// the step, our status or refusal code, PayPal's class and UPPER_CASE code, never PayPal's text.
+test("each refused subscribe step leaves one row and a sentence that names the cause where it can", async () => {
+  state.stripe = false; state.offered = true; state.subscriptions = [];
+  const rows = () => state.posts.filter((p) => p.url === "/api/client-error").map((p) => (p.body as { source: string; message: string }));
+  const alert = (h: HTMLElement) => h.querySelector('[role="alert"]')?.textContent ?? null;
+  const cases: Array<{ answer?: { status: number; body: unknown }; sdkError?: unknown; row: string | null; said: string | null }> = [
+    // Our route refused: its own sentence; PayPal's onError after the throw adds nothing.
+    { answer: { status: 503, body: {} }, sdkError: new Error("Couldn’t start the subscription. Try again."),
+      row: "paypal subscribe: refused status=503 via=paypal for=subscription", said: "Couldn’t start the subscription. Try again." },
+    { answer: { status: 409, body: { error: "subscribe_in_progress" } }, sdkError: new Error("subscribe_in_progress"),
+      row: "paypal subscribe: refused class=subscribe_in_progress status=409 via=paypal for=subscription",
+      said: "The PayPal subscription you just started is still being confirmed — try again in a few minutes." },
+    { answer: { status: 200, body: {} }, row: "paypal subscribe: refused class=no_subscription_id status=200 via=paypal for=subscription",
+      said: "Couldn’t start the subscription. Try again." },
+    // PayPal's window refused: its code, never its text (which can name the payer).
+    { sdkError: new Error("INSTRUMENT_DECLINED: the card of Casey Example was declined"),
+      row: "paypal sdk: error class=paypal_code code=INSTRUMENT_DECLINED via=paypal for=subscription", said: "Something went wrong with PayPal. Try again." },
+    { sdkError: new TypeError("Failed to fetch"), row: "paypal sdk: error class=network via=paypal for=subscription", said: "Network error. Try again." },
+    // A closed window is a cancel: recorded as one, nothing said.
+    { sdkError: new Error("Detected popup close"), row: "paypal cancel: cancel class=popup_closed via=paypal for=subscription", said: null },
+  ];
+  try {
+    for (const c of cases) {
+      _resetClientErrorThrottle();
+      state.subscribeAnswer = c.answer ?? { status: 200, body: { subscriptionId: "I-GADGET0001" } };
+      const h = await mount(["subscription"]);
+      await loadSdk();
+      const cfg = configs[0]! as Config & { onError: (e: unknown) => void };
+      await act(async () => {
+        if (c.answer) await cfg.createSubscription().catch(() => {});
+        if (c.sdkError) cfg.onError(c.sdkError);
+        await sleep(10);
+      });
+      assert.deepEqual(rows().map((r) => [r.source, r.message]), c.row ? [["paypal", c.row]] : [], c.row ?? "cancel");
+      assert.doesNotMatch(JSON.stringify(rows()), /Casey/, "never PayPal's text");
+      assert.equal(alert(h), c.said, c.row ?? "cancel");
+    }
+  } finally {
+    state.subscribeAnswer = { status: 200, body: { subscriptionId: "I-GADGET0001" } };
   }
 });
 

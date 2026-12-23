@@ -93,6 +93,7 @@ export async function POST(req: NextRequest) {
     emoteUrl: stickerResEmoteUrl(emote.url),
     coins: price,
     spendId,
+    spendAttempt: debit.spendRowId, // this debit's ledger row (coinsServer.ts DebitResult)
   });
   if (delivery.outcome === "unconfirmed") {
     // NO refund: the deadline aborts our WAIT, not stream-api's WORK — the

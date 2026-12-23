@@ -13,10 +13,13 @@ export { TipForm } from "./TipForm";
 export type { TipDraft } from "./TipForm";
 export { TipPayButton } from "./TipPayButton";
 export { checkoutRequestFor } from "./tipCheckout";
+// What a done view shows when PayPal accepted a payment but holds the money (task 124).
+export { heldSentence } from "./paypalOutcome";
+export type { PaypalHeld } from "./paypalOutcome";
 // The PayPal subscribe button (subscription sources S3) and the words for a viewer's
 // subscriptions, one line per service — SupportContent's Supporter section renders both.
 export { PayPalSubscribeButton } from "./PayPalSubscribeButton";
 export { recordLine, isLiveRecord, elsewhereWarning } from "./subscriptionLines";
 export type { SubscriptionRecordView } from "./subscriptionLines";
-// Whether the Subscribe button under the player shows, and where it opens (StreamView).
-export { subscribeButton } from "./subscribeButton";
+// The tiers side by side, and Change tier for a card subscriber (more than one tier on sale).
+export { TierSubscribe, TierChange, useTierOffer } from "./TierChoice";

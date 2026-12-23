@@ -15,6 +15,14 @@ const beacons: Blob[] = [];
 Object.defineProperty(dom.window.navigator, "sendBeacon", {
   configurable: true, value: (url: string, b: Blob) => { assert.equal(url, "/api/device-health"); beacons.push(b); return true; },
 });
+// A visible page's report goes by fetch (so a failed one can be tried again): counted with the beacons.
+let fetchAnswers: (number | "down")[] = [];
+(globalThis as Record<string, unknown>).fetch = (url: string, init?: RequestInit) => {
+  assert.equal(url, "/api/device-health");
+  beacons.push(new Blob([String(init?.body ?? "")]));
+  const a = fetchAnswers.shift() ?? 204;
+  return a === "down" ? Promise.reject(new TypeError("NetworkError")) : Promise.resolve(new Response(null, { status: a }));
+};
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 const bodies = async () => Promise.all(beacons.map(async (b) => JSON.parse(await b.text())));
 const setVis = (v: "visible" | "hidden") => { vis = v; dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange")); };
@@ -36,6 +44,34 @@ test("visible: one report per 5 minutes, seq increments, and each one is a valid
   assert.deepEqual([a.seq, b.seq], [1, 2]);
   assert.equal(a.sid, b.sid, "one session id per page load");
   assert.ok(normalizeReport(a), "what the reporter sends is what the route accepts");
+  stop();
+});
+
+test("a visible report an outage cut off is tried once more, built afresh, and only once", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  beacons.length = 0; vis = "visible";
+  fetchAnswers = [502, 502];
+  const stop = startDeviceHealth();
+  await advance(t, TICK_MS * REPORT_EVERY_TICKS);
+  assert.equal(beacons.length, 1, "the report, refused by a down site");
+  await advance(t, 29_000);
+  assert.equal(beacons.length, 1, "not at once: a little later");
+  await advance(t, 16_000);
+  assert.equal(beacons.length, 2, "tried once more within 45 s");
+  await advance(t, TICK_MS * REPORT_EVERY_TICKS - 45_000 - 1);
+  assert.equal(beacons.length, 2, "the retry failed too: no third try");
+  const [a, b] = await bodies();
+  assert.equal(b.seq, a.seq + 1, "the retry is a fresh report");
+  fetchAnswers = ["down"];
+  await advance(t, 1);
+  assert.equal(beacons.length, 3, "the next report");
+  await advance(t, 45_000);
+  assert.equal(beacons.length, 4, "a send that never got an answer is tried once more too");
+  fetchAnswers = [429];
+  await advance(t, TICK_MS * REPORT_EVERY_TICKS);
+  await advance(t, 60_000);
+  assert.equal(beacons.length, 5, "a refusal is an answer: not repeated");
+  fetchAnswers = [];
   stop();
 });
 

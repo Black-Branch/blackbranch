@@ -62,8 +62,9 @@ export type AiView = {
   /** bot.name as stream-ingest resolves it (it runs the bot and the help desk); null = unset. */
   botName: { value: string | null; stored: string | null; sources: SettingSource[] };
   /** Editable prompts: each product chat task's, then each prompt a running plugin declared.
-   *  `slot` is the content key's tail (`prompt.<slot>`); `help` is the plugin's own line. */
-  prompts: { slot: string; label: string; defaultPrompt: string; own: ContentRow | null; group: "product" | "plugin"; help: string | null }[];
+   *  `slot` is the content key's tail (`prompt.<slot>`); `task` is the id of the task that uses it
+   *  (a plugin task may declare several); `help` is the plugin's own line. */
+  prompts: { slot: string; task: string; label: string; defaultPrompt: string; own: ContentRow | null; group: "product" | "plugin"; help: string | null }[];
   /** The help desk's reference text (content `helpdesk.facts`). */
   facts: ContentRow | null;
   contentReachable: boolean;
@@ -157,12 +158,12 @@ export function buildAiView(cfg: StreamApiSnapshot | null, routes: AiRoutesSnaps
   };
   const prompts: AiView["prompts"] = (routes?.slots ?? [])
     .filter((s) => s.owner === "product" && s.kind === "chat" && typeof s.defaultPrompt === "string" && s.defaultPrompt)
-    .map((s) => ({ slot: s.id, label: s.label, defaultPrompt: s.defaultPrompt as string, own: row(`prompt.${s.id}`), group: "product" as const, help: null }));
+    .map((s) => ({ slot: s.id, task: s.id, label: s.label, defaultPrompt: s.defaultPrompt as string, own: row(`prompt.${s.id}`), group: "product" as const, help: null }));
   for (const s of routes?.slots ?? []) {
     if (s.owner === "product" || !Array.isArray(s.prompts)) continue;
     for (const p of s.prompts) {
       if (typeof p?.key !== "string" || typeof p.defaultPrompt !== "string" || !p.defaultPrompt) continue;
-      prompts.push({ slot: p.key, label: String(p.label || p.key), defaultPrompt: p.defaultPrompt, own: row(`prompt.${p.key}`), group: "plugin", help: typeof p.help === "string" && p.help ? p.help : null });
+      prompts.push({ slot: p.key, task: s.id, label: String(p.label || p.key), defaultPrompt: p.defaultPrompt, own: row(`prompt.${p.key}`), group: "plugin", help: typeof p.help === "string" && p.help ? p.help : null });
     }
   }
   const ingestName = cfg?.reports?.["stream-ingest"]?.keys?.["bot.name"]?.display;

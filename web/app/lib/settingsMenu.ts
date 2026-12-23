@@ -95,7 +95,7 @@ export const SECTIONS: MenuSection[] = [
   ] },
   { title: "Avatars", tab: "rows", items: [s("pfpOn"), s("pfpScale", (v) => v.pfpOn), s("pfpRing", (v) => v.pfpOn), s("pfpRingWidth", (v) => v.pfpOn && v.pfpRing)] },
   { title: "Layout", tab: "rows", items: [s("altRows"), s("groupConsecutive"), s("groupIndent", (v) => v.groupConsecutive), s("wrapPadding")] },
-  { title: "Emotes", tab: "rows", items: [s("emoteSize"), s("emoteOverlap")] },
+  { title: "Emotes", tab: "rows", items: [s("emoteSize"), s("emoteOverlap"), s("gifScale")] },
   // ── Colours ──
   { title: "Text colors", tab: "colours", items: [s("textColor"), s("tsColor"), s("fallbackNameMode"), s("fallbackNameColor", (v) => v.fallbackNameMode === "colour")] },
   { title: "Mentions & highlights", tab: "colours", items: [s("mentionColor"), s("highlightColor")], preview: "mentionColours" },
@@ -141,7 +141,7 @@ export const SECTIONS: MenuSection[] = [
   // The per-device notifications live on the account card's Notifications page; this is the way there.
   { title: "Notifications", tab: "behavior", items: [], panel: "notifications" },
   { title: "Highlights", tab: "behavior", items: [s("mentionHl"), s("upvoteHl"), s("eventHl"), s("spotlightOn")] },
-  { title: "Messages", tab: "behavior", items: [s("ownTint"), s("firstMark"), s("profanityFilter")] },
+  { title: "Messages", tab: "behavior", items: [s("ownTint"), s("firstMark"), s("profanityFilter"), s("gifsOn")] },
   // The two lists follow the ACCOUNT on every device (behaviorStore.ts), not the
   // per-device-class settings sync.
   { title: "People", tab: "behavior", items: [s("hideBots")], panel: "people" },

@@ -4,16 +4,20 @@
 import pool from "@/lib/db";
 import { getAccessToken, linkedAccounts } from "@/app/lib/platformTokens";
 import { getAtprotoClient } from "@/app/lib/atprotoClient";
+import { createStreamplaceSender } from "@/app/lib/streamplaceSend";
 import { Agent } from "@atproto/api";
-import { twitchBroadcasterId, twitchClientId } from "@/app/lib/twitch";
-import { escapeLeadingCommand } from "@/app/lib/outgoingText";
+import { twitchClientId } from "@/app/lib/twitch";
+import { copyText } from "@/app/lib/outgoingText";
+import { twitchRequest } from "@/app/lib/twitchSend";
+import { TWITCH_CHAT_URL, twitchChatHeaders } from "@/app/lib/twitchCopy";
+import { followTarget } from "@/app/lib/followTarget";
 import { getManifest } from "@/app/api/emotes/route";
 import { instanceString } from "@/app/lib/instanceConfigServer";
 import { sendInParts } from "@/app/lib/youtubeParts";
 import { youtubeQuota } from "@/app/lib/youtubeQuota";
 import {
-  twitchSendOutcome, twitchDropCode, kickSendOutcome, refusalByClass, httpUnavailable, youtubeErrorOutcome, thrownFailure,
-  kickForbiddenOutcome, kickChatModes, kickStanding, bodyShape, noTokenFailure, FOLLOWERS_ONLY,
+  twitchAnswer, kickSendOutcome, refusalByClass, httpUnavailable, youtubeErrorOutcome, thrownFailure,
+  kickForbiddenOutcome, kickChatModes, kickStanding, bodyShape, noTokenFailure, withFollow,
   type Unavailable, type KickChatModes, type KickStanding, type FollowTarget,
 } from "@/app/lib/sendDelivery";
 
@@ -51,84 +55,28 @@ export type PlatformSendResult =
 
 // ─── Twitch ──────────────────────────────────────────────────────────────────
 
-// Resolve a Twitch login to its numeric user id (Helix users — any valid token
-// + our client-id works). Cached briefly so a relay session doesn't re-resolve
-// the same login every message.
-const twitchIdCache = new Map<string, { id: string; ts: number }>();
-const TWITCH_ID_CACHE_MS = 30 * 60 * 1000;
-
-async function resolveTwitchId(login: string, token: string): Promise<string | null> {
-  const key = login.toLowerCase();
-  const cached = twitchIdCache.get(key);
-  if (cached && Date.now() - cached.ts < TWITCH_ID_CACHE_MS) return cached.id;
-  const res = await fetch(`https://api.twitch.tv/helix/users?login=${encodeURIComponent(key)}`, {
-    headers: { Authorization: `Bearer ${token}`, "Client-Id": twitchClientId() },
-    signal: AbortSignal.timeout(8_000),
-  }).catch(() => null);
-  if (!res?.ok) return null;
-  const data = await res.json() as { data?: { id: string }[] };
-  const id = data.data?.[0]?.id ?? null;
-  if (id) twitchIdCache.set(key, { id, ts: Date.now() });
-  return id;
-}
-
+// The request is built by twitchSend.ts (the same one a viewer's browser is handed); its answer is
+// judged by sendDelivery.ts twitchAnswer, the rule the browser applies too.
 async function sendTwitch(
   matrixId: string,
   message: string,
   broadcasterLogin?: string,
   replyParentId?: string
 ): Promise<PlatformSendResult> {
-  // With two Twitch links the copy posts as the first in linkOrder (a working one, the newest);
-  // sender_id and the token are that one link's, or Twitch refuses the pair.
-  const [acct] = await linkedAccounts(matrixId, "twitch");
-  if (!acct) return { ok: false, error: "not_linked" };
-  const token = await getAccessToken(matrixId, "twitch", acct.accountId);
-  if (!token) return { ok: false, ...noTokenFailure((await linkedAccounts(matrixId, "twitch"))[0]) };
+  const req = await twitchRequest(matrixId, message, broadcasterLogin, replyParentId);
+  if (!("body" in req)) return req;
 
-  // Default target is the home channel; a relay supplies the featured streamer's login.
-  const broadcasterId = broadcasterLogin
-    ? await resolveTwitchId(broadcasterLogin, token)
-    : twitchBroadcasterId();
-  if (!broadcasterId) return { ok: false, error: "not_live" };
-
-  const res = await fetch("https://api.twitch.tv/helix/chat/messages", {
+  const res = await fetch(TWITCH_CHAT_URL, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Client-Id": twitchClientId(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      broadcaster_id: broadcasterId,
-      sender_id: acct.accountId,
-      // Twitch ALONE reads a leading `.` as a command and posts only the rest
-      // — see lib/outgoingText. Applied here rather than in sendToPlatform so
-      // Kick/YouTube/Streamplace, which have no such bug, keep the exact text.
-      message: escapeLeadingCommand(message),
-      ...(replyParentId && { reply_parent_message_id: replyParentId }),
-    }),
+    headers: twitchChatHeaders(req.token, twitchClientId()),
+    body: JSON.stringify(req.body),
     signal: AbortSignal.timeout(8_000),
   });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    // A 4xx in Twitch's own words is Twitch declining the message: the sender reads them.
-    const refusal = refusalByClass(res.status, parseJson(text));
-    if (refusal) return { ok: false, error: "refused", reason: refusal.reason, httpStatus: res.status };
-    // 429/5xx without words: Twitch, not the viewer — logged rate-limited by the route.
-    const down = httpUnavailable("twitch", res.status);
-    if (down) return { ok: false, ...down };
-    console.error("[platformChat:twitch]", res.status, text);
-    return { ok: false, error: "send_failed" };
-  }
-  // A 200 is not delivery: Helix answers is_sent:false (with a drop_reason) for a
-  // message it dropped — AutoMod, followers-only, a duplicate.
-  const body: unknown = await res.json().catch(() => null);
-  const outcome = twitchSendOutcome(body);
-  // The drop code goes to the operator's log only (copyFailureLog.ts); failureOf never passes it on.
-  const dropCode = twitchDropCode(body);
-  if (!outcome.sent) return { ok: false, error: "refused", ...(outcome.reason ? { reason: outcome.reason } : {}), ...(dropCode ? { dropCode } : {}) };
-  return { ok: true, ...(outcome.id ? { platformMsgId: outcome.id } : {}) };
+  const text = await res.text().catch(() => "");
+  const out = twitchAnswer(res.status, text);
+  // A non-2xx with no words and no infrastructure status: the operator reads what Twitch said.
+  if (!out.ok && out.error === "send_failed") console.error("[platformChat:twitch]", res.status, text);
+  return out;
 }
 
 // ─── Kick ─────────────────────────────────────────────────────────────────────
@@ -455,17 +403,10 @@ async function postYouTubeLine(token: string, liveChatId: string, message: strin
 // Posting = writing a place.stream.chat.message record to the user's repo via
 // their DPoP OAuth session, with streamer = the channel DID.
 
-async function sendStreamplace(matrixId: string, message: string): Promise<PlatformSendResult> {
-  const { rows } = await pool.query<{ provider_account_id: string }>(
-    `SELECT provider_account_id FROM site.accounts
-     WHERE matrix_id = $1 AND provider = 'streamplace' AND type = 'atproto'
-     ORDER BY linked_at DESC NULLS LAST, provider_account_id LIMIT 1`,
-    [matrixId]
-  );
-  const did = rows[0]?.provider_account_id;
-  if (!did) return { ok: false, error: "not_linked" };
-
-  try {
+// A dead saved session marks the link and answers needs_reconnect (streamplaceSend.ts).
+const streamplaceSender = createStreamplaceSender({
+  query: async <R,>(sql: string, params: unknown[]) => (await pool.query(sql, params)) as unknown as { rows: R[] },
+  post: async (did, text) => {
     const client = await getAtprotoClient();
     const oauthSession = await client.restore(did);
     const agent = new Agent(oauthSession);
@@ -480,17 +421,19 @@ async function sendStreamplace(matrixId: string, message: string): Promise<Platf
       collection: "place.stream.chat.message",
       record: {
         $type: "place.stream.chat.message",
-        text: message,
+        text,
         streamer: streamplaceDid() ?? "",
         createdAt: new Date().toISOString(),
       },
     });
     const uri = created?.data?.uri;
-    return { ok: true, ...(uri ? { platformMsgId: uri } : {}) };
-  } catch (e) {
-    console.error("[platformChat:streamplace]", e);
-    return { ok: false, error: "send_failed" };
-  }
+    return uri;
+  },
+  log: console,
+});
+
+async function sendStreamplace(matrixId: string, message: string): Promise<PlatformSendResult> {
+  return streamplaceSender(matrixId, message);
 }
 
 // ─── Router ───────────────────────────────────────────────────────────────────
@@ -509,16 +452,9 @@ export type SendTarget = {
   kickSlug?: string;
 };
 
-// The exact text a platform receives for a (possibly reply) send. Only used as
-// a FALLBACK when no native reply_parent_message_id is available for the
-// target platform (YouTube always; Twitch/Kick when the replied-to message has
-// no platform_msg_id on file) — a real native reply must NOT also get this
-// text prefix, since the platform's own reply UI already shows who it's to.
-// /api/chat/send arms stream-api's echo-dedup window on this same text so the
-// reply's platform copy is suppressed instead of double-posting.
-export function platformOutgoingText(message: string, replyToUsername?: string | null): string {
-  return replyToUsername ? `@${replyToUsername} ${message}` : message;
-}
+// The @-prefixed reply text lives in outgoingText.ts (twitchSend.ts builds the same copy);
+// re-exported for the send route.
+export { platformOutgoingText } from "@/app/lib/outgoingText";
 
 export async function sendToPlatform(
   matrixId: string,
@@ -530,13 +466,9 @@ export async function sendToPlatform(
 ): Promise<PlatformSendResult> {
   // A native reply thread (Twitch/Kick) carries the plain message — the
   // @-mention prefix is only needed when there's no native field to lean on.
-  const msg = replyParentId ? message : platformOutgoingText(message, replyToUsername);
+  const msg = copyText(message, replyToUsername, replyParentId);
   const result = await sendBy(platform, matrixId, msg, target, replyParentId);
-  if (!result.ok && result.error === "refused" && result.reason === FOLLOWERS_ONLY) {
-    const follow = followTarget(platform, target);
-    if (follow) return { ...result, follow };
-  }
-  return result;
+  return withFollow(result, followTarget(platform, target));
 }
 
 function sendBy(platform: string, matrixId: string, msg: string, target?: SendTarget, replyParentId?: string): Promise<PlatformSendResult> {
@@ -547,24 +479,4 @@ function sendBy(platform: string, matrixId: string, msg: string, target?: SendTa
     case "streamplace": return sendStreamplace(matrixId, msg);
     default:            return Promise.resolve({ ok: false, error: "unsupported_platform" });
   }
-}
-
-/**
- * The channel page a followers-only refusal's Follow button opens, from the install's settings
- * (a relay's own channel when the line went to one), and the streamer's name for the sentence —
- * the home channel only. None when the channel is not configured.
- */
-function followTarget(platform: string, target?: SendTarget): FollowTarget | null {
-  const name = instanceString("streamer.displayName") ?? undefined;
-  if (platform === "kick") {
-    const relay = target?.kickSlug;
-    const slug = relay ?? instanceString("platform.kick.slug");
-    return slug ? { url: `https://kick.com/${encodeURIComponent(slug)}`, ...(name && !relay ? { name } : {}) } : null;
-  }
-  if (platform === "twitch") {
-    const relay = target?.twitchLogin;
-    const login = relay ?? instanceString("platform.twitch.channel");
-    return login ? { url: `https://www.twitch.tv/${encodeURIComponent(login)}`, ...(name && !relay ? { name } : {}) } : null;
-  }
-  return null;
 }

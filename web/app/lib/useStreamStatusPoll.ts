@@ -5,6 +5,9 @@ import { getJson } from "./http";
 import { keepIfEqual } from "./stableState";
 import { edgeTab, type PlayerState } from "./playerSource";
 import { tabId } from "./tabId";
+import { getDelay, statusPollUrl } from "./playerDelay";
+import { captionLangToAsk, captionsLiveLangs } from "./captions";
+import { settingGet } from "./settingsRegistry";
 import type { CommunityStatus, LoopVideo } from "./streamView";
 import { livenessOf } from "./streamLiveness.ts";
 import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
@@ -34,7 +37,7 @@ export function useStreamStatusPoll(
   offlineTab: PlayerTab,
   /** The offline player's state from the server render (StreamView's `initialPlayer`), or null.
    *  Seeds the state below, so the first poll confirms what is painted instead of changing it. */
-  initial: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[] } | null = null,
+  initial: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[]; lastStream?: string | null } | null = null,
 ) {
   const [live, setLive] = useState(isLive);
   // The live YouTube broadcast id (v115) — seeded by the server render, kept
@@ -48,6 +51,9 @@ export function useStreamStatusPoll(
   // The community fallback playlist (v77). Only ever populated by the server
   // when nobody is live, which is exactly when the player uses it.
   const [loopVideos, setLoopVideos] = useState<LoopVideo[]>(initial?.loopVideos ?? []);
+  // The site's own last stream, which the offline player plays as a Replay (lastStreamVod.ts);
+  // sent beside the playlist, so null whenever the playlist is.
+  const [lastStream, setLastStream] = useState<string | null>(initial?.lastStream ?? null);
   // Live viewer total — seeded by the server render, refreshed by the 30s
   // status poll below so the "N watching" count tracks the stream instead of
   // freezing at page-load. Kept when a poll omits the number (snapshot gap).
@@ -59,7 +65,7 @@ export function useStreamStatusPoll(
   const liveWasOn = useRef(isLive);
   // Seeded with what is painted: the first poll's edge is then a real change, not the server's
   // own answer arriving a second time (StreamView seeds `tab` from the same facts).
-  const primaryWasOn = useRef(isLive || !!initial?.community || (initial?.loopVideos.length ?? 0) > 0);
+  const primaryWasOn = useRef(isLive || !!initial?.community || (initial?.loopVideos.length ?? 0) > 0 || !!initial?.lastStream);
 
   // The tab title carries the one fact a backgrounded viewer wants — is the
   // stream on. Owned here because this hook owns live state,
@@ -72,15 +78,13 @@ export function useStreamStatusPoll(
   useEffect(() => {
     const poll = () =>
       getJson<{ live?: boolean; community?: CommunityStatus | null; communities?: CommunityStatus[]; viewers?: number | null;
-                loopVideos?: LoopVideo[]; ytVideoId?: string | null }>(
-        // The census rides the poll that already runs — no new timer, no new
-        // request. The server validates both values against a closed vocabulary.
-        // An empty ref means the caller has nothing honest to report yet (see
-        // StreamView's sourceRef seed) — that poll fetches the bare endpoint
-        // and casts no census vote, rather than voting "none" on a guess.
-        sourceRef.current
-          ? `/api/stream/status?src=${encodeURIComponent(sourceRef.current)}&tab=${encodeURIComponent(tabId())}`
-          : "/api/stream/status",
+                loopVideos?: LoopVideo[]; lastStream?: string; ytVideoId?: string | null }>(
+        // The census and the playing player's delay ride the poll that already
+        // runs — no new timer, no new request; the server validates every value
+        // against a closed vocabulary. An empty ref (StreamView's sourceRef seed)
+        // fetches the bare endpoint: see statusPollUrl.
+        // The subtitle language rides it too: the server translates only what someone asks for.
+        statusPollUrl(sourceRef.current, tabId(), getDelay(), captionLangToAsk(settingGet("chatStyle_captionsOn"), settingGet("chatStyle_captionsLang"), captionsLiveLangs()[0])),
       )
         .then((d) => {
           setLive(!!d?.live);
@@ -93,6 +97,7 @@ export function useStreamStatusPoll(
           // An older server sends no list: the featured entry is the whole of it.
           setCommunities(keepIfEqual(Array.isArray(d?.communities) ? d.communities : d?.community ? [d.community] : []));
           setLoopVideos(keepIfEqual(d?.loopVideos ?? []));
+          setLastStream(typeof d?.lastStream === "string" && d.lastStream ? d.lastStream : null);
           const lv = livenessOf(d);
           if (lv) setLiveness(keepIfEqual<PublicSnapshot | null>(lv));
           if (!d?.live) setLiveViewers(null);
@@ -107,13 +112,14 @@ export function useStreamStatusPoll(
           // is not an edge: their sources leave the row and the source fallback
           // moves the viewer. (Functional updater so the []-dep effect never reads
           // a stale tab.)
-          const primaryOn = !!(d?.live || d?.community || d?.loopVideos?.length);
-          const next = edgeTab(
-            { live: liveWasOn.current, primaryOn: primaryWasOn.current },
-            { live: !!d?.live, primaryOn },
-            offlineTab,
-          );
-          if (next) setTab(() => next);
+          // Nothing featured and the site's own last stream to play: that edge lands on its Replay.
+          const primaryOn = !!(d?.live || d?.community || d?.loopVideos?.length || d?.lastStream);
+          const edge = {
+            prev: { live: liveWasOn.current, primaryOn: primaryWasOn.current },
+            next: { live: !!d?.live, primaryOn, lastStream: !d?.community && !!d?.lastStream },
+          };
+          // A replay playing is left alone (edgeTab's `current`).
+          setTab((cur) => edgeTab(edge.prev, edge.next, offlineTab, cur) ?? cur);
           liveWasOn.current = !!d?.live;
           primaryWasOn.current = primaryOn;
         })
@@ -130,12 +136,20 @@ export function useStreamStatusPoll(
       if (document.visibilityState === "visible") poll();
     };
     document.addEventListener("visibilitychange", onVisible);
+    // Subtitles switched on or a language picked: asked at once, so a translation starts with the
+    // next line rather than after the rest of the 30 s.
+    const onSetting = (e: Event) => {
+      const key = (e as CustomEvent<unknown>).detail;
+      if (key === "chatStyle_captionsOn" || key === "chatStyle_captionsLang") poll();
+    };
+    window.addEventListener("bb:setting", onSetting);
     return () => {
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("bb:setting", onSetting);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one interval for the page's lifetime. offlineTab is fixed by the build (the installed plugin); setTab is a prop the rule cannot see through; listing it would tear down and re-arm the 30s timer on every parent render, so a re-rendering page would never actually reach a poll. The functional updater (see above) is what keeps the []-dep closure from reading a stale tab
   }, []);
 
-  return { live, community, communities, liveViewers, loopVideos, ytVideoId, liveness };
+  return { live, community, communities, liveViewers, loopVideos, lastStream, ytVideoId, liveness };
 }

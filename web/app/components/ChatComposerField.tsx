@@ -3,6 +3,7 @@
 import { CHAT_FONT, CHAT_FONT_SM, FIELD_CHAT_FONT } from "@/app/lib/chatFont";
 import React, { useLayoutEffect, useRef } from "react";
 import EmotePicker from "./EmotePicker";
+import type { GifSource } from "./GifTab";
 import { Smiley } from "@phosphor-icons/react/dist/ssr";
 import { keepFocus } from "@/app/lib/keepFocus";
 import { CTL_SIZE } from "@/app/lib/composerControls";
@@ -169,6 +170,7 @@ export function ChatComposerField({
   combobox,
   attachments,
   enterKeyHint = "send",
+  gif = null,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -237,6 +239,8 @@ export function ChatComposerField({
   /** The phone keyboard's Return key: "send" (default) where Enter sends; "enter" where it adds a line
    *  (the community composer with Return = new line). */
   enterKeyHint?: "send" | "enter";
+  /** The picker's Gif tab, when this person may send a GIF here (chatGifs.tsx mayGif). */
+  gif?: GifSource | null;
 }) {
   // The picker is portalled, so it needs a real element to anchor against
   // rather than an `absolute` parent.
@@ -406,6 +410,8 @@ export function ChatComposerField({
             emotes={emotes}
             personal={personalEmotes}
             personalNeedsRelink={personalNeedsRelink}
+            emoji
+            gif={gif}
             onSelect={(name) => {
               onChange(value + name + " ");
               const coarse = typeof window !== "undefined" && window.matchMedia(Q_POINTER_COARSE).matches;

@@ -38,7 +38,7 @@ test("topThreads: newest activity first (#237) — an older thread whose reply i
   assert.deepEqual(topThreads([a, b, c, fresh, young], 3).map((t) => t.eventId), ["fresh", "a", "b"]);
   // The order is the Forums tab's own "active" sort — one meaning of "most recent activity".
   assert.deepEqual(topThreads([a, b, c, fresh, young], 5).map((t) => t.eventId), sortPostViews([a, b, c, fresh, young], "active").map((x) => x.id));
-  assert.deepEqual(Object.keys(topThreads([a], 1)[0]!).sort(), ["eventId", "lastTs", "replyCount", "roomId", "roomName", "title"]);
+  assert.deepEqual(Object.keys(topThreads([a], 1)[0]!).sort(), ["eventId", "lastTs", "picture", "replyCount", "roomId", "roomName", "title"]);
 });
 
 test("topThreads restart: a body rebuilt after a restart reads the same rows whatever order the rooms answered in", () => {

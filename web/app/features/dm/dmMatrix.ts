@@ -23,12 +23,20 @@ const READY_MS = 30_000;
 /** A nudge looks back this far for what arrived before the client was up. */
 const SCAN_BACK_MS = 10 * 60_000;
 
-export type Ready = { ok: true; client: MatrixClient } | { ok: false; reason: "signin" | "down" };
+export type NotReady = "signin" | "down" | "elsewhere";
+export type Ready = { ok: true; client: MatrixClient } | { ok: false; reason: NotReady };
+
+/** What the window says for "elsewhere": another tab holds this account's encryption store. */
+const ELSEWHERE = "Open in another tab";
+
+/** The window's line for a client that is not there, "elsewhere" told apart from `down`. */
+export const unreachable = (reason: NotReady, down: string): string => reason === "elsewhere" ? ELSEWHERE : down;
 
 /** The client, started if it is not running (opening a DM is real intent). */
 export function ensureMatrix(): Promise<Ready> {
   const settle = (h: MxHandle): Ready | null =>
     h.status === "ready" && h.client ? { ok: true, client: h.client }
+    : h.elsewhere ? { ok: false, reason: "elsewhere" }
     : h.status === "notoken" ? { ok: false, reason: "signin" }
     : h.status === "error" ? { ok: false, reason: "down" }
     : null;

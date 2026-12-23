@@ -229,7 +229,9 @@ function startDoor({ config, data, stateFile, port = Number(process.env.BB_DOOR_
     let answer = null
     try { answer = line ? JSON.parse(line) : null } catch { /* said below */ }
     if (!answer || typeof answer.ok !== "boolean") return send(503, { error: "the bridge call could not be made" })
-    return send(200, { ok: answer.ok, status: answer.status ?? null, data: typeof answer.data === "string" ? answer.data : "" })
+    const out = { ok: answer.ok, status: answer.status ?? null, data: typeof answer.data === "string" ? answer.data : "" }
+    if (answer.previews === "off" || answer.previews === "unchanged") out.previews = answer.previews
+    return send(200, out)
   })
   server.requestTimeout = 15_000
   server.headersTimeout = 10_000

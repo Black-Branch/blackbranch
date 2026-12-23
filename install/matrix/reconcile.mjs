@@ -476,7 +476,7 @@ async function main() {
   const result = { mode: null, ok: false, drift: [], applied: [], error: null };
   let site = null;
   let runId = null;
-  let code = 2;
+  let code;
   let readOnly = false;
   try {
     const args = parseArgs(process.argv.slice(2));

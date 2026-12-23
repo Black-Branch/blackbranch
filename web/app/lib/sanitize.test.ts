@@ -9,7 +9,7 @@
 // Run: node --test app/lib/sanitize.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeDisplayName, sanitizeChatMessage } from "./sanitize.ts";
+import { sanitizeDisplayName, sanitizeChatMessage, sanitizeChatLine } from "./sanitize.ts";
 
 test("strips bidi overrides — the impersonation payload from the finding", () => {
   // U+202E RIGHT-TO-LEFT OVERRIDE makes the rest render reversed, so a name can
@@ -64,6 +64,18 @@ test("sanitizeChatMessage strips the same invisibles but keeps its own limits", 
   assert.equal(sanitizeChatMessage("hi‮there"), "hithere");
   assert.equal(sanitizeChatMessage("line\nbreak"), "line break");
   assert.equal(sanitizeChatMessage("y".repeat(600)).length, 500);
+});
+
+test("a chat line keeps what writing needs: joined emoji, a Persian non-joiner, the direction marks; overrides and isolates still go", () => {
+  for (const s of [
+    "\u{1F468}‍\u{1F469}‍\u{1F467}‍\u{1F466}",
+    "\u{1F3F3}️‍\u{1F308}",
+    "می‌خواهم",
+    "a‎b ا‏ب ؜١",
+  ]) assert.equal(sanitizeChatLine(s), s);
+  assert.equal(sanitizeChatLine("a‮b⁦c⁩d‪e​f"), "abcdef");
+  // The other cleaner (support, a donation's alert: matched on the text itself) still takes them out.
+  assert.equal(sanitizeChatMessage("a‍b‌c‎d"), "abcd");
 });
 
 test("an optional cap overrides the 500 default without changing it for other callers", () => {

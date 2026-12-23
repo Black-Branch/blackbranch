@@ -1,5 +1,6 @@
 import pool from "../../lib/db.ts";
 import { highestTier, type TierSlug } from "./tiers.ts";
+import { SUPPORTER_ID } from "./tierList.ts";
 import { isStaff } from "./staff.ts";
 import { VIEWER_TIERS_SQL, subscriptionSources } from "./subscriptions/entitlement.ts";
 import { createTierCache } from "./tierCache.ts";
@@ -25,9 +26,8 @@ async function lookupTier(matrixId: string): Promise<TierSlug | null> {
     [matrixId, subscriptionSources()]
   );
   const row = rows[0];
-  let tier: TierSlug | null = highestTier(row?.sub_tiers ?? []);
-  if (!tier && row?.gift_active) tier = "supporter";
-  return tier;
+  // A gift gives Supporter; with a record too, the higher of the two (Supporter may rank anywhere).
+  return highestTier<TierSlug>([...(row?.sub_tiers ?? []), row?.gift_active ? SUPPORTER_ID : null]);
 }
 
 // A blip keeps a Supporter a Supporter for one more TTL past the last good read; then null.
@@ -35,8 +35,9 @@ const tiers = createTierCache<TierSlug>({ ttlMs: CACHE_TTL, serveStaleForMs: 2 *
 
 // The active tier for a user, or null if not subscribed / lapsed.
 export async function getActiveTier(matrixId: string): Promise<TierSlug | null> {
-  // Staff/bot are comp Supporters by code — always entitled, no Stripe row needed.
-  if (isStaff(matrixId)) return "supporter";
+  // Staff/bot are comp Supporters by code — always entitled, no Stripe row needed (and every perk:
+  // tiers.ts hasPerk).
+  if (isStaff(matrixId)) return SUPPORTER_ID;
   return tiers.get(matrixId);
 }
 
@@ -46,9 +47,10 @@ export function invalidateTier(matrixId: string): void {
   tiers.invalidate(matrixId);
 }
 
-// Chat send allowance per rate-limit window. Subscribers get a higher ceiling.
+// Chat send allowance per rate-limit window. A tier with the `chat` perk gets a higher ceiling
+// (the route asks tiers.ts hasPerk, which keeps staff's).
 const CHAT_RATE_BASE = 5;
 const CHAT_RATE_SUB = 12;
-export function chatRateLimitFor(tier: TierSlug | null): number {
-  return tier ? CHAT_RATE_SUB : CHAT_RATE_BASE;
+export function chatRateLimitFor(fasterChat: boolean): number {
+  return fasterChat ? CHAT_RATE_SUB : CHAT_RATE_BASE;
 }

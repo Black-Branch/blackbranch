@@ -5,18 +5,16 @@ import { authOrigin } from "@/app/lib/authOrigin";
 import type { ChatMsg } from "@/app/lib/chatMsg";
 import type { EmoteMap } from "@/app/lib/emoteMap";
 import { playerPanelClass } from "@/app/lib/playerPanelClass";
-import { useRouter } from "next/navigation";
 import {
   availableSources, sourceFromState, stateForSource, fallbackSource, youtubeLiveSrc, kickLiveSrc, liveSourcesOn, liveSourceOn,
   LIVE_SOURCE_KEY, parseLiveSource, liveSourceFromLegacy, legacyForLiveSource, liveSourceFromState,
   type PlayerSource, type LiveSource, type PlayerState,
 } from "@/app/lib/playerSource";
 import {
-  PLAYER_MODE_KEY, railModes, parsePlayerMode, modeForTab, railTone, modeDetail,
+  PLAYER_MODE_KEY, railModes, parsePlayerMode, foldOf, modeForTab, railTone, modeDetail,
   type RailMode, type RailTone,
 } from "@/app/lib/playerMode";
 import { fallbacksSwitchedOn, PlayerFallbacksProvider } from "@/app/lib/plugins/player";
-import { dispatchClaimable } from "@/app/lib/claimableEvent";
 import { useClientValue, useLocalStorageString } from "@/app/lib/useClientState";
 import { ChatSidebar } from "@/app/features/chat";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -24,8 +22,7 @@ import { Window } from "@/app/components/chrome";
 import CommunityEmbedManager from "./CommunityEmbedManager";
 import { useKeyboardShortcuts } from "@/app/lib/useKeyboardShortcuts";
 import { usePanelResize, CHAT_WIDTH_VAR } from "@/app/lib/usePanelResize";
-import { useBillingAvailability } from "@/app/lib/useStripe";
-import { subscribeButton } from "@/app/features/support";
+import { useSupportEntry } from "./useSupportEntry";
 import dynamic from "next/dynamic";
 import { type Vod } from "@/app/lib/vods";
 import type { HomePayload } from "@/app/lib/homePayload";
@@ -33,20 +30,24 @@ import { type CommunitySource, type CommunityStatus, type LoopVideo, communityTa
 import { useKeyboardOpenDetection } from "@/app/lib/useKeyboardOpenDetection";
 import { useKeyboardLift } from "@/app/lib/useKeyboardLift";
 import { barVisibility, type BarVisibility } from "@/app/lib/barVisibility";
-import { useSubscriptionStatus } from "@/app/lib/useSubscriptionStatus";
 import { useStreamStatusPoll } from "@/app/lib/useStreamStatusPoll";
 import { usePlatformStates } from "@/app/lib/usePlatformStates";
 import { liveSourcesLive, liveCardReason } from "@/app/lib/livePlatforms";
 import type { PublicSnapshot } from "@/app/lib/platformLiveness.generated.mjs";
-import { usePlayerFold } from "@/app/lib/usePlayerFold";
 import { useCoinHeartbeat } from "@/app/lib/useCoinHeartbeat";
 import { useNarrowViewport, narrowViewportNow } from "@/app/lib/useNarrowViewport";
 import { lsGet } from "@/app/lib/safeLocalStorage";
 import { writeDockTab } from "@/app/lib/dockState";
 import { firstPaintFor, foldForVisit, OPEN_HOME_EVENT, OPEN_LIVE_EVENT } from "@/app/lib/visitFold";
 import { StreamEmbedBar } from "./StreamEmbedBar";
-import { StreamPlayerArea } from "@/app/features/player";
+import { StreamPlayerArea, useCaptionsFeed, type OpenReplay, type PlaylistVideo } from "@/app/features/player";
 import { StreamMetaBar } from "./StreamMetaBar";
+import { ReplayBand } from "./ReplayBand";
+import type { PastStream } from "@/app/lib/pastStreams";
+import { useReplayPlatform } from "@/app/lib/replayState";
+import { useReplayBand, useReplaySource } from "@/app/lib/replaySettings";
+import { addressFor } from "@/app/lib/replayAddress";
+import { platformLabel } from "@/app/lib/platforms";
 import BottomDock from "./BottomDock";
 import { CaretLeft } from "@phosphor-icons/react/dist/ssr";
 import { setPlayerFolded } from "@/app/lib/playerHealth";
@@ -61,6 +62,11 @@ import { setPlayerFolded } from "@/app/lib/playerHealth";
 
 const NO_MODULES_OFF: readonly string[] = [];
 const NO_EMBEDS_OFF: readonly string[] = [];
+
+/** One of the site's own past streams as a VOD row: the list's own row, else one made from its id. */
+function streamVod(vods: readonly Vod[], streamId: string, title = ""): Vod {
+  return vods.find((v) => v.streamId === streamId) ?? { id: `stream:${streamId}`, title, duration: null, when: null, streamId };
+}
 
 export default function StreamView({
   isLive,
@@ -90,12 +96,16 @@ export default function StreamView({
   embedsOff = NO_EMBEDS_OFF,
   liveSetUp,
   kickChannel = "",
+  initialReplay = null,
 }: {
+  /** The past stream the address names (`?stream=<id>&t=…`, read on the server), or null: the
+   *  player opens on it. */
+  initialReplay?: OpenReplay | null;
   isLive: boolean;
   /** What the offline player has from the server render (a featured streamer, the playlist), or
    *  null while live or when the read failed. Seeds the status poll, so the first paint is its
-   *  first answer. */
-  initialPlayer?: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[] } | null;
+   *  first answer. `lastStream`: the site's own last stream the offline player plays as a Replay. */
+  initialPlayer?: { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos: LoopVideo[]; lastStream?: string | null } | null;
   vods?: Vod[];
   /** The Home body from the server render, or null when it was not ready in time. */
   homeInitial?: HomePayload | null;
@@ -182,45 +192,12 @@ export default function StreamView({
   // The install's own host during SSR, the live hostname after hydration.
   const embedHost = useClientValue(() => window.location.hostname, new URL(authOrigin()).hostname);
 
-  // Whether the viewer already has an active Supporter subscription — drives the
-  // Subscribe⇄Gift button swap (a subscriber gifts instead of re-subscribing).
-  const subscribed = useSubscriptionStatus(isSignedIn);
-  const router = useRouter();
-
-  // When a provider is set up the support buttons open the in-place panel scoped
-  // to a section; otherwise they fall back to the external links (env URLs).
-  // A tip opens in place with EITHER provider (PayPal/Venmo alone included). So does subscribing
-  // (k, 2026-10-21): a Stripe Supporter price or a PayPal plan; a subscriber's Gift needs Stripe's
-  // price (subscribeButton, features/support).
-  const billing = useBillingAvailability();
-  const stripeReady = billing.stripe;
-  const [guestDonate, setGuestDonate] = useState(false);
-  const subscribeBtn = subscribeButton({ billing, subscribed, outsideUrl: subscribeUrl });
-  function openSupport(section: "donation" | "subscribe", fallbackUrl: string) {
-    const inPlace = section === "donation" ? stripeReady || billing.paypalClientId !== null : subscribeBtn.inPlace;
-    if (!inPlace) { window.open(fallbackUrl, "_blank", "noopener"); return; }
-    if (!isSignedIn) {
-      // Guests can DONATE — /api/billing/donate takes a null matrix_id by
-      // design (site.donations.matrix_id is nullable); the sign-in wall here
-      // would be the only thing refusing their money. Subscribing
-      // genuinely needs an account, so it still signs in — but parks WHY, so
-      // the first signed-in UserMenu mount reopens the flow instead of
-      // dropping the user back on the home page to hunt for the button.
-      if (section === "donation") { setGuestDonate(true); return; }
-      sessionStorage.setItem("bb_pending-support", section);
-      // `push`, not a hard navigation — a signed-out viewer who clicks Support
-      // should be able to come Back to the stream rather than reload it.
-      router.push("/auth/signin");
-      return;
-    }
-    // dispatchClaimable, not a bare CustomEvent: the hub's one-host guard
-    // reads defaultPrevented, which only a cancelable event carries
-    // (useUserMenuEvents.ts).
-    dispatchClaimable("bb:open-support", { section });
-  }
+  // The one Support button (k, 2026-12-13): the Support window, signed in or a guest's (below).
+  const support = useSupportEntry({ isSignedIn, donateUrl, subscribeUrl });
 
   const rootRef = useRef<HTMLDivElement>(null);
   const videoColRef = useRef<HTMLDivElement>(null);
+  const videoPanelRef = useRef<HTMLDivElement>(null);
   const chatPanelRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowViewport();
   // Panel resize + magnetic snap state machine (extracted to its own hook).
@@ -238,11 +215,19 @@ export default function StreamView({
   // chooses). Its writer is the bottom bar's chooser; null = the featured one. Kept in this page's
   // state only: a pick that leaves the list falls back to the featured one (communityTarget).
   const [communityPick, setCommunityPick] = useState<string | null>(null);
-  // The VOD the Replay tab plays — defaults to the latest broadcast so the first
-  // pick from the dock / the mobile VODs tab has something to land on. Browsing
-  // happens outside the player; only a pick changes it. The offline default is
-  // the first registered fallback, not a VOD.
-  const [selectedVod, setSelectedVod] = useState<Vod | null>(vods[0] ?? null);
+  // The VOD the viewer PICKED (or the address names): the Replay tab plays it, and the address
+  // follows it. Browsing happens outside the player; only a pick changes it. With no pick, the
+  // Replay tab plays the site's own last stream the offline playlist starts with (`vod` below).
+  const [selectedVod, setSelectedVod] = useState<Vod | null>(() => {
+    const s = initialReplay?.stream;
+    return s ? streamVod(vods, s.streamId, s.title) : null;
+  });
+  // The site's own past stream the Replay tab plays (its recordings, chapters, the PeerTube it
+  // frames): from the server render for an address, else fetched on a pick.
+  const [replay, setReplay] = useState<OpenReplay | null>(initialReplay);
+  const wantedRef = useRef<string | null>(initialReplay?.stream.streamId ?? null);
+  // The stream whose read failed (404, network): the player says so until the next pick.
+  const [replayFailed, setReplayFailed] = useState<string | null>(null);
   // Which content fills the player slot. The source toggle is ALWAYS visible —
   // a viewer can switch to a registered fallback (or a VOD) even mid-stream.
   // "live" shows the live/community stream; the OFFLINE TAB — the first registered
@@ -252,7 +237,8 @@ export default function StreamView({
   // The shape the server paints (visitFold.firstPaintFor): the tab and fold the poll's first
   // answer and the visit rule would reach anyway, so neither moves anything after the paint.
   const communityAtLoad = !isLive && !!initialPlayer?.community;
-  const firstPaint = firstPaintFor({ live: isLive, community: communityAtLoad, playlist: (initialPlayer?.loopVideos.length ?? 0) > 0, offlineTab });
+  const replayAtLoad = !!initialReplay;
+  const firstPaint = firstPaintFor({ live: isLive, community: communityAtLoad, playlist: (initialPlayer?.loopVideos.length ?? 0) > 0, offlineTab, replay: !!initialReplay, lastStream: !!initialPlayer?.lastStream });
   const [tab, setTab] = useState<PlayerState["tab"]>(firstPaint.tab);
   // What this tab is watching, for the per-source census. Seeded empty, not
   // "none": useStreamStatusPoll's mount effect fires its first poll before
@@ -267,14 +253,21 @@ export default function StreamView({
   const sourceRef = useRef<string>("");
   // ── Live/community status poll (see useStreamStatusPoll) — also owns the
   // live/community-edge tab auto-switch. ──
-  const { live, community, communities, liveViewers, loopVideos, ytVideoId, liveness } =
+  const { live, community, communities, liveViewers, loopVideos, lastStream, ytVideoId, liveness } =
     useStreamStatusPoll(isLive, viewerCount, initialYtVideoId, setTab, sourceRef, offlineTab, initialPlayer);
+  // What the Replay tab plays: the pick, else the site's own last stream the offline playlist starts
+  // with (the poll and the first paint land on Replay for it) — the same player, band and chat tab.
+  const vod = selectedVod ?? (tab === "replay" && lastStream ? streamVod(vods, lastStream) : null);
   // The community entry on screen: the viewer's pick while it is listed, else the featured one.
   const shownCommunity = communityTarget({ community, communities }, communityPick);
   // Each platform's live state (the server render's, then the platformStates frame and the poll).
   // While a community streamer is the chat's target (the owner offline, as the send route decides),
   // the install's states say nothing about that streamer's channels: Send-to shows none unavailable.
   const platforms = usePlatformStates(initialLiveness, liveness, !(!live && shownCommunity));
+  // Live subtitles: the socket's frames into the page's store, from the first commit (the words
+  // showing are sent on connect); the CC control only where the module runs.
+  useCaptionsFeed();
+  const captionsOn = !offModules.includes("captions");
   // The Live row: the set-up sources the Stream tab leaves on, minus those whose platform is offline
   // or only scheduled (livePlatforms.ts) — no fail-open there: none left = the player's card.
   const liveOn = useMemo(
@@ -289,29 +282,26 @@ export default function StreamView({
   const liveSource = liveSourceOn(parseLiveSource(storedLive) ?? liveSourceFromLegacy(legacyEmbed, legacySpThin), liveOn);
   const { active, spThinPlayer } = legacyForLiveSource(liveSource);
 
-  // Fold: `player_mode` = "none" unmounts the player and the bottom
-  // bar and leaves the rail; any other value is a record of the last pick.
-  // Nothing stored (the server render, a fresh device) seeds from the stream
-  // state: offline paints folded from the first frame — no player embed in a
-  // stranger's HTML, no collapse animation over it.
+  // Fold (playerMode.ts): `player_mode` "folded" hides the picture and the bottom bar and keeps
+  // the player playing; "none" is off — no player at all. Any other value is a record of the last
+  // pick. Nothing stored (the server render, a fresh device) seeds from the stream state: offline
+  // paints off from the first frame — no player embed in a stranger's HTML.
   // Identical on server and client, so hydration agrees; a device that HAS a
   // stored value is handled by the visit rule below, before paint.
   const [storedModeRaw, setStoredMode] = useLocalStorageString(PLAYER_MODE_KEY);
   const storedMode = storedModeRaw ?? firstPaint.playerMode;
-  const folded = parsePlayerMode(storedMode) === "none";
-  // The fold's mount lifecycle — see app/lib/usePlayerFold.ts for why the
-  // player outlives the collapse and why the wait for `transitionend` needs a
-  // fallback. `armFold` runs BEFORE the state flip, on the way INTO a fold.
-  const { playerMounted, armFold, onRegionTransitionEnd } = usePlayerFold(folded);
+  const { folded, off: playerOff } = foldOf(parsePlayerMode(storedMode));
   // Device-health telemetry: time spent with the video panel closed.
   useEffect(() => {
     setPlayerFolded(folded);
     return () => setPlayerFolded(false);
   }, [folded]);
+  // Unfolding shows the player where it is (or starts it fresh after a close); folding keeps it
+  // playing. The folded bar's close is what stops it.
   const toggleFold = useCallback(() => {
-    if (!folded) armFold();
-    setStoredMode(folded ? modeForTab(tab) : "none");
-  }, [folded, tab, setStoredMode, armFold]);
+    setStoredMode(folded ? modeForTab(tab) : "folded");
+  }, [folded, tab, setStoredMode]);
+  const closePlayer = useCallback(() => setStoredMode("none"), [setStoredMode]);
 
   // ── One source selection (see app/lib/playerSource.ts) ──
   // The legacy triple (tab / active / spThinPlayer) is what the player area
@@ -329,8 +319,8 @@ export default function StreamView({
   // Written in an effect, not during render: assigning a ref while rendering is
   // a side effect in render, and the next poll is at most 30s away.
   useEffect(() => {
-    sourceRef.current = folded ? "none" : (currentSource ?? "none");
-  }, [folded, currentSource]);
+    sourceRef.current = playerOff ? "none" : (currentSource ?? "none");
+  }, [playerOff, currentSource]);
   const setSource = useCallback((next: PlayerSource) => {
     const st = stateForSource(next, { tab, ...legacyForLiveSource(liveSource) });
     setTab(st.tab);
@@ -402,22 +392,37 @@ export default function StreamView({
     hasPlaylist: loopVideos.length > 0,
     fallbackUp: true,
   };
-  const tones = Object.fromEntries(railModes(fallbackIds).map((m) => [m, railTone(m, railStatus)])) as Record<RailMode, RailTone>;
-  const mode = folded ? "none" : modeForTab(tab);
-  const detail = folded ? null : modeDetail(modeForTab(tab), {
+  const tones = Object.fromEntries(railModes(fallbackIds, true).map((m) => [m, railTone(m, railStatus)])) as Record<RailMode, RailTone>;
+  // Folded and playing, the rail still names what plays (its item and detail); off, nothing.
+  const mode = playerOff ? "none" : modeForTab(tab);
+  // The platform a replay actually plays from: the joined player says (it may play from another
+  // than the one chosen, where the chosen one lacks the moment); a mirror VOD is YouTube's.
+  const replayPlatform = useReplayPlatform();
+  const replaySourceLabel = tab !== "replay" ? null
+    : vod?.streamId ? (replayPlatform ? platformLabel(replayPlatform) : null)
+    : "YouTube";
+  const detail = playerOff ? null : modeDetail(modeForTab(tab), {
     liveSource, communityName: shownCommunity?.display_name ?? null, hasPlaylist: loopVideos.length > 0,
-    replay: tab === "replay",
+    replaySource: replaySourceLabel,
   });
+  const [replaySource] = useReplaySource();
+  const [bandOpen, toggleBand] = useReplayBand();
+  // The past stream on screen: its band always has the position bar to draw.
+  const replayOn = tab === "replay" && replay && vod?.streamId === replay.stream.streamId ? replay.stream : null;
+  // The playlist's video as YouTube names it (the bar under the video).
+  const [playlistVideo, setPlaylistVideo] = useState<PlaylistVideo | null>(null);
   const selectMode = useCallback((m: RailMode) => {
     if (folded) setStoredMode(m);
+    // Leaving the Replay drops the pick: a later landing on Replay plays the last stream, not it.
+    if (m !== "replay") setSelectedVod(null);
     setSource(m === "live" ? liveSource : m);
   }, [folded, liveSource, setSource, setStoredMode]);
   const selectLiveSource = useCallback((s: LiveSource) => setSource(s), [setSource]);
   // The streamer going live while folded unfolds with Live — the same edge the poll
-  // uses to move the tab (playerSource.edgeTab), read here as a transition.
+  // uses to move the tab (playerSource.edgeTab), read here as a transition. A replay is left as it is.
   const prevLiveRef = useRef(live);
   useEffect(() => {
-    if (folded && live && !prevLiveRef.current) setStoredMode(modeForTab(tab));
+    if (folded && live && !prevLiveRef.current && tab !== "replay") setStoredMode(modeForTab(tab));
     prevLiveRef.current = live;
   }, [live, folded, tab, setStoredMode]);
 
@@ -427,8 +432,8 @@ export default function StreamView({
   // time (the seeded reads above stand in for "nothing stored", so a fresh
   // device gets no writes at all). A LAYOUT effect, so a returning viewer's
   // stored shape is corrected before the first paint rather than collapsing
-  // in front of them — which is also why a fold here does not armFold: there
-  // is no transition to keep the player mounted through. The dock's open tab
+  // in front of them. A fold made here is off, never folded-and-playing
+  // (visitFold.ts). The dock's open tab
   // is written through the same localStorage store BottomDock subscribes to;
   // the phone pane is told by event because ChatSidebar owns that state.
   const [, setDockTabRaw] = useLocalStorageString("dock_tab");
@@ -447,15 +452,15 @@ export default function StreamView({
     // The chat is shown on a first visit and kept as the viewer left it; a community feed on
     // at load unfolds the video to it.
     const communityOn = communityAtLoad;
-    const v = foldForVisit({ live: isLive, community: communityOn, narrow: narrowViewportNow(), storedPlayerMode: lsGet(PLAYER_MODE_KEY) ?? storedMode, storedPanelMode: lsGet("panelMode") });
+    const v = foldForVisit({ live: isLive, community: communityOn, narrow: narrowViewportNow(), storedPlayerMode: lsGet(PLAYER_MODE_KEY) ?? storedMode, storedPanelMode: lsGet("panelMode"), replay: replayAtLoad });
     if (v.player === "fold") setStoredMode("none");
-    else if (v.player === "unfold") setStoredMode(modeForTab(isLive ? "live" : communityOn ? "community" : offlineTab));
+    else if (v.player === "unfold") setStoredMode(modeForTab(replayAtLoad ? "replay" : isLive ? "live" : communityOn ? "community" : offlineTab));
     if (v.chat !== null) applyMode(v.chat);
     if (v.openHome) {
       if (!narrowViewportNow()) setDockTabRaw(writeDockTab("home"));
       window.dispatchEvent(new Event(OPEN_HOME_EVENT));
     }
-  }, [isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, communityAtLoad]);
+  }, [isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, communityAtLoad, replayAtLoad]);
 
   // The live edge's second half: the player-unfold above already
   // exists; going live also unfolds a folded chat on desktop and moves a phone
@@ -618,17 +623,54 @@ export default function StreamView({
   // The phone is different: its compact hides the bars for real.
   const fillMode = panelMode === "theatre" || (narrow && !bars.barsInFlow);
   const barsParked = !narrow && barsHidden && panelMode !== "theatre";
+  // A past stream's band (ReplayBand) hangs under the bottom bar while that bar is in the flow:
+  // its caret only then. It stays mounted while the caret shows, so it folds both ways over a
+  // transition: the video panel's data-band and the band's measured height drive --replay-band-h
+  // (globals.css), which the band's height and the attached video's fit both read; the video gives
+  // up only what the band needs beyond the room already free under it.
+  const bandToggle = !folded && !!replayOn && !bars.overlay && !bars.bottomHidden;
+  const onBandHeight = useCallback((px: number) => {
+    videoPanelRef.current?.style.setProperty("--replay-band-content", `${px}px`);
+  }, []);
 
   // Picking a VOD from EITHER host (desktop dock, mobile chat tab) switches
   // the player to replay without unmounting it.
   // A pick from a folded player (the phone offline) pulls it
   // down: the stored mode is the record of the last pick, so writing it IS the
   // unfold — the same write toggleFold makes.
-  const pickVod = (v: Vod) => {
+  const openVod = (v: Vod) => {
+    // A pick reads its stream again, even one whose read just failed.
+    setReplayFailed(null);
     setSelectedVod(v);
     setTab("replay");
     if (folded) setStoredMode(modeForTab("replay"));
   };
+  // A row of the site's own streams plays here — a pick, or the last stream the offline playlist
+  // starts with: its recordings and chapters are fetched once the player is on (the page's frame
+  // policy already names this install's PeerTube, proxy.ts), never a page load.
+  const wantReplay = tab === "replay" && !playerOff ? vod?.streamId ?? null : null;
+  useEffect(() => {
+    wantedRef.current = wantReplay;
+    if (!wantReplay || replay?.stream.streamId === wantReplay || replayFailed === wantReplay) return;
+    void fetch(`/api/streams/${encodeURIComponent(wantReplay)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ stream: PastStream; peertube: string | null }>) : null))
+      .catch(() => null)
+      // Only the latest one lands: an earlier one answering late is dropped. A refused read (a 404,
+      // the network) is said in the player until the next pick.
+      .then((d) => {
+        if (wantedRef.current !== wantReplay) return;
+        if (d?.stream) setReplay({ stream: d.stream, startAt: null, peertube: d.peertube });
+        else setReplayFailed(wantReplay);
+      });
+  }, [wantReplay, replay, replayFailed]);
+  // The address follows a PICK (or the address the page opened on) while it plays: the main page
+  // with the stream, without it once the player leaves it (replayAddress.ts). Never a navigation.
+  // The last stream the offline playlist starts by itself leaves the address as it is.
+  const addressStream = tab === "replay" ? selectedVod?.streamId ?? null : null;
+  useEffect(() => {
+    const next = addressFor(window.location.href, addressStream);
+    if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) window.history.replaceState(null, "", next);
+  }, [addressStream]);
 
   // A fallback panel's collapse (the box fits the panel; collapsible; a drag that
   // leaves too little room snaps to the collapsed row). Persisted per device and
@@ -647,6 +689,8 @@ export default function StreamView({
   // edge; if the host publishes and the column does not ramp, it caps ~50px
   // ABOVE it — under the video. Derived from one expression so neither happens.
   const rampArmed = narrow && !barsHidden;
+  // The "Show chat" edge strip below is up (desktop, chat out of the way).
+  const chatEdge = !narrow && (panelMode === "theatre" || panelMode === "chatFolded");
 
   return (
     <PlayerFallbacksProvider value={fallbacks}>
@@ -659,7 +703,7 @@ export default function StreamView({
            display:none) so the player iframe stays mounted and audio keeps
            playing. On a phone it does not collapse at all: narrow "full" is
            neutered (the style below is `!narrow`-gated) because the drag-up
-           MEANS fold — the player unmounts and this column keeps
+           MEANS fold — the player folds and this column keeps
            its top bar. `group` powers the theatre-mode bar auto-hide. ── */}
       <div
         ref={videoColRef}
@@ -690,17 +734,23 @@ export default function StreamView({
           snapping ? "transition-[flex,width,opacity] duration-(--anim-slow) will-change-[flex,width] anim-ease" : ""
         }`}
         // Desktop only: on a phone "full" does not collapse this column —
-        // the drag-up MEANS fold, so the bar stays and the player
-        // unmounts instead of a zero-height column hiding a running player.
+        // the drag-up MEANS fold, so the bar stays and the player folds
+        // in its own region (it plays on until the folded bar's close).
         style={
           !narrow && panelMode === "full"
             ? { flex: "0 0 0px", width: 0, overflow: "hidden", opacity: 0 }
-            : undefined
+            : chatEdge
+              // The "Show chat" edge strip (below) is 1.5rem wide at the window's right edge: the
+              // column keeps that much clear, so the strip sits beside the video, never over it.
+              ? { marginRight: "max(0px, calc(1.5rem - var(--panel-gap, 12px)))" }
+              : undefined
         }
       >
         {/* Video panel — a real rounded CSS border (--frame-color/--frame-width);
             no opaque backing, so the bars read against the page/video behind. */}
         <div
+          ref={videoPanelRef}
+          data-band={bandToggle ? (bandOpen ? "open" : "folded") : undefined}
           // A folded chat leaves the video panel alone on the row exactly as
           // theatre does — no chat border, no chat width to sit against — so it
           // takes the same all-corners radius; without it the panel's right side
@@ -730,11 +780,17 @@ export default function StreamView({
               onSelectCommunityPlatform={(p) => setCommunityPlatform(p as CommunitySource["platform"])}
               folded={folded}
               onFold={toggleFold}
+              onClose={folded && !playerOff ? closePlayer : null}
               isMod={isMod}
               setShowEmbedMgr={setShowEmbedMgr}
               narrow={narrow}
               panelMode={panelMode}
               applyMode={applyMode}
+              // An embed on the Live tab, the same case StreamPlayerArea draws an embed's captions for
+              // (our own player keeps the control in its own bar).
+              captions={captionsOn && !folded && tab === "live" && live && liveOn.length > 0 && !(active === "sp" && spThinPlayer)}
+              // The past stream playing, when it keeps a transcript (PastStreamPlayer draws the window).
+              pastCaptions={captionsOn && !folded && replayOn && replayOn.transcriptLangs.length > 0 ? replayOn.transcriptLangs : null}
             />
           </ErrorBoundary>
 
@@ -743,25 +799,22 @@ export default function StreamView({
               video the largest 16:9 that fits the column minus --video-chrome,
               which is sized from the token sum rather than measured, leftover
               below); in theatre / bars-hidden it fills & centers. It is
-              NEVER squished out of 16:9 — so short/wide viewports (mobile
-              landscape, ultrawide) get clean page-coloured space instead of
-              harsh black letterbox bars, and the video is never cropped. On
+              NEVER squished out of 16:9 and never cropped: the room beside
+              or around the box is black (globals.css), never the page. On
               mobile it's a natural full-width 16:9 block and the page scrolls.
               Folded, the region between the bars collapses over a
-              transition rather than in one commit, and expands over the same
-              transition on the way back — see .player-fold-region in
-              chrome.css. The REGION is therefore never conditional: an element
-              that remounts on unfold arrives already at 1fr and has no prior
-              value to transition from, so the expand would snap. The PLAYER is
-              what comes and goes, and it outlives the collapse (usePlayerFold)
-              — a folding player keeps playing for the duration, because an
-              audible cut before the visual one is worse. */}
+              transition and expands over the same one — see .player-fold-region in
+              chrome.css. The region is never conditional (an element that
+              remounts on unfold has no prior value to transition from), and
+              neither is the player while folded: it keeps playing at zero
+              height, as the desktop Community full screen keeps it at zero
+              width, and unfolds where it is. Only off ("none": the folded
+              bar's close, a fold the site makes) removes it. */}
           <div
             className="player-fold-region"
             data-folding={folded ? "" : undefined}
-            onTransitionEnd={onRegionTransitionEnd}
           >
-            {(!folded || playerMounted) && (
+            {!playerOff && (
               <ErrorBoundary>
                 <StreamPlayerArea
                   isSignedIn={isSignedIn}
@@ -780,7 +833,7 @@ export default function StreamView({
                   communitySource={communitySource}
                   loopVideos={loopVideos}
                   embedHost={embedHost}
-                  selectedVod={selectedVod}
+                  selectedVod={vod}
                   vodStartMuted={autoMute}
                   spThinPlayer={spThinPlayer}
                   spStartMuted={startMuted}
@@ -791,6 +844,11 @@ export default function StreamView({
                   liveCard={liveCard}
                   kickChannel={kickOffered ? "" : kickChannel}
                   media={{ streamTitle, streamerName, streamerAvatar }}
+                  captions={captionsOn}
+                  replay={replay}
+                  replayFailed={!!vod?.streamId && replayFailed === vod.streamId}
+                  replaySource={replaySource}
+                  onPlaylistVideo={setPlaylistVideo}
                 />
               </ErrorBoundary>
             )}
@@ -811,16 +869,19 @@ export default function StreamView({
                 pfpFailed={pfpFailed}
                 setPfpFailed={setPfpFailed}
                 streamTitle={streamTitle}
-                selectedVod={selectedVod}
+                selectedVod={vod}
                 followerCount={followerCount}
                 liveViewers={liveViewers}
-                subscribeLabel={subscribeBtn.label}
-                openSupport={openSupport}
-                donateUrl={donateUrl}
-                // No subscription for sale (no Stripe price, no PayPal plan) and no outside link
-                // (money.subscribeUrl) = nowhere to subscribe: no button.
-                subscribeUrl={subscribeBtn.shown ? subscribeUrl : null}
+                onSupport={support.open}
+                replayStream={replayOn}
+                playlistVideo={playlistVideo}
+                band={bandToggle ? { open: bandOpen, onToggle: toggleBand } : null}
               />
+            </ErrorBoundary>
+          )}
+          {bandToggle && replayOn && (
+            <ErrorBoundary>
+              <ReplayBand stream={replayOn} narrow={narrow} open={bandOpen} onHeight={onBandHeight} />
             </ErrorBoundary>
           )}
 
@@ -841,8 +902,8 @@ export default function StreamView({
               barsOverlay={barsParked}
               vods={vods}
               homeInitial={homeInitial}
-              selectedVodId={selectedVod?.id ?? null}
-              onPickVod={pickVod}
+              selectedVodId={vod?.id ?? null}
+              onPickVod={openVod}
               isSignedIn={isSignedIn}
               userId={userId}
               live={live}
@@ -918,10 +979,11 @@ export default function StreamView({
               onToggleCompact={() => setBarsHidden((v) => !v)}
               vods={vods}
               homeInitial={homeInitial}
-              selectedVodId={selectedVod?.id ?? null}
-              onPickVod={pickVod}
+              selectedVodId={vod?.id ?? null}
+              onPickVod={openVod}
               onWatchCommunity={() => selectMode("community")}
-              communityKey={shownCommunity?.key ?? null} />
+              communityKey={shownCommunity?.key ?? null}
+              replayStream={replayOn} />
           </ErrorBoundary>
         </div>
       </div>
@@ -968,17 +1030,14 @@ export default function StreamView({
 
       {showEmbedMgr && <CommunityEmbedManager onClose={() => setShowEmbedMgr(false)} />}
 
-      {/* Guest donation: the one support flow that works
+      {/* The guest's Support window: the tip, the one support flow that works
           without an account, hosted here because the usual host (UserMenu's
-          card stack) needs a matrixId. Scoped to the donation section only.
-          Under Modal this dialog had NO visible header — `label` was
-          aria-only, and the sole in-content close affordance was the
-          terminal "done" state's button. Window's band gives it a visible
-          "Donate" title and a ✕ for the first time. */}
-      {guestDonate && (
-        <Window presentation="dialog" name="Donate" title="Donate" onClose={() => setGuestDonate(false)} width={448}>
+          card stack) needs a matrixId; the outside links; one line to sign in
+          for the rest. */}
+      {support.guestOpen && (
+        <Window presentation="dialog" name="Support" title="Support" onClose={support.closeGuest} width={448}>
           <div className="p-4">
-            <GuestSupportContent sections={["donation"]} onClose={() => setGuestDonate(false)} signedIn={false} />
+            <GuestSupportContent sections={["donation"]} onClose={support.closeGuest} signedIn={false} outside={support.outside} onSignIn={support.signIn} />
           </div>
         </Window>
       )}

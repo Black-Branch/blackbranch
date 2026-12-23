@@ -16,7 +16,7 @@ import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import {
   ChatsCircle, ClockCounterClockwise, Prohibit, SlidersHorizontal, LockKey, LinkSimple, Flag, Brain,
 } from "@phosphor-icons/react/dist/ssr";
-import { Rail, RailLayout } from "@/app/components/chrome";
+import { Notice, Rail, RailLayout } from "@/app/components/chrome";
 import { getJson } from "@/app/lib/http";
 import type { PanelPlace } from "@/app/lib/panelSearch";
 import IdentitySection from "./IdentitySection";
@@ -111,7 +111,7 @@ export default function ModPanel({ initialTarget, initialPlace, searchAdmin, onO
         <OtherPanelHits title="In the admin panel" hits={elsewhere} onOpen={(h) => { setSearch(""); onOpenAdmin(h.id); }} />
       )}
       {flash && (
-        <div role="status" className="mb-2 shrink-0 rounded-lg px-3 py-2 text-sm bg-surface-2 border border-edge text-body">{flash}</div>
+        <div className="mb-2 shrink-0 text-sm text-body"><Notice>{flash}</Notice></div>
       )}
       <RailLayout
         fill

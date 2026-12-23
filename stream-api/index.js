@@ -31,7 +31,7 @@ const { maskBlacklist, startOverrideRefresh } = require('./blacklist');
 // their config (OBS password, ElevenLabs key/voices) at module-load time.
 const economics = require('./economics');
 const obs = require('./obs');                       // OBS bridge — connects only when the `obs` module starts
-const tts = require('./tts');                       // ElevenLabs dual-voice
+const tts = require('./tts');                       // ElevenLabs speech
 const { createSupportBar } = require('./supportbar');
 const { createSponsors } = require('./sponsors');    // Fund-the-Night credit pool + clock badges (leaf)
 const { createMoney, makeRecordSupport, makeRecordUnpriced, makePersistEventCard, COIN_KINDS } = require('./money');
@@ -73,8 +73,32 @@ pool.on('error', (err) => console.error('[DB] Unexpected pool error:', err.messa
 // The webhook output (webhook-out.js, the `webhooks` module): alerts, the stream's start and end and
 // the timer's edges, sent as signed POSTs. Built here so the timer, the lifecycle and the alerts can
 // hand to it; it sends nothing until the module starts (its starter below).
+// Deliveries (deliveries.js, migration v204): every outward action's result in one table; its
+// minute sweep is the one place a failing or recovered path is pushed (notify.js).
+const deliveries = require('./deliveries').createDeliveries({ pool, notify: (...a) => require('./notify.js').notify(...a), notifyEnabled: () => require('./notify.js').enabled(), coolingDown: (k) => require('./notify.js').coolingDown(k) });
+deliveries.start();
+// The after-stream checks (stream-checks.js, migration v206): every 15 minutes while live and once
+// after the end; a failing check pushes once per stream. The site plugin adds its own checks.
+const streamChecks = require('./stream-checks').createStreamChecks({
+  pool, notify: (...a) => require('./notify.js').notify(...a), extraChecks: owner?.streamChecks || [],
+});
+streamChecks.start();
 const { createWebhookOut } = require('./webhook-out');
-const webhookOut = createWebhookOut({ pool });
+const webhookOut = createWebhookOut({ pool, recordDelivery: deliveries.record });
+// PeerTube (peertube.js, the `peertube` module): the sign-in and the sweep that places recordings on
+// each stream's timeline; nothing runs until the module starts (its starter below).
+const { createPeerTube } = require('./peertube');
+const peertube = createPeerTube({ pool });
+// The stream clock (stream-clock.js): the stream signal from the encoder (obs.js), and the sweep that
+// keeps each platform's reported start and end of its recordings. Every install runs it; it starts
+// with the settings layer's first load (below).
+const { createStreamClock } = require('./stream-clock');
+const streamClock = createStreamClock({ pool });
+obs.onStreamState((s) => (s.active ? streamClock.encoderStarted(s.at) : streamClock.encoderStopped(s.at)));
+// The hearing (recording-hearing.js, with the captions module): a PeerTube recording placed on the
+// clock by its own sound laid over the stream's sound print; ffmpeg is looked for once, here.
+const { createRecordingHearing } = require('./recording-hearing');
+const hearing = createRecordingHearing({ pool, peertube });
 // The boot-time first reads (content, timer → sponsors, support bar, poll), each already caught.
 // Held so the drain can let them finish before ending the pool: without that, a stop in the first second
 // prints "[sponsors] init failed: Cannot use a pool after calling end on the pool".
@@ -84,6 +108,21 @@ const bootLoads = [];
 const app    = express();
 app.disable('x-powered-by');
 const server = http.createServer(app);
+// The drain's first step (keepalive-drain.js): the voice queue stops and plays its kept paid lines
+// while the listener is still open, then the listener closes and every answer is `Connection: close`.
+const beginDrain = require('./keepalive-drain').drainStart(server, tts);
+// Live subtitles (captions.js, the `captions` module): its route reads its own body, at most 64 KB,
+// before the app's parser below. Answers 404 past the parser while the module is off.
+const { createCaptions, captionsBodyLimit } = require('./captions');
+app.use('/captions/events', captionsBodyLimit);
+// After-stream subtitles (recording-subtitles.js, with the captions module): the transcriber's token
+// first, then its own body of at most 8 MB.
+const { createRecordingSubtitles, subtitlesBodyLimit } = require('./recording-subtitles');
+app.use('/recordings/subtitles', subtitlesBodyLimit((req, res, next) => captions.requireCaptionsToken(req, res, next)));
+// A stream's sound print (recording-print.js, with the captions module): the same token first, then
+// its own body of at most 16 MiB.
+const { createRecordingPrint, printBodyLimit } = require('./recording-print');
+app.use('/recordings/print', printBodyLimit((req, res, next) => captions.requireCaptionsToken(req, res, next)));
 // Capture the raw body (for the Patreon webhook's HMAC). Harmless for the
 // internal JSON routes.
 app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
@@ -94,6 +133,9 @@ app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
 // CORS preflight — with no global parser those bodies never parse. (app.use is invisible to routeSurface.js, so the frozen route table
 // is unchanged; inline middleware on the route itself WOULD change it.)
 app.use('/webhook/kofi', express.urlencoded({ extended: false }));
+// Express 5 leaves req.body undefined when no parser ran (a GET, no body, another content type);
+// Express 4 gave {}. The handlers read req.body as an object, so keep the empty object they expect.
+app.use((req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
 
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -138,8 +180,7 @@ const { wss, msgBuffer, broadcast, broadcastAlert, sendInternal, bufferPush, buf
   // on purpose: `timer` and `sponsors` are constructed below; a connection
   // before then hits the TDZ and ws-hub skips that frame (try/catch).
   connectFrames: [
-    // null while the timer holds its outputs for the start-up check (timer.js connectFrame).
-    () => timer.connectFrame(),
+    () => timer.snapshot(),
     () => sponsors.currentFrame(),
     // The streamer's highlighted message (chat-mod.js /chat/spotlight) — in memory, so a
     // reloaded OBS source or a late-opening tab must be told on connect.
@@ -147,8 +188,30 @@ const { wss, msgBuffer, broadcast, broadcastAlert, sendInternal, bufferPush, buf
     // Each platform's public live state (platform-states.js), so a page that opens mid-stream knows
     // which platforms are live before the poller's next tick.
     () => platformStates.frame(),
+    // The subtitles' current words (captions.js); null while nothing is showing.
+    () => captions.connectFrame(),
   ],
 });
+// Live subtitles (captions.js): nothing is kept but the words showing now, in memory; it receives
+// nothing until the module starts (its starter below).
+// Its translation prompt is the install's own (content, built below; read at call time) or the slot's default.
+// Finished lines are kept while live (stream.live_lines) and sent to the internal sockets only.
+// A chat message the streamer reads aloud (read-aloud.js) becomes the highlight as his click would
+// (chat-mod.js autoSpotlight; `chatMod` is built below and called only once a POST arrives).
+const captions = createCaptions({
+  broadcast, sendInternal, pool, prompt: () => content.get('prompt.captions.translate'),
+  messages: () => msgBuffer, onRecognised: (platform, messageId) => chatMod.autoSpotlight({ platform, messageId }),
+});
+// A stream's whole transcript, once after it: a subtitle track on each of its recordings; an English
+// one is first made a reading text and translated (after-stream-text.js), on the install's own
+// prompts (content, read at call time) or the slots' defaults.
+const recordingSubtitles = createRecordingSubtitles({
+  pool, peertube, recordDelivery: deliveries.record,
+  readingPrompt: () => content.get('prompt.captions.reading'), translatePrompt: () => content.get('prompt.captions.translate'),
+});
+// A stream's sound print, kept for placing its recordings by their sound (`onKept`: what runs once one
+// is kept).
+const recordingPrint = createRecordingPrint({ pool, onKept: (id) => hearing.hearStream(id) });
 // The rig page's socket (rig.js, part of the obs module): its own path on the same port. Its key is
 // derived from this process's secret; it answers 404 until the obs module starts.
 const { rig } = require('./rig');
@@ -191,11 +254,20 @@ bootLoads.push(content.load().catch((e) => console.warn(`[content] first load fa
 // `memory` is built further down; the stats hook is late-bound and runs only on a /ai/routes read.
 // Held in bootLoads: it writes the plugin slots, so a stop in the first second must wait for it.
 bootLoads.push(instanceConfig.ready.then(() => ai.start({ pool, memoryStats: () => memory.stats() })).catch((e) => console.warn(`[ai] start failed: ${e.message}`)));
+// The old price env names are no longer read: one line when one is still set and the table is not.
+instanceConfig.loaded.then(() => {
+  const line = require('./economics').legacyCountsAsEnvWarning(process.env, instanceConfig.get('money.countsAs'));
+  if (line) console.warn(line);
+}).catch(() => {});
+// The stream clock's sweep reads the YouTube and Twitch keys from the settings layer: after its first load.
+instanceConfig.ready.then(() => { if (!shuttingDown) streamClock.start(); }).catch(() => {});
 
 // Per-platform liveness (platform-states.js): stream-ingest's poller posts every platform's state
 // each tick; the public cut of it rides /stream/current (`liveness`) and the platformStates frame.
 const { createPlatformStates } = require('./platform-states');
-const platformStates = createPlatformStates({ broadcast });
+// Each report also feeds the platform-offline watcher (platform-offline.js), built below once the
+// lifecycle exists; a report only arrives after boot, so the late binding is always set by then.
+const platformStates = createPlatformStates({ broadcast, onReport: (...a) => platformOffline.observe(...a) });
 platformStates.registerRoutes(app, { requireInternal, wrap });
 
 const { createLifecycle } = require('./lifecycle');
@@ -212,8 +284,10 @@ const lifecycle = createLifecycle({
   // The go-live event (go-live.js) is recorded here too: one row per stream, never per session.
   onStreamStart: (streamId) => {
     webhookOut.emit('stream.start', { streamId: streamId || null });
+    captions.resetSpend(); // the subtitle translation's cap counts per stream
     return Promise.all([
       goLive.record(streamId),
+      streamClock.sessionStarted(streamId), // an encoder start just before the row counts for it
       Promise.resolve(sponsors.reset()).catch((e) => console.warn('[sponsors] reset on stream start:', e.message)),
     ]);
   },
@@ -221,10 +295,15 @@ const lifecycle = createLifecycle({
   // stream); no plugin = nothing to do.
   onStreamEnd: (streamId) => {
     webhookOut.emit('stream.end', { streamId: streamId || null });
+    peertube.streamEnded(); // nothing while the module is off
+    streamClock.streamEnded(); // the recordings' reported times
     return owner?.onStreamEnd?.();
   },
 });
 const { liveState } = lifecycle;
+const platformOffline = require('./platform-offline').createPlatformOffline({
+  notify: (...a) => require('./notify.js').notify(...a), openStreamId: lifecycle.openStreamId,
+});
 lifecycle.registerLifecycleRoutes(app, { requireInternal, wrap });
 
 // ── Money plumbing (money.js): the ledger writer + card persistence, created
@@ -261,9 +340,6 @@ const timerReady = timer.init().catch((e) => {
   require('./notify.js').notify('timer.init-failed', 'Timer start-up failed',
     'timer.init() threw after the row was read: check the clock in the Mod Panel', { critical: true });
 });
-timer.wireScenePause(); // the marathon pauses on the pause scene (timer.pauseScene); a night ignores scenes
-timer.startHeartbeat();  // periodic resync of (re)connecting overlays + DB freshness
-timer.startEdges();      // timer.low / timer.recovered / timer.zero to the webhook output, once per crossing
 
 // ── Night liveness (night-liveness.js): a sustained outage during an active
 // night must FREEZE it — timer.pauseRetroactive() — rather than let the
@@ -274,7 +350,7 @@ timer.startEdges();      // timer.low / timer.recovered / timer.zero to the webh
 // life for the most recent session — the latest viewer-snapshot heartbeat, or
 // (only when NO snapshot exists at all) the session's ended_at, or null for a
 // cold start with no session at all.
-const { createNightLiveness, proofReader } = require('./night-liveness');
+const { createNightLiveness } = require('./night-liveness');
 const nightLiveness = createNightLiveness({
   timer,
   getLive: async () => {
@@ -306,15 +382,16 @@ const nightLiveness = createNightLiveness({
     const lastLive = r.rows[0]?.last_live;
     return { live: false, lastLiveMs: lastLive ? new Date(lastLive).getTime() : null };
   },
-  // The last proof of life this service recorded inside the night, before it loaded the clock
-  // (night-liveness.js "Across a restart": no snapshot is written while stream-api is down).
-  lastProofBefore: proofReader(pool),
 });
-nightLiveness.start();
-// The time a running night counted while stream-api was down is checked against the proof the
-// stream was on the air as soon as the clock is loaded, not at the watchdog's first poll 30 s later.
-const clockReady = timerReady.then(() => nightLiveness.settleDowntime())
-  .catch((e) => console.warn('[night-liveness] settle:', e.message));
+// Nothing touches the clock before its load: the scene sync, the heartbeat, the edges and the
+// watchdog start once timer.init() has resolved.
+timerReady.then(() => {
+  if (shuttingDown) return;
+  timer.wireScenePause(); // the marathon pauses on the pause scene (timer.pauseScene); a night ignores scenes
+  timer.startHeartbeat();  // periodic resync of (re)connecting overlays + the failed-save retry
+  timer.startEdges();      // timer.low / timer.recovered / timer.zero to the webhook output, once per crossing
+  nightLiveness.start();
+});
 
 // Fund-the-Night: sponsor credit pool + clock badges (sponsors.js). Depends
 // only on `timer` (already constructed above) + its own DB reads; it hears
@@ -328,8 +405,7 @@ const sponsors = createSponsors({
 // usdPerHour) and through `stream.timer_state` — and until timer.init()
 // resolves, the timer is still holding its coded DEFAULTS, so a race here
 // prices an active night's whole cohort against a night that isn't loaded yet.
-// After the downtime settle too (clockReady), so the replay reads the ember it will run on.
-bootLoads.push(clockReady
+bootLoads.push(timerReady
   .then(() => sponsors.init())
   .catch((e) => console.warn('[sponsors] init:', e.message)));
 sponsors.startHeartbeat();
@@ -356,6 +432,7 @@ const moneyHold = require('./money-hold').createMoneyHold();
 
 const alert = createAlert({
   holding: moneyHold.holding,
+  settingsLoaded: instanceConfig.loaded, // subs and memberships are priced from a setting
   broadcast, bufferPush, supportBar, obs,
   // The on-stream alert goes to the alert overlay even when it fires before the overlay is back
   // (after a restart, or as the front door opens after an update): ws-hub.js broadcastAlert.
@@ -373,8 +450,12 @@ const alert = createAlert({
   timerLocked: () => { const s = timer.snapshot(); return s.locked && !s.night.active; },
 });
 
+// A paid read-aloud answered spoken, or a paid sound clip accepted, that then does not play: web gives
+// its coins back.
+const refundUnplayed = require('./refund-unplayed').createRefundUnplayed({ record: deliveries.record });
+tts.setRefundUnplayed(refundUnplayed);
 // Coin-store sound alerts (SOUNDS_ENABLED-gated; empty manifest = disabled).
-const sounds = createSounds();
+const sounds = createSounds({ refund: refundUnplayed });
 
 // Cross-platform polls (poll.js): web card taps + platform
 // number-votes tally into one poll; card + updates ride the public WS.
@@ -468,6 +549,8 @@ require('./overlays').registerOverlayRoutes(app);
 //    stream-ingest escalates through here rather than carrying a second
 //    credential and a second, unbatchable rate limiter.
 require('./notify.js').registerNotifyRoutes(app, { requireInternal, wrap });
+// stream-ingest's delivery results (deliveries.js): it has no database of its own.
+deliveries.registerRoutes(app, { requireInternal, wrap });
 
 // ── The site plugin's bot config surface (botRoutes.config): output mode + scene
 //    auto-switch, runtime active gate, tool toggles, exemplars, Dials tuning, emote legend,
@@ -506,7 +589,7 @@ require('./push-keys').startPushKeys({ config: instanceConfig });
 
 // The stream-side half of self-serve "Delete my account" (account-erase.js): AI memory, linked
 // platform lines, support-event names, the site link. web runs the site half.
-require('./account-erase').createAccountErase({ pool, memory, identity, sponsors, msgBuffer, broadcast, redactBuffered }).registerAccountEraseRoutes(app, { requireSecret, wrap });
+require('./account-erase').createAccountErase({ pool, memory, identity, sponsors, polls: pollEngine, msgBuffer, broadcast, redactBuffered, touchBuffered }).registerAccountEraseRoutes(app, { requireSecret, wrap });
 
 // ── The site plugin's bot data surface (botRoutes.data): stream-state, retrieval
 //    + search/lookup/top tools, impressions, narrative memory, response log, brain trace
@@ -530,6 +613,8 @@ const modules = createModules({
     // The rig page (rig.js) is part of the obs module: its socket and routes exist only while it is on.
     obs: ({ router }) => {
       obs.start();
+      // One picture of the program scene for the install's own processes (internal only).
+      obs.registerPictureRoutes(router, { requireInternal, wrap });
       rig.registerRigRoutes(router, {
         requireSecret, wrap,
         speakTest: (clip) => tts.speakTest(clip),
@@ -541,6 +626,24 @@ const modules = createModules({
     webhooks: ({ router }) => {
       bootLoads.push(webhookOut.start());
       webhookOut.registerRoutes(router, { requireSecret, wrap });
+    },
+    // Live subtitles: the transcriber's route, with its own token (CAPTIONS_INGEST_TOKEN); web's
+    // language picks and the Admin Panel's translation figure, with the secret.
+    captions: ({ router }) => {
+      captions.start();
+      captions.registerRoutes(router, { wrap, requireSecret, requireInternal });
+      recordingSubtitles.registerRoutes(router, { wrap, requireCaptionsToken: captions.requireCaptionsToken });
+      recordingPrint.registerRoutes(router, { wrap, requireCaptionsToken: captions.requireCaptionsToken });
+      hearing.registerRoutes(router, { wrap, requireSecret });
+      // A recording the clock places anew (or finds later) gets its track from the kept transcript.
+      streamClock.onSwept((o) => recordingSubtitles.retime(o));
+      // Then the PeerTube pieces still to hear; one placed now is retimed at the next sweep.
+      streamClock.onSwept(() => hearing.sweep());
+    },
+    // PeerTube: the sweep every 10 minutes while not live; connect, disconnect and status for web.
+    peertube: ({ router }) => {
+      peertube.start();
+      peertube.registerRoutes(router, { requireSecret, wrap });
     },
   },
   // The site plugin's modules; absent in the public build = not installed.
@@ -615,8 +718,20 @@ async function shutdown(signal) {
   if (forced.unref) forced.unref();
 
   try {
-    // Stop accepting new connections, so nothing new enters while we drain.
-    const closed = new Promise((resolve) => server.close(resolve));
+    // The voice queue first: a bot /speak with `wait` is an ACTIVE request that waits on the whole
+    // queue, so it would hold server.close() to the backstop. stop() drops what has not started and
+    // answers every waiter at once (a paid read-aloud still being made: not spoken), and resolves
+    // once those answers are written, so the idle sweep below closes their sockets (the same order
+    // trap the relay note below describes).
+    // Then a paid read-aloud whose audio was made (its buyer was told it was spoken) plays, with the
+    // listener still OPEN: the rig page fetches its clip from this server, and a money event arriving
+    // meanwhile must still land. Bounded inside the grace (tts.js PAID_DRAIN_MS); one that does not
+    // fit is logged by its spend.
+    // Then the listener closes (nothing new enters while we drain), and a keep-alive socket busy now,
+    // or reused by its client from here on (stream-ingest posts every few seconds), is ended after
+    // its answer instead of being served on: the cause of the forced drains of 2026-12-13 and
+    // 2026-12-17 ("1 connection(s) still open, ws=0").
+    const { closed } = await beginDrain();
 
     // Two classes of connection would otherwise keep server.close() pending
     // forever, since it waits for every open socket:
@@ -651,6 +766,7 @@ async function shutdown(signal) {
     wss.close();
     rig.stop();              // the rig pages' sockets are long-lived too; they reconnect by themselves
     platformStates.stop();   // its 30 s silence timer (unref'd, so it never held the exit — tidy, not load-bearing)
+    captions.stop();         // its silence and log timers (unref'd)
     nightLiveness.stop();    // no watchdog pause in the middle of the drain; the next process's watchdog takes over
     server.closeIdleConnections();
 
@@ -665,19 +781,31 @@ async function shutdown(signal) {
     // printed "[aggregates] refresh failed: Cannot use a pool after calling end on the pool".
     await stopAggregates();
     await banHold.stop();   // its minute rebuild reads the pool too
+    await deliveries.stop(); // the same for the deliveries' alarm sweep
+    await streamChecks.stop(); // and the after-stream checks' tick
     await Promise.allSettled(bootLoads);
     await ai.stop();        // the last minute of AI usage counts, flushed while the pool is open
     await webhookOut.stop(); // no delivery starts now; a running one's queries finish (bounded)
+    const peertubeStopped = peertube.stop(); // no sweep starts now; awaited after the bans' flush below
+    const hearingStopped = hearing.stop(); // its ffmpeg killed, so the clock's sweep that waits on it ends
+    const clockStopped = streamClock.stop(); // the same for the stream clock's sweep and its stamps
 
-    // The night clock, saved as the process stops: the next process counts from this save, so a
-    // deploy restart moves a running night's end by nothing. LAST, because everything above can
-    // still move the clock (a money route in flight, a kept money line, the boot loads).
+    // The clock's save in flight lands (and a failed one is written once more) while the pool is
+    // open. LAST, because everything above can still move the clock (a money route in flight, a kept
+    // money line, the boot loads).
     await timer.stop();
 
     // A ban, timeout or unban a platform reported in the last 20 s waits in memory before it is
     // recorded (chat-mod.js): written now, while the pool is open, so a deploy restart never drops
     // it. No request can add one now (the server is closed). Bounded by the grace above.
     await chatMod.flushPlatformEvents();
+
+    // A PeerTube token refresh in flight writes the rotated token while the pool is open; its sweep
+    // stopped at its next request (peertube.stop, called above). After the
+    // clock and the bans, so a slow PeerTube never delays those past the grace.
+    await peertubeStopped;
+    await clockStopped;
+    await hearingStopped;
 
     // No new queries can arrive now. end() waits for checked-out clients, which
     // is what lets an in-flight merge transaction reach its COMMIT.

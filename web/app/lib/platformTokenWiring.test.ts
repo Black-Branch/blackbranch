@@ -34,29 +34,32 @@ test("every getAccessToken call names the account; the account is a required par
   }
   // The scan read the callers it exists for (a zero-iteration loop asserts nothing).
   // (platformMod/shared.ts hands getAccessToken to the picker uncalled; pinned in the last test.)
-  assert.deepEqual([...callers.keys()].sort(), ["lib/platformChat.ts", "lib/streamInfoServer.ts", "lib/userEmotesServer.ts"]);
-  assert.equal(callers.get("lib/platformChat.ts"), 3);
+  assert.deepEqual([...callers.keys()].sort(), ["lib/platformChat.ts", "lib/streamInfoServer.ts", "lib/twitchSend.ts", "lib/userEmotesServer.ts"]);
+  assert.equal(callers.get("lib/platformChat.ts"), 2);
+  assert.equal(callers.get("lib/twitchSend.ts"), 1);
   const tokens = read("lib/platformTokens.ts");
   assert.match(tokens, /export function getAccessToken\(matrixId: string, platform: string, accountId: string\): Promise<string \| null>/);
   assert.match(tokens, /AND provider_account_id = \$3\s*LIMIT 1`,\s*\[matrixId, platform, accountId\]/);
 });
 
 test("no caller picks 'the' link with an unordered LIMIT 1 of its own", () => {
-  for (const rel of ["lib/platformChat.ts", "lib/userEmotesServer.ts", "lib/platformMod/shared.ts"]) {
+  for (const rel of ["lib/platformChat.ts", "lib/twitchSend.ts", "lib/userEmotesServer.ts", "lib/platformMod/shared.ts"]) {
     const src = read(rel);
     assert.doesNotMatch(src, /FROM site\.accounts(?:(?!ORDER BY)[^`])*LIMIT 1/, `${rel} reads site.accounts with an unordered LIMIT 1`);
   }
   const chat = read("lib/platformChat.ts");
-  // Twitch's sender_id and the token come from the same link.
-  assert.match(chat, /const \[acct\] = await linkedAccounts\(matrixId, "twitch"\);\s*if \(!acct\) return \{ ok: false, error: "not_linked" \};\s*const token = await getAccessToken\(matrixId, "twitch", acct\.accountId\);/);
-  assert.match(chat, /sender_id: acct\.accountId,/);
+  // Twitch's sender_id and the token come from the same link (twitchSend.ts builds the request).
+  const twitch = read("lib/twitchSend.ts");
+  assert.match(twitch, /const \[acct\] = await linkedAccounts\(matrixId, "twitch"\);\s*if \(!acct\) return \{ ok: false, error: "not_linked" \};\s*const token = await getAccessToken\(matrixId, "twitch", acct\.accountId\);/);
+  assert.match(twitch, /sender_id: acct\.accountId,/);
+  assert.match(twitch, /if \(o\.clientMsgId\) keep\(o\.matrixId, o\.clientMsgId, handOff\);\s*return handOff;\s*\}\s*$/, "vacuity: twitchSend.ts read to its end");
   assert.match(chat, /kickStandingOf\(channel, matrixId, acct\.accountId\)/, "a refusal is explained for the account that sent");
   assert.match(chat, /const token = await getAccessToken\(matrixId, "kick", acct\.accountId\);/);
   assert.match(chat, /const token = await getAccessToken\(matrixId, "youtube", acct\.accountId\);/);
   const emotes = read("lib/userEmotesServer.ts");
   assert.match(emotes, /const token = await getAccessToken\(matrixId, "twitch", userId\);/);
   // Vacuity anchors on each file's END: the negative scans above read whole files.
-  assert.match(chat, /return null;\s*\}\s*$/);
+  assert.match(chat, /default: {12}return Promise\.resolve\(\{ ok: false, error: "unsupported_platform" \}\);\s*\}\s*\}\s*$/);
   assert.match(emotes, /await refreshFromHelix\(matrixId, acct\.accountId\);\s*\}\s*$/);
 });
 

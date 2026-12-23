@@ -22,7 +22,7 @@ This step fills:
 
 ## 2. Your Twitch app (optional)
 
-Needed for viewers to link their Twitch account, for moderation from the site and for live status. Turn on two-factor sign-in on the Twitch account first (Settings → Security). Then Twitch Developers → Your Console → Applications → Register: any unique name, the redirect URL below, category Website Integration. Copy the client id; New Secret gives the secret. Check fetches an app token and finds the channel. The channel's numeric id is found and saved for you. Signing the bot account in from this page comes in a later release.
+Needed for viewers to link their Twitch account, for moderation from the site and for live status. Turn on two-factor sign-in on the Twitch account first (Settings → Security). Then Twitch Developers → Your Console → Applications → Register: any unique name, the redirect URL below, category Website Integration. Copy the client id; New Secret gives the secret. Check fetches an app token and finds the channel. The channel's numeric id is found and saved for you. For a Twitch subscription to count as a tier here (Admin Panel → Payments → Tiers), the streamer's own Twitch link carries the permission channel:read:subscriptions; a link made before it was asked for is reconnected there. The bot's own Twitch account connects with this app too: Admin Panel → Platforms → Twitch, row Bot account.
 
 Links:
 

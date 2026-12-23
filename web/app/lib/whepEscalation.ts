@@ -110,6 +110,54 @@ export function offerChoicesWhileReconnecting(retryCount: number): boolean {
   return retryCount >= MAX_RECONNECTS;
 }
 
+// ── Connections that play and then fail, again and again (2026-12-16) ────────
+// On the 2026-12-12 stream one Windows Firefox viewer's connection played and then
+// ended `failed` 56 to 61 s after it began, twenty times in twenty minutes, with no
+// packet lost; the viewer moved to Twitch by hand. A session that has played keeps
+// retrying low latency (above), which on that network meant a picture that stopped
+// every minute. So a run of SHORT_LIVED_LIMIT connections in a row, each ending
+// within SHORT_LIVED_MS of connecting, moves the player to Compatibility mode by
+// itself, for this tab only, exactly like the first-connect move (playerTransport.ts):
+// never stored as the viewer's choice. A connection that lasted longer ends the run.
+
+/** A connection that ends sooner than this after connecting counts toward the run. */
+const SHORT_LIVED_MS = 90_000;
+/** This many short-lived connections in a row moves the player. */
+const SHORT_LIVED_LIMIT = 3;
+
+/** The run after a connection that played for `connectedForMs` has ended. */
+export function shortLivedRun(prev: number, connectedForMs: number): number {
+  return connectedForMs < SHORT_LIVED_MS ? prev + 1 : 0;
+}
+
+/**
+ * The whole rule, judged once when a connection that played has ended: the run after it, and
+ * what the player does now: "move" to Compatibility mode, "offer" the reconnect screen's escapes
+ * (Compatibility mode, the embed) while it keeps trying, or "none".
+ *  · On a hidden page (a phone in a pocket) a drop is not the network's verdict: only a connection
+ *    that held ends the run, a short one counts for nothing, and nothing moves or is offered.
+ *  · A transport the viewer chose is kept: at the run's limit they are offered the escapes instead
+ *    (2026-12-19: thirteen short endings in a row and nothing moved). A mount moves by itself at
+ *    most once.
+ *  · Nothing about the picture: the connections this rule exists for are declared `failed` while
+ *    frames still arrive (2026-12-17: seventeen ended 57–61 s in, 3,526 frames in 60.6 s, none
+ *    lost), and by the time a reconnect is scheduled the connection is being replaced anyway.
+ */
+export function shortLivedVerdict(input: {
+  prevRun: number;
+  connectedForMs: number;
+  hidden: boolean;
+  chosenTransport: boolean;
+  alreadyMoved: boolean;
+}): { run: number; action: "move" | "offer" | "none" } {
+  const { prevRun, connectedForMs, hidden, chosenTransport, alreadyMoved } = input;
+  const run = shortLivedRun(prevRun, connectedForMs);
+  if (hidden) return { run: run === 0 ? 0 : prevRun, action: "none" };
+  if (run < SHORT_LIVED_LIMIT) return { run, action: "none" };
+  if (chosenTransport) return { run, action: "offer" };
+  return { run, action: alreadyMoved ? "none" : "move" };
+}
+
 // ── The connect watchdog ─────────────────────────────────────────────────────
 // One attempt has three phases before it plays: gathering our own ICE
 // candidates ("ice", capped by the player's waitForIce), the WHEP exchange

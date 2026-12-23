@@ -14,11 +14,15 @@
 // single-process assumption this map rests on.
 import pool from "@/lib/db";
 import {
-  countSources, createFlushGate, hasFreshEntry, parseCensusSource, parseTabId, recordSample, type CensusMap,
+  countSources, createFlushGate, hasFreshEntry, parseCensusSource, parseTabId, recordSample, SAMPLE_TTL_MS, type CensusMap,
 } from "@/app/lib/sourceCensus";
+import { delayLines, parseDelay } from "@/app/lib/delayCensus";
 
 const census: CensusMap = new Map();
 const flushGate = createFlushGate();
+// The delay lines' own minute: apart from the row's gate, so an INSERT that never settles (see
+// below) does not silence the journal too.
+const delayGate = createFlushGate();
 
 /** Record one poll and, at most once a minute, write the rolling count down. */
 export async function recordAndMaybeFlush(params: URLSearchParams, now: number = Date.now()): Promise<void> {
@@ -28,7 +32,16 @@ export async function recordAndMaybeFlush(params: URLSearchParams, now: number =
   // first poll of a page load (which has nothing honest to report yet — see
   // useStreamStatusPoll's empty-ref case) all fail this check the same way:
   // simply not voting. It must still get its status.
-  if (source && tab) recordSample(census, tab, source, now);
+  if (source && tab) recordSample(census, tab, source, now, parseDelay(source, params));
+  // Each viewer's delay behind live, one journal line per source, mode and method a minute
+  // (app/lib/delayCensus.ts). Synchronous: nothing to wait on, nothing written but the log.
+  if (delayGate.beginIfDue(now)) {
+    try {
+      for (const line of delayLines(census, now, SAMPLE_TTL_MS)) console.log(line);
+    } finally {
+      delayGate.finish();
+    }
+  }
   // Nobody watching means no row, which is the correct amount of data about
   // nobody (see this module's header, sourceCensus.ts's header, and
   // migrate-v117.sql). Checked BEFORE the flush gate, and the gate is left

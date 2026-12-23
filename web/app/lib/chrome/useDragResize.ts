@@ -61,7 +61,8 @@ export function useDragResize(
       e.preventDefault();
       e.stopPropagation();
       const el = e.currentTarget as HTMLElement;
-      el.setPointerCapture(e.pointerId);
+      // Capture first: no capture, no drag (nothing would end it).
+      try { el.setPointerCapture(e.pointerId); } catch { return; }
       let start = box;
       // First corner resize of an auto-height box: adopt the RENDERED height as
       // the gesture baseline, so the resize starts from what the user sees
@@ -130,6 +131,9 @@ export function useDragResize(
     if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId);
     gesture.current = null;
   }, []);
+  // A capture taken away mid-drag ends it where it is, like a cancel (useDivider does the same);
+  // after a pointerup it finds nothing to end.
+  const onLostPointerCapture = useCallback(() => { gesture.current = null; }, []);
 
   /** Handlers for the drag bar. */
   const dragHandleProps = {
@@ -137,6 +141,7 @@ export function useDragResize(
     onPointerMove,
     onPointerUp,
     onPointerCancel: onPointerUp,
+    onLostPointerCapture,
   };
 
   /** Handlers for one resize corner. */
@@ -145,6 +150,7 @@ export function useDragResize(
     onPointerMove,
     onPointerUp,
     onPointerCancel: onPointerUp,
+    onLostPointerCapture,
   });
 
   return {

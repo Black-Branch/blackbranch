@@ -60,11 +60,13 @@ const greenSite = () => ({
     // The lockdown last closed sign-up an hour before these facts; the host rendered it a minute later.
     lockdown: { managed: "bundle", registration: "closed", closedByLockdown: true, lastWrite: "2026-10-09T23:00:00Z", render: { ok: true, at: "2026-10-09T23:01:00Z" } } },
   secrets: { missing: [], token: "ok", stored: { total: 2, unreadable: 0 } },
-  modules: [{ id: "obs", on: true, servesMedia: false, tests: [{ step: "websocket", ok: true, detail: "accepted" }] }],
+  modules: [{ id: "obs", on: true, servesMedia: false, tests: [{ step: "websocket", ok: true, detail: "accepted" }] },
+    { id: "captions", on: true, servesMedia: false, tests: [] }, { id: "peertube", on: true, servesMedia: false, tests: [] }],
   skipped: [],
   heldOn: [],
   payments: { stripe: { on: true, test: { ok: true, code: "accepted", detail: "accepted" } }, paypal: { on: true, test: { ok: true, code: "accepted", detail: "accepted (live)" } }, giftRefunds: { partial: 0 } },
   platforms: [{ id: "twitch", label: "Twitch", set: true, ok: true, detail: "accepted — channel found, id 123" }, { id: "kick", label: "Kick", set: false, ok: null, detail: "" }],
+  twitchBot: { app: true, state: "connected", name: "caseybot" },
   platform: { legacyId: "unset", olderAccounts: false },
   services: { api: { reachable: true, loaded: true }, ingest: { reportedMinutesAgo: 2, loaded: true },
     platforms: [{ id: "twitch", label: "Twitch", set: true, connected: null, lastMessageMinutes: 30 }, { id: "kick", label: "Kick", set: false, connected: null, lastMessageMinutes: null }] },
@@ -74,6 +76,28 @@ const greenSite = () => ({
   push: { on: true, keySet: true, keyError: null, keyId: "abcd1234", devices: 3, last: { status: "sent", error: null, at: "2026-11-09T12:00:00Z" } },
   // Deleted accounts whose Matrix erase has not landed yet (counts and fixed codes only).
   deletions: { matrixPending: 0, codes: [] },
+  // Each outward path's last 24 hours (the Deliveries section): counts, alarmed minutes, last code.
+  deliveries: [
+    { path: "chat-copy/kick", ok: 0, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+    { path: "chat-copy/twitch", ok: 40, refused: 2, unexplained: 1, alarmedMinutes: null, lastCode: "unavailable" },
+    { path: "automod/twitch", ok: 1, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+    { path: "mod/twitch", ok: 3, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+    { path: "token/patreon", ok: 24, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+    { path: "stream-info/youtube", ok: 1, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+    { path: "caption-upload/peertube", ok: 2, refused: 0, unexplained: 0, alarmedMinutes: null, lastCode: null },
+  ],
+  // The newest stream's after-stream checks (the Last stream section): minutes and counts only.
+  lastStream: { stream: true, startedMinutes: 300, endedMinutes: 60, ranMinutes: 54, final: true, results: [
+    { name: "unpriced-support", sentence: "Payments the ledger could not price", n: 0 },
+    { name: "reader-gaps", sentence: "Stretches a chat reader went without its connection while live", n: 0 },
+  ] },
+  // Past-stream recordings the stream clock marked unsure (counts and stream dates only).
+  recordings: { unsure: 0, dates: [], unchecked: 0 },
+  // The hearing: stream-api found ffmpeg; both PeerTube recordings of the printed streams placed by sound.
+  heard: { ffmpeg: true, recordings: { placed: 2, of: 2 } },
+  // The transcriber: its token set; posting every few seconds from the last stream's start (300 min
+  // ago) until 5 min after its end (60 min ago), as one left running after the stream does.
+  captions: { token: true, heardFromMinutes: 300, heardMinutes: 55, upMinutes: 2000 },
   // The Discord bridge's names are reserved for it (its door or the bundle's record says so).
   bridgeNames: "reserved",
   forumJanitor: { enabled: true, janitor: { state: "ok", cap: 30, dayDeleted: 2, dayRefused: 0 } },
@@ -120,7 +144,7 @@ test("all green facts: every check this release makes is ok, and the later areas
     else if (id === "site.legacyId") { assert.equal(r.status, "grey"); assert.match(r.detail, /^not needed: a fresh install/); }
     else assert.equal(r.status, "ok", `${id}: ${r.detail}`);
   }
-  assert.equal(Object.keys(rows).length, 64, "vacuity: the list was read whole");
+  assert.equal(Object.keys(rows).length, 74, "vacuity: the list was read whole");
 });
 
 // One red fixture per check: [id, mutate(host, site), detail it must say].
@@ -164,6 +188,16 @@ const RED = [
   ["modules.tests", (h, s) => { s.modules[0].tests[0] = { step: "websocket", ok: false, detail: "refused" }; }, /obs: refused/],
   ["media.tunnel", (h, s) => { s.modules.push({ id: "radio", on: true, servesMedia: true, tests: [] }); }, /radio serves a media library through the tunnel/],
   ["payments.stripe", (h, s) => { s.payments.stripe.test = { ok: false, code: "not_found", detail: "not found at the provider — check the name, id or address" }; }, /not found at the provider/],
+  ["deliveries.chatCopies", (h, s) => { s.deliveries[0] = { ...s.deliveries[0], unexplained: 7, lastCode: "kick.http_403", alarmedMinutes: 12 }; },
+    /^Kick: 0 delivered, 7 failed \(last: kick\.http_403\), failing since 12 min ago · Twitch: 40 delivered, 2 refused, 1 failed \(last: unavailable\)$/],
+  ["deliveries.moderation", (h, s) => { s.deliveries[3].alarmedMinutes = 3; }, /^Twitch AutoMod: 1 delivered · Twitch: 3 delivered, failing since 3 min ago$/],
+  ["deliveries.tokens", (h, s) => { s.deliveries[4] = { ...s.deliveries[4], unexplained: 2, lastCode: "refused_401_invalid_grant", alarmedMinutes: 90 }; },
+    /^Patreon: 24 delivered, 2 failed \(last: refused_401_invalid_grant\), failing since 90 min ago$/],
+  ["deliveries.streamInfo", (h, s) => { s.deliveries[5].alarmedMinutes = 0; }, /^YouTube: 1 delivered, failing since just now$/],
+  ["deliveries.captions", (h, s) => { s.deliveries[6].alarmedMinutes = 5; }, /^PeerTube: 2 delivered, failing since 5 min ago$/],
+  ["captions.heard", (h, s) => { s.captions.token = false; }, /^the chat service has no transcriber token: every subtitle event is refused$/],
+  ["lastStream.checks", (h, s) => { s.lastStream.results[1].n = 2; },
+    /^checked after the stream ended, 54 min ago: Stretches a chat reader went without its connection while live: 2$/],
   ["alerts.webhooks", (h, s) => { s.webhooks.endpoints[0].failingMinutes = 12; }, /^Lights: failing since 12 min ago · Spare: off$/],
   ["alerts.announce", (h, s) => { s.announce.power = 20; }, /^@announce:site\.test has power 20 in Alerts; posting there needs 50$/],
   ["alerts.push", (h, s) => { s.push.keySet = false; }, /^there is no push key yet/],
@@ -177,6 +211,7 @@ const RED = [
   ["discord.bot", (h) => { h.discordBot.guild = "absent"; }, /^the bot is not in the Discord server the community was imported from$/],
   ["discord.names", (h, s) => { s.bridgeNames = "open"; }, /^the bridge's registration does not reserve its account names/],
   ["platforms.credentials", (h, s) => { s.platforms[0] = { id: "twitch", label: "Twitch", set: true, ok: false, detail: "rejected (HTTP 403)" }; }, /Twitch: rejected \(HTTP 403\)/],
+  ["platforms.twitchBot", (h, s) => { s.twitchBot.state = "refused"; }, /^refused by Twitch \(caseybot\)$/],
   ["backups.age", (h) => { h.backups.last = { at: "2026-10-08T11:00:00Z", ok: true, lastOkAt: "2026-10-08T11:00:00Z" }; }, /the last good backup is 37 hours old/],
   ["backups.verify", (h) => { h.backups.verify = { at: "2026-10-09T00:00:00Z", ok: false, failed: ["tables", "signingKey"] }; }, /the last check failed \(tables and signingKey\)/],
   ["backups.target", (h) => { h.backups.target.repo = "unreachable"; }, /this server's backup folder does not answer/],
@@ -186,8 +221,8 @@ const RED = [
 
 test("each check goes red on its own fact, says what is wrong, and carries a fix line", () => {
   const ids = DOCTOR.CHECKS.filter((c) => c.side !== "later").map((c) => c.id);
-  // modules.skipped, modules.failsafe, alerts.channel, door.outside, community.lastRun, payments.giftRefunds and discord.janitor are amber at worst; payments.cloudflare is grey at worst.
-  assert.deepEqual([...RED.map((x) => x[0]), "modules.skipped", "modules.failsafe", "payments.cloudflare", "alerts.channel", "door.outside", "community.lastRun", "payments.giftRefunds", "ingest.liveness", "discord.janitor"].sort(), [...ids].sort(), "a red fixture for every check");
+  // modules.skipped, modules.failsafe, alerts.channel, door.outside, community.lastRun, payments.giftRefunds, recordings.unsure, recordings.heard and discord.janitor are amber at worst; payments.cloudflare is grey at worst.
+  assert.deepEqual([...RED.map((x) => x[0]), "modules.skipped", "modules.failsafe", "payments.cloudflare", "alerts.channel", "door.outside", "community.lastRun", "payments.giftRefunds", "recordings.unsure", "recordings.heard", "ingest.liveness", "discord.janitor"].sort(), [...ids].sort(), "a red fixture for every check");
   for (const [id, mutate, says] of RED) {
     const rows = run(mutate);
     assert.equal(rows[id].status, "fail", `${id} did not go red`);
@@ -200,6 +235,22 @@ test("each check goes red on its own fact, says what is wrong, and carries a fix
   assert.equal(skipped.status, "warn"); assert.match(skipped.detail, /obs:websocket/);
 });
 
+test("lastStream.checks: a run that never happened reads differently from a quiet one", () => {
+  const row = (l) => run((h, s) => { s.lastStream = l; })["lastStream.checks"];
+  const res = [{ name: "reader-gaps", sentence: "Reader gaps", n: 0 }];
+  assert.deepEqual([row(null).status, row(null).detail], ["grey", "the site did not report"]);
+  assert.deepEqual([row({ stream: false }).status, row({ stream: false }).detail], ["grey", "no stream yet"]);
+  const quiet = row({ stream: true, startedMinutes: 300, endedMinutes: 60, ranMinutes: 54, final: true, results: res });
+  assert.deepEqual([quiet.status, quiet.detail], ["ok", "all 1 checks passed, checked after the stream ended, 54 min ago"]);
+  const owed = row({ stream: true, startedMinutes: 300, endedMinutes: 60, ranMinutes: 70, final: false, results: res });
+  assert.deepEqual([owed.status, owed.detail], ["fail", "the stream that ended 60 min ago was not checked after its end (last checked while live, 70 min ago)"]);
+  assert.equal(row({ stream: true, startedMinutes: 300, endedMinutes: 3, ranMinutes: 10, final: false, results: res }).status, "ok", "inside the reopen grace the live run stands");
+  assert.deepEqual([row({ stream: true, startedMinutes: 30, endedMinutes: null, ranMinutes: null, final: false, results: [] }).status], ["fail"], "a live stream past 20 minutes with no run");
+  assert.equal(row({ stream: true, startedMinutes: 5, endedMinutes: null, ranMinutes: null, final: false, results: [] }).status, "grey");
+  const unrun = row({ stream: true, startedMinutes: 300, endedMinutes: 60, ranMinutes: 54, final: true, results: [{ name: "ai-errors", sentence: "x", n: -1 }] });
+  assert.deepEqual([unrun.status, unrun.detail], ["warn", "checked after the stream ended, 54 min ago; could not run ai-errors"]);
+});
+
 test("alerts.webhooks: one state per endpoint by its name — ok, failing since, off; grey while the module is off or unreported", () => {
   const row = (w) => run((h, s) => { s.webhooks = w; })["alerts.webhooks"];
   assert.deepEqual([row(undefined).status, row(null).status], ["grey", "grey"]);
@@ -210,7 +261,7 @@ test("alerts.webhooks: one state per endpoint by its name — ok, failing since,
   assert.deepEqual([good.status, good.detail], ["ok", "Lights: ok · Box: off"], "a switched-off endpoint's old failure is not a failure");
   const bad = row({ on: true, endpoints: [{ name: "Lights", enabled: true, failingMinutes: 180 }] });
   assert.deepEqual([bad.status, bad.detail], ["fail", "Lights: failing since 3 h ago"]);
-  assert.match(bad.fix, /Utility → Webhooks/);
+  assert.match(bad.fix, /Stream → Webhooks/);
   assert.ok(!DOCTOR.UPDATE_CHECKS.includes("alerts.webhooks"), "an outside receiver never fails an update");
 });
 
@@ -253,7 +304,7 @@ test("alerts.announce: what is missing, in order; the ping's power is its own fa
   assert.equal(row({ account: null }).status, "warn");
   assert.deepEqual(said(row({ templateError: "unknown placeholder {mood}" })), ["warn", "the go-live message cannot be used as written (unknown placeholder {mood}): the default message is posted instead"]);
   assert.deepEqual(said(row({ last: { status: "failed", error: "the homeserver did not answer" } })), ["warn", "the last go-live post was not sent: the homeserver did not answer"]);
-  assert.match(row({ roomSet: false }).fix, /Utility → Announcements/);
+  assert.match(row({ roomSet: false }).fix, /Announcements → Going live and devices/);
   assert.ok(!DOCTOR.UPDATE_CHECKS.includes("alerts.announce"), "a room setting never fails an update");
 });
 
@@ -354,7 +405,7 @@ test("community.drift: ok when nothing drifted; amber 'N things were put back at
   assert.equal(ok.status, "ok"); assert.equal(ok.detail, "nothing to put back (last run at 23:51)");
   const back = row((c) => { c.lastFinished = finished({ putBack: 3 }); });
   assert.equal(back.status, "warn"); assert.equal(back.detail, "3 things were put back at 23:51");
-  assert.match(back.fix, /^Nothing to do: the Community page's settings were put back\. Admin Panel → Site → Community shows what changed\.$/);
+  assert.match(back.fix, /^Nothing to do: the Community page's settings were put back\. Admin Panel → Community → Channels and roles shows what changed\.$/);
   assert.equal(row((c) => { c.lastFinished = finished({ putBack: 1, clock: "09:05 UTC" }); }).detail, "1 thing was put back at 09:05 UTC");
   // Found but left (a check, or put-back off): amber, said apart from what was put back.
   const left = row((c) => { c.lastFinished = finished({ mode: "report", left: 2, putBack: 0 }); });
@@ -487,7 +538,7 @@ test("updates: the feed quiet for 3 days is red, a failed read amber, a rollback
   const failed = feed((c) => { c.ok = false; c.error = "the feed did not answer"; });
   assert.equal(failed.status, "warn"); assert.match(failed.detail, /the last read failed \(the feed did not answer\); the one before was 4 h ago/);
   assert.match(feed((c) => { c.available = { version: "1.0.2", security: true, published: "x", notes: "" }; }).detail, /1\.0\.2 is available — a security release: it applies itself at the quiet hour, never while the stream is live/);
-  assert.match(feed((c) => { c.available = { version: "1.0.2", security: false, published: "x", notes: "" }; }).detail, /a feature release: Admin Panel → Updates/);
+  assert.match(feed((c) => { c.available = { version: "1.0.2", security: false, published: "x", notes: "" }; }).detail, /a feature release: Admin Panel → System → Updates/);
   assert.match(feed((c) => { c.available = { version: "2.0.0", security: false, published: "x", notes: "" }; c.refused = "it runs Postgres 19"; }).detail, /2\.0\.0 is published but cannot be applied here: it runs Postgres 19/);
   assert.match(feed((c) => { c.readAt = null; c.error = "the feed is signed by a key this box does not trust"; }).detail, /never been read \(the feed is signed by a key this box does not trust\)/);
   assert.equal(run((h) => { h.updates.check = null; })["updates.feed"].status, "fail");
@@ -725,8 +776,29 @@ test("tts.ready: switched off is skipped; on without the key or a voice is red w
   assert.equal(off.status, "grey"); assert.equal(off.detail, "skipped: read-aloud is switched off");
   const both = row((t) => { t.keySet = false; t.voiceSet = false; });
   assert.equal(both.status, "fail"); assert.match(both.detail, /the ElevenLabs key and a voice id are not set/);
-  assert.equal(both.fix, "Admin Panel → Utility → TTS: set the ElevenLabs key and a voice id.");
+  assert.equal(both.fix, "Admin Panel → Stream → Voice for alerts: set the ElevenLabs key and a voice id.");
   assert.equal(run((h) => { h.tts = { answered: false }; })["tts.ready"].status, "grey");
+});
+
+// A paid read-aloud nobody can hear is refunded; the row says when no output can ever exist here.
+test("tts.ready: no output and the OBS module off is red; with the module on (OBS closed) or any output, fine", () => {
+  const obsOn = (on) => (h, s) => { s.modules = s.modules.map((m) => (m.id === "obs" ? { ...m, on } : m)); };
+  const row = (output, on) => run((h, s) => { h.tts.output = output; obsOn(on)(h, s); })["tts.ready"];
+  const none = row(null, false);
+  assert.equal(none.status, "fail");
+  assert.equal(none.detail, "switched on, but nothing can play it: no audio satellite, the OBS module is off, no local player");
+  assert.match(none.fix, /^Admin Panel → Stream → Alerts and TTS control:/);
+  assert.equal(row(null, true).status, "ok", "OBS may simply be closed");
+  for (const output of ["satellite", "rig", "local"]) assert.equal(row(output, false).status, "ok", output);
+  assert.equal(run((h, s) => { delete h.tts.output; obsOn(false)(h, s); })["tts.ready"].status, "ok", "an older chat service that does not say");
+});
+
+test("the host's read-aloud snippet passes the output as one of three words or null, nothing else", async () => {
+  const js = /\nTTS_STATUS_JS='([^']+)'\n/.exec(readFileSync(path.join(here, "blackbranch"), "utf8"))?.[1].replace("127.0.0.1:3001", "127.0.0.1:3010");
+  const base = { enabled: true, keySet: true, voiceSet: true, sink: "speech_sink" };
+  assert.deepEqual(await runSnippet(js, { ...base, output: "rig" }), { answered: true, enabled: true, keySet: true, voiceSet: true, output: "rig" });
+  assert.deepEqual(await runSnippet(js, { ...base, output: null }), { answered: true, enabled: true, keySet: true, voiceSet: true, output: null });
+  assert.deepEqual(await runSnippet(js, { ...base, output: "http://192.0.2.5:9000" }), { answered: true, enabled: true, keySet: true, voiceSet: true });
 });
 
 // A module's own switch says whether it is set up, not whether its setup page was ever opened:
@@ -820,9 +892,9 @@ test("every blackbranch command the doctor prints is printed with sudo", () => {
   assert.deepEqual(strings.filter((t) => ROOT.test(t)), [], "a root command printed without sudo");
 });
 
-test("fix lines name the real places: Utility → TTS, the site's Stream tab, and what a Free Cloudflare plan can do", () => {
+test("fix lines name the real places: Stream → Voice for alerts, the site's Stream tab, and what a Free Cloudflare plan can do", () => {
   const fix = (id) => DOCTOR.CHECKS.find((c) => c.id === id).fix;
-  assert.match(fix("tts.ready"), /^Admin Panel → Utility → TTS:/);
+  assert.match(fix("tts.ready"), /^Admin Panel → Stream → Voice for alerts:/);
   assert.match(fix("ingest.readers"), /^The site's Stream tab/);
   const cf = fix("payments.cloudflare");
   assert.match(cf, /Free plan: .*turn Bot Fight Mode off/, "a Free plan cannot skip Bot Fight Mode with a rule");
@@ -890,6 +962,11 @@ test("the edges: the schema the other way, certificates in direct mode, federati
   assert.equal(run((h) => { h.renderError = true; })["matrix.rendered"].status, "fail");
   assert.equal(run((h, s) => { s.modules.push({ id: "radio", on: true, servesMedia: true, tests: [] }); h.mode = "direct"; })["media.tunnel"].status, "ok");
   assert.equal(run((h) => { h.disk[0].freePct = 15; })["box.disk"].status, "ok", "15 % is enough");
+  // A waiting update: its own need against the room where Docker keeps its data.
+  const waiting = (needGb, freeGb) => run((h) => { h.disk[1].freeGb = freeGb; h.updates.check.available = { version: "1.2.0", security: true, needGb }; })["box.disk"];
+  assert.equal(waiting(7, 7).status, "ok"); assert.equal(waiting(undefined, 1).status, "ok", "a check from a release before said no need");
+  assert.equal(waiting(7, 6).status, "fail");
+  assert.equal(waiting(7, 6).detail, "60 % free where the install lives; the update to 1.2.0 needs about 7 GB where Docker keeps its data, and 6 GB is free");
   // Media: not a bundle → the site's own probe of api. decides; an owner module is amber, a product one red.
   const media = (mod, door) => run((h, s) => { s.modules.push({ id: "radio", on: true, servesMedia: true, tests: [], ...mod }); s.door = door; }, { host: null, hostState: "none" })["media.tunnel"];
   assert.equal(media({ owner: true }, { apiCloudflare: true }).status, "warn", "the owner's own module through Cloudflare: to look at, said truthfully");
@@ -1088,7 +1165,7 @@ test("--report: release, modules, every check and the failing fixes — and not 
     assert.ok(file, r.stdout + r.stderr);
     assert.equal(statSync(path.join(h, file)).mode & 0o777, 0o644);
     const rep = readFileSync(path.join(h, file), "utf8");
-    assert.match(rep, /^modules {2}obs=on$/m);
+    assert.match(rep, /^modules {2}obs=on captions=on peertube=on$/m);
     assert.match(rep, /^fail {2}modules\.tests /m);
     // The fix block lists the failing rows (which of the box's own rows fail depends on the machine).
     const fixes = rep.slice(rep.indexOf("How to fix the failing checks"));
@@ -1160,6 +1237,76 @@ test("payments.giftRefunds: a partial gift refund that covered part of a slot is
   assert.match(check.fix, /no gift was ended for that part/);
 });
 
+// recordings.unsure (the stream clock): a recording that missed the encoder's stop as well as its own
+// reported end is named by its stream's date, amber; one that could not be checked against the encoder
+// is a number and never amber; none passes; a site that does not report is grey.
+test("recordings.unsure: amber only for what missed the encoder's stop, named by date; what could not be checked is counted and passes", () => {
+  const judge = (recordings) => run((h, s) => { s.recordings = recordings; })["recordings.unsure"];
+  assert.equal(run()["recordings.unsure"].status, "ok");
+  assert.equal(run()["recordings.unsure"].detail, "none");
+  const unchecked = judge({ unsure: 0, dates: [], unchecked: 32 });
+  assert.equal(unchecked.status, "ok", "the platform's word alone never turns the line amber");
+  assert.equal(unchecked.detail, "none; 32 could not be checked against the encoder's stop");
+  const one = judge({ unsure: 1, dates: ["2026-12-08"], unchecked: 0 });
+  assert.equal(one.status, "warn");
+  assert.equal(one.detail, "1 recording marked unsure, from the stream of 2026-12-08");
+  const two = judge({ unsure: 3, dates: ["2026-12-09", "2026-12-08"], unchecked: 5 });
+  assert.equal(two.status, "warn");
+  assert.equal(two.detail, "3 recordings marked unsure, from the streams of 2026-12-09 and 2026-12-08; 5 could not be checked against the encoder's stop");
+  const older = judge({ unsure: 0, dates: [] });
+  assert.deepEqual([older.status, older.detail], ["ok", "none"], "an older site that reports no unchecked count has none");
+  assert.equal(run((h, s) => { delete s.recordings; })["recordings.unsure"].status, "grey", "an older site that does not report");
+  assert.match(DOCTOR.CHECKS.find((c) => c.id === "recordings.unsure").fix, /nor the moment the encoder stopped/);
+});
+
+// recordings.heard (the hearing): amber only when the transcriber and PeerTube are on and stream-api has
+// no ffmpeg; an install without either is grey, never amber; otherwise how many were placed by sound.
+test("recordings.heard: amber only for a missing ffmpeg with subtitles and PeerTube on; without them grey; else how many were placed by sound", () => {
+  const judge = (mutate) => run(mutate)["recordings.heard"];
+  const off = (id) => (h, s) => { s.modules = s.modules.map((m) => (m.id === id ? { ...m, on: false } : m)); };
+  assert.deepEqual([run()["recordings.heard"].status, run()["recordings.heard"].detail], ["ok", "2 of 2 recordings of the last streams placed by sound"]);
+  const one = judge((h, s) => { s.heard.recordings = { placed: 0, of: 1 }; });
+  assert.deepEqual([one.status, one.detail], ["ok", "0 of 1 recording of the last streams placed by sound"]);
+  const none = judge((h, s) => { s.heard.recordings = { placed: 0, of: 0 }; });
+  assert.deepEqual([none.status, none.detail], ["ok", "ffmpeg found; no PeerTube recording of a stream with a sound print yet"]);
+  const missing = judge((h, s) => { s.heard.ffmpeg = false; });
+  assert.deepEqual([missing.status, missing.detail], ["warn", "the chat service has no ffmpeg: recordings are placed by the platform's reported start"]);
+  for (const id of ["captions", "peertube"]) {
+    const r = judge((h, s) => { s.heard.ffmpeg = false; off(id)(h, s); });
+    assert.equal(r.status, "grey", `${id} off: never amber`);
+    assert.match(r.detail, /^skipped: /);
+  }
+  assert.equal(judge((h, s) => { s.modules = s.modules.filter((m) => m.id !== "captions"); }).status, "grey", "not installed");
+  assert.equal(judge((h, s) => { s.heard.ffmpeg = null; }).status, "grey", "stream-api did not answer");
+  assert.equal(judge((h, s) => { delete s.heard; }).status, "grey", "an older site that does not report");
+  assert.equal(judge((h, s) => { s.heard.recordings = null; }).status, "grey", "the database could not be read");
+  assert.match(DOCTOR.CHECKS.find((c) => c.id === "recordings.heard").fix, /twentieth of a second instead of by the platform's reported start/);
+});
+
+// captions.heard: red with no transcriber token, amber when the last stream got no subtitle event,
+// ok when it did; grey with the module off, no answer, or a stream-api started after the stream began.
+test("captions.heard: red without the token, amber when the last stream heard nothing, ok when it did; grey with the module off", () => {
+  const judge = (mutate) => run(mutate)["captions.heard"];
+  const said = (r) => [r.status, r.detail];
+  const heard = (from, last) => (h, s) => { s.captions.heardFromMinutes = from; s.captions.heardMinutes = last; };
+  assert.deepEqual(said(run()["captions.heard"]), ["ok", "heard during the last stream, last 55 min ago"], "posting from the start until 5 min after the end");
+  assert.deepEqual(said(judge((h, s) => { s.captions.token = false; })), ["fail", "the chat service has no transcriber token: every subtitle event is refused"]);
+  assert.deepEqual(said(judge(heard(null, null))), ["warn", "no subtitle event reached the chat service during the last stream"]);
+  assert.equal(judge(heard(50, 40)).status, "warn", "posts only after the stream ended");
+  assert.equal(judge(heard(420, 400)).status, "warn", "posts only before the stream began");
+  assert.equal(judge(heard(200, 100)).status, "ok", "posts inside the stream only");
+  assert.equal(judge(heard(61, 30)).status, "ok", "a run that began in the stream's last minute");
+  assert.equal(judge((h, s) => { s.lastStream = { ...s.lastStream, endedMinutes: null }; heard(300, 0)(h, s); }).status, "ok", "an open stream, heard just now");
+  const restarted = judge((h, s) => { heard(null, null)(h, s); s.captions.upMinutes = 30; });
+  assert.equal(restarted.status, "grey", "stream-api started after the stream began: not known");
+  assert.deepEqual(said(judge((h, s) => { s.lastStream = { stream: false }; })), ["ok", "the token is set; no stream yet"]);
+  const off = judge((h, s) => { s.captions.token = false; s.modules = s.modules.map((m) => (m.id === "captions" ? { ...m, on: false } : m)); });
+  assert.deepEqual(said(off), ["grey", "skipped: live subtitles are switched off"]);
+  assert.equal(judge((h, s) => { s.captions = null; }).status, "grey", "stream-api did not answer");
+  assert.equal(judge((h, s) => { delete s.captions; }).status, "grey", "an older site that does not report");
+  assert.match(DOCTOR.CHECKS.find((c) => c.id === "captions.heard").fix, /CAPTIONS_INGEST_TOKEN/);
+});
+
 // discord.janitor (task 78): the forum mirror's media janitor, amber at worst — a cap hit, a refused or
 // out-of-date accounts file, or the mirror on with no janitor; grey without a door or with the mirror off.
 test("discord.janitor: ok while it works; amber on a cap hit, a refused or mismatched accounts file, or the mirror on without it; grey with no door or the mirror off; never an update check", () => {
@@ -1213,7 +1360,7 @@ test("community.drift (task 85): counts only what still waits for a decision on 
   const open = row((c) => { c.lastFinished = finished({ mode: "report", left: 0 }); c.outside = { banAccounts: 2, banRooms: 13, rooms: 2 }; });
   assert.equal(open.status, "warn");
   assert.equal(open.detail, "2 accounts banned outside the site (in 13 rooms) and 2 rooms not in the panel wait for a decision (last run at 23:51)");
-  assert.equal(open.fix, "Admin Panel → Site → Community, Made outside the site: Keep or Unban each ban, Adopt or Leave out each room.");
+  assert.equal(open.fix, "Admin Panel → Community → Channels and roles, Made outside the site: Keep or Unban each ban, Adopt or Leave out each room.");
   assert.equal(open.open, "community", "the fix opens the Community page");
   assert.equal(row((c) => { c.outside = { banAccounts: 1, banRooms: 1, rooms: 0 }; }).detail, "1 account banned outside the site (in 1 room) waits for a decision (last run at 23:51)");
   assert.equal(row((c) => { c.outside = { banAccounts: 0, banRooms: 0, rooms: 1 }; }).detail, "1 room not in the panel waits for a decision (last run at 23:51)");

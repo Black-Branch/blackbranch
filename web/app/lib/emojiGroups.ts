@@ -1,6 +1,6 @@
-// Curated unicode-emoji set for the reaction picker, grouped into a few tabs —
+// Curated unicode-emoji set for the picker's Emoji tab, grouped into a few sections —
 // enough for everyday use without shipping the full Unicode table. Twemoji-
-// rendered so it looks the same on every OS. ReactionPicker is its consumer.
+// rendered so it looks the same on every OS. EmotePicker is its consumer.
 
 export const EMOJI_GROUPS: { key: string; icon: string; emoji: string[] }[] = [
   {

@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
   const { matrixId, tokens } = outcome;
   // A refusal below that is a DECISION (a confirmed deleted account, the raid switch refusing a
   // newcomer) throws away what the outside server just issued, at ITS revocation endpoint (vouched
-  // for on the issuer's origin by the callback), as this sign-in's client. A refusal that is a
+  // for by the callback in the re-discovered metadata), as this sign-in's client. A refusal that is a
   // fault (the database unreadable) revokes nothing: the device must survive a transient failure.
   const revokeHere = revokeAtIssuer(outcome.revocationEndpoint, outcome.clientId, (url, init) => safeFetch(url, init));
 

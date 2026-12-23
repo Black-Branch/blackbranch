@@ -37,6 +37,8 @@ const test = (...a) => { registered.all++; if (order++ % UPDATE_SHARDS !== SHARD
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
 const read = (rel) => readFileSync(path.join(here, rel), "utf8");
+// The next free .env migration number after this tree's own, for a made-up release that renames a key.
+const NEXT_ENV = String(Number(readFileSync(path.join(here, ".env.example"), "utf8").match(/^BB_ENV_VERSION=(\d+)$/m)[1]) + 1).padStart(3, "0");
 const D = (c) => `sha256:${c.repeat(64).slice(0, 64)}`;
 
 const keyPair = () => {
@@ -48,10 +50,12 @@ const KEY = keyPair();
 const OTHER = keyPair();
 
 const IMAGES = {
-  postgres: `pgvector/pgvector:pg18@${D("1")}`, synapse: `ghcr.io/element-hq/synapse:v1.166.0@${D("2")}`,
-  mas: `ghcr.io/element-hq/matrix-authentication-service:1.30.0@${D("3")}`, caddy: `caddy:2.11.9-alpine@${D("4")}`,
+  // The bundle names the database image by digest already (install/compose.yaml); the cut keeps it.
+  postgres: "pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782", synapse: `ghcr.io/element-hq/synapse:v1.167.1@${D("2")}`,
+  mas: `ghcr.io/element-hq/matrix-authentication-service:1.31.1@${D("3")}`, caddy: `caddy:2.11.9-alpine@${D("4")}`,
   cloudflared: `cloudflare/cloudflared:2026.11.2@${D("5")}`,
-  restic: `restic/restic:0.20.0@${D("7")}`, node: `node:26.13.1-trixie-slim@${D("8")}`, dockerfile: `docker/dockerfile:1@${D("9")}`,
+  // So does install/Dockerfile the Go image its restic stage is built from (the manifest's `restic`).
+  restic: "golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c", node: `node:26.15.1-trixie-slim@${D("8")}`, dockerfile: `docker/dockerfile:1@${D("9")}`,
   // The site's prebuilt image: a test registry's repository, tagged with the release.
   web: `localhost/blackbranch/web:1.2.0@${D("a")}`,
 };
@@ -102,7 +106,7 @@ test("the manifest's schema is strict: every field, and every image pinned by di
     [{ expires: "2026-09-01T00:00:00Z" }, "expires"], [{ security: "yes" }, "security"], [{ notes: "n".repeat(2001) }, "notes"],
     [{ postgresMajor: 18.5 }, "postgresMajor"], [{ source: { url: "../x.tar.gz", sha256: "a".repeat(64), size: 1 } }, "source.url"],
     [{ source: { url: "x.tar.gz", sha256: "A".repeat(64), size: 1 } }, "source.sha256"], [{ source: { url: "x.tar.gz", sha256: "a".repeat(64), size: 0 } }, "source.size"],
-    [{ images: { ...IMAGES, synapse: "ghcr.io/element-hq/synapse:v1.166.0" } }, "images.synapse"],
+    [{ images: { ...IMAGES, synapse: "ghcr.io/element-hq/synapse:v1.167.1" } }, "images.synapse"],
     [{ images: Object.fromEntries(Object.entries(IMAGES).filter(([k]) => k !== "dockerfile")) }, "images: no dockerfile"],
     [{ images: { ...IMAGES, extra: "caddy:2" } }, "images.extra"],
     [{ images: { ...IMAGES, web: `localhost:99999x/blackbranch/web@${D("a")}` } }, "images.web"],
@@ -147,7 +151,7 @@ test("pins: every third-party image in the Compose file and the Dockerfile is th
   }
   assert.deepEqual(pinProblems(compose, docker, { ...IMAGES, ...APP_IMAGES }), [], "the repo's own files, pinned, are consistent (stage names are not images)");
   assert.deepEqual(pinAppImages("services:\n  web:\n    image: blackbranch/web:${BB_RELEASE:-local}\n", APP_IMAGES).missing, ["stream-api", "stream-ingest", "backup", "ooye"], "a file that lacks one says which");
-  assert.match(pinProblems(read("compose.yaml"), docker, IMAGES).join("\n"), /ghcr\.io\/element-hq\/synapse:v1\.166\.0 is not pinned by digest/, "the repo itself pins tags only");
+  assert.match(pinProblems(read("compose.yaml"), docker, IMAGES).join("\n"), /ghcr\.io\/element-hq\/synapse:v1\.167\.1 is not pinned by digest/, "the repo itself pins tags only");
   assert.match(pinProblems(compose, docker, { ...IMAGES, ...APP_IMAGES, caddy: `caddy:2.11.9-alpine@${D("b")}` }).join("\n"), /is not in the manifest/);
   assert.match(pinProblems(compose, docker.replace(/^# syntax=.*$/m, "# syntax=docker/dockerfile:1"), { ...IMAGES, ...APP_IMAGES }).join("\n"), /docker\/dockerfile:1 is not pinned by digest/, "the build's frontend is pinned too");
   assert.match(pinProblems(pinnedCompose(read("compose.yaml")), docker, IMAGES).join("\n"), /localhost\/blackbranch\/web:1\.2\.0@\S+ \(manifest\) is used by neither file/, "the site's image must be the one compose names");
@@ -176,7 +180,8 @@ function miniTree(dir, { stub = null, envExample = null, migrations = {}, trust 
 // The site's image is tagged with each release's version: the table names it for the one cut.
 // An option in `extra` comes first, so it wins over the defaults below (e.g. "--channel", "beta").
 // Every image of ours too, with the size the image step records (bytes).
-const digestTable = (version) => ({ ...Object.fromEntries(Object.values(IMAGES).map((r) => r.split("@")).map(([ref, d]) => [ref, d])),
+// The database image is pinned in the bundle itself: the cut looks its size up under the full pinned ref.
+const digestTable = (version) => ({ ...Object.fromEntries(Object.values(IMAGES).map((r) => r.split("@")).map(([ref, d]) => [ref, d])), [IMAGES.postgres]: IMAGES.postgres.split("@")[1],
   ...Object.fromEntries(APP_IMAGE_NAMES.map((n) => [APP_REF(n, version), { digest: APP_DIGEST[n], size: 100_000_000 }])) });
 // The default table gives no size for the third-party images (as `digests` without --sizes), so the
 // default cut says --allow-missing-sizes; a test that passes its own table decides for itself.
@@ -244,8 +249,8 @@ test("the release tool refuses a release that lacks one of the project's images:
     // A table without the size of an image the release runs (here Synapse's): refused, unless a test says so.
     writeFileSync(path.join(tree, "install/compose.yaml"), c);
     const sized = Object.fromEntries(Object.entries(digestTable("1.2.0")).map(([k, v]) => [k, typeof v === "object" ? v : { digest: v, size: 7 }]));
-    sized["ghcr.io/element-hq/synapse:v1.166.0"] = sized["ghcr.io/element-hq/synapse:v1.166.0"].digest;
-    assert.throws(() => cut(tree, out, "1.2.0", [], sized), (e) => /no size for ghcr\.io\/element-hq\/synapse:v1\.166\.0@sha256:2{64} \(the --digests table gives none\)/.test(String(e.stderr)));
+    sized["ghcr.io/element-hq/synapse:v1.167.1"] = sized["ghcr.io/element-hq/synapse:v1.167.1"].digest;
+    assert.throws(() => cut(tree, out, "1.2.0", [], sized), (e) => /no size for ghcr\.io\/element-hq\/synapse:v1\.167\.1@sha256:2{64} \(the --digests table gives none\)/.test(String(e.stderr)));
     assert.ok(!existsSync(out) || readdirSync(out).length === 0, "nothing written");
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
@@ -267,6 +272,27 @@ test("retry from an older box: a release without mautrix-discord still carries e
     // What the older box runs on the new release's files (`release.mjs pins` with every manifest image).
     assert.deepEqual(pinProblems(readFileSync(path.join(x, "install/compose.yaml"), "utf8"), readFileSync(path.join(x, "install/Dockerfile"), "utf8"), m.images), []);
     assert.deepEqual(manifestProblems(m), []);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});
+
+// The build-only names of the updater on the last PUBLISHED release, 0.1.0-preview.9
+// (v0.1.0-preview.9:install/update/release.mjs BUILD_ONLY_IMAGE_NAMES, read 2026-12-12). That updater
+// counts any other manifest name without a recorded size as room nobody counted and asks the box for
+// 5 GB more (IMAGE_SIZES_COMPLETE=false): a new build-only name would make every published box ask for
+// room it does not need. Renew it when a release is published; it may shrink only once no published
+// release's updater lists a name any more.
+const PUBLISHED_BUILD_ONLY = ["restic", "node", "dockerfile", "mautrix-discord"];
+const unsizedUnknown = (m) => Object.keys(m.images).filter((k) => !PUBLISHED_BUILD_ONLY.includes(k) && (m.imageSizes ?? {})[k] === undefined).sort();
+test("a cut release gives the published updater every size it counts: no name it does not know as build-only goes without one", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "bb-sizes-"));
+  try {
+    const out = path.join(work, "o");
+    const sized = Object.fromEntries(Object.entries(digestTable("1.2.0")).map(([k, v]) => [k, typeof v === "object" ? v : { digest: v, size: 7 }]));
+    cut(miniTree(path.join(work, "tree")), out, "1.2.0", [], sized);
+    const m = openFeed(readFileSync(path.join(out, "stable.json"), "utf8"), KEY.pub).manifest;
+    assert.ok(Object.keys(m.imageSizes ?? {}).length > 0, "vacuity: the cut recorded sizes");
+    assert.deepEqual(unsizedUnknown(m), [], "every name is sized or build-only to a published box");
+    assert.deepEqual(unsizedUnknown({ ...m, images: { ...m.images, golang: m.images.restic } }), ["golang"], "a new build-only name is caught");
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
 
@@ -827,13 +853,13 @@ test("an update, in order: fetched and checked, .env migrated on a copy, its ima
       "stream-api": `localhost/blackbranch/stream-api:1.0.0@${D("f")}`, backup: `localhost/blackbranch/backup:1.0.0@${APP_DIGEST.backup}` } }));
     // 1.2.0 renames a key with a migration (and its .env.example says so).
     const example = read(".env.example").replace(/^LEGAL_OPERATOR=/m, "LEGAL_OPERATOR_NAME=");
-    b.publish("1.2.0", { envExample: example, migrations: { "010-legal-operator-name.sh": '#!/usr/bin/env bash\n. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\nenvm_rename LEGAL_OPERATOR LEGAL_OPERATOR_NAME\n' } });
+    b.publish("1.2.0", { envExample: example, migrations: { [`${NEXT_ENV}-legal-operator-name.sh`]: '#!/usr/bin/env bash\n. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\nenvm_rename LEGAL_OPERATOR LEGAL_OPERATOR_NAME\n' } });
     const before = b.env();
     const r = await b.run(["update", "--apply", "1.2.0"]);
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.equal(b.release(), "releases/1.2.0");
     const env = b.env();
-    assert.match(env, /^BB_RELEASE="?1\.2\.0"?$/m); assert.match(env, /^BB_ENV_VERSION="?10"?$/m);
+    assert.match(env, /^BB_RELEASE="?1\.2\.0"?$/m); assert.match(env, new RegExp(`^BB_ENV_VERSION="?${Number(NEXT_ENV)}"?$`, "m"));
     assert.match(env, /^LEGAL_OPERATOR_NAME=/m); assert.doesNotMatch(env, /^LEGAL_OPERATOR=/m);
     assert.equal(env.match(/^BB_RELEASE_KEY=.*$/m)[0], before.match(/^BB_RELEASE_KEY=.*$/m)[0], "the key is never changed by an update");
     assert.equal(readFileSync(path.join(b.home, "releases/1.2.0/RELEASE"), "utf8"), "1.2.0\n");
@@ -842,7 +868,7 @@ test("an update, in order: fetched and checked, .env migrated on a copy, its ima
     // stop → backup → (switch) → the next release's own up and health; two restarts; then health again.
     const calls = b.calls();
     const at = (re) => { const m = re.exec(calls); assert.ok(m, `no ${re}`); return m.index; };
-    const pull = at(/^pull -q pgvector\/pgvector:pg18@sha256:1{64}$/m);
+    const pull = at(new RegExp(`^pull -q ${IMAGES.postgres.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`, "m"));
     const pulls = ["web", "stream-api", "stream-ingest", "backup"].map((n) => at(new RegExp(`^pull -q localhost/blackbranch/${n}:1\\.2\\.0@${APP_DIGEST[n]}$`, "m")));
     const tryWeb = at(/^compose --project-directory .*env\.next.* run -d --no-deps --name bb-web-candidate web$/m);
     const stop = at(/^compose stop web stream-ingest stream-api mas synapse$/m);
@@ -851,7 +877,7 @@ test("an update, in order: fetched and checked, .env migrated on a copy, its ima
     assert.ok([pull, ...pulls].every((p) => p < tryWeb) && tryWeb < stop && stop < backup && backup < restart, "fetch → try the site → stop → backup → restart");
     assert.doesNotMatch(calls, /web-build|BB_BUILD_ID| build( |$)/m, "a release's images are pulled by digest — none is built on the box");
     // The bridge is off here: its image is not fetched. Nothing is built, so neither are the bases the Dockerfile builds from.
-    assert.doesNotMatch(calls, /^pull -q localhost\/blackbranch\/ooye:|^pull -q (node|restic\/restic|docker\/dockerfile):/m);
+    assert.doesNotMatch(calls, /^pull -q localhost\/blackbranch\/ooye:|^pull -q (node|golang|docker\/dockerfile):/m);
     assert.match(r.stdout + r.stderr, /images by digest: 9 fetched, 0 already here/);
     // B1: each pulled image of ours also gets the name an updater from before runs for this release
     // (its last feed check: docker run … blackbranch/stream-api:1.2.0), before the door closes.
@@ -986,7 +1012,7 @@ test("a release that fails its health check: the box goes back to the previous r
   const b = await box();
   try {
     const example = read(".env.example").replace(/^LEGAL_OPERATOR=/m, "LEGAL_OPERATOR_NAME=");
-    b.publish("1.2.0", { envExample: example, migrations: { "010-x.sh": '#!/usr/bin/env bash\n. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\nenvm_rename LEGAL_OPERATOR LEGAL_OPERATOR_NAME\n' } });
+    b.publish("1.2.0", { envExample: example, migrations: { [`${NEXT_ENV}-x.sh`]: '#!/usr/bin/env bash\n. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\nenvm_rename LEGAL_OPERATOR LEGAL_OPERATOR_NAME\n' } });
     writeFileSync(path.join(b.fake, "health-1.2.0"), "1");
     const before = b.env();
     const r = await b.run(["update", "--apply", "1.2.0"]);
@@ -1950,6 +1976,80 @@ test("alerts: an update rolled back, one whose going back failed and one stopped
   } finally { b.close(); }
 });
 
+// fake/bin/df: a 40 GB disk with <gb> GB free, wherever it is asked.
+const disk40 = (b, gb) => writeFileSync(path.join(b.fake, "bin/df"), `#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/fake 41943040 0 ${Math.round(gb * 1048576)} 0% /"
+`, { mode: 0o755 });
+const mails = (b) => (b.mail().match(/^Subject:/gm) ?? []).length;
+test("alerts: a security release refused for lack of room reaches the channel with the room needed and found, once — again for another reason and for a newer release", async () => {
+  const b = await alertBox();
+  try {
+    b.publish("1.2.0", { security: true });
+    disk40(b, 6.5);
+    const need7 = { BB_UPDATE_MIN_FREE_GB: "7" };
+    let r = await b.run(["update", "--auto"], need7);
+    assert.notEqual(r.status, 0);
+    assert.equal(b.json("results/update-last.json").result, "not-applied");
+    assert.match(b.mail(), /^Subject: \[Black Branch\] example\.test: the update to 1\.2\.0 was not installed\n/);
+    assert.match(b.mail(), /\nThe update to 1\.2\.0 was not installed: there is not enough free disk space where Docker keeps its data \(it needs about 7 GB, and 6 GB is free\)\. The server stays on 1\.1\.0\.\nSee why on the server: sudo blackbranch status\n/);
+    disk40(b, 5.5); // the next night, with less room still: the same reason
+    r = await b.run(["update", "--auto"], need7);
+    assert.notEqual(r.status, 0); assert.match(b.json("results/update-last.json").message, /^only 5 GB free/, "vacuity: it was refused again");
+    assert.equal(mails(b), 1, "the same release and reason is told once");
+    // Room now, but the backup before the update fails: another reason. The site comes back.
+    disk40(b, 30); writeFileSync(path.join(b.fake, "backup-fails"), "");
+    await b.run(["update", "--auto"], need7);
+    assert.equal(mails(b), 2); assert.match(b.mail(), /was not installed: the backup before it did not succeed\. The server stays on 1\.1\.0\./);
+    rmSync(path.join(b.fake, "backup-fails"));
+    b.publish("1.3.0", { security: true }); disk40(b, 6.5);
+    await b.run(["update", "--auto"], need7);
+    assert.equal(mails(b), 3); assert.match(b.mail(), /the update to 1\.3\.0 was not installed\n/);
+  } finally { b.close(); }
+});
+
+test("alerts: a refused update that could not be told is told the next night; a key's name in the reason never leaves the server", async () => {
+  const b = await alertBox();
+  try {
+    b.publish("1.2.0", { security: true });
+    const env = b.env();
+    writeFileSync(path.join(b.home, ".env"), `${env.replace(/^BB_ALERT_EMAIL_COMMAND=.*$/m, "BB_ALERT_EMAIL_COMMAND=false")}MYSTERY_KEY=1\n`, { mode: 0o600 });
+    await b.run(["update", "--auto"]);
+    assert.match(b.json("results/update-last.json").message, /MYSTERY_KEY/); assert.equal(mails(b), 0);
+    writeFileSync(path.join(b.home, ".env"), `${env}MYSTERY_KEY=1\n`, { mode: 0o600 });
+    await b.run(["update", "--auto"]);
+    assert.equal(mails(b), 1); assert.match(b.mail(), /was not installed: it cannot start with this server's \.env\./);
+    assert.doesNotMatch(b.mail(), /MYSTERY/);
+  } finally { b.close(); }
+});
+
+test("alerts: a security release this server cannot take as a normal update is told once by the timer; a feature release waiting is not", async () => {
+  const b = await alertBox();
+  try {
+    await b.run(["update", "--auto"], { FAKE_PG: "170004" });
+    assert.equal(mails(b), 0, "a feature release only waits");
+    b.publish("1.3.0", { security: true });
+    for (let i = 0; i < 2; i++) await b.run(["update", "--auto"], { FAKE_PG: "170004" });
+    assert.equal(mails(b), 1);
+    assert.match(b.mail(), /The update to 1\.3\.0 was not installed: this server cannot take this release as a normal update\. The server stays on 1\.1\.0\./);
+  } finally { b.close(); }
+});
+
+test("the Doctor's disk row is red while a waiting update needs more room than is free, by the updater's own number", async () => {
+  const b = await box();
+  try {
+    disk40(b, 6.5);
+    const row = async () => (await b.run(["doctor"], { BB_DOCTOR_NODE: process.execPath })).stdout.split("\n").find((l) => l.includes("Disk: at least"));
+    assert.match(await row(), /\[ok +\] .*16 % free/, "no update waits");
+    b.publish("1.2.0");
+    await b.run(["update", "--check"], { BB_UPDATE_MIN_FREE_GB: "7" });
+    assert.equal(b.json("results/update-feed.json").available.needGb, 7);
+    assert.match(await row(), /\[FAIL\] .*16 % free where the install lives; the update to 1\.2\.0 needs about 7 GB where Docker keeps its data, and 6 GB is free/);
+    disk40(b, 7.2);
+    assert.match(await row(), /\[ok +\] /, "room enough");
+  } finally { b.close(); }
+});
+
 test("an update stopped while the site is down for its backup starts the site again, and says so", async () => {
   const b = await box();
   try {
@@ -2610,7 +2710,7 @@ test("🔴 the services' own account on a rollback: the folders go back to the a
       // The box from before: no stamp, its .env 1000 — or a release older still (0.1.0-preview.5): no key
       // at all, and the next release's .env migration 008 gives the copy 1000.
       writeFileSync(path.join(b.home, ".env"), before ? b.env().replace(/^BB_APP_UID=60790$/m, "BB_APP_UID=1000")
-        : b.env().replace(/^BB_APP_UID=60790\n/m, "").replace(/^BB_BRIDGE_UID=60793\n/m, "").replace(/^BB_ENV_VERSION=9$/m, "BB_ENV_VERSION=7"), { mode: 0o600 });
+        : b.env().replace(/^BB_APP_UID=60790\n/m, "").replace(/^BB_BRIDGE_UID=60793\n/m, "").replace(/^BB_ENV_VERSION=\d+$/m, "BB_ENV_VERSION=7"), { mode: 0o600 });
       assert.equal(/^BB_APP_UID=60790$/m.test(b.env()), false, "vacuity: the box is one from before");
       for (const d of ["money-journal/stream-api", "money-journal/web", "money-status/stream-api", "money-status/web", "requests"]) mkdirSync(path.join(b.home, d), { recursive: true });
       b.publish("1.2.0");
@@ -3925,7 +4025,7 @@ test("task 107 item 1: every docker compose run inside up carries its up's label
 test("🔴 task 107 item 6: on a rollback the bridge's folder goes back to the account the release before runs it as (1000), before its restore", async () => {
   const b = await box();
   try {
-    writeFileSync(path.join(b.home, ".env"), `${b.env().replace(/^BB_BRIDGE_UID=60793\n/m, "").replace(/^BB_ENV_VERSION=9$/m, "BB_ENV_VERSION=8").replace(/^COMPOSE_PROFILES=.*$/m, "COMPOSE_PROFILES=tunnel,discord")}DISCORD_BOT_TOKEN=MTAwMDAwMDAwMDAwMDAwMDAw.Gabcde.bot-token-for-the-test_0123\n`, { mode: 0o600 });
+    writeFileSync(path.join(b.home, ".env"), `${b.env().replace(/^BB_BRIDGE_UID=60793\n/m, "").replace(/^BB_ENV_VERSION=\d+$/m, "BB_ENV_VERSION=8").replace(/^COMPOSE_PROFILES=.*$/m, "COMPOSE_PROFILES=tunnel,discord")}DISCORD_BOT_TOKEN=MTAwMDAwMDAwMDAwMDAwMDAw.Gabcde.bot-token-for-the-test_0123\n`, { mode: 0o600 });
     assert.equal(/^BB_BRIDGE_UID=/m.test(b.env()), false, "vacuity: a release from before (no key)");
     writeFileSync(path.join(b.home, "state/app-owner"), "60790\n");
     b.publish("1.2.0");

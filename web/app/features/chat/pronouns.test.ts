@@ -37,14 +37,14 @@ test("nothing set, or anything outside the three, draws nothing", () => {
   }
 });
 
-test("the chat row draws the mark AFTER the name, raised in its corner like the donation clock", () => {
+test("the chat row draws the mark AFTER the name, raised in its corner", () => {
   const row = read("./ChatMessage.tsx");
-  assert.match(row, /\{shownName\}\s*<\/span>[^<]{0,400}<PronounMark pronouns=\{msg\.pronouns\} \/>\s*[\s\S]{0,400}<SponsorClockBadge username=\{msg\.username\} \/>/);
+  assert.match(row, /\{shownName\}\s*<\/span>[^<]{0,400}<PronounMark pronouns=\{msg\.pronouns\} \/>/);
   assert.doesNotMatch(row, /<PronounMark pronouns=\{msg\.pronouns\} \/>\s*\{\/\* Opens the user card/, "the old spot before the name");
   const mark = renderToStaticMarkup(createElement(PronounMark, { pronouns: "she/her" }));
-  assert.match(mark, /vertical-align:0\.45em/, "raised like the clock (SponsorClockBadge)");
+  assert.match(mark, /vertical-align:0\.45em/, "raised by the corner rule");
   assert.match(mark, /margin-left:0\.12em/);
-  assert.match(mark, /filter:drop-shadow\(0 1px 1px rgba\(0,0,0,0\.55\)\)/, "the clock's shadow, so it reads over video on the OBS source");
+  assert.match(mark, /filter:drop-shadow\(0 1px 1px rgba\(0,0,0,0\.55\)\)/, "the corner shadow, so it reads over video on the OBS source");
   assert.match(read("../../lib/chatMsg.ts"), /pronouns\?: string \| null;/);
 });
 

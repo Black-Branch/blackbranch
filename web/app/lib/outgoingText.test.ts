@@ -76,7 +76,6 @@ test("the dedup normaliser strips the escape, or the echo returns as a DUPLICATE
 test("the send route keeps commands native and Twitch gets the escaped text", () => {
   const route = stripComments(readFileSync(join(here, "../api/chat/send/route.ts"), "utf8"));
   assert.match(route, /isPlatformCommand\(/, "the send route no longer suppresses command relay");
-
-  const chat = stripComments(readFileSync(join(here, "./platformChat.ts"), "utf8"));
-  assert.match(chat, /escapeLeadingCommand\(/, "Twitch is no longer given the escaped text");
+  // That Twitch is given the escaped text, by the server and by the browser alike, is run in
+  // app/api/chat/send/twitchHandOff.test.ts ("the text after every transform").
 });

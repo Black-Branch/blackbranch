@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FONTS, FONT_GROUPS, REMOVED_FONTS, remapFont } from "./settingsFonts.ts";
+import { FONTS, FONT_GROUPS, REMOVED_FONTS, faceWeights, remapFont } from "./settingsFonts.ts";
 import { stripComments, stripCssComments } from "./testSource.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -126,4 +126,25 @@ test("the font settings parse through the remap; the removed faces are no longer
   assert.match(picker, /FONT_GROUPS/);
   assert.match(picker, /role="presentation"/, "group headings are not options");
   assert.match(picker, /\}\s*$/, "vacuity anchor");
+});
+
+// The subtitles' Weight row offers only the weights a face has (captions.ts captionWeightsFor): the
+// table it reads is held to the faces fonts.css actually declares.
+test("each vendored picker face's weights, and the subtitles' Fira Sans, are the ones fonts.css declares", () => {
+  const css = fontsCssRaw();
+  const vars = rootVars();
+  const weightsOf = (family: string) => [...new Set([...css.matchAll(/@font-face \{\n {2}font-family: '([^']+)';\n {2}font-style: normal;\n {2}font-weight: ([\d ]+);/g)]
+    .filter((m) => m[1] === family).map((m) => m[2]!))];
+  let checked = 0;
+  for (const value of ["var(--font-fira-sans)", ...FONTS.map((f) => f.value)]) {
+    const v = value.match(/^var\((--font-[\w-]+)\)$/)?.[1];
+    const family = v ? vars.get(v)?.match(/^'([^']+)'/)?.[1] : undefined;
+    if (!family) continue;
+    const got = weightsOf(family);
+    const want = faceWeights(value);
+    if (got.some((w) => w.includes(" "))) assert.equal(want, null, `${family} is variable: any weight`);
+    else assert.deepEqual([...(want ?? [])].map(String).sort(), got.sort(), family);
+    checked += 1;
+  }
+  assert.ok(checked >= 50, `checked ${checked} faces`);
 });

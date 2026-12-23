@@ -51,6 +51,8 @@ test('an expired seed: refreshed first, ONE login with the fresh token, and no "
   console.warn = (...a) => warns.push(a.join(' '));
   global.fetch = async (url, init = {}) => {
     const u = String(url);
+    // The refresh's result reported to stream-api (deliveries): not a call to Twitch.
+    if (u.endsWith('/deliveries/record')) return new Response('{"ok":true}', { status: 202, headers: { 'Content-Type': 'application/json' } });
     asked.push(u.replace(/refresh\/.*/, 'refresh/…'));
     if (u === 'https://id.twitch.tv/oauth2/validate') {
       assert.equal(init.headers.Authorization, 'OAuth expired-seed-token');

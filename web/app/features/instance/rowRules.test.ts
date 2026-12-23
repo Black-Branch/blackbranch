@@ -65,12 +65,12 @@ test("rule 6: a guide's steps stay open until its connection's check passes", ()
 });
 
 test("rule 6: a guide sits in the card that holds its switch (or its first field), after the switch", () => {
-  const groups = KEY_GROUPS.filter((g) => g.section === "payments" && g.sub === "connections");
+  const groups = KEY_GROUPS.filter((g) => g.place.startsWith("payments-"));
   assert.equal(guideCard("module:stripe", page([{ fields: ["stripe.publishableKey"] }]), groups)?.id, "stripe");
   assert.equal(guideCard("module:paypal", page([{ fields: ["paypal.clientId"] }]), groups)?.id, "paypal");
   assert.equal(guideCard("core:donations", page([{ fields: ["kofi.verificationToken"] }]), groups)?.id, "donation-services");
   // A module whose switch is a card of its own (OBS): the guide stays where it is, under that card.
-  const obs = KEY_GROUPS.filter((g) => g.section === "utility" && g.sub === "obs");
+  const obs = KEY_GROUPS.filter((g) => g.place === "obs");
   assert.equal(guideCard("module:obs", page([{ fields: ["timer.pauseScene"] }]), obs), null, "not the Timer card, though it holds a field");
 });
 

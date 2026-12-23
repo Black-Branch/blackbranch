@@ -22,11 +22,13 @@
 // stream-api caps and validates what arrives, but a cap is a backstop, not
 // permission.
 
+import { instanceConfig } from './instanceConfig.js';
 import { streamApiBase } from './streamApiUrl.js';
 
 const SECRET = process.env.STREAM_API_SECRET || '';
-// Escape hatch that matches stream-api's own, so ops can silence both ends.
-const ENABLED = process.env.OPS_NOTIFY_ENABLED !== '0';
+// Instance key ops.notifyEnabled (env OPS_NOTIFY_ENABLED), the switch stream-api's notify.js reads
+// too, read per send. Off only when it is exactly false: an unreadable value must not silence alerts.
+const switchedOn = () => instanceConfig.get('ops.notifyEnabled') !== false;
 
 /**
  * Send one operator notification. Fire-and-forget.
@@ -43,7 +45,7 @@ const ENABLED = process.env.OPS_NOTIFY_ENABLED !== '0';
  * @returns {Promise<boolean>} true only if stream-api accepted the relay
  */
 export function notifyOps(key, title, message, opts = {}) {
-  if (!ENABLED) return Promise.resolve(false);
+  if (!switchedOn()) return Promise.resolve(false);
   let base;
   try { base = streamApiBase(); } catch (e) {
     // Never rejects (see above) — but never silent either.

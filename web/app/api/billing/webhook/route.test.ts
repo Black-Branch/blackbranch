@@ -16,7 +16,7 @@ const src = stripComments(applyRaw);
 test("route.ts and stripeWebhookApply.ts are whole — vacuity anchor for the positive assertions below", () => {
   assert.ok(raw.trimEnd().endsWith("}"), "webhook/route.ts truncated — pins below are vacuous");
   assert.ok(applyRaw.trimEnd().endsWith("}"), "stripeWebhookApply.ts truncated — pins below are vacuous");
-  assert.match(src, /export async function applyStripeEvent\(event: Stripe\.Event\)/);
+  assert.match(src, /export async function applyStripeEvent\(received: Stripe\.Event\)/);
 });
 
 test("the six new event types are handled, one case each", () => {
@@ -49,13 +49,6 @@ test("each new case calls its handler", () => {
   }
 });
 
-test("the four new handlers are imported from paymentEventHandlers", () => {
-  assert.match(
-    src,
-    /import \{[^}]*handlePaymentFailed[^}]*handleRefund[^}]*handleDispute[^}]*handleInvoicePaymentFailed[^}]*\} from "@\/app\/lib\/paymentEventHandlers"/
-  );
-});
-
 test("the new cases sit inside the try/catch that 500s on any handler throw", () => {
   // The route calls the switch inside the try whose catch answers 500, and the switch swallows nothing.
   const callAt = route.indexOf("await applyStripeEvent(event);");
@@ -73,7 +66,6 @@ test("recordDonation credits the tip BEFORE the donations INSERT: a retry must f
   // The recorder moved to donationRecorder.ts (task 96), with its credits as a dependency.
   const rec = readFileSync(new URL("../../../lib/donationRecorder.ts", import.meta.url), "utf8");
   assert.ok(rec.trimEnd().endsWith("export const recordDonation = recorder.recordDonation;"), "donationRecorder.ts truncated — pins below are vacuous");
-  assert.match(src, /import \{ recordDonation \} from "@\/app\/lib\/donationRecorder";/, "the webhook records donations through it");
   const fnAt = rec.indexOf("async function recordDonation(");
   assert.ok(fnAt >= 0, "recordDonation not found — the pins below are vacuous");
   const creditAt = rec.indexOf("deps.credits.recordTipCredit(", fnAt);

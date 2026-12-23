@@ -10,7 +10,8 @@ import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
 import PlatformIcon from "@/app/components/PlatformIcon";
 import { isNativePlatform } from "@/app/lib/nativePlatform";
-import { card, h2, btn, timeAgo } from "../shared";
+import { Card, Tile } from "@/app/components/chrome";
+import { btn, timeAgo } from "../shared";
 
 type Report = {
   id: number; reason: string; created_at: string; reported: string; reporter: string;
@@ -45,8 +46,7 @@ export default function ReportsSection({ note, onBan, onCount }: {
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2} data-repeats-place="">Reports</h2>
+    <Card title="Reports" data-repeats-place="">
       {reports === null ? (
         <LoadingState label="Loading reports…" />
       ) : reports.length === 0 ? (
@@ -54,8 +54,14 @@ export default function ReportsSection({ note, onBan, onCount }: {
       ) : (
         <ul className="space-y-2">
           {reports.map((r) => (
-            <li key={r.id} data-report={r.id} className="flex items-start gap-2 rounded-lg border border-edge p-3">
-              <div className="min-w-0 flex-1">
+            <Tile as="li" key={r.id} data-report={r.id} trailing={
+              <div className="flex flex-col gap-1">
+                {onBan && r.reported_id && (
+                  <button type="button" className={btn} onClick={() => onBan(r.reported_id!)}>Ban…</button>
+                )}
+                <button type="button" disabled={busy} onClick={() => resolve(r.id)} className={btn}>Resolve</button>
+              </div>
+            }>
                 <p className="text-sm text-body">
                   {r.message_platform && !isNativePlatform(r.message_platform) && (
                     <PlatformIcon platform={r.message_platform} size="0.9em" className="mr-1 inline-block align-baseline" />
@@ -70,17 +76,10 @@ export default function ReportsSection({ note, onBan, onCount }: {
                 {r.message_text != null && (
                   <p className="mt-1 border-l-2 border-edge pl-2 text-xs text-secondary break-words">“{r.message_text}”</p>
                 )}
-              </div>
-              <div className="flex shrink-0 flex-col gap-1">
-                {onBan && r.reported_id && (
-                  <button type="button" className={btn} onClick={() => onBan(r.reported_id!)}>Ban…</button>
-                )}
-                <button type="button" disabled={busy} onClick={() => resolve(r.id)} className={btn}>Resolve</button>
-              </div>
-            </li>
+            </Tile>
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }

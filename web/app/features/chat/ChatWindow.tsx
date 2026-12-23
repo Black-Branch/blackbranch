@@ -17,6 +17,7 @@ import { useChatBgContrastRef } from "@/app/lib/useChatBgContrastRef";
 import { chatScrollKey, scrollChatByKey } from "@/app/lib/chatScrollKeys";
 import { settingGet } from "@/app/lib/settingsRegistry";
 import { useSetting, useMinuteTick } from "@/app/lib/useSetting";
+import { useShowGifs } from "@/app/lib/chatGifs";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { Q_STANDALONE } from "@/app/lib/deviceQueries";
 import type { TsFormat } from "@/app/lib/chatTime";
@@ -89,6 +90,8 @@ export default function ChatWindow({ scaleFactor = 1.5, initialMessages, initial
   const stillEmotes = useSetting("chatStyle_animEmotes") === "0";
   // Behavior › Hide swear words — read once here and passed down, like stillEmotes.
   const maskSwears = useSetting("chatStyle_profanityFilter") === "1";
+  // GIFs drawn in the rows: the room's mode and the person's Show GIFs, read once here.
+  const showGifs = useShowGifs();
   const [showMatrixName, setShowMatrixName] = useState(false);
   // Your name colour is your ACCOUNT's, not part of this window's look: read the SITE's key
   // live (a pick in another tab lands at once) and refresh it from the account below. An
@@ -303,6 +306,7 @@ export default function ChatWindow({ scaleFactor = 1.5, initialMessages, initial
                 onReplyJump={onReplyJump}
                 onReplyPreview={onReplyPreview}
                 replyTargetHighlight={flashKey !== null && flashKey === chatKey(msg)}
+                showGifs={showGifs}
               />
             );
           })}

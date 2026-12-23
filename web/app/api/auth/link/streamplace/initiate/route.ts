@@ -3,11 +3,14 @@
 import { NextRequest } from "next/server";
 import { requireUser } from "@/app/lib/authGuard";
 import { getAtprotoClient } from "@/app/lib/atprotoClient";
+import { streamplaceLinkable } from "@/app/lib/viewerLinks";
 import { isValidHandle, normalizeHandle } from "@/app/lib/atprotoHandle";
 
 export async function POST(req: NextRequest) {
   const matrixId = await requireUser();
   if (typeof matrixId !== "string") return matrixId;
+
+  if (!streamplaceLinkable()) return Response.json({ error: "unsupported_platform" }, { status: 404 });
 
   const body = await req.json().catch(() => ({}));
   const handle = typeof body.handle === "string" ? normalizeHandle(body.handle) : "";

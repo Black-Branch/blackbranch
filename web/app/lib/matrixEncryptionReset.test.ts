@@ -128,14 +128,6 @@ test("the not-ready guards SPEAK — a click during warmup must never silently n
     "a silent not-ready return is back");
 });
 
-test("the approval UI links the account page and retries the SAME flow", () => {
-  const text = stripComments(sectionSrc());
-  assert.match(text, /p\.resetApprovalUrl \? \(/, "the approval branch is unreachable");
-  assert.match(text, /href=\{p\.resetApprovalUrl\}/, "the approval URL is not a link");
-  assert.match(text, /dismissResetApproval\(\); p\.generateAndSetupEncryption\(true\)/,
-    "retry must clear the prompt and re-run the reset — approval armed the server");
-});
-
 test("the reset is reachable WITHOUT a recovery key (otherwise a lost key is a dead end)", () => {
   // A restore branch offering only "Enter recovery key", with Start
   // fresh appearing solely after a typed key failed with a mismatch error, is
@@ -151,7 +143,5 @@ test("the reset is reachable WITHOUT a recovery key (otherwise a lost key is a d
   // encryption" that would bounce off the second-identity guard.
   assert.match(text, /p\.flowState === "setup" \? \(/,
     "the setup flow no longer branches on flowState — restore-state users get the wrong offer");
-  // Task 104: the cost is the one line, RESET_COST, before the Start fresh button.
-  assert.match(text, /<p className="text-3xs text-secondary leading-relaxed">\{RESET_COST\}<\/p>\s*<div className="flex gap-1\.5">\s*<button\s*onClick=\{\(\) => \{ p\.setSetupError\(null\); p\.generateAndSetupEncryption\(true\); \}\}/,
-    "the reset confirm must state the cost before the button");
+  // The cost line and what Start fresh then does are rendered in encryptionSectionRotate.render.test.ts.
 });

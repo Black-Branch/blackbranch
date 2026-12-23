@@ -63,5 +63,6 @@ test("the server render of a signed-in Home already carries the own card, from t
   const withId = renderToStaticMarkup(createElement(HomeView, { ...props, signedInAs: "@someone:example.org" }));
   assert.match(without, /data-home-left="card" class="min-w-0 flex-1 flex flex-col"><\/div>/, "no id: the slot is empty until the browser asks (as before)");
   assert.doesNotMatch(slot(withId), /data-home-left="card" class="min-w-0 flex-1 flex flex-col"><\/div>/, "the server's id fills the slot");
-  assert.match(slot(withId), /rounded-lg bg-surface-1 overflow-hidden/, "with the card's own frame");
+  const cell = withId.slice(withId.indexOf('data-widget="me"'), withId.indexOf('data-home-left="card"'));
+  assert.match(cell, /class="chrome-card bb-card" data-size="flush" data-fill=""/, "in the Home card's own frame: the Card, flush while open");
 });

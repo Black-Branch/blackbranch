@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { NATIVE_SQL } from "@/app/lib/nativePlatform";
 import { receivedRow, problemRow, settledRow, mergePayments, type SupportEventRow, type ProblemRow } from "@/app/lib/paymentHistory";
 import { ledgerCredits } from "@/app/lib/ledgerCredits";
+import { listUnmatchedPayments } from "@/app/lib/unmatchedPayments";
 
 // GET /api/mod/payments?outcome=&source=&before=&limit=200 — admin-only Payment history: every
 // payment RECEIVED (stream.support_events, any platform) and every failed
@@ -15,6 +16,8 @@ import { ledgerCredits } from "@/app/lib/ledgerCredits";
 // (ledgerCredits.ts, task 96) — refused ones at once, the rest once late — whatever the filters.
 // And, among the site's own rows, every refused credit an admin marked settled by hand (task 108,
 // v194; outcome "settled"), at the time it was settled.
+// And `unmatched`: every paid payment that matched no account (unmatchedPayments.ts), whatever the
+// filters — listed only; nothing here attaches one to anyone.
 // Admin-only: this route is the real gate — the panel being admin-only is defense-in-depth.
 export async function GET(req: NextRequest) {
   const admin = await requireAdmin();
@@ -34,7 +37,7 @@ export async function GET(req: NextRequest) {
   // The site's own platform is stored as the native id; "site" asks for it.
   const nativeOnly = source === "site";
 
-  const [problems, received, totals, owed, settled] = await Promise.all([
+  const [problems, received, totals, owed, settled, unmatched] = await Promise.all([
     wantProblems
       ? pool.query<ProblemRow>(
         `SELECT pe.*, u.display_name
@@ -69,6 +72,7 @@ export async function GET(req: NextRequest) {
       : null,
     ledgerCredits.listOwed(),
     wantSettled ? ledgerCredits.listSettled({ before, limit }) : null,
+    listUnmatchedPayments(),
   ]);
 
   const { rows, nextBefore } = mergePayments(
@@ -82,6 +86,7 @@ export async function GET(req: NextRequest) {
     rows,
     nextBefore,
     owed,
+    unmatched,
     last30: t ? { count: Number(t.n), cents: Math.round(Number(t.usd ?? 0) * 100) } : null,
   });
 }

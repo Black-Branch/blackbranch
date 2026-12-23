@@ -28,6 +28,11 @@ const { sendOverlayPage } = require('./overlay-page');
 
 const UPDATE_THROTTLE_MS = 1000;
 
+/** A site account's vote key when it has no stream identity (account-erase.js deletes by it). */
+const pollVoterKey = (matrixId) => `matrix:${matrixId}`;
+/** The name a poll card shows when its opener is not named (none given, or the account deleted). */
+const UNNAMED_POLL = 'poll';
+
 function createPoll({ broadcast, bufferPush, pool, persistCard }) {
   // Authoritative in-memory state (null = no active poll).
   let poll = null; // { id, question, options, createdBy, createdByName, startedAt, endsAt, status, cardId, tallies:Map, voters:Map }
@@ -83,7 +88,7 @@ function createPoll({ broadcast, bufferPush, pool, persistCard }) {
       platform: NATIVE_PLATFORM,
       id: p.cardId,
       system: 'poll',
-      username: p.createdByName || 'poll',
+      username: p.createdByName || UNNAMED_POLL,
       message: p.question,
       ts: p.startedAt,
       poll: publicPoll(p),
@@ -249,10 +254,31 @@ function createPoll({ broadcast, bufferPush, pool, persistCard }) {
     return { ok: true, poll: publicPoll() };
   }
 
+  /** A deleted account (account-erase.js, after its rows are gone): the open poll's count loses
+   *  their votes and its card their name, on every screen and on the stored card. */
+  function forget({ voterKeys = [], createdBy = null }) {
+    if (!poll) return;
+    let changed = false;
+    for (const key of voterKeys) {
+      const n = poll.voters.get(key);
+      if (n == null) continue;
+      poll.voters.delete(key);
+      poll.tallies.set(n, Math.max(0, (poll.tallies.get(n) || 1) - 1));
+      changed = true;
+    }
+    if (createdBy && poll.createdBy === createdBy) {
+      poll.createdBy = null;
+      poll.createdByName = null;
+      changed = true;
+    }
+    if (changed) scheduleUpdate();
+  }
+
   return {
     init,
     start,
     vote,
+    forget,
     extend,
     end: (endedBy) => finish('ended', endedBy),
     cancel: (endedBy) => finish('cancelled', endedBy),
@@ -301,7 +327,7 @@ function registerPollRoutes(app, { pollEngine, pool, resolveCanonical, requireIn
     if (!matrixId) return res.status(400).json({ error: 'matrixId required' });
     const canon = await resolveCanonical(null, matrixId);
     const r = await pollEngine.vote({
-      voterKey: canon || `matrix:${matrixId}`,
+      voterKey: canon || pollVoterKey(matrixId),
       platform: NATIVE_PLATFORM,
       optionN,
     });
@@ -326,4 +352,4 @@ function registerPollRoutes(app, { pollEngine, pool, resolveCanonical, requireIn
   }));
 }
 
-module.exports = { createPoll, registerPollRoutes };
+module.exports = { createPoll, registerPollRoutes, pollVoterKey, UNNAMED_POLL };

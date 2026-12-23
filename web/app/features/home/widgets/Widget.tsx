@@ -2,14 +2,15 @@
 import { useLayoutEffect, useRef, type CSSProperties, type PointerEventHandler, type ReactNode } from "react";
 import { CaretDown } from "@phosphor-icons/react/dist/ssr";
 import type { HomeWidgetId } from "../widgetLayout";
+import { Card } from "@/app/components/chrome";
 import { ENTER_EASE, motionOff, tokenMs } from "../cardMotion";
 
 // The shell every Home card wears: title line and body. Placement is HomeView's business: the card
 // is an item of Home's grid of cells (globals.css "Home grid") and `places` is its cell for 1, 2, 3
 // and 4 columns (gridPlace.ts), written as --p1 … --p4 so the stylesheet picks one by Home's own
 // width — the server draws it exactly, nothing measures. The grid gives the card its height (a
-// whole number of rows); overflow-hidden because that height is its bound, and a list shows the
-// whole lines it holds (cardSizes.ts, the .home-lines guard). A widget whose title is state (the
+// whole number of rows); the Card fills it and clips (fill), that height being its bound, and a
+// list shows the whole lines it holds (cardSizes.ts, the .home-lines guard). A widget whose title is state (the
 // Leaderboard's face name) passes `header={null}` and draws its own header row as its first child;
 // `title={null}` is a title switched off in the widget's settings. Live and offline wear the same
 // shell.
@@ -31,10 +32,10 @@ export type CardPlaces = readonly [string, string, string, string];
 export type WidgetFold = { folded: boolean; toggle: (from?: HTMLElement) => void; name: string };
 
 /** The fold caret: points down when open, right when folded. ONE element per card in both states
- *  (the section's first child, placed in the card's top-right corner), so keyboard focus stays on
+ *  (the Card's first child, placed in its top-right corner), so keyboard focus stays on
  *  it across a fold and an open (review 1: the Leaderboard's caret lived inside the body it hid,
  *  the own card's moved between two wrappers — focus fell to <body>). `still` = motion off. */
-function FoldButton({ fold, frameless, still }: { fold: WidgetFold; frameless: boolean; still: boolean }) {
+function FoldButton({ fold, onContent, still }: { fold: WidgetFold; onContent: boolean; still: boolean }) {
   return (
     <button
       type="button"
@@ -43,7 +44,7 @@ function FoldButton({ fold, frameless, still }: { fold: WidgetFold; frameless: b
       aria-label={fold.folded ? `Open ${fold.name}` : `Fold ${fold.name}`}
       title={fold.folded ? "Open" : "Fold"}
       onClick={(e) => fold.toggle(e.currentTarget)}
-      className={`absolute z-10 ${frameless ? "top-2 right-2 bg-surface-3" : "top-2.5 right-2"} h-6 w-6 inline-flex items-center justify-center rounded text-muted hover:text-strong hover:bg-surface-3 outline-none focus-visible:ring-1 focus-visible:ring-edge-bright`}
+      className={`absolute z-10 ${onContent ? "top-2 right-2 bg-surface-3" : "top-2.5 right-2"} h-6 w-6 inline-flex items-center justify-center rounded text-muted hover:text-strong hover:bg-surface-3 outline-none focus-visible:ring-1 focus-visible:ring-edge-bright`}
     >
       <CaretDown size={12} weight="bold" aria-hidden className={`${still ? "" : "transition-[rotate] duration-(--anim-fast) "}${fold.folded ? "-rotate-90" : ""}`} />
     </button>
@@ -75,8 +76,8 @@ export function Widget({ id, title, narrowTitle, header, tools, places, whole, e
   folded?: boolean;
   /** The card's name, shown on a folded card that has no title line of its own. */
   name: string;
-  /** The own card: its content draws its own frame (the profile card, the sign-in card), so the
-   *  shell adds none while it is open outside Edit layout, and the fold caret sits in its corner. */
+  /** The signed-in own card: open outside Edit layout its content (the profile card) fills the Card
+   *  edge to edge (flush), with the fold caret on it in the corner. */
   bare?: boolean;
   /** What a folded card's title line shows instead of its name (the sign-in card keeps its button). */
   foldedHead?: ReactNode;
@@ -100,8 +101,9 @@ export function Widget({ id, title, narrowTitle, header, tools, places, whole, e
   const titleText = narrowTitle && title
     ? <><span className="@min-[34.75rem]:hidden">{narrowTitle}</span><span className="hidden @min-[34.75rem]:inline">{title}</span></>
     : title;
-  const frameless = bare && !edit && !folded;
-  const caret = fold && !edit ? <FoldButton fold={fold} frameless={frameless} still={still} /> : null;
+  // The own card open and in use: its content fills the Card edge to edge (flush), the caret on it.
+  const flush = bare && !edit && !folded;
+  const caret = fold && !edit ? <FoldButton fold={fold} onContent={flush} still={still} /> : null;
   const toolsHere = tools && caret && !folded ? tools : null;
   const room = toolsHere ? ` ${TOOLS_ROOM}` : caret ? ` ${CARET_ROOM}` : "";
   let head: ReactNode;
@@ -111,13 +113,17 @@ export function Widget({ id, title, narrowTitle, header, tools, places, whole, e
   if (edit) head = headLine ?? null;
   else if (headLine) head = <div className={`min-w-0${room}`}>{headLine}</div>;
   else if (folded && foldedHead) head = <div className={`min-w-0${room}`}>{foldedHead}</div>;
-  else if (frameless) head = null;
+  else if (flush) head = null;
   else if (header !== undefined && !folded) head = header;
   else if (title !== null || folded) {
     head = <h2 className={`text-sm font-semibold text-strong truncate${room}`}>{title !== null ? titleText : name}</h2>;
   } else head = null;
-  const frame = frameless ? "rounded-lg" : "bb-card rounded-lg border border-edge bg-surface-2 p-3 gap-2";
   const style = { "--p1": places[0], "--p2": places[1], "--p3": places[2], "--p4": places[3] } as CSSProperties;
+  // The section is the grid item and what is not look: its place, the pointer, the lift and the
+  // edit ring (its 12 px corners are the Card's, so ring and shadow follow it). The look is the
+  // Card inside it, the same element in every state (only its size changes), so a body never
+  // remounts on a fold or in Edit layout. The corner controls sit in the Card's padding box
+  // (globals.css "Home grid": the Card is their positioning box).
   return (
     <section
       data-widget={id}
@@ -125,19 +131,23 @@ export function Widget({ id, title, narrowTitle, header, tools, places, whole, e
       data-whole={whole || undefined}
       // A title switched off: the body's first line keeps the arrow's (and choices') room. Not for a
       // card whose body draws its own title line (header null: the Leaderboard keeps its own pr-7).
-      data-head-room={!head && header !== null && !frameless && !edit && !folded && caret ? (toolsHere ? "tools" : "caret") : undefined}
+      data-head-room={!head && header !== null && !flush && !edit && !folded && caret ? (toolsHere ? "tools" : "caret") : undefined}
       style={style}
-      className={`${frame} relative min-w-0 min-h-0 flex flex-col overflow-hidden data-lifted:z-30 data-lifted:shadow-2xl data-lifted:scale-[1.02]${still ? "" : " transition-[scale] duration-(--anim-fast)"}${editCls}`}
+      className={`relative min-w-0 min-h-0 flex flex-col rounded-xl data-lifted:z-30 data-lifted:shadow-2xl data-lifted:scale-[1.02]${still ? "" : " transition-[scale] duration-(--anim-fast)"}${editCls}`}
       onPointerDown={edit?.onPointerDown}
       onPointerMove={edit?.onPointerMove}
       onPointerUp={edit?.onPointerUp}
       onPointerCancel={edit?.onPointerCancel}
     >
-      {caret}
-      {toolsHere && <div className={`absolute z-10 ${frameless ? "top-2" : "top-2.5"} right-9`}>{toolsHere}</div>}
-      {edit?.controls}
-      {head}
-      <div ref={body} data-card-body className={frameless ? "flex-1 min-h-0 flex flex-col" : "text-sm text-secondary flex-1 min-h-0 flex flex-col"} inert={edit ? true : undefined} hidden={folded || undefined}>{children}</div>
+      <Card fill size={flush ? "flush" : "compact"}>
+        {caret}
+        {toolsHere && <div className={`absolute z-10 ${flush ? "top-2" : "top-2.5"} right-9`}>{toolsHere}</div>}
+        <div className="flex-1 min-h-0 flex flex-col gap-2">
+          {edit?.controls}
+          {head}
+          <div ref={body} data-card-body className={flush ? "flex-1 min-h-0 flex flex-col" : "text-sm text-secondary flex-1 min-h-0 flex flex-col"} inert={edit ? true : undefined} hidden={folded || undefined}>{children}</div>
+        </div>
+      </Card>
     </section>
   );
 }

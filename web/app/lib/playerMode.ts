@@ -3,44 +3,51 @@
 // from `tab`, the poll status and the persisted live source, and
 // StreamEmbedBar renders it.
 //
-// "none" is the FOLDED state: nothing selected, no player mounted.
-// It is the only value of PLAYER_MODE_KEY that changes what mounts. The other
-// values are written by exactly three things — unfolding with the fold button,
-// a rail pick made WHILE folded, and the going-live unfold — so a mode change
-// on an unfolded player records nothing. Read the key as a fold FLAG that
-// happens to carry the mode it was last written with, not as a remembered
-// mode: the current tab is session state, and the going-live edge, not this
+// Two values hide the picture: "folded" keeps the player playing behind the folded bar (the fold
+// button), "none" is OFF — no player mounted (the folded bar's close, and a fold the site makes on
+// an offline visit). Every "none" stored before the two were told apart was written by a fold or
+// the visit rule, and reads as off: nobody hears a player they had turned off.
+// The other values are written by exactly three things — unfolding, a rail pick made while
+// folded or off, and the going-live unfold — so a mode change on an unfolded player records
+// nothing. Read the key as a fold flag that happens to carry the mode it was last written with,
+// not as a remembered mode: the current tab is session state, and the going-live edge, not this
 // key, decides where a fresh visit lands.
 import { SOURCE_META, type FallbackId, type LiveSource, type PlayerState } from "./playerSource.ts";
 
 /** The two modes every install has. After them come the REGISTERED FALLBACKS — player modes an
  *  install's plugin adds (app/lib/plugins/player.ts), each named by its id. With none registered
  *  the rail is Live · Community. */
-export type BuiltinRailMode = "live" | "community";
+export type BuiltinRailMode = "live" | "replay" | "community";
 export type RailMode = BuiltinRailMode | FallbackId;
-export type PlayerMode = RailMode | "none";
+export type PlayerMode = RailMode | "folded" | "none";
 export type RailTone = "off" | "available" | "live";
 
 export const PLAYER_MODE_KEY = "player_mode";
-const BUILTIN_RAIL_MODES: readonly BuiltinRailMode[] = ["live", "community"];
 /** The `community` mode plays a featured streamer, or the playlist while nobody is live: "Featured",
  *  so it never shares a word with the Community (the channels and DMs). The key stays `community`. */
-export const MODE_LABEL: Record<BuiltinRailMode, string> = { live: "Live", community: "Featured" };
+export const MODE_LABEL: Record<BuiltinRailMode, string> = { live: "Live", replay: "Replay", community: "Featured" };
 
-/** The rail, in order: the built-in modes, then each registered fallback's id. */
-export function railModes(fallbacks: readonly FallbackId[]): RailMode[] {
-  return [...BUILTIN_RAIL_MODES, ...fallbacks];
+/** The rail, in order: Live, Replay while one plays (a pick from the VODs or Home), Featured, then
+ *  each registered fallback's id. */
+export function railModes(fallbacks: readonly FallbackId[], replaying = false): RailMode[] {
+  return ["live", ...(replaying ? ["replay"] : []), "community", ...fallbacks];
 }
 
 export function parsePlayerMode(stored: string | null, fallbacks: readonly FallbackId[] = []): PlayerMode | null {
-  return stored === "none" || railModes(fallbacks).includes(stored ?? "")
+  return stored === "none" || stored === "folded" || railModes(fallbacks, true).includes(stored ?? "")
     ? (stored as PlayerMode)
     : null;
 }
 
-/** A VOD replay plays in Live's slot — the rail has no replay item. A fallback's tab is its mode. */
+/** What a stored mode does to the player: `folded` hides the picture (both hiding values),
+ *  `off` removes the player ("none" only). */
+export function foldOf(m: PlayerMode | null): { folded: boolean; off: boolean } {
+  return { folded: m === "folded" || m === "none", off: m === "none" };
+}
+
+/** A replay is its own mode (shown only while it plays). A fallback's tab is its mode. */
 export function modeForTab(tab: PlayerState["tab"]): RailMode {
-  return tab === "community" ? "community" : tab === "live" || tab === "replay" ? "live" : tab;
+  return tab;
 }
 
 export type RailStatus = { live: boolean; communityLive: boolean; hasPlaylist: boolean; fallbackUp: boolean };
@@ -50,6 +57,7 @@ export function railTone(mode: RailMode, s: RailStatus): RailTone {
   switch (mode) {
     case "live":      return s.live ? "live" : "off";
     case "community": return s.communityLive ? "live" : s.hasPlaylist ? "available" : "off";
+    case "replay":    return "available";
     default:          return s.fallbackUp ? "available" : "off";
   }
 }
@@ -57,18 +65,16 @@ export function railTone(mode: RailMode, s: RailStatus): RailTone {
 /**
  * What the expanded item shows after " · ": the mode's current option, or null.
  *
- * A VOD replay has no rail item of its own (modeForTab puts it under Live), so
- * without `replay` the rail read "Live · Twitch" over a recording — naming a
- * source that is not what is playing. On a replay the detail is the word
- * "Replay"; the VOD's own title is the bottom bar's job, so this does not
- * repeat it.
+ * A replay names the platform actually playing it ("Replay · PeerTube"), as Live names its source;
+ * the recording's own title is the bottom bar's job, so this does not repeat it.
  */
 export function modeDetail(
   mode: RailMode,
-  d: { liveSource: LiveSource; communityName: string | null; hasPlaylist: boolean; replay: boolean },
+  d: { liveSource: LiveSource; communityName: string | null; hasPlaylist: boolean; replaySource: string | null },
 ): string | null {
   switch (mode) {
-    case "live":      return d.replay ? "Replay" : SOURCE_META[d.liveSource].label;
+    case "live":      return SOURCE_META[d.liveSource].label;
+    case "replay":    return d.replaySource;
     // Never the channel's name: the featured streamer is named on the bottom
     // bar, so the rail reads "Community" alone while someone is live.
     // "Playlist" survives — it says what is playing when nobody is, and it is

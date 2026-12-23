@@ -47,7 +47,8 @@ export function SignInList({ platforms }: {
   const marks = signInMarks(platforms);
   return (
     // One fixed height at every page size (Home counts it, cardRows.ts signInRows): the first line
-    // is held at two lines, the others at one; what the cell has beyond that sits above About · Privacy (the footer, at the bottom).
+    // is held at two lines, the others at one; About · Privacy follows the list, and what the cell
+    // has beyond that is the card's own room under it (never a band between the list and the links).
     <div className="flex-1 flex flex-col gap-3 pt-1">
       <ul className="text-sm text-secondary flex flex-col gap-1.5">
         <li className="line-clamp-2">End-to-end encrypted DMs and private channels</li>
@@ -65,7 +66,7 @@ export function SignInList({ platforms }: {
         )}
         <li className="truncate">Fully customizable</li>
       </ul>
-      <p className="mt-auto text-xs text-muted">
+      <p className="text-xs text-muted">
         <a href="/about" className="hover:text-strong">About</a> · <a href="/legal" className="hover:text-strong">Privacy</a>
       </p>
     </div>

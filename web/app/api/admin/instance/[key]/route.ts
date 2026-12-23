@@ -5,6 +5,7 @@ import { requestRenderFor } from "@/app/lib/hostRequests";
 import pool from "@/lib/db";
 import { paymentConfirmParam, paymentSwitchClear, paymentSwitchOff, paymentSwitchRefusal } from "@/app/lib/paymentSwitch";
 import { entitledCountFor } from "@/app/lib/subscriptions/entitlement";
+import { tierSettingRefusal } from "@/app/lib/tierGuard";
 import { afterSpotlightSave } from "@/app/lib/spotlightServer";
 import { OWNER_KEYS } from "@/app/lib/announce/announceMe";
 import { meRefusalFor } from "@/app/lib/announce/announceSnapshot";
@@ -49,6 +50,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ key:
     const refusal = paymentSwitchRefusal(off, await entitledCountFor(pool, off), body.confirm);
     if (refusal) return Response.json(refusal, { status: 409, headers: { "Cache-Control": "no-store" } });
   }
+  // A tier somebody holds is not deleted, nor its price changed — the list's own or the Supporter
+  // price it falls to (tierGuard.ts).
+  const tierRefused = await tierSettingRefusal(pool, name, body.value);
+  if (tierRefused) return Response.json({ error: tierRefused }, { status: 409, headers: { "Cache-Control": "no-store" } });
   const r = await writeInstanceValue(name, body.value, admin);
   if (r.status !== 200) return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });
   await reloadInstanceConfig();
@@ -80,6 +85,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ k
     const refusal = paymentSwitchRefusal(off, await entitledCountFor(pool, off), paymentConfirmParam(req.nextUrl));
     if (refusal) return Response.json(refusal, { status: 409, headers: { "Cache-Control": "no-store" } });
   }
+  const tierRefused = await tierSettingRefusal(pool, name, undefined);
+  if (tierRefused) return Response.json({ error: tierRefused }, { status: 409, headers: { "Cache-Control": "no-store" } });
   const r = await clearInstanceValue(name, admin);
   if (r.status === 200) { await reloadInstanceConfig(); await requestRenderFor(name); await afterSpotlightSave(name); }
   return Response.json(r.body, { status: r.status, headers: { "Cache-Control": "no-store" } });

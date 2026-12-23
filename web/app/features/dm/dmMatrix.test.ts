@@ -274,6 +274,17 @@ test("ensureMatrix: starts a client that is not running and answers when it is r
   assert.deepEqual(await ensureMatrix(), { ok: false, reason: "signin" });
 });
 
+test("ensureMatrix: a tab waiting while another tab holds the encryption store answers 'elsewhere' at once, and the window says so", async () => {
+  const { unreachable } = await import("./dmMatrix.ts");
+  const never = () => new Promise<void>(() => {});
+  setMatrixHandle({ client: null, status: "loading", elsewhere: true, startClient: never } as never);
+  const r = await Promise.race([ensureMatrix(), new Promise((res) => setTimeout(() => res("still waiting"), 200))]);
+  assert.deepEqual(r, { ok: false, reason: "elsewhere" }, "not a 30 s wait ending in 'not reachable'");
+  assert.equal(unreachable("elsewhere", "Messages aren't reachable right now"), "Open in another tab");
+  assert.equal(unreachable("down", "Messages aren't reachable right now"), "Messages aren't reachable right now");
+  setMatrixHandle({ client: null, status: "idle", startClient: async () => {} });
+});
+
 test("partnerLeftCaution: '<username> isn't in this conversation' once they left or were banned; nothing otherwise", async () => {
   const { partnerLeftCaution } = await import("./dmMatrix.ts");
   const casey = { matrixId: CASEY, username: "casey", displayName: null };

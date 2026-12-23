@@ -7,9 +7,11 @@
 import pool from "@/lib/db";
 import { getAccessToken, linkedAccounts } from "@/app/lib/platformTokens";
 import { twitchBroadcasterId } from "@/app/lib/twitch";
+import { grants } from "@/app/lib/linkOrder";
 import { createTokenPicker, type CapableToken, type Refused } from "./tokenPick";
 import { instanceString } from "@/app/lib/instanceConfigServer";
 import { NATIVE_SQL } from "@/app/lib/nativePlatform";
+import { recordDelivery, type DeliveryOutcome } from "@/app/lib/deliveries";
 
 export type { CapableToken } from "./tokenPick";
 
@@ -48,9 +50,25 @@ function logPlatformFailure(r: ActionRecord): void {
   console.warn(`[mod-platform] action=${r.action} platform=${r.platform} by=${r.performedBy} target=${r.targetId ?? "-"} status=${r.status ?? "-"} via=${r.actedVia ?? "-"} code=${code}`);
 }
 
+/** A mod action's result on `mod/<platform>` (deliveries.ts). A step that is not a result yet (a
+ *  YouTube ban waiting for a live chat, a purge with more to lift) records nothing; an answer that is
+ *  not a fault ("already banned", nothing to do, no id for the target there) is refused; any other
+ *  failure is unexplained. */
+function deliveryOutcome(r: ActionRecord): DeliveryOutcome | null {
+  if (r.ok) return "ok";
+  const d = r.detail ?? "";
+  if (/^(waiting_\w+|unban_more_left)$/.test(d)) return null;
+  return QUIET_DETAIL.test(d) ? "refused" : "unexplained";
+}
+
 // Append-only — logging must never break a mod action, and a failed write is said loudly.
 export async function record(r: ActionRecord): Promise<void> {
   logPlatformFailure(r);
+  const outcome = deliveryOutcome(r);
+  if (outcome) {
+    const code = r.ok ? null : r.status != null ? `${r.action}_http_${r.status}` : OUR_CODE.test(r.detail ?? "") ? `${r.action}_${r.detail}` : `${r.action}_failed`;
+    void recordDelivery(`mod/${r.platform}`, outcome, { code });
+  }
   try {
     await pool.query(
       `INSERT INTO site.platform_mod_actions
@@ -137,6 +155,14 @@ export function getCapableToken(modMatrixId: string, platform: string, neededSco
  */
 export function capabilityFor(modMatrixId: string, platform: string, neededScope: string): Promise<"self" | "broadcaster" | null> {
   return picker.capability(modMatrixId, platform, neededScope);
+}
+
+/** Whether the streamer's link for the configured channel is there, still signs in and grants
+ *  `scope` — read from what is stored, no token asked for. */
+export async function streamerLinkGrants(platform: string, scope: string): Promise<boolean> {
+  const mx = instanceString("streamer.matrixId");
+  const row = mx ? (await linkedAccounts(mx, platform)).find((r) => r.accountId === homeChannelAccount(platform)) : undefined;
+  return !!row && !row.identityOnly && !row.refreshFailed && grants(row.scope, scope);
 }
 
 /**

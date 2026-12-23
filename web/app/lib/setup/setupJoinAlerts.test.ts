@@ -12,7 +12,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateCommunityStep, joinChoice, joinWords, SIGNUP_SWITCH, validateAlertTopics, alertsSet, alertWords } from "./setupValidate.ts";
 import { DEFAULT_SETUP_CHANNELS } from "../community/setupChannels.ts";
-import { ADMIN_SECTIONS, KEY_GROUPS, SUBS } from "../../features/instance/adminLayout.ts";
+import { KEY_GROUPS, adminRail } from "../../features/instance/adminLayout.ts";
 import { INSTANCE_KEYS } from "../instanceSchema.generated.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -45,10 +45,9 @@ test("the switch the Finish page names is where the Admin Panel really shows it,
   assert.equal(SIGNUP_SWITCH.label, e.label);
   const group = KEY_GROUPS.find((g) => g.keys.includes("matrix.registration"));
   assert.ok(group, "the key is on an Admin Panel page");
-  // The place is the page the card is on (Site › Community), as the rail names it.
-  const section = ADMIN_SECTIONS.find((s) => s.key === group.section)!.label;
-  const page = SUBS[group.section].find((x) => x.key === group.sub)!.label;
-  assert.equal(SIGNUP_SWITCH.place, `Admin Panel → ${section} → ${page}`);
+  // The place is the page the card is on (Community › Channels and roles), as the rail names it.
+  const it = adminRail().find((x) => x.id === group.place)!;
+  assert.equal(SIGNUP_SWITCH.place, `Admin Panel → ${it.group} → ${it.label}`);
 });
 
 test("alert topics: optional, one or both, real addresses, never the same one twice", () => {
@@ -86,11 +85,11 @@ test("whether alerts are set comes from stream-api's own status; the words say a
   assert.match(card.blurb ?? "", /the server's own \(a failed backup or update, low disk\) included/);
   assert.match(alertWords(null), /could not be checked/);
   // The place the words name is the card that shows the two topics, on its page (a card is not a
-  // page: "<Section> → <Page>, card <title>"); the Doctor is a section.
+  // page: "<Group> → <Page>, card <title>"); the Doctor is a place.
   const group = KEY_GROUPS.find((g) => g.keys.includes("ntfy.wakeUrl") && g.keys.includes("ntfy.quietUrl"))!;
-  const page = SUBS[group.section].find((s) => s.key === group.sub)!.label;
-  assert.ok(alertWords(null).includes(`Admin Panel → ${ADMIN_SECTIONS.find((s) => s.key === group.section)!.label} → ${page}, card ${group.title}`));
-  assert.ok(ADMIN_SECTIONS.some((s) => s.label === "Doctor"));
+  const it = adminRail().find((x) => x.id === group.place)!;
+  assert.ok(alertWords(null).includes(`Admin Panel → ${it.group} → ${it.label}, card ${group.title}`));
+  assert.ok(adminRail().some((x) => x.label === "Doctor"));
   // The topics are stream-api's keys alone, which is why web asks stream-api rather than its own layer.
   for (const k of ["ntfy.wakeUrl", "ntfy.quietUrl"]) assert.deepEqual(INSTANCE_KEYS.find((e) => e.key === k)?.packages, ["stream-api"], k);
 });

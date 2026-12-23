@@ -4,6 +4,9 @@ import pool from "../../lib/db.ts";
 import { staffMatrixIds, isStaff } from "./staff.ts";
 import { invalidateBadgeSnapshot } from "./badgeCache.ts";
 import { entitledRecordsSql, subscriptionSources } from "./subscriptions/entitlement.ts";
+import { tierById, tierHasPerk, tiersWithPerk } from "./tiers.ts";
+import { SUPPORTER_ID } from "./tierList.ts";
+import { getActiveTier } from "./entitlements.ts";
 
 // Server-only billing helpers shared by the checkout + donate routes. The
 // viewer's Stripe customer (ensureStripeCustomer) lives in stripeCustomer.ts.
@@ -77,13 +80,14 @@ export async function reassignSubscriberBadge(newBadgeId: number, oldBadgeId: nu
     `INSERT INTO site.badge_unlocks (matrix_id, badge_id)
      SELECT mid, $1 FROM (
        SELECT r.matrix_id AS mid FROM site.subscription_records r
-         WHERE ${entitledRecordsSql("r", "$2")}
+         WHERE ${entitledRecordsSql("r", "$2")} AND r.tier = ANY($3::text[])
        UNION
        SELECT recipient_matrix_id FROM site.gift_subscriptions
-         WHERE expires_at > now()
+         WHERE expires_at > now() AND $4::boolean
      ) entitled
      ON CONFLICT DO NOTHING`,
-    [newBadgeId, subscriptionSources()]
+    // Only tiers carrying the badge perk; a gift is Supporter's.
+    [newBadgeId, subscriptionSources(), tiersWithPerk("badge"), tierHasPerk(SUPPORTER_ID, "badge")]
   );
   // Swap the equipped icon: anyone wearing the old sub badge in slot 0 now wears
   // the new one. (Staff are curated separately and keep their own equips.)
@@ -102,9 +106,14 @@ export async function reassignSubscriberBadge(newBadgeId: number, oldBadgeId: nu
 // for call-site compatibility (gift flow). A lapse needs NO revoke: the slot count is
 // derived from live entitlement, so the +1 (and thus the badge) simply disappears.
 // `db`: a transaction's client when the unlock must land with the grant that earns it (a gift).
-export async function grantSubscriberBadge(matrixId: string, db: Pick<typeof pool, "query"> = pool): Promise<void> {
+// The badge is the one of the person's tier (`tier`, else the tier they hold now): that tier's own
+// badge, or the Subscriber badge when it names none — and nothing when the tier does not carry the
+// `badge` perk.
+export async function grantSubscriberBadge(matrixId: string, db: Pick<typeof pool, "query"> = pool, tier?: string | null): Promise<void> {
   if (isStaff(matrixId)) return; // staff slots/badges are seeded by migration
-  const badgeId = await getSubscriberBadgeId();
+  const held = tier !== undefined ? tier : await getActiveTier(matrixId);
+  if (!tierHasPerk(held, "badge")) return;
+  const badgeId = tierById(held)?.badgeId ?? await getSubscriberBadgeId();
   if (badgeId == null) {
     console.error("[billing] Supporter badge not found — run migrate-v49");
     return;

@@ -210,8 +210,8 @@ export function maskBannerName(text, author = '') {
   return s.length > BANNER_LOG_MAX ? `${s.slice(0, BANNER_LOG_MAX)}…` : s;
 }
 
-// The membership LEVEL name a banner carries (stream-api prices it from the owner's
-// YOUTUBE_MEMBERSHIP_TIERS map; unknown or absent → the base price). Tolerant on purpose — the
+// The membership LEVEL name a banner carries (stream-api prices it from the Admin Panel's
+// "Counts as" table, money.countsAs; unknown or absent → the lowest named price). Tolerant on purpose — the
 // wording is YouTube's and changes: anything unrecognised is simply no level.
 //   new member:  subtext "Welcome to <level>!"
 //   milestone:   primary "Member for N months", subtext = the level
@@ -302,7 +302,7 @@ export function normalizeYouTubeEvent(evt) {
 /**
  * Normalize a Kick monetization event → /alert payload. The connector classifies
  * the raw Kick event into one of these `kind`s and extracts the fields; take-home
- * ($4.99 × 95% per sub, count for gifts, per-Kick rate) is computed server-side by
+ * (the "Counts as" table's price × share per sub, count for gifts, per-Kick rate) is computed server-side by
  * economics.js `kick`. `count`/`kicks` are carried through so that math has them.
  * @param {{kind:string, username?:string, gifter?:string, recipient?:string,
  *          months?:number, count?:number, kicks?:number, avatar?:string}} evt

@@ -467,7 +467,26 @@ export function classifyWith(patterns: readonly CompiledTerm[], text: string): V
   };
 }
 
-/** Production entry point: the shipped list, precompiled. */
+// What the filter reads — MIRRORS stream-api/blacklist.js `filterForm` (blacklistParity.test.ts
+// runs both over every code point). Never stored, never shown. The characters that break a line or
+// a page (vertical tab, form feed, NEL, the line and paragraph separators) read as a space: they
+// separate words, so removing them would glue a blocked word to its neighbour. Out: the other
+// control characters (not tab, newline or return), every character Unicode calls ignorable in
+// display (Default_Ignorable_Code_Point: soft hyphen, zero-width space, the Hangul fillers,
+// variation selectors, tag characters…) and every format character (Cf), as classes, so one added
+// to Unicode later is covered; U+FFFC and U+2800 show as a box or a gap. Then the compatibility
+// form (NFKC): full-width and styled letters read as the plain ones they show as. So nothing
+// invisible inside a word, and no look-alike letters, get a blocked word through, on any path.
+const FILTER_SPACE = /[\u000B\u000C\u0085\u2028\u2029]/g;
+const FILTER_IGNORED = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\uFFFC\u2800\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
+
+/** The text the word filter reads (see above). `classify` applies it; the forum mirror reads its
+ *  markdown readings from it. */
+export function filterForm(text: string): string {
+  return String(text).replace(FILTER_SPACE, " ").replace(FILTER_IGNORED, "").normalize("NFKC");
+}
+
+/** Production entry point: the shipped list, precompiled, over the filter's form of the text. */
 export function classify(text: string): Verdict {
-  return classifyWith(store.patterns, text);
+  return classifyWith(store.patterns, filterForm(text));
 }

@@ -4,7 +4,8 @@
 // status, an UPPER_CASE code); anything else is written as "?", so no free text, no amount and no
 // person's detail can reach the journal through it. Both routes take guests, so a junk request is
 // free: each route+check writes at most PAYPAL_LOG_PER_MINUTE lines a minute, and the next line
-// after a held window carries `suppressed=N`.
+// after a held window carries `suppressed=N`. A capture PayPal answered with a 2xx gets one line too
+// (logPaypalCapture, task 124): the order id, the capture's status and reason.
 
 /** @test-only the window's size, stepped past by paypalTrace.test.ts. */
 export const PAYPAL_LOG_PER_MINUTE = 20;
@@ -29,15 +30,28 @@ export function paypalRefusalLine(route: "order" | "capture", check: string, fie
 
 const windows = new Map<string, { start: number; written: number; held: number }>();
 
+type Io = { write?: (line: string) => void; now?: () => number };
+
 /** Write one refusal line, inside the per-minute budget of its route+check. */
 export function logPaypalRefusal(
   route: "order" | "capture",
   check: string,
   fields: Record<string, Value>,
-  io: { write?: (line: string) => void; now?: () => number } = {},
+  io: Io = {},
 ): void {
-  const now = (io.now ?? Date.now)();
-  const key = `${route}:${check}`;
+  budgeted(`${route}:${check}`, () => paypalRefusalLine(route, check, fields), io.write ?? ((s: string) => console.warn(s)), io.now);
+}
+
+/** Write one line for a capture PayPal answered with a 2xx (task 124: success logged nothing, so a
+ *  capture PayPal held left only "order opened" in the journal) — the same shape-checked values,
+ *  inside its own per-minute budget. */
+export function logPaypalCapture(fields: Record<string, Value>, io: Io = {}): void {
+  const line = () => ["[paypal] capture answered:", ...Object.entries(fields).map(([k, v]) => `${k}=${show(v)}`)].join(" ");
+  budgeted("capture:answered", line, io.write ?? ((s: string) => console.info(s)), io.now);
+}
+
+function budgeted(key: string, line: () => string, write: (line: string) => void, clock: () => number = Date.now): void {
+  const now = clock();
   let w = windows.get(key);
   let held = 0;
   if (!w || now - w.start >= WINDOW_MS) {
@@ -47,8 +61,7 @@ export function logPaypalRefusal(
   }
   if (w.written >= PAYPAL_LOG_PER_MINUTE) { w.held += 1; return; }
   w.written += 1;
-  const line = paypalRefusalLine(route, check, fields) + (held > 0 ? ` suppressed=${held}` : "");
-  (io.write ?? ((s: string) => console.warn(s)))(line);
+  write(line() + (held > 0 ? ` suppressed=${held}` : ""));
 }
 
 /** @test-only each test starts from fresh budgets, as a restarted web does. */

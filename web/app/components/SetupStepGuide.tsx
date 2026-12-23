@@ -1,14 +1,12 @@
 "use client";
 
-// One step of a setup list, as read — its title, plain explanation, the provider's own pages and
-// the values to paste there, computed for this install (app/lib/setup/setupPages.ts). The setup
-// pages draw it above the step's fields; the Admin Panel draws it above the same keys' cards, so
-// both show one list's words (config/modules.mjs `setup`, config/setup-core.mjs) and the pages' own
-// help on top (app/lib/setup/setupExtras.ts): a short first sentence, the rest folded.
+// One step of a setup list, as read: its title, the provider's own pages and the values to paste
+// there, computed for this install (app/lib/setup/setupPages.ts). The setup pages draw it above the
+// step's fields; the Admin Panel draws it above the same keys' cards. How to do a step is the
+// wiki's: a guide links its page once, at its head (GuideLink).
 
 import { useState } from "react";
-import type { SetupStepView } from "@/app/lib/setup/setupPages";
-import { Fold } from "@/app/components/chrome";
+import type { SetupPage, SetupStepView } from "@/app/lib/setup/setupPages";
 
 // Opaque, not a translucent surface: a browser theme that makes the page see-through (Zen's) left
 // translucent buttons invisible.
@@ -31,17 +29,6 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** A long explanation's first sentence, and the rest (folded). A short one stays whole. */
-function splitExplain(text: string): { lead: string; rest: string | null } {
-  if (text.length <= 200) return { lead: text, rest: null };
-  const m = /^(.+?[.!?])\s+(\S[\s\S]*)$/.exec(text);
-  return m ? { lead: m[1]!, rest: m[2]! } : { lead: text, rest: null };
-}
-
-function StepFold({ title, children }: { title: string; children: React.ReactNode }) {
-  return <Fold framed size="xs" summary={title}><div className="space-y-1">{children}</div></Fold>;
-}
-
 export function PasteLine({ label, value, copy }: { label: string; value: string; copy: boolean }) {
   return (
     <div className="space-y-0.5">
@@ -54,30 +41,34 @@ export function PasteLine({ label, value, copy }: { label: string; value: string
   );
 }
 
+/** A guide's one link to its wiki page, at the guide's head. */
+export function GuideLink({ page }: { page: Pick<SetupPage, "label" | "docs"> }) {
+  return (
+    <a href={page.docs} target="_blank" rel="noopener noreferrer" className="inline-block text-xs text-body underline hover:text-strong" data-guide-docs>
+      {page.label} setup guide ↗
+    </a>
+  );
+}
+
 export default function SetupStepGuide({ step }: { step: SetupStepView }) {
   const help = step.help;
-  const { lead, rest } = splitExplain(step.explain);
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-body">{step.title}</h3>
         <span className="text-2xs text-muted">{step.need}</span>
       </div>
-      <p className="text-sm text-secondary">{lead}</p>
-      {rest && <StepFold title="How, step by step"><p className="text-xs text-secondary">{rest}</p></StepFold>}
-      {help?.note && <p className="text-xs text-body">{help.note}</p>}
-      {help?.later && <p className="text-xs text-body">{help.later}</p>}
-      {step.links.map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="block text-xs text-body underline">{l.label} ↗</a>)}
+      {help?.note && <p className="text-xs text-body" data-step-warning>{help.note}</p>}
+      {step.links.length > 0 && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {step.links.map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="text-xs text-body underline">{l.label} ↗</a>)}
+        </div>
+      )}
       {step.paste.map((p) => {
         const info = help?.info?.[p.label];
         return <PasteLine key={p.label} label={info ?? p.label} value={p.value} copy={!info} />;
       })}
       {help?.extraPaste?.map((p) => <PasteLine key={p.label} label={p.label} value={p.value} copy />)}
-      {help?.more?.map((m) => (
-        <StepFold key={m.title} title={m.title}>
-          <ul className="list-disc space-y-0.5 pl-4">{m.body.map((b) => <li key={b} className="text-xs text-secondary">{b}</li>)}</ul>
-        </StepFold>
-      ))}
     </div>
   );
 }

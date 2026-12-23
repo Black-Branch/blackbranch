@@ -111,7 +111,9 @@ export function BadgesProvider({ children }: { children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(() => {
-    getJson<BadgesResponse>("/api/badges")
+    // no-cache, not the helper's no-store: this route answers 304 to its ETag, and only a fetch
+    // that may send the conditional request gets it. Still never served without asking.
+    getJson<BadgesResponse>("/api/badges", { cache: "no-cache" })
       .then((d) => {
         // keepIfEqual: an unchanged payload must keep the previous identity —
         // a fresh array/object here changes the context value, which re-renders

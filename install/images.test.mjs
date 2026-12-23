@@ -550,7 +550,7 @@ async function preview5Box({ installed = "preview5", failCut = false } = {}) {
   // has no BB_APP_UID at all (it is at .env migration 7); this tree's own earlier release says 1000.
   const envNow = readFileSync(path.join(h.home, ".env"), "utf8");
   writeFileSync(path.join(h.home, ".env"), installed === "preview5"
-    ? envNow.replace(/^BB_APP_UID=.*\n/m, "").replace(/^BB_BRIDGE_UID=.*\n/m, "").replace(/^BB_ENV_VERSION=9$/m, "BB_ENV_VERSION=7")
+    ? envNow.replace(/^BB_APP_UID=.*\n/m, "").replace(/^BB_BRIDGE_UID=.*\n/m, "").replace(/^CAPTIONS_INGEST_TOKEN=.*\n/m, "").replace(/^BB_ENV_VERSION=\d+$/m, "BB_ENV_VERSION=7")
     : envNow.replace(/^BB_APP_UID=.*$/m, "BB_APP_UID=1000"), { mode: 0o600 });
   for (const d of ["money-journal/stream-api", "money-journal/web", "money-status/stream-api", "money-status/web", "requests"]) mkdirSync(path.join(h.home, d), { recursive: true });
   // The installed release: the published preview.5 (this tree's install/ with its three files in
@@ -580,7 +580,7 @@ async function preview5Box({ installed = "preview5", failCut = false } = {}) {
   mkdirSync(path.join(tree, "stream-api"), { recursive: true }); writeFileSync(path.join(tree, "stream-api/index.js"), "// app\n");
   const compose = readFileSync(path.join(here, "compose.yaml"), "utf8"), docker = readFileSync(path.join(here, "Dockerfile"), "utf8");
   const third = [...compose.matchAll(/^\s+image:\s*([^\s@$]+:[^\s@$]+)\s*$/gm)].map((m) => m[1])
-    .concat([/^FROM\s+(restic\/restic:[^\s@]+)/m, /^ARG NODE_IMAGE=([^\s@]+)$/m, /^# syntax=([^\s@]+)$/m].map((re) => re.exec(docker)[1]));
+    .concat([/^ARG NODE_IMAGE=([^\s@]+)$/m, /^# syntax=([^\s@]+)$/m].map((re) => re.exec(docker)[1]));
   const table = Object.fromEntries(third.map((r, i) => [r, D("0123456789"[i % 10])]));
   const t = path.join(h.home, "digests.json");
   const k = path.join(h.home, "k.pem"); writeFileSync(k, pem, { mode: 0o600 });

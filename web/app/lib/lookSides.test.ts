@@ -16,6 +16,7 @@ import { prepaintScript } from "./testPrepaint.ts";
 const { ENTRIES, DEFAULTS, LOOK_KEYS, SETTING_KEYS, readValues, settingSet } = await import("./settingsRegistry.ts");
 const { lookOnly, lookToSave, lookFor, lookSides, applyLook, resetLook } = await import("./lookSides.ts");
 const { sanitizeLookBlob, sanitizeSettingsBlob } = await import("./settingsKeys.ts");
+const { CURRENT_SETTINGS_VERSION } = await import("./settingsMigrate.ts");
 
 const ls = (k: keyof typeof ENTRIES) => ENTRIES[k].ls;
 const W = ls("frameWidth"), GAP = ls("panelGap"), SIZE = ls("sliderVal"), SHADOW = ls("shadowOn");
@@ -150,10 +151,10 @@ test("lookOnly does not change what it is given", () => {
 test("an older tab saving a look: the server keeps its plain sizes (the computer's) and drops what is not a look", () => {
   const sent = { [W]: "4", [BG]: "#123456", chatUsernameColor: "#00ff00", [LP]: "0", [LPP]: "", [SOUND]: "ping", [E2E]: "1", junk: "x" };
   const stored = sanitizeLookBlob(sent);
-  assert.deepEqual(stored, { [W]: "4", [BG]: "#123456", settingsVersion: "2" });
+  assert.deepEqual(stored, { [W]: "4", [BG]: "#123456", settingsVersion: CURRENT_SETTINGS_VERSION });
   // A side key for a setting that has no phone value, or a made-up side, is junk.
   assert.deepEqual(sanitizeLookBlob({ [`mobile:${BG}`]: "#000000", [`tablet:${W}`]: "1", [`mobile:${W}`]: "1" }),
-    { [`mobile:${W}`]: "1", settingsVersion: "2" });
+    { [`mobile:${W}`]: "1", settingsVersion: CURRENT_SETTINGS_VERSION });
   // An over-long value is not stored.
   assert.equal(sanitizeLookBlob({ [FONT]: "x".repeat(300) })[FONT], undefined);
 });

@@ -14,6 +14,7 @@ import { gateAction, setupPathOpen, type SetupGateState } from "@/app/lib/setup/
 import { contentSecurityPolicy } from "@/app/lib/csp";
 import { installValue } from "@/app/lib/installValues";
 import { MEDIA_CSP, MEDIA_PROXY_PREFIX } from "@/app/lib/mediaHeaders";
+import { oldStreamAddress } from "@/app/lib/replayAddress";
 
 const AUTH_AREAS = /^\/(account|mod|admin)(\/|$)/;
 const TTL: Record<SetupGateState, number> = { complete: 300_000, "setting-up": 2_000, unknown: 5_000 };
@@ -50,10 +51,43 @@ const authed = auth as unknown as (req: NextRequest, ev: NextFetchEvent) => Prom
 let cspFor = "";
 let csp = "";
 function installCsp(): string {
-  const o = { api: installValue("site.apiOrigin"), ws: installValue("site.apiWsOrigin"), matrix: installValue("matrix.baseUrl") };
-  const k = `${o.api} ${o.ws} ${o.matrix}`;
+  const o = { api: installValue("site.apiOrigin"), ws: installValue("site.apiWsOrigin"), matrix: installValue("matrix.baseUrl"), frame: frameOrigin() };
+  const k = `${o.api} ${o.ws} ${o.matrix} ${o.frame}`;
   if (k !== cspFor) { cspFor = k; csp = contentSecurityPolicy(o); }
   return csp;
+}
+
+// A past stream plays in the main page's player, which frames this install's PeerTube: an instance
+// setting the proxy cannot read itself, asked of this same server like the setup state, at most
+// every FRAME_MS. Every page's policy carries it (the install's own PeerTube, like its own API and
+// homeserver), read from what is known, refreshed behind; the main page waits for the answer, so a
+// pick made there without a reload can frame it. Any failure is no PeerTube origin (its frame stays
+// refused), never a wider policy. The old address of a past stream, /streams/<id>, goes to it there.
+const FRAME_MS = 300_000;
+const ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/;
+let frameKnown: { origin: string; until: number } | null = null;
+let frameAsking: Promise<string> | null = null;
+async function pastStreamFrame(): Promise<string> {
+  if (frameKnown && frameKnown.until > Date.now()) return frameKnown.origin;
+  frameAsking ??= (async () => {
+    let origin = "";
+    try {
+      const res = await fetch(`http://127.0.0.1:${process.env.PORT || "3000"}/api/streams/frame`, {
+        cache: "no-store", signal: AbortSignal.timeout(1_500),
+      });
+      const j = (await res.json()) as { origin?: unknown };
+      origin = typeof j.origin === "string" && ORIGIN.test(j.origin) ? j.origin : "";
+    } catch { /* no origin */ }
+    frameKnown = { origin, until: Date.now() + FRAME_MS };
+    frameAsking = null;
+    return origin;
+  })();
+  return frameAsking;
+}
+/** The origin as known now; a stale or missing answer is asked for again behind this response. */
+function frameOrigin(): string {
+  if (!frameKnown || frameKnown.until <= Date.now()) void pastStreamFrame();
+  return frameKnown?.origin ?? "";
 }
 
 // The points icon (install key currency.icon) when it is a file on this site: a small, near-static
@@ -90,6 +124,12 @@ function responseCsp(path: string): string {
 }
 
 async function route(req: NextRequest, ev: NextFetchEvent, path: string): Promise<Response> {
+  // A past stream's old address: the main page with that stream, at the moment asked.
+  const past = oldStreamAddress(path, req.nextUrl.searchParams.get("t"));
+  if (past) return NextResponse.redirect(new URL(past, req.nextUrl), 307);
+  // The main page waits for the PeerTube origin (its policy is made after this returns), so even
+  // the first one after a start can frame a past stream.
+  if (path === "/") await pastStreamFrame();
   if (!setupPathOpen(path)) {
     const action = gateAction(path, await gateState());
     if (action === "redirect") {

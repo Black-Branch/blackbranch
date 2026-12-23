@@ -73,7 +73,7 @@ export function previewOf(ev: MatrixEvent, me: string): string {
   const type = ev.getType();
   if (type === "m.room.encrypted") return "";
   const c = ev.getContent() as { msgtype?: unknown; body?: unknown; "m.relates_to"?: { "m.in_reply_to"?: unknown } };
-  const media = mediaKindLabel(type, c.msgtype);
+  const media = mediaKindLabel(type, c.msgtype, c as Record<string, unknown>);
   if (media) return mine + media;
   const body = String(c.body ?? "");
   const words = (c["m.relates_to"]?.["m.in_reply_to"] ? stripReplyFallback(body) : body).replace(/\s+/g, " ").trim();

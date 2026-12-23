@@ -13,6 +13,7 @@ import { discordLookState } from "@/app/lib/discordLookState";
 import { postJson, postJsonOrThrow } from "@/app/lib/http";
 import { fullDate } from "@/app/lib/textFormat";
 import EmptyState from "./EmptyState";
+import { Card, Notice, Tile } from "@/app/components/chrome";
 import { Toggle } from "./SettingsControls";
 
 type LinkedAccount = {
@@ -76,6 +77,11 @@ function BannerReader({ onBanner }: { onBanner: (b: { type: "ok" | "err"; msg: s
   return null;
 }
 
+/** The handle a stream.place link stored as its name (the callback stores the DID when it had none). */
+function storedHandle(displayName: string | null): string | undefined {
+  return displayName && !displayName.startsWith("did:") ? displayName : undefined;
+}
+
 /** "Twitch", "Twitch and Kick", "Twitch, Kick or YouTube". */
 function joinWords(names: readonly string[], last: "and" | "or"): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`;
@@ -112,10 +118,11 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
   const [spHandleOpen, setSpHandleOpen] = useState(false);
   const [spHandle, setSpHandle] = useState("");
 
-  async function handleLink(platform: string) {
+  /** `knownHandle`: a stream.place reconnect starts from the handle the link stored. */
+  async function handleLink(platform: string, knownHandle?: string) {
     let body: { handle: string } | undefined;
     if (platform === "streamplace") {
-      const handle = spHandle.trim();
+      const handle = (knownHandle ?? spHandle).trim();
       if (!handle) { setSpHandleOpen(true); return; }
       body = { handle };
       setSpHandleOpen(false);
@@ -126,7 +133,7 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
         `/api/auth/link/${platform}/initiate`,
         body
       );
-      window.location.href = authorizationUrl;
+      window.location.assign(authorizationUrl);
     } catch {
       setBanner({ type: "err", msg: `Failed to start ${platformLabel(platform)} OAuth.` });
       setPending(null);
@@ -186,32 +193,29 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
         <BannerReader onBanner={setBanner} />
       </Suspense>
       {banner && (
-        <div
-          // The OAuth redirect lands here silently for a screen reader — the
-          // link outcome is the one thing the user came back to learn.
-          // Success is polite; a failed link interrupts.
-          role={banner.type === "ok" ? "status" : "alert"}
-          className={`rounded-lg px-4 py-3 text-sm ${
-            banner.type === "ok"
-              ? "bg-emerald-900/40 border border-emerald-700/40 text-emerald-300"
-              : "bg-red-900/40 border border-red-700/40 text-red-300"
-          }`}
-        >
-          {banner.msg}
-          <button
-            onClick={() => setBanner(null)}
-            className="ml-3 text-current opacity-50 hover:opacity-100"
-            aria-label="Dismiss"
-          >
-            ×
-          </button>
-        </div>
+        // The OAuth redirect lands here silently for a screen reader — the
+        // link outcome is the one thing the user came back to learn.
+        // Success is polite (a good Notice is a status); a failed link
+        // interrupts (a bad Notice is an alert).
+        <Notice tone={banner.type === "ok" ? "good" : "bad"}>
+          <div className={`text-sm ${banner.type === "ok" ? "text-emerald-300" : "text-red-300"}`}>
+            {banner.msg}
+            <button
+              onClick={() => setBanner(null)}
+              className="ml-3 text-current opacity-50 hover:opacity-100"
+              aria-label="Dismiss"
+            >
+              ×
+            </button>
+          </div>
+        </Notice>
       )}
 
       {/* The link is private: the switch says when it shows. Posting is on by default for a linked
           account: the one line that says what leaves the site (task 104 "stays"; About and the legal
           page keep the full pair, crossPostCopy.ts). */}
-      <div className="rounded-xl border border-edge bg-surface-1 px-4 py-2 space-y-1 text-xs text-muted">
+      <Card>
+      <div className="space-y-1 text-xs text-muted">
         <SettingRow layout="line" name="Show my linked platforms on my profile" control={
           <Toggle
             on={showLinks}
@@ -223,6 +227,7 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
         {postingLine && <p data-posting-line="">{postingLine}</p>}
         <p data-mods-see-links="">Moderators can see which accounts are linked.</p>
       </div>
+      </Card>
 
       {shown.length === 0 && (
         <EmptyState>No platforms to link</EmptyState>
@@ -240,10 +245,8 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
         const label = platformLabel(platform);
 
         return (
-          <div
-            key={platform}
-            className="flex items-center gap-4 rounded-xl border border-edge bg-surface-1 px-4 py-3"
-          >
+          <Tile key={platform}>
+          <div className="flex items-center gap-4">
             <div
               className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg"
               style={{ backgroundColor: `${color}22`, color }}
@@ -291,7 +294,8 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
               ))}
             </div>
 
-            {isLinked ? (
+            {/* A stream.place reconnect with no stored handle asks for one here, as a first link does. */}
+            {isLinked && !(platform === "streamplace" && spHandleOpen) ? (
               <div className="shrink-0 flex items-center gap-3">
                 {identityOnly ? (canAllow && (
                   <button
@@ -304,7 +308,7 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
                   </button>
                 )) : account.expired ? (
                   <button
-                    onClick={() => handleLink(platform)}
+                    onClick={() => handleLink(platform, platform === "streamplace" ? storedHandle(account.displayName) : undefined)}
                     disabled={isBusy}
                     className="text-xs font-medium px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 transition-colors disabled:opacity-40"
                   >
@@ -364,6 +368,7 @@ export default function AccountLinkPanel({ linked, configuredPlatforms, showLink
               </button>
             )}
           </div>
+          </Tile>
         );
       })}
     </div>

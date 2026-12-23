@@ -56,12 +56,12 @@ const PLATFORM_KEYS = {
 
 /**
  * One string per platform naming the values its reader would start with now. Pure.
- * @param {string[]} names  @param {(key: string) => unknown} get
+ * @param {string[]} names  @param {(key: string) => unknown} get  @param {Record<string, string>} accounts
  * @returns {Record<string, string>}
  */
-function platformSignatures(names, get) {
+function platformSignatures(names, get, accounts) {
   const out = {};
-  for (const name of names) out[name] = JSON.stringify((PLATFORM_KEYS[name] || []).map((k) => get(k) ?? null));
+  for (const name of names) out[name] = JSON.stringify([...(PLATFORM_KEYS[name] || []).map((k) => get(k) ?? null), accounts[name] || '']);
   return out;
 }
 
@@ -69,10 +69,12 @@ function platformSignatures(names, get) {
  * PLATFORMS when it says anything (unset, empty and "none" all say "not set here"), else the settings.
  * `signatures` names the values each chosen reader would start with (see platformSignatures).
  * @param {string|undefined} raw  @param {string[]} known  @param {(key: string) => unknown} get
+ * @param {Record<string, string>} [accounts] the connected account a platform's reader signs in as
+ *   (lib/twitchToken.js botAccountKey): connecting, changing or disconnecting it restarts that reader
  * @returns {{ enabled: string[], unknown: string[], note: string, signatures: Record<string, string> }}
  */
-export function choosePlatforms(raw, known, get) {
+export function choosePlatforms(raw, known, get, accounts = {}) {
   const text = String(raw ?? '').trim();
   const chosen = text ? parsePlatforms(raw, known) : platformsFromSettings(get);
-  return { ...chosen, signatures: platformSignatures(chosen.enabled, get) };
+  return { ...chosen, signatures: platformSignatures(chosen.enabled, get, accounts) };
 }

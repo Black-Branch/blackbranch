@@ -21,7 +21,7 @@ import type { createConcurrencyGate } from "./concurrencyGate.ts";
 import { webhookConnections } from "./billingConnections.ts";
 import { heldRecordIds, writeTransition } from "./subscriptions/state.ts";
 import { latestInvoiceToCheck, missingStripeObservation, needsPaymentHistory, settleFinalRetry, settleNeverPaid, stripeObservation, stripeRenewalOff } from "./subscriptions/stripeRecords.ts";
-import { paidSubscriptionInvoice, tenureMonths } from "./subRenewal.ts";
+import { changePriceId, paidSubscriptionInvoice, tenureMonths } from "./subRenewal.ts";
 
 /** The "subscribed" / "resubscribed" card a paid subscription invoice funds. The route adds the
  *  viewer's chat identity and sends it; stream-api credits `amount` once per `spendId`. */
@@ -44,6 +44,9 @@ export type SubscriptionWrite = {
   tier: Tier | null;
   effectiveTier: Tier["slug"] | null;
 };
+
+/** The invoice paidInvoiceCard reads: the paid-month slice, and when it was paid. */
+type PaidInvoice = Parameters<typeof paidSubscriptionInvoice>[0] & { status_transitions?: { paid_at?: number | null } | null };
 
 const customerIdOf = (s: Stripe.Subscription) => (typeof s.customer === "string" ? s.customer : s.customer.id);
 
@@ -145,6 +148,51 @@ export function createSubscriptionSync(deps: {
     return s;
   }
 
+  /** A subscription to one of this install's prices that resolves to no account: ONE unclaimed record, written by the transition
+   *  function (viewer null), which entitles nobody — and, for a paid month, its row in
+   *  site.subscription_payments, in the same transaction, so the payment is durable and listed in
+   *  Admin Panel › Payments (unmatchedPayments.ts). Nothing is granted or announced. A record that
+   *  already belongs to a viewer keeps its owner (the transition refuses to move it). A redelivery
+   *  writes the same record again and no second payment row (one per invoice id). A failure throws:
+   *  the webhook answers 500 and Stripe redelivers. */
+  async function keepUnclaimed(
+    sub: Stripe.Subscription, eventAt: number,
+    payment?: { invoiceId: string; amount: number; currency: string; paidAt: Date },
+  ): Promise<void> {
+    // Only what this install sells: the Stripe account may bill other things, and those stay
+    // dropped — no record, no payment row, no listing.
+    if (!tierByPriceId(sub.items.data[0]?.price?.id ?? null)) {
+      console.warn("[billing] subscription %s with no account is for a price this site does not sell — not kept", sub.id);
+      return;
+    }
+    const settled = await settle(sub);
+    const release = await gate.acquire();
+    if (!release) throw new Error("webhook budget full"); // Stripe redelivers
+    let client: PoolClient | null = null;
+    try {
+      client = await deps.pool.connect();
+      await client.query("BEGIN");
+      await writeTransition(client, { via: "webhook", viewer: null, observations: [stripeObservation(settled, new Date(eventAt * 1000))] });
+      if (payment) {
+        await client.query(
+          `INSERT INTO site.subscription_payments (provider, payment_id, record_id, amount_cents, currency, paid_at)
+           SELECT 'stripe', $1, r.id, $2, $3, $4 FROM site.subscription_records r
+            WHERE r.provider = 'stripe' AND r.external_id = $5
+           ON CONFLICT (provider, payment_id) DO NOTHING`,
+          [payment.invoiceId, payment.amount, payment.currency, payment.paidAt, sub.id]);
+        const kept = await client.query(`SELECT 1 FROM site.subscription_payments WHERE provider = 'stripe' AND payment_id = $1`, [payment.invoiceId]);
+        if (!kept.rowCount) throw new Error(`unkept invoice ${payment.invoiceId}`);
+      }
+      await client.query("COMMIT");
+    } catch (e) {
+      if (client) await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client?.release();
+      release();
+    }
+  }
+
   /** Mirror a subscription's viewer into their row. `eventAt` is the Stripe
    *  Event's `created` (unix seconds). Returns what was written, or null when
    *  nothing was (no viewer for it, or a stale event).
@@ -192,7 +240,8 @@ export function createSubscriptionSync(deps: {
     const eventCustomer = customerIdOf(named);
     const matrixId = await resolveMatrixId(named, eventCustomer);
     if (!matrixId) {
-      console.error("[billing] no matrix_id for subscription", named.id);
+      console.error("[billing] no matrix_id for subscription %s — kept unclaimed", named.id);
+      await keepUnclaimed(named, eventAt);
       return null;
     }
     const release = await gate.acquire();
@@ -303,22 +352,37 @@ export function createSubscriptionSync(deps: {
    *  Writes nothing to site.subscriptions — the state above stays the only writer of tier/status —
    *  and does not depend on what the state sync wrote: an invoice is paid once, so whatever order
    *  Stripe delivers the state events in, month one is credited from here exactly once. */
-  async function paidInvoiceCard(inv: Parameters<typeof paidSubscriptionInvoice>[0]): Promise<SubscriptionCard | null> {
+  async function paidInvoiceCard(inv: PaidInvoice, eventAt = Math.floor(Date.now() / 1000)): Promise<SubscriptionCard | null> {
     const paid = paidSubscriptionInvoice(inv);
     if (!paid) return null;
     const sub = await deps.stripe().subscriptions.retrieve(paid.subscriptionId);
     const matrixId = await resolveMatrixId(sub, paid.customerId ?? customerIdOf(sub));
     if (!matrixId) {
-      console.error("[billing] no matrix_id for paid invoice", paid.invoiceId, sub.id);
+      // Paid, for nobody the site can name: kept (an unclaimed record and its payment row), never carded.
+      console.error("[billing] no matrix_id for paid invoice %s (subscription %s) — kept unmatched", paid.invoiceId, sub.id);
+      const paidAt = new Date((inv.status_transitions?.paid_at ?? eventAt) * 1000);
+      await keepUnclaimed(sub, eventAt, { invoiceId: paid.invoiceId, amount: paid.amount, currency: paid.currency, paidAt });
       return null;
     }
     const base = { matrixId, amount: paid.amount, currency: paid.currency, priceId: sub.items.data[0]?.price?.id ?? null };
     if (paid.kind === "first") return { ...base, spendId: `sub:${sub.id}`, months: 1 };
-    // Tenure = paid invoices on this subscription. Best-effort: a listing failure still
-    // announces the renewal, at tenureMonths' floor.
+    if (paid.kind === "change") {
+      // A move up's prorated charge: labelled with the price it paid for (the subscription may
+      // still show the old one until Stripe applies the change), credited once per invoice.
+      const lines = await deps.stripe().invoices.listLineItems(paid.invoiceId, { limit: 100 })
+        .then((r) => r.data as unknown as Parameters<typeof changePriceId>[0])
+        .catch(() => []);
+      const count = await deps.stripe().invoices
+        .list({ subscription: sub.id, status: "paid", limit: 100 })
+        .then((r) => r.data.filter((i) => i.billing_reason !== "subscription_update").length)
+        .catch(() => 1);
+      return { ...base, priceId: changePriceId(lines) ?? base.priceId, spendId: `change:${paid.invoiceId}`, months: Math.max(1, sub.trial_end != null ? count - 1 : count) };
+    }
+    // Tenure = paid invoices on this subscription, a move up's prorated invoice not being a month.
+    // Best-effort: a listing failure still announces the renewal, at tenureMonths' floor.
     const count = await deps.stripe().invoices
       .list({ subscription: sub.id, status: "paid", limit: 100 })
-      .then((r) => r.data.length)
+      .then((r) => r.data.filter((i) => i.billing_reason !== "subscription_update").length)
       .catch(() => 0);
     return { ...base, spendId: `renewal:${paid.invoiceId}`, months: tenureMonths(count, sub.trial_end != null) };
   }

@@ -302,12 +302,11 @@ const KEEP_FOCUS_SITES: Array<[string, number]> = [
   // like a census without one.
   ["app/components/MatrixMessageRow.tsx", 1],     // "(edited)" (⑥); its toolbar is the shared parts' (next line)
   ["app/components/messageRowParts.tsx", 6],      // recent-react · 🙂 · ↩ · thread · ⋯ · the bar itself
-  ["app/features/chat/ChatInput.tsx", 5],         // reply-clear ✕ + send + the failed-line Retry and ✕ + the long notice's ✕; the terminal `>_` is in the top bar
+  ["app/features/chat/ChatInput.tsx", 5],         // reply-clear ✕ + send + the failed-line Retry and ✕ + the long notice's ✕; GIFs are the emote picker's Gif tab; the terminal `>_` is in the top bar
   ["app/features/chat/SpendChip.tsx", 1],         // ✕ only — Top up deliberately does NOT (carve-out #2, pinned below)
   ["app/features/chat/StickerBoostPopover.tsx", 3],
   ["app/components/PollCard.tsx", 4],             // vote + extend/end/cancel
   ["app/components/ContextMenu.tsx", 1],          // shared MenuItem — covers both menus
-  ["app/components/EmotePicker.tsx", 1],          // provider filters (chrome Chips, onItemMouseDown)
   ["app/components/RedactedText.tsx", 1],         // tap-to-open redacted bars
   ["app/lib/renderText.tsx", 1],                  // copy-full-link
 ];
@@ -316,8 +315,7 @@ test("chat interactions never steal focus from the composer", () => {
   for (const [f, n] of KEEP_FOCUS_SITES) {
     // The lookahead keeps `keepFocusCoarse` — the row-body variant, pinned in
     // its own test below — out of the per-control count. `on(?:Item)?MouseDown`
-    // also catches the chrome `Chips` indirection (EmotePicker's provider
-    // filters): the skin forwards its own `onMouseDown` from a prop named
+    // also catches the chrome `Chips` indirection: the skin forwards its own `onMouseDown` from a prop named
     // `onItemMouseDown`, so the literal `onMouseDown={keepFocus}` pairing does
     // not live in the same file as the button — only the prop assignment
     // does, and that is still the real site.

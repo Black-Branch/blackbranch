@@ -119,7 +119,7 @@ export async function signInByCode(env: HsEnv, user: { username: string; passwor
   // sign-in it refuses for that comes back as the sign-in page again. That is waited out — 10 s,
   // at most six times — never treated as the answer.
   let waits = 0;
-  for (let step = 0; step < 12 && !code; step++) {
+  for (let step = 0; step < 12; step++) {
     if (r.status >= 300 && r.status < 400) {
       const loc = r.headers.get("location") ?? "";
       if (loc.startsWith(redirectUri)) { code = new URL(loc).searchParams.get("code"); break; }

@@ -1,13 +1,14 @@
-// The text the word filter reads (sanitize.ts wordFilterForm): nothing invisible may sit inside a
-// blocked word, on any path that judges a person's words — chat, the poll, the forum mirror (and
-// the mirror's names). What is STORED and shown is cleaned by main's rules only: people's text in
-// scripts that need these characters (Old Hangul, Mongolian, emoji) is kept as written.
+// The text the word filter reads (blacklist.ts filterForm, which classify applies itself): nothing
+// invisible and no look-alike letters may get a blocked word through, on any path that judges a
+// person's words — chat, the poll, the forum mirror (and the mirror's names), support. What is
+// STORED and shown is cleaned by main's rules only: people's text in scripts that need these
+// characters (Old Hangul, Mongolian, emoji) is kept as written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BLOCKLIST, classify } from "./blacklist.ts";
-import { sanitizeChatMessage, sanitizeDisplayName, wordFilterForm } from "./sanitize.ts";
+import { BLOCKLIST, classify, setOverrides } from "./blacklist.ts";
+import { sanitizeChatMessage, sanitizeDisplayName } from "./sanitize.ts";
 import { stripComments } from "./sourceText.mjs";
 
 // A real blocked term, never written out here.
@@ -18,14 +19,30 @@ const inside = (ch: string) => term.slice(0, 2) + ch + term.slice(2);
 const INVISIBLE = [
   "\u{AD}", "\u{34F}", "\u{180E}", "\u{FE0F}", "\u{3164}", "\u{E0061}", "\u{200B}", "\u{2060}", "\u{115F}", "\u{FFA0}", "\u{FE00}",
   "\u{61C}", "\u{180B}", "\u{180F}", "\u{17B5}", "\u{1D173}", "\u{FFF9}",
+  // Kept in a stored chat line (sanitizeChatLine), so the filter's form alone must take them out.
+  "\u{200C}", "\u{200D}", "\u{200E}", "\u{200F}",
 ];
 
-test("every invisible character inside a blocked word is caught by the filter's form of the text", () => {
+test("every invisible character inside a blocked word is caught by the filter", () => {
   assert.notEqual(classify(term).action, "allow", "vacuity: the term itself is blocked");
   for (const ch of INVISIBLE) {
-    assert.notEqual(classify(wordFilterForm(inside(ch))).action, "allow", `U+${ch.codePointAt(0)!.toString(16).toUpperCase()}`);
+    assert.notEqual(classify(inside(ch)).action, "allow", `U+${ch.codePointAt(0)!.toString(16).toUpperCase()}`);
     // A whole run of them, too.
-    assert.notEqual(classify(wordFilterForm(inside(ch + ch + ch))).action, "allow", `U+${ch.codePointAt(0)!.toString(16).toUpperCase()} x3`);
+    assert.notEqual(classify(inside(ch + ch + ch)).action, "allow", `U+${ch.codePointAt(0)!.toString(16).toUpperCase()} x3`);
+  }
+});
+
+test("a made-up blocked word is blocked however it is typed: plain, a zero-width space or a soft hyphen inside, full-width letters", () => {
+  // Graded by an override exactly as a mod's `/blacklist word` grades one.
+  setOverrides([{ term: "gadgetword", severity: 4 }]);
+  try {
+    const fullWidth = [..."gadgetword"].map((c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0)).join("");
+    for (const line of ["you gadgetword", "you gad\u200Bgetword", "you gad\u00ADgetword", `you ${fullWidth}`, "you Ｇａｄ\u200Bｇｅｔ\u00ADｗｏｒｄ"]) {
+      assert.equal(classify(line).action, "block", JSON.stringify(line));
+    }
+    assert.equal(classify("a gad\u200Bget is fine").action, "allow");
+  } finally {
+    setOverrides([]);
   }
 });
 
@@ -38,7 +55,7 @@ test("the filter's reading drops the whole class (Default_Ignorable_Code_Point a
     const ch = String.fromCodePoint(cp);
     if (!re.test(ch)) continue;
     n++;
-    if (classify(wordFilterForm(inside(ch))).action === "allow") assert.fail(`U+${cp.toString(16).toUpperCase()}`);
+    if (classify(inside(ch)).action === "allow") assert.fail(`U+${cp.toString(16).toUpperCase()}`);
   }
   assert.ok(n > 400, `vacuity: the class has its hundreds of members (${n})`);
 });
@@ -57,18 +74,6 @@ test("what is stored and shown is NOT widened: Old Hangul with a filler, Mongoli
     assert.equal(sanitizeChatMessage(s), s, `chat line: ${[...s].map((c) => c.codePointAt(0)!.toString(16)).join(" ")}`);
     assert.equal(sanitizeDisplayName(s), s, `name: ${[...s].map((c) => c.codePointAt(0)!.toString(16)).join(" ")}`);
   }
-});
-
-test("chat and the poll judge the filter's form of the text (the same one function); the mirror's text and names too", () => {
-  const web = process.cwd();
-  for (const f of ["app/api/chat/send/route.ts", "app/api/poll/start/route.ts"]) {
-    assert.match(stripComments(readFileSync(join(web, f), "utf8")), /classify\(wordFilterForm\(/, f);
-  }
-  const mirror = stripComments(readFileSync(join(web, "app/lib/forumMirror/mirror.ts"), "utf8"));
-  assert.match(mirror, /const clean = wordFilterForm\(text\)/);
-  // The names (both directions) are judged by the same `filtered`.
-  assert.match(mirror, /return filtered\(name\) \? SITE_FALLBACK : name;/);
-  assert.match(mirror, /const inNameOk = \(a: DiscordAuthor\) => \{ const n = sanitizeDisplayName\([^\n]*\); return !!n && !filtered\(n\); \};/);
 });
 
 // ── Text that shows NOTHING (the lead, after round 3): refused as empty, never stored as a blank ──
@@ -103,11 +108,7 @@ test("every entry point refuses the empty result, or falls back to its neutral n
   assert.match(src("app/api/me/displayname/route.ts"), /const name = sanitizeDisplayName\([^\n]*\);\s*if \(!name\) return new Response\("Invalid display name", \{ status: 400 \}\);/);
   // The Matrix reconcile path (the security read's S8d): an empty name is no name (the old one stays).
   assert.match(src("app/lib/matrixProfile.ts"), /sanitizeDisplayName\(displayNameRaw\) \|\| null/);
-  // Chat: a refusal. The poll: an empty question refused, empty options dropped.
-  assert.match(src("app/api/chat/send/route.ts"), /const rawMessage = sanitizeChatMessage\([^\n]*\);\s*if \(!rawMessage\) return new Response\("Bad Request", \{ status: 400 \}\);/);
-  const poll = src("app/api/poll/start/route.ts");
-  assert.match(poll, /sanitizeChatMessage\(String\(o \?\? ""\), 100\)\)\.filter\(Boolean\)/);
-  assert.match(poll, /if \(!question \|\| options\.length < 2\)/);
+  // Chat and the poll: run, in app/api/chat/send/joinedText.db.test.ts and app/api/poll/start/guards.test.ts.
   // The forum mirror: a site name → "Site member"; a Discord name → not shown (the relay's "Discord member").
   assert.match(src("app/lib/forumMirror/mirror.ts"), /webhookName\(sanitizeDisplayName\(raw\), SITE_FALLBACK\)/);
   assert.match(readFileSync(join(process.cwd(), "../install/ooye/forum.js"), "utf8"), /const FALLBACK_NAME = "Discord member"/);

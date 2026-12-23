@@ -8,7 +8,7 @@ import { canCrossPost } from "@/app/lib/platforms";
 import { getStreamStatus } from "@/app/lib/streamStatus";
 import { communityTarget } from "@/app/lib/streamView";
 import { lineSkipsFor } from "@/app/lib/platformLineRule";
-import { sanitizeChatMessage, wordFilterForm } from "@/app/lib/sanitize";
+import { sanitizeChatLine } from "@/app/lib/sanitize";
 import { classify } from "@/app/lib/blacklist";
 import { gate, currentPosture } from "@/app/lib/linkGate";
 import { recordBlocklistHit, holdBlocklistHit, recordLinkHit, holdLinkHit } from "@/app/lib/blocklistReview";
@@ -16,6 +16,7 @@ import { askAutomod, automodEnabled, automodExempt, skipSupporters } from "@/app
 import { isCrosspostLocked, isSubOnly } from "@/app/lib/lockdown";
 import { isPlatformCommand } from "@/app/lib/outgoingText";
 import { getActiveTier, chatRateLimitFor } from "@/app/lib/entitlements";
+import { hasPerk } from "@/app/lib/tiers";
 import { staffMatrixIds } from "@/app/lib/staff";
 import { debitCoins, refundCoins, earn } from "@/app/lib/coinsServer";
 import { recordPlatformCopies, registerEchoCopy } from "@/app/lib/platformCopies";
@@ -36,11 +37,17 @@ import { NATIVE_PLATFORM, isNativePlatform, normalizePlatform } from "@/app/lib/
 import { failureOf, nativeAnswer, skipPlatformsFrom, thrownFailure } from "@/app/lib/sendDelivery";
 import { replyQuote } from "@/app/lib/replyQuote";
 import { logCopyFailure } from "@/app/lib/copyFailureLog";
+import { recordCopy } from "@/app/lib/deliveries";
+import { handOffTwitch, keptHandOff } from "@/app/lib/twitchSend";
+import type { TwitchHandOff } from "@/app/lib/twitchCopy";
+import { readGifSettings, type GifSettings } from "@/app/lib/chatGifSettings";
+import { checkGifLine } from "@/app/lib/gifLine";
+import type { ChatGif } from "@/app/lib/chatMsg";
 
-// N messages per 5 seconds per user. N depends on the user's subscription tier
-// (subscribers get a higher ceiling), passed per call below; the factory
-// default is the base (no-sub) ceiling.
-const isRateLimited = createSlidingWindowLimiter(5_000, chatRateLimitFor(null));
+// N messages per 5 seconds per user. N depends on the user's tier (one carrying the
+// `chat` perk gets a higher ceiling), passed per call below; the factory default is
+// the base ceiling.
+const isRateLimited = createSlidingWindowLimiter(5_000, chatRateLimitFor(false));
 
 // Redacted messages have NO cooldown. A cooldown would disarm the redaction
 // toggle after each send, and a disarmed toggle is how a sender posts their
@@ -87,6 +94,18 @@ async function currentUserSlowModes(): Promise<Map<string, number>> {
   return map;
 }
 
+// GIF lines (the composer's GIPHY picker): the room's GIF settings, cached like slow mode's and read
+// only when a GIF line comes, and each sender's last accepted GIF, as slow mode keeps its own.
+let gifCache: { s: GifSettings; ts: number } | null = null;
+const lastGifSend = new Map<string, number>();
+
+async function currentGifSettings(): Promise<GifSettings> {
+  if (gifCache && Date.now() - gifCache.ts < SLOW_CACHE_MS) return gifCache.s;
+  const s = await readGifSettings(pool);
+  gifCache = { s, ts: Date.now() };
+  return s;
+}
+
 // +1 coin for an accepted message while the stream is live (capped in
 // coinsServer). Fire-and-forget from every SUCCESS return — must never delay
 // or fail the send it rewards.
@@ -105,9 +124,11 @@ function maybeEarnChatCoin(matrixId: string): void {
 /** The browser's own id for a composed line (v173): every attempt at that line carries it. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A second attempt at a line already on the site: the first row's id, and nothing posted again. */
-function replayAnswer(row: { id: unknown }): Response {
-  return Response.json({ ok: true, replayed: true, id: Number(row.id) });
+/** A second attempt at a line already on the site: the first row's id, and nothing posted again.
+ *  A line whose Twitch copy the sender's browser was to send carries that instruction again
+ *  (twitchSend.ts keptHandOff): the first answer may be the one that was lost. */
+function replayAnswer(row: { id: unknown }, twitchSend: TwitchHandOff | null = null): Response {
+  return Response.json({ ok: true, replayed: true, id: Number(row.id), ...(twitchSend ? { twitchSend } : {}) });
 }
 const isReplay = (j: unknown): j is { id: unknown; replay: true } =>
   !!j && typeof j === "object" && (j as { replay?: unknown }).replay === true;
@@ -155,7 +176,7 @@ export async function POST(req: NextRequest) {
   reads.bans.catch(() => {});
 
   const tier = await reads.tier;
-  if (isRateLimited(matrixId, chatRateLimitFor(tier))) {
+  if (isRateLimited(matrixId, chatRateLimitFor(hasPerk(matrixId, tier, "chat")))) {
     return Response.json({ error: "Slow down — you're sending messages too fast." }, { status: 429 });
   }
 
@@ -180,6 +201,9 @@ export async function POST(req: NextRequest) {
   // only ever come OUT of the sender's own targets below, on all three outbound
   // paths, and the site line still posts; a skip list can never add a destination.
   const skipPlatforms = skipPlatformsFrom(body);
+  // The composer can send a Twitch copy from the sender's own browser (twitchSend.ts). A tab
+  // running older code does not say so, and its copies are sent by the server as before.
+  const browserTwitch = body.twitch_from_browser === true;
 
   // ── A retried line (client message id, v173) ───────────────────────────────
   // The composer keeps one id per composed line through its own timeout retry, a restored draft
@@ -201,6 +225,8 @@ export async function POST(req: NextRequest) {
       .catch(() => null)
     : Promise.resolve(null);
   const keyExtra = clientMsgId ? { clientMsgId } : {};
+  /** The answer to a replay of this line, with its Twitch instruction when one was handed out. */
+  const replay = (row: { id: unknown }) => replayAnswer(row, browserTwitch ? keptHandOff(matrixId, clientMsgId) : null);
 
   // ── Character limit (chatLimits.ts) ──────────────────────────────────────
   // `userRow` is awaited HERE, ahead of its other uses further down, so role
@@ -229,7 +255,7 @@ export async function POST(req: NextRequest) {
   // words in the clear. Any cut at all is therefore a 413 (at the length check
   // below, so the ban/blocklist ordering there is unchanged).
   const rawCap = charLimit * 2 + 1;
-  const rawMessage = sanitizeChatMessage(typeof body.message === "string" ? body.message : "", rawCap);
+  const rawMessage = sanitizeChatLine(typeof body.message === "string" ? body.message : "", rawCap);
   if (!rawMessage) return new Response("Bad Request", { status: 400 });
   const rawTruncated = rawMessage.length >= rawCap;
 
@@ -257,7 +283,11 @@ export async function POST(req: NextRequest) {
   // Before every gate that judges a NEW line (sub-only, slow mode, the filters): this one is
   // already up, and refusing its retry would tell the sender a posted line was not sent.
   const priorLine = await priorLineRead;
-  if (priorLine) return replayAnswer(priorLine);
+  if (priorLine) return replay(priorLine);
+  // A GIF line is never redacted and never a spend (the GIF gate below holds the rest).
+  if (body.gifs !== undefined && (wholeRedact || red.redacted || body.spend)) {
+    return Response.json({ error: "bad_gif" }, { status: 400 });
+  }
 
   // ── Sub-only chat (lockdown, v147) ─────────────────────────────────────────
   // After the ban check, before anything else looks at the text: only a subscriber, a mod or an
@@ -275,7 +305,7 @@ export async function POST(req: NextRequest) {
   // trying. `classify` is pure and in-memory (µs); the review row is written
   // fire-and-forget, and only for a message that is not being delivered anyway —
   // so a clean send pays nothing new.
-  const verdict = classify(wordFilterForm(message));
+  const verdict = classify(message);
   if (verdict.action !== "allow") {
     // Severity 4 is refused outright; 2-3 are genuinely withheld pending a mod.
     // Different words on purpose: "blocked" is final, "held for review" is not,
@@ -381,7 +411,7 @@ export async function POST(req: NextRequest) {
   // and link gate above did judge them.
   if (automodEnabled() && !automodExempt({
     isPrivileged, wholeRedacted: wholeRedact,
-    isSupporter: !!tier, skipSupporters: skipSupporters(),
+    isSupporter: hasPerk(matrixId, tier, "automodSkip"), skipSupporters: skipSupporters(),
   })) {
     const verdict = await askAutomod({ matrixId, username: userRow.rows[0]?.display_name ?? null, text: red.redacted ? red.publicText : message });
     if (!verdict.held && verdict.refused) {
@@ -426,6 +456,35 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // ── A GIF line (the composer's GIPHY picker, gifLine.ts) ────────────────────
+  // The server never asks GIPHY: it holds the line to the room's setting and the shape. Off refuses;
+  // `subscribers` takes a Supporter (getActiveTier, which counts staff) or a mod or admin; one GIF,
+  // keyed by the line's whole text, at an address the GIF rule accepts (never on a redacted line or a
+  // spend: refused above); and the room's seconds between one person's GIFs (mods and admins exempt,
+  // as from slow mode). Its copies to platforms carry the text alone, as every line's do. Known limit: a
+  // hand-made request can name a GIF above the room's rating.
+  let gifExtra: { gifs?: Record<string, ChatGif> } = {};
+  let gifGapStarts = false;
+  if (body.gifs !== undefined) {
+    const gs = await currentGifSettings();
+    if (gs.gifMode === "off") return Response.json({ error: "gif_off" }, { status: 403 });
+    if (gs.gifMode === "subscribers" && !tier && !isPrivileged) return Response.json({ error: "gif_subscribers" }, { status: 403 });
+    const gifs = checkGifLine(body.gifs, message);
+    if (!gifs) return Response.json({ error: "bad_gif" }, { status: 400 });
+    if (!isPrivileged && gs.gifGapSeconds > 0) {
+      const now = Date.now();
+      if (lastGifSend.size > 5000) {
+        for (const [k, t] of lastGifSend) if (now - t >= gs.gifGapSeconds * 1000) lastGifSend.delete(k);
+      }
+      const remainingMs = (lastGifSend.get(matrixId) ?? 0) + gs.gifGapSeconds * 1000 - now;
+      if (remainingMs > 0) {
+        return Response.json({ error: "gif_wait", retryAfterSeconds: Math.ceil(remainingMs / 1000) }, { status: 429 });
+      }
+      gifGapStarts = true;
+    }
+    gifExtra = { gifs };
+  }
+
   // Slow mode (site-wide singleton, mod-set): non-mods must wait N seconds
   // between accepted messages. Enforced AFTER the command short-circuits above —
   // a pronoun/timer command isn't a chat message and doesn't consume the window.
@@ -454,6 +513,9 @@ export async function POST(req: NextRequest) {
       lastSlowSend.set(matrixId, now);
     }
   }
+  // A GIF line's gap starts only once stream-api has stored the line (each /chat/native call below):
+  // a send that fails there leaves the sender free to try again.
+  const gifPosted = (stored: boolean) => { if (gifGapStarts && stored) lastGifSend.set(matrixId, Date.now()); };
 
   // ── Chat spends: highlight (50) and read-aloud (150) ────────────────────────
   // Runs the full gauntlet above (rate limit, sanitize, blacklist, ban, slow
@@ -525,6 +587,9 @@ export async function POST(req: NextRequest) {
       message,
       label: "",
       spendId,
+      // This debit's ledger row: stream-api keys the outcome on it, so a try after a refund (the
+      // same spendId, its first row voided) is a new delivery (coinsServer.ts DebitResult).
+      spendAttempt: debit.spendRowId,
     });
 
     if (delivery.outcome === "unconfirmed") {
@@ -542,21 +607,23 @@ export async function POST(req: NextRequest) {
       }).catch((e) => console.error("[chat/send] spend refund failed:", e));
       return Response.json({ error: "spend_failed" }, { status: 502 });
     }
-    // A read-aloud that was never spoken is not the product. money.js
-    // (`spoken = !!(ALERT_TTS_ENABLED && cleanForTTS(message))`) returns
-    // spoken:false when ALERT_TTS_ENABLED is off, or — the reachable one in
-    // practice — when cleanForTTS (alert.js) strips every word: a link-only or
-    // emote-only message leaves nothing to say. NOT the blacklist mask: it
-    // substitutes equal-length asterisks and can never empty a string.
-    // refundFlag is what makes that honest.
+    // A read-aloud that was never spoken is not the product. stream-api (money.js's tts_msg)
+    // answers spoken:false with a reason: "empty" when cleanForTTS (tts.js) leaves nothing to
+    // say (a link or emotes alone; never the blacklist mask, which keeps the length), "refused"
+    // when the voice service refused the text under its terms, "voice" when the voice could not
+    // speak it otherwise (switched off, too slow, a restart). Refunded
+    // either way; the reason only picks the words the viewer sees. `detail` (money.js tts_msg:
+    // refused, slow, off, no_output, empty, …) goes on the refund row beside the reason.
     if (mode === "tts" && delivery.body.spoken === false) {
+      const detail = typeof delivery.body.detail === "string" ? delivery.body.detail.slice(0, 32) : undefined;
       await refundCoins({
         matrixId,
         amount: price,
         ref: spendId,
-        meta: { reason: "not_spoken" },
+        meta: { reason: "not_spoken", ...(detail ? { detail } : {}) },
       }).catch((e) => console.error("[chat/send] tts refund failed:", e));
-      return Response.json({ error: "not_spoken" }, { status: 502 });
+      const reason = typeof delivery.body.reason === "string" ? delivery.body.reason : undefined;
+      return Response.json({ error: "not_spoken", ...(reason ? { reason } : {}) }, { status: 502 });
     }
     maybeEarnChatCoin(matrixId);
     return Response.json({ ok: true, spent: price, balance: debit.balance });
@@ -752,6 +819,7 @@ export async function POST(req: NextRequest) {
           usernameColor,
           usernameStyle,
           ...(personalEmotes ? { emotes: personalEmotes } : {}),
+          ...gifExtra,
           allSend: true,
           canonicalId,
           expectedEchoes: targets.length,
@@ -780,15 +848,24 @@ export async function POST(req: NextRequest) {
           ...(targets.length === 1 ? { destPlatform: targets[0] } : {}),
         }),
       }).catch(() => null);
+      gifPosted(!!nativeRes?.ok);
       // The native row's id keys the copies mapping (site delete → platform copies).
       // A line that was only a poll vote has no id (nothing stored) — `nativeAnswer`.
       const nativeJson = nativeRes?.ok ? await nativeRes.json().catch(() => null) : null;
       // Another attempt at this line stored it first: its platform copies are that attempt's.
-      if (isReplay(nativeJson)) return replayAnswer(nativeJson);
+      if (isReplay(nativeJson)) return replay(nativeJson);
       const native = nativeAnswer(nativeJson);
       const siteMsgId = Number(native.id);
+      // A viewer's Twitch copy goes from their own browser (twitchSend.ts): the one decision, and
+      // the same request the server would have made.
+      const handOffs: TwitchHandOff[] = [];
       const results = await Promise.all(
         targets.map(async (p) => {
+          const handOff = await handOffTwitch({
+            matrixId, capable: browserTwitch, platform: p, siteMsgId, message: red.platformText,
+            replyToUsername: reply_to_username ?? undefined, clientMsgId,
+          });
+          if (handOff) { handOffs.push(handOff); return null; }
           // sendToPlatform can throw (token decrypt / pool errors) — the native
           // line is already broadcast, so a throw here must degrade to a per-
           // platform failure, not 500 the route (user resends → visible dupe).
@@ -808,23 +885,31 @@ export async function POST(req: NextRequest) {
           return { p, r };
         })
       );
+      // The platforms the server sent to (a copy handed to the browser has no answer here yet).
+      const answered = results.filter((x) => x !== null);
+      const twitchSend = handOffs[0] ?? null;
       // Map the successful sends' platform message ids back to the native row so
       // a later site-side delete/purge can remove the cross-posted copies.
       if (Number.isInteger(siteMsgId)) {
-        const copies = results.flatMap((x) =>
+        const copies = answered.flatMap((x) =>
           x.r.ok && x.r.platformMsgId ? [{ platform: x.p, platformMsgId: x.r.platformMsgId }] : []);
         if (copies.length) void recordPlatformCopies(siteMsgId, copies);
       }
-      const sent = results.filter(x => x.r.ok).map(x => x.p);
-      for (const x of results) if (!x.r.ok) logCopyFailure(x.p, x.r, siteMsgId);
+      const sent = answered.filter(x => x.r.ok).map(x => x.p);
+      for (const x of answered) {
+        recordCopy(x.p, x.r, siteMsgId);
+        if (!x.r.ok) logCopyFailure(x.p, x.r, siteMsgId);
+      }
       // Every platform that did NOT take it, with why — a partial fan-out is reported,
       // never dropped: the sender sees "posted here, Kick refused it".
-      const failed = results.flatMap((x) => (x.r.ok ? [] : [failureOf(x.p, x.r)]));
+      const failed = answered.flatMap((x) => (x.r.ok ? [] : [failureOf(x.p, x.r)]));
       const report = { posted: !!nativeRes?.ok, failed, ...native };
-      const anyLinked = results.some(x => !(x.r.ok === false && x.r.error === "not_linked"));
-      if (sent.length > 0) {
+      const anyLinked = answered.some(x => !(x.r.ok === false && x.r.error === "not_linked"));
+      // A copy the browser is about to send is not a failure: the answer says where it landed
+      // so far, and the browser reports Twitch's own answer when it comes.
+      if (sent.length > 0 || twitchSend) {
         maybeEarnChatCoin(matrixId);
-        return Response.json({ sentTo: "all", platforms: sent, ...report });
+        return Response.json({ sentTo: "all", platforms: sent, ...report, ...(twitchSend ? { twitchSend } : {}) });
       }
       // "Link a platform first" only when the site line did not post either: once it is up, a
       // not_linked copy is a missed copy like any other (409 posted:true) — a 403 would make the
@@ -968,6 +1053,7 @@ export async function POST(req: NextRequest) {
         usernameColor,
         usernameStyle,
         ...(personalEmotes ? { emotes: personalEmotes } : {}),
+        ...gifExtra,
         allSend: true,
         canonicalId,
         expectedEchoes: 1,
@@ -995,11 +1081,23 @@ export async function POST(req: NextRequest) {
         ...replyMeta,
       }),
     }).catch(() => null);
+    gifPosted(!!singleNativeRes?.ok);
     const singleNativeJson = singleNativeRes?.ok ? await singleNativeRes.json().catch(() => null) : null;
-    if (isReplay(singleNativeJson)) return replayAnswer(singleNativeJson);
+    if (isReplay(singleNativeJson)) return replay(singleNativeJson);
     const singleNative = nativeAnswer(singleNativeJson);
     const singleSiteMsgId = Number(singleNative.id);
     const singlePosted = !!singleNativeRes?.ok;
+
+    // A viewer's Twitch copy goes from their own browser (twitchSend.ts): the same decision and
+    // request as the fan-out above. The line is on the site; the browser reports Twitch's answer.
+    const twitchSend = await handOffTwitch({
+      matrixId, capable: browserTwitch, platform: platformTarget, siteMsgId: singleSiteMsgId, message: outgoingMessage,
+      replyToUsername: reply_to_username ?? undefined, target, replyParentId, clientMsgId,
+    });
+    if (twitchSend) {
+      maybeEarnChatCoin(matrixId);
+      return Response.json({ ok: true, posted: singlePosted, ...singleNative, twitchSend });
+    }
 
     const result = await sendToPlatform(matrixId, platformTarget, outgoingMessage, reply_to_username ?? undefined, target, replyParentId)
       .catch((err): PlatformSendResult => {
@@ -1007,6 +1105,7 @@ export async function POST(req: NextRequest) {
         if (f.reason === "internal") console.warn(`[chat/send] ${platformTarget} send threw:`, err);
         return { ok: false, ...f };
       });
+    recordCopy(platformTarget, result, singleSiteMsgId);
     if (!result.ok) logCopyFailure(platformTarget, result, singleSiteMsgId);
     if (result.ok) {
       // Tie the platform copy back to the native row (site delete → copy delete).
@@ -1055,9 +1154,11 @@ export async function POST(req: NextRequest) {
       usernameColor,
       usernameStyle,
       ...(personalEmotes ? { emotes: personalEmotes } : {}),
+      ...gifExtra,
       ...replyMeta,
     }),
   }).catch(() => null);
+  gifPosted(!!res?.ok);
 
   if (!res?.ok) {
     // A line that was a poll vote stream-api could not store: neither counted nor shown.

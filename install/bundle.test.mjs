@@ -78,7 +78,8 @@ test("the Compose file renders with every profile, and every service is pinned",
       if (name === "ooye" || name === "ooye-janitor") assert.match(s.build.context, /\/install\/ooye$/, name);
       else assert.equal(s.build.dockerfile, "install/Dockerfile", name);
     } else {
-      assert.match(s.image, /^[a-z0-9./-]+:[A-Za-z0-9._-]+$/, `${name}: image must name a tag`);
+      // A tag, and for the database also the digest the repo holds it at.
+      assert.match(s.image, /^[a-z0-9./-]+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?$/, `${name}: image must name a tag`);
       assert.doesNotMatch(s.image, /:(latest|stable|main)$/, `${name}: a moving tag is not a pin`);
     }
     assert.equal(s.env_file, undefined, `${name}: no env_file — each service names its own variables`);
@@ -399,8 +400,10 @@ test("lab mode, run: a real caddy's first start obtains all three names with its
     assert.equal(dk("run", "-d", ...scope.labels, "--name", name, "-v", `${path.join(home, "rendered/caddy")}:/etc/caddy:ro`, "caddy:2.11.9-alpine").status, 0);
     let logs = "";
     const end = Date.now() + 30_000;
-    while ((logs.match(/"certificate obtained successfully"/g) ?? []).length < 3) {
-      assert.ok(Date.now() < end, `caddy did not obtain the three lab certificates in 30 s:\n${logs}`);
+    // Both, in either order: the local authority can hand out all three before caddy logs that it is serving
+    // (CI run 47123920571 read the log in that instant and failed the vacuity check below).
+    while ((logs.match(/"certificate obtained successfully"/g) ?? []).length < 3 || !/"serving initial configuration"/.test(logs)) {
+      assert.ok(Date.now() < end, `caddy did not start and obtain the three lab certificates in 30 s:\n${logs}`);
       assert.doesNotMatch(logs, /"will retry"/, `an obtain failed at first start:\n${logs}`);
       await new Promise((s) => setTimeout(s, 100));
       const l = dk("logs", name); logs = `${l.stdout}${l.stderr}`;

@@ -25,11 +25,13 @@ type State = {
   platformSends: string[];
   debits: string[];
   deliveries: number;
+  deliveryBody: Record<string, unknown>; // what stream-api's /chat/event answers
+  refunds: string[];
   nextId: number;
 };
 const S: State = {
   stored: new Map(), lookupBlind: false, banned: false, slowSeconds: 0,
-  nativeCalls: [], platformSends: [], debits: [], deliveries: 0, nextId: 100,
+  nativeCalls: [], platformSends: [], debits: [], deliveries: 0, nextId: 100, deliveryBody: {}, refunds: [],
 };
 (globalThis as unknown as { __replayTest: State }).__replayTest = S;
 const G = "globalThis.__replayTest";
@@ -72,9 +74,9 @@ const STUBS: Record<string, string> = {
   "@/app/lib/coinsServer": `
     const seen = new Set();
     export async function debitCoins({ ref }) { ${G}.debits.push(ref); const replay = seen.has(ref); seen.add(ref); return { ok: true, replay, balance: 500 }; }
-    export async function refundCoins() { return { balance: 500, replay: false }; }
+    export async function refundCoins({ ref }) { ${G}.refunds.push(ref); return { balance: 500, replay: false }; }
     export const earn = { earnMessage: async () => {} };`,
-  "@/app/lib/chatEventDelivery": `export async function deliverChatEvent() { ${G}.deliveries++; return { outcome: "delivered", body: {} }; }`,
+  "@/app/lib/chatEventDelivery": `export async function deliverChatEvent() { ${G}.deliveries++; return { outcome: "delivered", body: ${G}.deliveryBody }; }`,
   // A generous limit: every test here is one sender, inside one five-second window.
   "@/app/lib/entitlements": `export const getActiveTier = async () => null;
     export const chatRateLimitFor = () => 1000;
@@ -112,6 +114,7 @@ async function send(body: Record<string, unknown>, POST = route.POST) {
 test.beforeEach(() => {
   S.stored.clear(); S.lookupBlind = false; S.banned = false; S.slowSeconds = 0;
   S.nativeCalls = []; S.platformSends = []; S.debits = []; S.deliveries = 0;
+  S.deliveryBody = {}; S.refunds = [];
 });
 
 test("retry: the same client_msg_id again answers 200 with the FIRST row's id and posts nothing", async () => {
@@ -184,6 +187,18 @@ test("a spend keeps its own key: one debit replay, one card, whatever the client
   assert.equal(S.deliveries, 1, "the replayed spend posted a second card");
 });
 
+test("a read-aloud not spoken is refunded and answers not_spoken with stream-api's reason", async () => {
+  for (const [i, reason] of (["empty", "voice", undefined] as const).entries()) {
+    S.refunds = [];
+    S.deliveryBody = { ok: false, spoken: false, ...(reason ? { reason } : {}) };
+    const spendId = `spend-tts-0000${i}`;
+    const r = await send({ message: "read this", spend: { mode: "tts", spendId, expectedPrice: 50 } });
+    assert.equal(r.status, 502, `reason ${reason}`);
+    assert.deepEqual(r.json, { error: "not_spoken", ...(reason ? { reason } : {}) }, `reason ${reason}`);
+    assert.deepEqual(S.refunds, [spendId], `reason ${reason}: the spend was not refunded`);
+  }
+});
+
 test("no key, or a key that is not a UUID: two sends are two lines (the old behaviour)", async () => {
   await send({ message: "lol" });
   await send({ message: "lol" });
@@ -198,7 +213,7 @@ test("the replay lookup runs after the ban check and before slow mode, spend and
   const src = stripComments(raw);
   const at = (re: RegExp) => { const m = re.exec(src); assert.ok(m, `missing ${re}`); return m.index; };
   const ban = at(/return Response\.json\(\{ error: "banned"/);
-  const replay = at(/if \(priorLine\) return replayAnswer\(priorLine\)/);
+  const replay = at(/if \(priorLine\) return replay\(priorLine\)/);
   const slow = at(/await Promise\.all\(\[currentSlowMode\(\)/);
   const spend = at(/const spendReq = body\.spend/);
   const firstWrite = at(/streamApiFetch\(`\/chat\/native`/);

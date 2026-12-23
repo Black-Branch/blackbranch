@@ -13,7 +13,7 @@ import { claimEvent } from "./claimableEvent.ts";
 // optional, so a lean consumer like the rail's avatar button can subscribe to
 // just the entry it needs).
 //
-//   bb:open-support           detail { giftUsername?, section? }
+//   bb:open-support           detail { giftUsername?, section?, outside? }
 //   bb:open-store             detail { tab? }
 //   bb:open-profile-card      (no detail — claimable handshake
 //                                  (claimableEvent.ts): a mounted hub claims it
@@ -53,7 +53,10 @@ import { claimEvent } from "./claimableEvent.ts";
 // The two notification events (profile-synced, avatar-changed) are BROADCASTS
 // and deliberately still reach every hub.
 
-export type OpenSupportDetail = { giftUsername?: string; section?: string };
+/** The streamer's outside links (site.donateUrl, money.subscribeUrl), https or null: the Support
+ *  window shows one for a section it cannot offer in place. Sent by the player's Support button. */
+export type SupportOutside = { donation: string | null; subscribe: string | null };
+export type OpenSupportDetail = { giftUsername?: string; section?: string; outside?: SupportOutside };
 export type OpenStoreDetail = { tab?: string };
 export type OpenModPanelDetail = { target?: string };
 export type OpenAdminPanelDetail = { place?: string };

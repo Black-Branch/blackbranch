@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CHAT_FONT } from "@/app/lib/chatFont";
 import { useMatrixIdentity } from "@/app/lib/MatrixClientContext";
-import { useUserMenuEvents } from "@/app/lib/useUserMenuEvents";
+import { useUserMenuEvents, type SupportOutside } from "@/app/lib/useUserMenuEvents";
 import { useEncryptionStatus } from "@/app/lib/useEncryptionStatus";
 import { useCardStack } from "@/app/lib/useCardStack";
 import { useImgFallback } from "@/app/lib/useImgFallback";
@@ -58,6 +58,7 @@ export default function UserMenu({
   // Scoped-open context for the pages that take it.
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
   const [supportSections, setSupportSections] = useState<SupportSection[] | null>(null);
+  const [supportOutside, setSupportOutside] = useState<SupportOutside | null>(null);
   const [storeTab, setStoreTab] = useState<"topup" | "spend" | "history">("topup");
   const [modTarget, setModTarget] = useState<string | undefined>(undefined);
   const [modOpen, setModOpen] = useState(false);
@@ -90,6 +91,7 @@ export default function UserMenu({
       setGiftTarget(gift);
       // A gift target with no explicit section implies the gift section.
       setSupportSections(sectionsForKey(detail?.section) ?? (gift ? ["gift"] : null));
+      setSupportOutside(detail?.outside ?? null);
       open(PAGES.support);
     },
     // Withheld without an identity on purpose: this
@@ -225,6 +227,7 @@ export default function UserMenu({
           onClose={close}
           giftTarget={giftTarget}
           supportSections={supportSections}
+          supportOutside={supportOutside}
           storeTab={storeTab}
           onOpenMod={() => setModOpen(true)}
           onOpenAdmin={() => setAdminOpen(true)}

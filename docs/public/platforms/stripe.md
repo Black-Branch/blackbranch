@@ -4,13 +4,13 @@
 
 Card payments with your own Stripe account: subscriptions, gift subs, tips and points. You are the merchant; the money goes to your Stripe balance. Off: no card checkout, Stripe's webhook address answers "not found" (Stripe keeps its events and retries them for about three days), and card subscribers lose their Supporter perks at once while Stripe keeps charging them. Cancel their subscriptions in Stripe first, or switch back on.
 
-This is a module: switch it on during setup (the **Modules** page) or later in the Admin Panel, at the top of its own page (Payments → Connections). It is off on a new install. Its setup steps are below.
+This is a module: switch it on during setup (the **Modules** page) or later in the Admin Panel, at the top of its own page (Payments → Stripe). It is off on a new install. Its setup steps are below.
 
 The addresses below are for a site at `example.com`; your setup page shows your own.
 
 ## 1. A restricted key and the publishable key
 
-In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record or the billing portal will work. The last step below proves them.
+In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record, a change of tier or the billing portal will work. The last step below proves them.
 
 Links:
 
@@ -21,8 +21,8 @@ Copy into the provider's page:
 
 | What | Value |
 |---|---|
-| Permissions: Write | `Checkout Sessions · Customers · Customer portal` |
-| Permissions: Read | `Subscriptions · Invoices · PaymentIntents · Webhook Endpoints · Account · Prices` |
+| Permissions: Write | `Checkout Sessions · Customers · Customer portal · Subscriptions` |
+| Permissions: Read | `Invoices · PaymentIntents · Charges and Refunds · Payment Disputes · Webhook Endpoints · Account · Prices` |
 
 This step fills:
 
@@ -43,7 +43,7 @@ Copy into the provider's page:
 
 | What | Value |
 |---|---|
-| API version | `2026-07-29.dahlia` |
+| API version | `2026-11-18.endive` |
 | Endpoint URL | `https://example.com/api/billing/webhook` |
 | Events | `checkout.session.completed · checkout.session.async_payment_succeeded · checkout.session.async_payment_failed · customer.subscription.created · customer.subscription.updated · customer.subscription.deleted · invoice.paid · invoice.payment_failed · payment_intent.payment_failed · refund.created · refund.updated · charge.dispute.created · charge.dispute.closed` |
 
@@ -96,7 +96,7 @@ You can skip this step and come back to it from the Admin Panel.
 
 ## 6. Before you take real money: one test purchase of each kind (optional)
 
-The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe's test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account. If one of them fails, Stripe's Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.
+The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe's test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account; if you sell more than one tier, also change tier once up and once down. If one of them fails, Stripe's Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.
 
 Links:
 

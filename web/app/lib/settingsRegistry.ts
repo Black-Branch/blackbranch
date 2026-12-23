@@ -29,6 +29,7 @@ import { MENTION_SOUNDS, playMentionSound, type MentionSound } from "./mentionSo
 import type { HistoryLength } from "./chatCaps";
 import { pct10, remToPx, pxToRem } from "./settingsUnits";
 import { mirrorHomeLayoutCookie } from "./homeLayoutCookie";
+import { CAPTION_LANGUAGES } from "./captionLanguages.generated.mjs";
 
 // ─── overlay settings scope ───────────────────────────────────────────────────
 // Two pages keep their appearance in an isolated keyspace ("ov:"): /chat (the
@@ -96,7 +97,7 @@ export function pxToSlider(px: number): number {
 // Font + weight option lists live in ./settingsFonts (large declarative tables);
 // re-exported here so FONTS/WEIGHTS keep resolving from settingsRegistry.
 export { FONTS, WEIGHTS } from "./settingsFonts";
-import { remapFont } from "./settingsFonts";
+import { FONTS, remapFont } from "./settingsFonts";
 
 // The chat content shadow is a two-layer drop (a tight near-opaque layer + a
 // softer spread) emitted in two forms from ONE spec: `--chat-shadow`
@@ -283,8 +284,10 @@ export const DEFAULTS = {
   tsColor:      "#71717a",
   emoteSize:    1.4,
   emoteOverlap: 2,
+  // GIF size: a factor on the GIF's fixed box (chatGifs.tsx, 112 px at 1).
+  gifScale:     1,
   animEmotesOn: true,
-  msgGap:       1,
+  msgGap:     1,
   wrapPadding:  0,
   usernameSat:  1,
   shadowOn:     true,
@@ -305,7 +308,8 @@ export const DEFAULTS = {
   // Indent continuations: TRUE keeps the indented geometry (the gutter a
   // continuation glyph would sit in), so the default layout has no glyph.
   groupIndent: true,
-  altRows: false,
+  // Alternating rows: the stripe's strength in percent white; 0 is off.
+  altRows: 0,
   nameStylesOn:  true,
   badgesOn:      true,
   // Off by default: the streamer's spotlight card is opt-in for each viewer (paid /highlight cards
@@ -318,6 +322,7 @@ export const DEFAULTS = {
   eventHl:     true,
   ownTint:       false,
   profanityFilter: false,
+  gifsOn: true,
   unreadDots:    true,
   // Behavior › Direct messages (#235): the DM tabs over the live chat. A viewer who touches nothing
   // sees a tab only while a DM is open or arrived.
@@ -402,7 +407,23 @@ export const DEFAULTS = {
   streamAutoMute:     false,
   playerSmooth:       false,
   playerAutoPip:      false,
-  pictureCache:          true,
+  captionsOn:         false,
+  captionsDelay:      "{}",
+  captionsLang:       "" as string,
+  captionsFont:       "var(--font-fira-sans)",
+  captionsWeight:     600 as 400 | 600 | 700,
+  captionsAlign:      "left" as "left" | "center",
+  captionsColor:      "#ffffff",
+  captionsShadow:     true,
+  captionsBox:        false,
+  captionsRows:       2,
+  captionsTintBrowser: "#9fd4ff",
+  captionsTintDiscord: "#ffd18f",
+  captionsTintVm:      "#cbbcff",
+  captionsBg:         82,
+  replayBand:        false,
+  replaySource:       "peertube" as "peertube" | "youtube" | "twitch",
+  pictureCache:        true,
   pictureCacheEmotes:    true,
   pictureCacheAvatars:   true,
   pictureCachePreviews:  true,
@@ -759,6 +780,13 @@ const parseFontSlider = (s: string | null): SettingValue | null => {
   if (!s) return null; const r = parseFloat(s); return isNaN(r) ? null : remToSlider(r);
 };
 const ser1 = (v: SettingValue) => (v ? "1" : "0");
+// The subtitles' own: a JSON object (captions.ts parseCaptionDelays reads its fields), a six-digit
+// colour, and a font of the site's list or the captions' Fira Sans.
+const jsonObject = (s: string | null): SettingValue | null => (s && s.startsWith("{") ? s : null);
+const hex6 = (s: string | null): SettingValue | null => (s && /^#[0-9a-f]{6}$/i.test(s) ? s : null);
+const captionFont = (s: string | null): SettingValue | null =>
+  (s === "var(--font-fira-sans)" || FONTS.some((f) => f.value === s) ? s : null);
+const captionWeight = (s: string | null): SettingValue | null => (s === "400" || s === "600" || s === "700" ? Number(s) : null);
 
 // slider mapping factories
 const sx10 = (label: string, min: number, max: number, unit: string) => ({
@@ -778,6 +806,10 @@ const sraw = (label: string, min: number, max: number, unit: string) => ({
 });
 
 const E = (e: Entry): Entry => e;
+
+/** The Alternating rows slider's top, percent white: clearly visible on the darkest theme. The
+ *  layout.tsx pre-paint mirrors it. */
+const ALT_ROWS_MAX = 12;
 
 export const ENTRIES: Record<SettingKey, Entry> = {
   // Typography
@@ -864,6 +896,10 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   emoteSize: E({ ls: "chatStyle_emoteSize", prePaint: true,
     parse: flt((n) => n > 0), effect: (v) => { setProp("--chat-emote-size", v + "em"); emoteSizingChanged(); },
     control: pct10("Emote size", 8, 40) }),
+  // A GIF's box (live chat, Community, DMs) is its fixed height times this; 0.5–1.5.
+  gifScale: E({ ls: "chatStyle_gifScale", prePaint: true,
+    parse: flt((n) => n > 0), effect: (v) => setProp("--chat-gif-scale", String(v)),
+    control: pct10("GIF size", 5, 15) }),
   emoteOverlap: E({ ls: "chatStyle_emoteOverlap", prePaint: true,
     parse: int,
     effect: (v) => setProp("--chat-emote-overlap", v + "px"),
@@ -912,6 +948,87 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     serialize: ser1, parse: bool1,
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_playerAutoPip" })),
     control: { kind: "toggle", label: "Picture in picture" } }),
+  // Live subtitles over the player (features/player/Captions.tsx): on or off, and the person's own
+  // delay per source (a JSON map source → seconds; captions.ts parseCaptionDelays; absent = Auto).
+  // The person's, synced with their account; behavior, so Reset and looks leave them. Set by the
+  // player's CC control, never a menu row. (The old timing nudge, chatStyle_captionsNudge, is gone:
+  // a stored one is not read.)
+  captionsOn: E({ ls: "chatStyle_captionsOn", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsOn" })),
+    control: { kind: "memory", label: "Subtitles" } }),
+  captionsDelay: E({ ls: "chatStyle_captionsDelay", prePaint: false, behavior: true,
+    parse: jsonObject,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsDelay" })),
+    control: { kind: "memory", label: "Subtitle delay" } }),
+  // The subtitles' language: any of the menu's (config/caption-languages.mjs); "" (none picked) =
+  // the words as spoken. The player shows a pick it does not offer as spoken (captions.ts shownCaptionLang).
+  captionsLang: E({ ls: "chatStyle_captionsLang", prePaint: false, behavior: true,
+    parse: oneOf(CAPTION_LANGUAGES.CODES),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsLang" })),
+    control: { kind: "memory", label: "Subtitle language" } }),
+  // The subtitles' look, from the same CC menu: the font (Fira Sans, the stream overlay's, else one
+  // of the site's), the colour, the person's chat shadow behind the text, the box behind each row,
+  // and the window's rows (1 to 4). The window's place and size are the device's (Captions.tsx).
+  captionsFont: E({ ls: "chatStyle_captionsFont", prePaint: false, behavior: true,
+    parse: captionFont,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsFont" })),
+    control: { kind: "memory", label: "Subtitle font" } }),
+  // The text's weight (the stream overlay's semibold by default) and its alignment in the window.
+  captionsWeight: E({ ls: "chatStyle_captionsWeight", prePaint: false, behavior: true,
+    parse: captionWeight,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsWeight" })),
+    control: { kind: "memory", label: "Subtitle weight" } }),
+  captionsAlign: E({ ls: "chatStyle_captionsAlign", prePaint: false, behavior: true,
+    parse: oneOf(["left", "center"] as const),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsAlign" })),
+    control: { kind: "memory", label: "Subtitle alignment" } }),
+  captionsColor: E({ ls: "chatStyle_captionsColor", prePaint: false, behavior: true,
+    parse: hex6,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsColor" })),
+    control: { kind: "memory", label: "Subtitle color" } }),
+  captionsShadow: E({ ls: "chatStyle_captionsShadow", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsShadow" })),
+    control: { kind: "memory", label: "Subtitle shadow" } }),
+  captionsBox: E({ ls: "chatStyle_captionsBox", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsBox" })),
+    control: { kind: "memory", label: "Subtitle box" } }),
+  captionsRows: E({ ls: "chatStyle_captionsRows", prePaint: false, behavior: true,
+    parse: intIn(1, 4),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsRows" })),
+    control: { kind: "memory", label: "Subtitle rows" } }),
+  // Another speaker's color, by caption source (the browser's video, a Discord guest, the bot's
+  // voice), and the popped-out subtitles' background (percent opacity of the glass color: its own,
+  // not the Transparency switch's). From the same CC menu.
+  captionsTintBrowser: E({ ls: "chatStyle_captionsTintBrowser", prePaint: false, behavior: true,
+    parse: hex6,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsTintBrowser" })),
+    control: { kind: "memory", label: "Subtitle video color" } }),
+  captionsTintDiscord: E({ ls: "chatStyle_captionsTintDiscord", prePaint: false, behavior: true,
+    parse: hex6,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsTintDiscord" })),
+    control: { kind: "memory", label: "Subtitle guest color" } }),
+  captionsTintVm: E({ ls: "chatStyle_captionsTintVm", prePaint: false, behavior: true,
+    parse: hex6,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsTintVm" })),
+    control: { kind: "memory", label: "Subtitle bot voice color" } }),
+  captionsBg: E({ ls: "chatStyle_captionsBg", prePaint: false, behavior: true,
+    parse: intIn(0, 100),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_captionsBg" })),
+    control: { kind: "memory", label: "Subtitle background" } }),
+  // A past stream in the player: the band under the bar unfolded (default folded), and the
+  // platform Source plays from (unset = none chosen: the one holding the most of the stream). The person's, synced; behavior, so Reset and
+  // looks leave them. Set by the band's own controls, never a menu row.
+  replayBand: E({ ls: "chatStyle_replayBand", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_replayBand" })),
+    control: { kind: "memory", label: "Replay panel" } }),
+  replaySource: E({ ls: "chatStyle_replaySource", prePaint: false, behavior: true,
+    parse: oneOf(["peertube", "youtube", "twitch"] as const),
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_replaySource" })),
+    control: { kind: "memory", label: "Source" } }),
   // Storage on this device (#244): which pictures the service worker keeps. Per DEVICE (a
   // phone's storage is its own) and behavior (Reset and presets leave them). On by default.
   // pictureCache.ts sends them to the worker on every change.
@@ -1038,9 +1155,13 @@ export const ENTRIES: Record<SettingKey, Entry> = {
   groupIndent: E({ ls: "chatStyle_groupIndent", prePaint: true,
     serialize: ser1, parse: bool1, effect: (v) => cls("chat-group-flush", !(v as boolean)),
     control: { kind: "toggle", label: "Indent continuations" } }),
-  altRows: E({ ls: "chatStyle_altRows", prePaint: true,
-    serialize: ser1, parse: bool1, effect: (v) => cls("alt-rows", v as boolean),
-    control: { kind: "toggle", label: "Alternating rows" } }),
+  // The stripe's strength (percent white). `alt-rows` stays the "on" marker: an unpainted
+  // stripe must not paint at all, or it would cover the row tints that Tailwind layers under it.
+  // The old switch (chatStyle_altRows) is carried over by settingsMigrate.ts.
+  altRows: E({ ls: "chatStyle_altRowsStrength", prePaint: true,
+    parse: intIn(0, ALT_ROWS_MAX),
+    effect: (v) => { cls("alt-rows", (v as number) > 0); setProp("--chat-alt-rows", String((v as number) / 100)); },
+    control: { ...sraw("Alternating rows", 0, ALT_ROWS_MAX, "%"), step: 3 } }),
   // Name styles on/off: OFF shows every name — own included — in its plain
   // colour. CSS-only (globals.css .chat-namestyles-off) so the site, /chat and
   // the OBS source all follow it with no row re-render.
@@ -1085,6 +1206,13 @@ export const ENTRIES: Record<SettingKey, Entry> = {
     serialize: ser1, parse: bool1,
     effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_profanityFilter" })),
     control: { kind: "toggle", label: "Hide swear words" } }),
+  // GIFs drawn in the live chat's rows (off: the line's text, as the room's `off`). Behavior, like
+  // Hide swear words: not prePaint (it changes what a row draws, nothing before hydration); read once
+  // at the list level (ChatSidebar/ChatWindow, chatGifs.tsx useShowGifs) and passed to each row.
+  gifsOn: E({ ls: "chatStyle_gifs", prePaint: false, behavior: true,
+    serialize: ser1, parse: bool1,
+    effect: () => window.dispatchEvent(new CustomEvent("bb:setting", { detail: "chatStyle_gifs" })),
+    control: { kind: "toggle", label: "Show GIFs" } }),
   // The bot flag comes from the SERVER's bot list; the lists read it with
   // useSetting. The first-time tag is CSS-only, like Badges.
   hideBots: E({ ls: "chatStyle_hideBots", prePaint: false, behavior: true,

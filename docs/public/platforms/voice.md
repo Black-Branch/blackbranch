@@ -19,7 +19,6 @@ This step fills:
 
 - **ElevenLabs API key** (kept encrypted). Text-to-speech for alerts and the bot.
 - **Voice**. The ElevenLabs voice id everything is spoken with (from the Voices page of your ElevenLabs account).
-- **Loud voice**. The ElevenLabs voice id for shouted lines when "Loud voice for shouting" is on. Unset = the main voice.
-- **Speak alerts and paid messages**. Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voices below.
+- **Speak alerts and paid messages**. Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voice below.
 
 Its **Test** button checks the values work before the page moves on. A step you skip stays on the Admin Panel's checklist.

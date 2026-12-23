@@ -8,8 +8,8 @@
 // The publisher's side (tools/release.mjs cut) signs; verifyInstaller is the same check in node, run
 // right after signing and by `tools/release.mjs verify --installer`. Imports nothing but node's own.
 
-import { createHash, createPrivateKey, sign as edSign, verify as edVerify } from "node:crypto";
-import { parsePublicKey, publicKeyString } from "./release.mjs";
+import { createHash, sign as edSign, verify as edVerify } from "node:crypto";
+import { parsePublicKey, privateKeyOf, publicKeyString } from "./release.mjs";
 
 /** The signature's namespace: a signature made for anything else (a git commit, a file of another
  *  purpose) never verifies as an installer's. */
@@ -53,9 +53,9 @@ function reader(buf) {
   return { take, field: () => take(take(4).readUInt32BE(0)), done: () => at === buf.length };
 }
 
-/** The armored detached signature of `bytes` (PEM PKCS#8 Ed25519 private key in). */
+/** The armored detached signature of `bytes` (PEM PKCS#8 Ed25519 private key, or that key opened, in). */
 export function signInstaller(bytes, privatePem) {
-  const priv = createPrivateKey(privatePem);
+  const priv = privateKeyOf(privatePem);
   if (priv.asymmetricKeyType !== "ed25519") throw new Error("the signing key is not ed25519");
   const sig = edSign(null, signedData(bytes), priv);
   const blob = Buffer.concat([MAGIC, u32(1), str(keyBlob(publicKeyString(privatePem))), str(INSTALLER_NAMESPACE), str(""), str(HASH),

@@ -15,7 +15,8 @@ import { postJson } from "@/app/lib/http";
 import { Toggle, FIELD } from "@/app/components/SettingsControls";
 import { SettingRow, CardSave, LockedList, StateLabel, boxClass, SECRET_BOX } from "@/app/components/SettingRows";
 import type { InstanceView } from "@/app/lib/instanceAdminView";
-import { card, h2, btn, chip, ago } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { h2, btn, chip, ago } from "./parts";
 import {
   pendingRestarts, desiredSwitch, currentList, listAdd, listRemove, draftOf, hostApplyState,
   rowLabel, switchShownOn, storedForShown, boxWidthFor, guideCard,
@@ -28,6 +29,7 @@ import { paymentSwitchWarning } from "@/app/lib/paymentSwitch";
 import { DERIVED_IDS } from "@/app/lib/derivedIds";
 import { FACES } from "@/app/lib/boardFaces";
 import { PasteLine } from "@/app/components/SetupStepGuide";
+import { CAPTION_LANGUAGES } from "@/app/lib/captionLanguages.generated.mjs";
 
 type FoundId = { key: string; ok: boolean; id?: string; why?: string };
 /** What a save found of the platform ids behind it, in words for the note. */
@@ -116,9 +118,23 @@ const OFF_LISTS: Record<string, Record<string, string>> = {
   "leaderboard.hidden": Object.fromEntries(FACES.map((f) => [f.id, f.label])),
 };
 
+/** Each subtitle language by its own name. */
+const LANGUAGE_WORDS: Record<string, string> = Object.fromEntries(CAPTION_LANGUAGES.MENU.map((l) => [l.code, l.own]));
+
+/** A list of things switched ON, shown as one switch per thing (on = in the list): the words for each,
+ *  and the setting whose value is never one of them (its switch shown off and disabled). */
+const ON_LISTS: Record<string, { words: Record<string, string>; except?: string }> = {
+  "captions.translateLanguages": { words: LANGUAGE_WORDS, except: "captions.spokenLanguage" },
+};
+
 /** Plain words for a choice's stored values, where the value itself reads as jargon. */
+/** Whose own name color a platform's chat lines show (the Chat page's Name colors card). */
+const OWN_NAME_COLOR_WORDS: Record<string, string> = { everyone: "Everyone", subs: "Subs and members", nobody: "Nobody" };
+
 const VALUE_WORDS: Record<string, Record<string, string>> = {
   "matrix.registration": { open: "Yes", closed: "No" },
+  "captions.spokenLanguage": LANGUAGE_WORDS,
+  ...Object.fromEntries(["twitch", "kick", "youtube", "streamplace"].map((p) => [`chat.ownNameColor.${p}`, OWN_NAME_COLOR_WORDS])),
 };
 
 /** Copies the link to a card or a setting (`/admin?at=<id>`): it opens exactly there, after a
@@ -148,8 +164,10 @@ type CardLink = { dirty: (key: string, on: boolean) => void; savers: Map<string,
  *  change waits for the card's Save, a switch applies at once. Its name and its control, a state
  *  word, and a sentence only when something is wrong — no hint, no "?" (task 101). Locked rows are
  *  not drawn here: the card lists them (LockedList). */
-function KeyRow({ k, onChanged, note, bundle, render, link, titleOf, managedSaid = false }: {
+function KeyRow({ k, onChanged, note, bundle, render, link, titleOf, managedSaid = false, except }: {
   k: KeyView; onChanged: () => void; note: (m: string) => void; bundle: boolean; render: Render; link: CardLink;
+  /** An ON_LISTS row: the item its `except` setting holds now (never on). */
+  except?: string;
   /** The card already says its rows are managed outside Black Branch (said once, rule 7). */
   managedSaid?: boolean;
   /** This row is its card (named as the card is): drawn as the card's title. */
@@ -173,7 +191,9 @@ function KeyRow({ k, onChanged, note, bundle, render, link, titleOf, managedSaid
   const choices = k.kind === "string" ? choicesFor(k.key) : null;
   const list = k.kind === "list" ? currentList(k) : [];
   const offWords = OFF_LISTS[k.key];
-  const isBox = editable && k.kind !== "bool" && !offWords;
+  // One switch per item: an OFF list's item is on while it is NOT in the list, an ON list's while it is.
+  const itemWords = offWords ?? ON_LISTS[k.key]?.words;
+  const isBox = editable && k.kind !== "bool" && !itemWords;
 
   // A switch (bool kind) saves the moment it is flipped — the one-control standard's Toggle, not
   // a text box asking for "true". Its state is what the service that ACTS on it resolves: the
@@ -219,8 +239,9 @@ function KeyRow({ k, onChanged, note, bundle, render, link, titleOf, managedSaid
   }
   const remove = (item: string) => void put(listRemove(list, item), `${item} removed.`);
   const flipItem = (item: string) => {
-    const on = !list.includes(item);
-    void put(on ? [...list, item] : list.filter((x) => x !== item), `${offWords?.[item] ?? item} ${on ? "off" : "on"}.`);
+    const has = list.includes(item);
+    const nowOn = offWords ? has : !has;
+    void put(has ? list.filter((x) => x !== item) : [...list, item], `${itemWords?.[item] ?? item} ${nowOn ? "on" : "off"}.`);
   };
   async function clear(): Promise<void> {
     setBusy(true);
@@ -342,17 +363,18 @@ function KeyRow({ k, onChanged, note, bundle, render, link, titleOf, managedSaid
       <SettingRow layout={layout} name={label} title={!!ownCard} labelFor={isBox ? boxId : undefined}
         control={<>{control}{clearBtn}{state}</>}>
         {k.paste && <div className="mt-1.5" data-paste><PasteLine label={k.paste.label} value={k.paste.value} copy /></div>}
-        {editable && offWords && (
-          <ul className="mt-1 space-y-1.5" aria-label={label} data-off-list>
-            {(k.values ?? Object.keys(offWords)).map((item) => {
-              const itemOn = !list.includes(item);
-              // The last one on stays on (switched off, the page that reads it ignores the list): its
-              // switch is disabled.
-              const last = itemOn && (k.values ?? []).every((v) => v === item || list.includes(v));
+        {editable && itemWords && (
+          <ul className="mt-1 space-y-1.5" aria-label={label} {...(offWords ? { "data-off-list": "" } : { "data-on-list": "" })}>
+            {(k.values ?? Object.keys(itemWords)).map((item) => {
+              const excepted = !offWords && item === except;
+              const itemOn = offWords ? !list.includes(item) : list.includes(item) && !excepted;
+              // An OFF list's last one on stays on (switched off, the page that reads it ignores the
+              // list): its switch is disabled. So is an ON list's item its other setting holds.
+              const last = !!offWords && itemOn && (k.values ?? []).every((v) => v === item || list.includes(v));
               return (
                 <li key={item} className="flex items-center gap-2 text-xs text-body" data-item={item}>
-                  <Toggle on={itemOn} onToggle={() => flipItem(item)} disabled={busy || last} label={offWords[item] ?? item} />
-                  <span>{offWords[item] ?? item}</span>
+                  <Toggle on={itemOn} onToggle={() => flipItem(item)} disabled={busy || last || excepted} label={itemWords[item] ?? item} />
+                  <span>{itemWords[item] ?? item}</span>
                 </li>
               );
             })}
@@ -391,8 +413,9 @@ function PendingRestart({ pending, canRestart, note }: { pending: ReturnType<typ
 
 /** One card: its switches (they apply at once), the setup steps of the connection it holds, its
  *  boxes under one Save, then its locked settings as a list (the panels redesign's rules 3, 4, 6). */
-function KeyCard({ g, keys, view, guides, onChanged, note }: {
+function KeyCard({ g, keys, view, guides, onChanged, note, extra }: {
   g: KeyGroup; keys: KeyView[]; view: InstanceView; guides: readonly Guide[]; onChanged: () => void; note: (m: string) => void;
+  extra?: ReactNode;
 }) {
   // An older server that does not say: treat it as a bundle, the way it behaved before.
   const bundle = view.bundle !== false;
@@ -410,7 +433,7 @@ function KeyCard({ g, keys, view, guides, onChanged, note }: {
   const link = useMemo<CardLink>(() => ({ dirty, savers }), [dirty, savers]);
   // An install value, a read-only card, or a value the server's own environment sets (serverLock.ts).
   const locked = (k: KeyView) => k.tier === "install" || !!g.readOnly || lockedByServer(k);
-  const instant = (k: KeyView) => !locked(k) && !(k.hostApplied && !bundle) && !DERIVED_IDS[k.key] && (k.kind === "bool" || !!OFF_LISTS[k.key]);
+  const instant = (k: KeyView) => !locked(k) && !(k.hostApplied && !bundle) && !DERIVED_IDS[k.key] && (k.kind === "bool" || !!OFF_LISTS[k.key] || !!ON_LISTS[k.key]);
   // A row named as its card is (a feature's own switch, a card of one row): it is the card's title.
   const titleKey = keys.find((k) => !locked(k) && rowLabel(k).toLowerCase() === g.title.toLowerCase() && (instant(k) || keys.length === 1)) ?? null;
   const switches = keys.filter(instant).sort((a, b) => (a === titleKey ? -1 : b === titleKey ? 1 : 0));
@@ -428,14 +451,18 @@ function KeyCard({ g, keys, view, guides, onChanged, note }: {
       for (const k of rest) if (dirtyKeys.has(k.key)) await savers.get(k.key)?.();
     } finally { setBusy(false); }
   }
-  const row = (k: KeyView) => <KeyRow key={k.key} k={k} onChanged={onChanged} note={note} bundle={bundle} render={view.render ?? null} link={link} managedSaid={managedSaid}
+  // An ON list's item another row of this card holds (the spoken language, never translated into).
+  const exceptOf = (k: KeyView) => {
+    const other = keys.find((x) => x.key === ON_LISTS[k.key]?.except);
+    return other ? draftOf(other) : undefined;
+  };
+  const row = (k: KeyView) => <KeyRow key={k.key} k={k} onChanged={onChanged} note={note} bundle={bundle} render={view.render ?? null} link={link} managedSaid={managedSaid} except={exceptOf(k)}
     titleOf={k === titleKey ? { group: g } : undefined} />;
 
-  const title = <h2 className={h2}>{g.title}</h2>;
   // A card's head is the same at every width: its title and its Copy link, even where the title
   // repeats the place the phone's picker names. Hiding the title left the link alone in an empty
   // band, and hiding the band took the link away on a phone (task 103): one shape, no special case.
-  const head = <div className="flex items-center gap-0.5">{title}<span className="ml-auto"><CopyLink at={g.id} label={g.title} /></span></div>;
+  const head = <div className="flex items-center gap-0.5"><h2 className={h2}>{g.title}</h2><span className="ml-auto"><CopyLink at={g.id} label={g.title} /></span></div>;
   const pend = g.readOnly ? [] : pendingRestarts(keys);
   const body = (
     <>
@@ -477,23 +504,23 @@ function KeyCard({ g, keys, view, guides, onChanged, note }: {
           };
         })} />
       )}
+      {extra}
     </>
   );
   return g.folded ? (
-    <details className={card} aria-label={g.title} data-folded-card data-card={g.id}>
-      <summary className="cursor-pointer select-none">{title}</summary>
-      {body}
-    </details>
+    <Card as="details" title={g.title} aria-label={g.title} data-folded-card data-card={g.id}>{body}</Card>
   ) : (
-    <section className={card} aria-label={g.title} data-card={g.id}>{titleKey ? null : head}{body}</section>
+    <Card aria-label={g.title} data-card={g.id}>{titleKey ? null : head}{body}</Card>
   );
 }
 
 /** The given groups of keys, one card each, from an already-loaded view. `guides`: setup guides to
  *  place inside the card holding their switch (rule 6); one with no such card is the caller's. */
-export default function KeyCards({ view, groups, onChanged, note, guides = [], guideHome }: {
+export default function KeyCards({ view, groups, onChanged, note, guides = [], guideHome, extras }: {
   view: InstanceView; groups: readonly KeyGroup[]; onChanged: () => void; note: (m: string) => void;
   guides?: readonly Guide[];
+  /** Something a card shows under its rows that is not a setting (a live figure), by card id. */
+  extras?: Readonly<Record<string, ReactNode>>;
   /** The card each guide goes in, judged against every card of the place (keyRowText guideCard);
    *  without it, against these groups. */
   guideHome?: (list: string) => string | null;
@@ -504,7 +531,7 @@ export default function KeyCards({ view, groups, onChanged, note, guides = [], g
         const keys = shownKeys(g, view.keys, keyInstalled);
         if (!keys.length) return null;
         const mine = guides.filter((gd) => gd.page && (guideHome ? guideHome(gd.list) : guideCard(gd.list, gd.page, groups)?.id) === g.id);
-        return <KeyCard key={g.id} g={g} keys={keys} view={view} guides={mine} onChanged={onChanged} note={note} />;
+        return <KeyCard key={g.id} g={g} keys={keys} view={view} guides={mine} onChanged={onChanged} note={note} extra={extras?.[g.id]} />;
       })}
     </>
   );

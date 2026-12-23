@@ -3,20 +3,14 @@
 // line/paragraph separators, word joiners, BOM.
 const INVISIBLE_RE =
   /[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u2069\uFEFF]/g;
-// What the word filter does not read, beyond the above: every character Unicode itself calls
-// ignorable in display (Default_Ignorable_Code_Point: soft hyphen, the Hangul fillers, the
-// Mongolian separators, variation selectors, tag characters\u2026) and every format character (Cf),
-// as a class, so one added to Unicode later is covered too. U+FFFC and U+2800 show as a box or a
-// gap. NEVER removed from what is stored and shown: Old Hangul, Mongolian and emoji need them.
-const FILTER_IGNORED_RE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\uFFFC\u2800]/gu;
-
-/** The text the word filter (blacklist.ts classify) reads \u2014 never stored, never shown: cleaned as
- *  a chat line, and without anything invisible, so nothing can sit unseen inside a blocked word.
- *  Every caller of classify on a person's words uses this (chat, the poll, the forum mirror and
- *  its names). */
-export function wordFilterForm(raw: string): string {
-  return raw.replace(INVISIBLE_RE, "").replace(FILTER_IGNORED_RE, "");
-}
+// The same, less what writing needs and stores as written: the zero-width non-joiner and joiner
+// (U+200C/D: a family emoji, a rainbow flag, a Persian word) and the ordinary direction marks
+// (U+200E LRM, U+200F RLM; U+061C ALM is in neither). The overrides, embeddings and isolates
+// still go. Chat lines only (sanitizeChatLine): the word filter reads its own form of the text
+// (blacklist.ts filterForm), which removes all of them. Nothing the filter ignores is removed from
+// what is stored and shown: Old Hangul, Mongolian and emoji need those characters.
+const STORED_INVISIBLE_RE =
+  /[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u202A-\u202E\u2028\u2029\u2060-\u2069\uFEFF]/g;
 
 /** Does this text show anything? What the word filter reads, trimmed, is not empty. A name or a
  *  line made only of characters that show nothing (a Hangul filler, a soft hyphen, a braille
@@ -51,8 +45,15 @@ export function sanitizeDisplayName(raw: string): string {
  * down to look exactly at it.
  */
 export function sanitizeChatMessage(raw: string, max = 500): string {
+  return sanitizeChatLine(raw.replace(INVISIBLE_RE, ""), max);
+}
+
+/** A chat line or a poll's words, stored as written: joined emoji whole, a Persian word's
+ *  non-joiner and the ordinary direction marks kept (the word filter reads its own form of it,
+ *  without them). */
+export function sanitizeChatLine(raw: string, max = 500): string {
   const out = raw
-    .replace(INVISIBLE_RE, "")
+    .replace(STORED_INVISIBLE_RE, "")
     .replace(/[\r\n]+/g, " ")
     .trim()
     .slice(0, max);

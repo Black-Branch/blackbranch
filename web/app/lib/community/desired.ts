@@ -37,6 +37,10 @@ export type RoomRow = {
   orderKey: string;
   see: SeeRule;
   post: PostRule;
+  /** With the rule 'supporters': the lowest tier (an id of billing.tiers) it means. Null = every
+   *  tier carrying the rooms perk; always null with any other rule. */
+  seeTier: string | null;
+  postTier: string | null;
   retentionDays: number | null;
   encrypted: boolean;
   published: boolean;
@@ -209,7 +213,7 @@ const isNullableNumberish = (v: unknown, re: RegExp): v is string | null => v ==
  */
 export function validateRoomInput(
   input: unknown,
-  opts: { retentionCapDays?: number | null } = {},
+  opts: { retentionCapDays?: number | null; tierIds?: readonly string[] } = {},
 ): RoomRow | { error: string } {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return { error: "Not a channel." };
   const r = input as Record<string, unknown>;
@@ -224,6 +228,11 @@ export function validateRoomInput(
   if (!isOrderKey(r.orderKey)) return { error: "Invalid position." };
   if (!SEE_RULES.includes(r.see as SeeRule)) return { error: "Unknown rule for who can see." };
   if (!POST_RULES.includes(r.post as PostRule)) return { error: "Unknown rule for who can post." };
+  const tiers = { see: r.seeTier ?? null, post: r.postTier ?? null };
+  for (const k of ["see", "post"] as const) {
+    // Only a supporters rule names a tier, and only one that exists.
+    if (tiers[k] !== null && (r[k] !== "supporters" || !(opts.tierIds ?? []).includes(tiers[k] as string))) return { error: "Unknown tier." };
+  }
   const cap = opts.retentionCapDays === undefined ? DEFAULT_RETENTION_CAP_DAYS : (opts.retentionCapDays ?? RETENTION_CEILING_DAYS);
   const days = r.retentionDays;
   if (days !== null && !(Number.isInteger(days) && (days as number) >= 1 && (days as number) <= Math.min(cap, RETENTION_CEILING_DAYS))) {
@@ -245,6 +254,8 @@ export function validateRoomInput(
     orderKey: r.orderKey,
     see: r.see as SeeRule,
     post: r.post as PostRule,
+    seeTier: tiers.see as string | null,
+    postTier: tiers.post as string | null,
     retentionDays: days as number | null,
     encrypted: r.encrypted as boolean,
     published: r.published as boolean,
@@ -265,7 +276,9 @@ const SPACES_SQL = `
    ORDER BY order_key COLLATE "C", id`;
 const ROOMS_SQL = `
   SELECT id, space_id AS "spaceId", kind, name, topic, avatar_mxc AS "avatarMxc", order_key AS "orderKey",
-         see_rule AS see, post_rule AS post, retention_days AS "retentionDays", encrypted, published, archived,
+         see_rule AS see, post_rule AS post,
+         CASE WHEN see_rule = 'supporters' THEN see_tier END AS "seeTier", CASE WHEN post_rule = 'supporters' THEN post_tier END AS "postTier",
+         retention_days AS "retentionDays", encrypted, published, archived,
          matrix_room_id AS "matrixRoomId", discord_channel_id AS "discordChannelId"
     FROM site.community_rooms
    ORDER BY space_id, order_key COLLATE "C", id`;

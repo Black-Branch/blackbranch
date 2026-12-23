@@ -38,9 +38,9 @@ function debugLog(): PlayerDebugLog | null {
   return log;
 }
 
-/** The stored fold, for the mount/unmount lines: "none" = folded by a write. */
+/** The stored fold, for the mount/unmount lines: "none" = off by a write ("folded" keeps it mounted). */
 const storedMode = () => `mode=${lsGet(PLAYER_MODE_KEY) ?? "unset"}`;
-/** The inputs plus the stored fold — a fold writes it before the player unmounts. */
+/** The inputs plus the stored fold — a close writes it before the player unmounts. */
 const withMode = (i: PlayerInputs): PlayerInputs => ({ ...i, mode: lsGet(PLAYER_MODE_KEY) ?? "unset" });
 
 function record(l: PlayerDebugLog, kind: string, detail = "") {

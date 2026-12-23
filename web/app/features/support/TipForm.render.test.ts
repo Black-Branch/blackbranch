@@ -40,23 +40,19 @@ function setValue(input: HTMLInputElement, value: string) {
   });
 }
 
-test("signed in at the $5 default: \"You'll also get\" and \"500 points\" both show", () => {
+// The points a tip pays on top: a short label under the chosen amount (Support redesign 2026-12-09).
+const pointsLabel = (host: HTMLElement) => host.querySelector("[data-tip-points]")?.textContent ?? null;
+
+test("signed in at the $5 default: the label reads \"+500 points\"", () => {
   const m = mount({ signedIn: true });
-  assert.ok(
-    m.host.textContent?.includes("You'll also get"),
-    `expected the signed-in points line, got: ${m.host.textContent}`,
-  );
-  assert.ok(
-    m.host.textContent?.includes("500 points"),
-    `expected 500 points at the $5 default, got: ${m.host.textContent}`,
-  );
+  assert.equal(pointsLabel(m.host), "+500 points");
   m.unmount();
 });
 
-test("signed out: \"Sign in to also get 500 points\", with a Sign in link into /auth/signin", () => {
+test("signed out: \"Sign in for +500 points\", with a Sign in link into /auth/signin", () => {
   const m = mount({ signedIn: false });
   assert.ok(
-    m.host.textContent?.includes("Sign in to also get 500 points"),
+    m.host.textContent?.includes("Sign in for +500 points"),
     `expected the signed-out points nudge, got: ${m.host.textContent}`,
   );
   const link = [...m.host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Sign in");
@@ -70,7 +66,7 @@ test("signed out: \"Sign in to also get 500 points\", with a Sign in link into /
 
 test("a signed-in tipper never sees the sign-in nudge", () => {
   const m = mount({ signedIn: true });
-  assert.ok(!m.host.textContent?.includes("Sign in to also get"), "a signed-in tipper should not see the signed-out copy");
+  assert.ok(!m.host.textContent?.includes("Sign in for"), "a signed-in tipper should not see the signed-out copy");
   assert.ok(![...m.host.querySelectorAll("a")].some((a) => a.textContent?.trim() === "Sign in"), "no Sign in link for a signed-in tipper");
   m.unmount();
 });
@@ -99,7 +95,7 @@ test("picking the $25 preset shows 2,500 points", () => {
 
 // The Announce switch (Qorm-for-all-income piece 3, task 2): off turns this
 // form into a quiet points purchase — no name, message or anonymous option,
-// and the submit button becomes TipPayButton's gold "Buy N points" half.
+// and the submit button becomes TipPayButton's "Buy N points".
 function announceSwitch(host: HTMLElement): HTMLButtonElement | null {
   return host.querySelector('button[role="switch"][aria-label="Announce on stream"]');
 }
@@ -118,7 +114,7 @@ test("signed in: the switch shows, starts ON, and the form is today's tip form",
   m.unmount();
 });
 
-test("switch off: no name, message or anonymous; gold 'Buy 500 points'; 'You'll get' without 'also'", () => {
+test("switch off: no name, message or anonymous; 'Buy 500 points' on the button and no '+N' label", () => {
   const m = mount({ signedIn: true });
   act(() => { announceSwitch(m.host)!.click(); });
   assert.equal(announceSwitch(m.host)!.getAttribute("aria-checked"), "false");
@@ -126,8 +122,7 @@ test("switch off: no name, message or anonymous; gold 'Buy 500 points'; 'You'll 
   assert.equal(m.host.querySelector('input[aria-label="Your name"]'), null, "no name box when quiet");
   assert.ok(!m.host.textContent?.includes("Tip anonymously"), "no anonymous option when quiet");
   assert.match(mainButtonText(m.host), /Buy 500 points/);
-  assert.ok(m.host.textContent?.includes("You'll get"), `got: ${m.host.textContent}`);
-  assert.ok(!m.host.textContent?.includes("also get"), "a quiet buy is not 'also' getting points");
+  assert.equal(pointsLabel(m.host), null, "a quiet buy's button already says what it buys");
   m.unmount();
 });
 
@@ -201,12 +196,12 @@ test("flipping the switch off and back on does not reset a typed message", () =>
   m.unmount();
 });
 
-// The anonymous checkbox's helper line (k, 2026-10-19): what "anonymous" does and does not hide.
-// Exact wording from k. It is always rendered while the checkbox is — never toggled with it — so
+// The anonymous checkbox's helper line (k, 2026-10-19): what "anonymous" does NOT hide — the one
+// line the Support redesign (2026-12-09) keeps, a privacy consequence. It is always rendered while the checkbox is — never toggled with it — so
 // ticking the box cannot move anything below it (the phone-width layout-shift concern): the same
 // node, same text, checked or not. jsdom has no layout, so "nothing moves" is asserted as "the
 // same node stays", which is what a shift would need to break.
-const ANON_HELP = "Hides your name from public alerts and chat. The payment provider and site operator still have payment records.";
+const ANON_HELP = "The payment provider and site operator still have payment records.";
 
 function anonCheckbox(host: HTMLElement): HTMLInputElement {
   const box = [...host.querySelectorAll('input[type="checkbox"]')].find((el) => el.closest("label")?.textContent?.includes("Tip anonymously"));
@@ -225,8 +220,7 @@ test("anonymous: the helper line under the checkbox says exactly k's words, and 
   const help = describedBy(box);
   assert.ok(help, "aria-describedby must name a node on the page");
   assert.equal(help!.textContent, ANON_HELP);
-  assert.equal(help!.className, "mt-1 text-xs text-body-dim", "the form's own helper-line style, no new class or colour");
-  assert.equal(box.closest("label")!.nextElementSibling, help, "the helper sits directly under the checkbox");
+  assert.ok(box.closest("label")!.nextElementSibling === help, "the helper sits directly under the checkbox");
   m.unmount();
 });
 

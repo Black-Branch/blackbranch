@@ -55,8 +55,9 @@ export type ComposerBinding =
       /** The conversation's room, once it has one: the box offers the Community's attach flow into
        *  it (composerAttachments.tsx — the same upload, encryption included), and `onSent` runs once
        *  the staged files went (the DM window nudges the other person, as after a typed line).
-       *  Absent (a draft with no room yet): no attaching — its first typed line makes the room. */
-      attach?: { roomId: string; onSent?: () => void };
+       *  Absent (a draft with no room yet): no attaching — its first typed line makes the room.
+       *  `reply` (read at send time): the message the strip answers; the first file answers it. */
+      attach?: { roomId: string; onSent?: () => void; reply?: () => { eventId: string; senderUserId: string } | undefined };
     };
 
 let current: ComposerBinding | null = null;

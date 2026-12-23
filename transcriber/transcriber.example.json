@@ -1,0 +1,14 @@
+{
+  "site": {
+    "api": "https://api.example.com",
+    "token": "the CAPTIONS_INGEST_TOKEN value from your server's .env"
+  },
+  "input": {
+    "device": "Microphone (USB Audio Device)"
+  },
+  "speech": {
+    "url": "http://127.0.0.1:8080",
+    "model": "whisper-1",
+    "language": "en"
+  }
+}

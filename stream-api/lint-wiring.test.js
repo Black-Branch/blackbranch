@@ -135,12 +135,12 @@ test('every package declares check:instance-schema, and check:all calls it', () 
   for (const name of [...BACKENDS, 'web']) {
     const scripts = pkg(name).scripts || {};
     assert.match(scripts['check:instance-schema'] || '',
-      new RegExp(`^node \\.\\./tools/gen-instance-schema\\.mjs --check ${name}$`),
-      `${name}: check:instance-schema must check ITS OWN package's copy`);
+      new RegExp(`^node \\.\\./tools/gen-instance-schema\\.mjs --check ${name} && node \\.\\./tools/check-env-names\\.mjs ${name}$`),
+      `${name}: check:instance-schema must check ITS OWN package's copy, then its environment names`);
     assert.match(scripts['check:all'], /npm run check:instance-schema\b/,
       `${name}: check:all does not run check:instance-schema, so CI would never call it`);
   }
-  for (const f of ['tools/gen-instance-schema.mjs', 'config/instance-schema.mjs']) {
+  for (const f of ['tools/gen-instance-schema.mjs', 'tools/check-env-names.mjs', 'config/instance-schema.mjs']) {
     assert.ok(existsSync(join(REPO, f)), `${f} is missing`);
   }
 });

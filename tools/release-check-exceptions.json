@@ -5,6 +5,24 @@
       "reason": "zod 3 is installed only under the @atproto libraries (the Bluesky and stream.place sign-in), which accept no zod 4. Every answer those libraries validate comes through one fetch, web/app/lib/atprotoFetch.ts, which refuses JSON holding more than 1000 values before zod sees it; the largest honest answer holds under 200.",
       "proof": "web/app/lib/atprotoHostileAnswers.test.ts, in the web suite on every push: a stand-in hostile server drives the real OAuth client and agent through the link and a post inside a child with a capped heap; each 512 kB answer that made the unguarded process hold about 1.7 GB is refused, about 17 MB is retained, and the test fails if the guard is removed or if zod stops failing on that shape. First run 2026-12-02 (commit f4ca6f05), then an independent review of every path into the libraries.",
       "expires": "2027-03-01"
+    },
+    {
+      "finding": "alert/Black-Branch/blackbranch/code-quality/28",
+      "reason": "install/matrix/mas-templates/pages/consent.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
+      "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
+      "expires": "2027-03-01"
+    },
+    {
+      "finding": "alert/Black-Branch/blackbranch/code-quality/29",
+      "reason": "install/matrix/mas-templates/pages/device_consent.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
+      "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
+      "expires": "2027-03-01"
+    },
+    {
+      "finding": "alert/Black-Branch/blackbranch/code-quality/30",
+      "reason": "install/matrix/mas-templates/pages/sso.html carries type=\"submit\" twice on one button. The line is the sign-in service's own, copied word for word; these pages are kept equal to the original so an upgrade of the sign-in service can be compared page by page. A browser reads the first of two equal attributes and drops the second, so the button behaves the same.",
+      "proof": "install/mas-templates.test.mjs, in the install suite on every push: it pins each overridden page to the sign-in service's original by hash and allows added lines only, so the line cannot drift from upstream unseen.",
+      "expires": "2027-03-01"
     }
   ]
 }

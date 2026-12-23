@@ -15,7 +15,8 @@
 // sale in `sale_id` (F5); `GET /v1/payments/sale/{id}` answers a subscription's sale (F6).
 import { paypalAccessToken, paypalApiBase, paypalConfigured } from "./paypalClient.ts";
 import { instanceResolve } from "./instanceConfigServer.ts";
-import { TIERS, type TierSlug } from "./tiers.ts";
+import type { TierSlug } from "./tiers.ts";
+import { SUPPORTER_ID } from "./tierList.ts";
 
 /** The subscription fields this site reads (GET /v1/billing/subscriptions/{id}). */
 export type PaypalSubscription = {
@@ -229,7 +230,8 @@ export function parsePaypalPlans(raw: unknown): Partial<Record<TierSlug, string>
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Partial<Record<TierSlug, string>> = {};
   for (const [slug, plan] of Object.entries(v as Record<string, unknown>)) {
-    if (!Object.hasOwn(TIERS, slug) || typeof plan !== "string" || !PLAN_ID.test(plan.trim())) continue;
+    // PayPal sells Supporter only (the tier design, 2026-12-20): a plan for any other tier is ignored.
+    if (slug !== SUPPORTER_ID || typeof plan !== "string" || !PLAN_ID.test(plan.trim())) continue;
     out[slug as TierSlug] = plan.trim();
   }
   return out;

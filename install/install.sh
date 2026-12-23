@@ -615,12 +615,12 @@ MATRIX_READER_TOKEN=
 
 # ── Alerts from the server (\`sudo blackbranch alerts test\` sends a test one) ──
 # An ntfy topic address, and/or a command that sends an email it reads on its input (sendmail you@example.com).
-# Neither set: they go to the site's alerts topic (Admin Panel → Site → Site, card Alerts to your phone),
+# Neither set: they go to the site's alerts topic (Admin Panel → System → Server settings, card Alerts to your phone),
 # or with none there, to the server's log only.
 BB_ALERT_NTFY_URL=
 BB_ALERT_EMAIL_COMMAND=
 
-# ── Outgoing mail (optional; or Admin Panel → Site → Site, card Mail) ──
+# ── Outgoing mail (optional; or Admin Panel → System → Server settings, card Mail) ──
 # With a mail server set, a forgotten password is recovered by mail and a new account verifies its
 # address. MODE: starttls (587), tls (465) or plain. Test: \`sudo blackbranch mail test you@example.com\`.
 MAIL_SMTP_HOST=
@@ -630,7 +630,15 @@ MAIL_SMTP_USERNAME=
 MAIL_SMTP_PASSWORD=
 MAIL_FROM=
 
-# ── Sign-in providers (optional; or Admin Panel → Site → Site, card Sign-in providers) ──
+# ── Live subtitles (optional; the captions module) ──
+CAPTIONS_INGEST_TOKEN=
+
+# ── Stream.place links (optional) ──
+# A client key (a P-256 private JWK, on one line) brought from another server, so accounts linked there stay
+# linked. Empty = the site makes its own. Changing it unlinks everyone. Never printed.
+ATPROTO_PRIVATE_JWK=
+
+# ── Sign-in providers (optional; or Admin Panel → Site → Sign-in and accounts, card Sign-in providers) ──
 # ENABLED=true offers "Continue with …" on the sign-in page; the card shows the URL to paste at the provider.
 SIGNIN_GOOGLE_ENABLED=
 SIGNIN_GOOGLE_CLIENT_ID=

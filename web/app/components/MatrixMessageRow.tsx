@@ -55,7 +55,7 @@ function quoteText(ev: MatrixEvent): string {
   const lock = lockCopy(ev, false);
   if (lock !== undefined) return lock;
   const content = ev.getContent() as Record<string, unknown>;
-  const kind = mediaKindLabel(ev.getType(), content.msgtype);
+  const kind = mediaKindLabel(ev.getType(), content.msgtype, content);
   if (kind) return kind;
   const firstLine = stripReplyFallback((content.body as string) ?? "").trim().split("\n")[0] ?? "";
   return snippet(firstLine, 200);
@@ -410,7 +410,7 @@ function MatrixMessageRowImpl({
   // Cards come from the capped, embed-aware list — see linkPreviewLimits.ts. Only
   // a bridge ghost can truthfully carry Discord's own unfurl; a native user's
   // hand-written embed markup must not switch the site's own cards off.
-  const cards = rowPreviewCards(previewUrls, { fromDiscord, msgtype: dc.msgtype, htmlTree });
+  const cards = rowPreviewCards(previewUrls, { fromDiscord, htmlTree });
 
   const ts = new Date(ev.getTs());
   // A Discord line wearing its person: their badges without the staff ones (task 70 F5).
@@ -460,7 +460,7 @@ function MatrixMessageRowImpl({
   let lrPreview = "";
   if (lastReply) {
     const lc = lastReply.getContent() as Record<string, unknown>;
-    lrPreview = mediaKindLabel(lastReply.getType(), lc.msgtype) ?? snippet(stripReplyFallback((lc.body as string) ?? ""), 42);
+    lrPreview = mediaKindLabel(lastReply.getType(), lc.msgtype, lc) ?? snippet(stripReplyFallback((lc.body as string) ?? ""), 42);
   }
   const isThreadReply =
     (relatesTo?.rel_type as string | undefined) === "m.thread" && !!relatesTo?.event_id;

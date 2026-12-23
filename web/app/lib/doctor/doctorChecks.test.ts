@@ -4,13 +4,15 @@
 // Run: node --test app/lib/doctor/doctorChecks.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import "../testTsx.ts";
 import { DOCTOR } from "../doctor.generated.mjs";
+const { alertFacts } = await import("./doctorFacts.ts");
 
 type Site = Record<string, unknown> & {
   services: { api: { reachable: boolean; loaded: boolean }; ingest: { reportedMinutesAgo: number | null; loaded: boolean | null };
     platforms: { id: string; label: string; set: boolean; connected: boolean | null; lastMessageMinutes: number | null }[] };
   platforms: { id: string; label: string; set: boolean; tested?: boolean; ok: boolean | null; detail: string }[];
-  alerts: { topics: number } | null;
+  alerts: { topics: number; off?: boolean } | null;
   matrix: { federation: { switch: boolean; reachable: boolean } };
 };
 
@@ -48,6 +50,16 @@ test("services: both answering is ok; a chat service that does not answer is red
   assert.equal(row("services.ingest", down).status, "grey", "it could not be asked");
   assert.equal(row("services.platforms", down).status, "grey");
   assert.equal(row("services.api", (s) => { s.services.api.loaded = false; }).status, "warn");
+});
+
+test("the bot's Twitch account: connected by name, refused is red and leads to the Twitch place, none is grey", () => {
+  const at = (state: string, name: string | null) => row("platforms.twitchBot", (s) => { s.twitchBot = { app: true, state, name }; });
+  assert.equal(at("connected", "caseybot").status, "ok");
+  assert.match(at("connected", "caseybot").detail, /caseybot/);
+  assert.equal(at("refused", "caseybot").status, "fail");
+  assert.match(at("refused", "caseybot").fix, /Reconnect Twitch/);
+  assert.equal(at("none", null).status, "grey");
+  assert.equal(row("platforms.twitchBot").status, "grey", "not reported");
 });
 
 test("services: an ingest service that stopped reporting is red, and so is the chat it no longer reads", () => {
@@ -91,7 +103,7 @@ test("alerts: no topic is amber with the plain sentence; one topic is enough", (
   const none = row("alerts.channel", (s) => { s.alerts = { topics: 0 }; });
   assert.equal(none.status, "warn");
   assert.equal(none.detail, "Alerts reach nobody: no alert topic is set. Important problems stay visible here in the Admin Panel; a failed backup or update is seen only here (unless the server's .env names a channel of its own).");
-  assert.match(none.fix, /^Optional: Admin Panel → Site → Site, card Alerts to your phone: /);
+  assert.match(none.fix, /^Optional: Admin Panel → System → Server settings, card Alerts to your phone: /);
   // The topic carries the server's own alerts too (the host reads it when .env names none): the row says so.
   assert.match(none.fix, /The server's own alerts \(a failed backup or update, low disk\) go to it too\.$/);
   const one = row("alerts.channel", (s) => { s.alerts = { topics: 1 }; });
@@ -100,6 +112,17 @@ test("alerts: no topic is amber with the plain sentence; one topic is enough", (
   assert.equal(row("alerts.channel", (s) => { s.alerts = { topics: 2 }; }).detail,
     "urgent and quiet alerts each have a topic; the server's own (a failed backup or update, low disk) go to them too");
   assert.equal(row("alerts.channel", (s) => { s.alerts = null; }).status, "grey");
+  // The card's switch off: never "reach someone", whatever topics are kept.
+  // From what stream-api reports to the words: the switch is off only when it is exactly false.
+  const reported = (on: unknown) => row("alerts.channel", (s) => {
+    s.alerts = alertFacts({ self: { "ntfy.wakeUrl": { display: "…abcd" }, "ntfy.quietUrl": { display: null }, "ops.notifyEnabled": { display: on } } });
+  });
+  assert.equal(reported(true).status, "ok");
+  assert.equal(reported(null).status, "ok", "a value it cannot read stays on");
+  const off = reported(false);
+  assert.equal(off.status, "warn");
+  assert.match(off.detail, /^Alerts to your phone are switched off\./);
+  assert.match(off.fix, /switch on Send alerts to your phone\.$/);
 });
 
 test("a homeserver managed outside Black Branch: no switch to match, and no blackbranch command in the fix", () => {

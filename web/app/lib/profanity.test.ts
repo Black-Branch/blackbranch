@@ -41,3 +41,17 @@ test("names and plain words that share a spelling stay", () => {
   assert.equal(maskProfanity("what a dickhead"), "what a ********");
   assert.equal(maskProfanity("cocksucker"), "**********");
 });
+
+test("a character that draws nothing inside a word does not dodge the mask; the rest stays as written", () => {
+  const zwj = "‍", zwnj = "‌", lrm = "‎", shy = "­", vs = "️";
+  assert.equal(maskProfanity(`what the fu${zwj}ck`), "what the ****");
+  assert.equal(maskProfanity(`sh${zwnj}it happens`), "**** happens");
+  assert.equal(maskProfanity(`bull${lrm}shit${shy}ty`), "**********");
+  assert.equal(maskProfanity(`da${vs}mn`), "****");
+  // Outside a masked word, every character is kept: an emoji's joiner, a direction mark.
+  const family = `ok \u{1F468}${zwj}\u{1F469}${zwj}\u{1F467} ${lrm}fine`;
+  assert.equal(maskProfanity(family), family);
+  assert.equal(maskProfanity(`${lrm}fuck${lrm} off`), `${lrm}****${lrm} off`);
+  // A word that only contains one, with a joiner in it, is still left alone.
+  assert.equal(maskProfanity(`cla${zwj}ss`), `cla${zwj}ss`);
+});

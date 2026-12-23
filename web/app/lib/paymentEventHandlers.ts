@@ -187,7 +187,35 @@ export function createPaymentEventHandlers(deps: { pool: Pool; stripe: () => Str
     });
   }
 
-  return { handlePaymentFailed, handleRefund, handleDispute, handleInvoicePaymentFailed };
+  /** A paid one-time session that matches no account (unmatchedSession below): ONE row in
+   *  site.payment_events, outcome `unmatched`, keyed on the session (`unmatched:<session id>`), so the
+   *  completed event and a delayed method's async_payment_succeeded, and every redelivery, keep one
+   *  row. Admin Panel › Payments lists it (unmatchedPayments.ts). Nothing is granted. No matrix_id:
+   *  the column references site.users, and a gifter deleted since checkout would refuse the row. */
+  async function recordUnmatchedSession(cs: Stripe.Checkout.Session, paidAt: Date): Promise<void> {
+    const kind = emptyToNull(cs.metadata?.kind) ?? "donation";
+    console.error("[billing] paid %s session %s matches no account — kept unmatched", kind, cs.id);
+    await recordPaymentEvent({
+      eventId: `unmatched:${cs.id}`, eventType: "checkout.session.unmatched", occurredAt: paidAt,
+      sessionId: cs.id, paymentIntentId: idOf(cs.payment_intent as string | { id: string } | null),
+      matrixId: null, kind,
+      amountCents: cs.amount_total ?? 0, currency: cs.currency ?? "usd", outcome: "unmatched",
+    });
+  }
+
+  return { handlePaymentFailed, handleRefund, handleDispute, handleInvoicePaymentFailed, recordUnmatchedSession };
+}
+
+/** A paid payment-mode session the site cannot give to anyone: a points purchase with no account, or
+ *  a direct gift with no recipient. Its recorder would return without writing anything. A guest
+ *  donation is not one of these (it is recorded and credited without an account), nor is a community
+ *  gift (its slots wait for recipients). */
+export function unmatchedSession(cs: Pick<Stripe.Checkout.Session, "payment_status" | "amount_total" | "metadata">): boolean {
+  if (cs.payment_status !== "paid" || !((cs.amount_total ?? 0) > 0)) return false;
+  const meta = cs.metadata ?? {};
+  if (meta.kind === "coin_purchase") return !emptyToNull(meta.matrix_id);
+  if (meta.kind === "gift") return meta.gift_type !== "community" && !emptyToNull(meta.recipient_matrix_id);
+  return false;
 }
 
 // `stripe: getStripe` passes the FUNCTION, never calls it — getStripe() throws
@@ -199,3 +227,4 @@ export const handlePaymentFailed = bound.handlePaymentFailed;
 export const handleRefund = bound.handleRefund;
 export const handleDispute = bound.handleDispute;
 export const handleInvoicePaymentFailed = bound.handleInvoicePaymentFailed;
+export const recordUnmatchedSession = bound.recordUnmatchedSession;

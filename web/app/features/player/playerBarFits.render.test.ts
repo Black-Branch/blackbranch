@@ -16,6 +16,7 @@ import "../../lib/testTsx.ts";
 
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { default: StreamplaceThinPlayer } = await import("@/app/features/player/StreamplaceThinPlayer");
+const { receiveCaptions } = await import("@/app/lib/captions");
 
 const N = "@max-[30rem]/player:"; // the narrow-bar variant
 const W = "@min-[30rem]/player:"; // the wide-bar variant
@@ -25,11 +26,11 @@ const BOX = { 360: 360 - 28, 390: 390 - 28 };
 // Tailwind's spacing scale (0.25rem a step): the only steps this bar uses.
 const STEP: Record<string, number> = { "0": 0, "0.5": 2, "1": 4, "2": 8, "11": 44 };
 
-function render() {
+function render(captions = false) {
   Object.defineProperty(dom.window.document, "pictureInPictureEnabled", { value: true, configurable: true });
   try {
     const host = dom.window.document.createElement("div");
-    host.innerHTML = renderToStaticMarkup(React.createElement(StreamplaceThinPlayer, { startMuted: true, channel: "x", onFallback: () => {} }));
+    host.innerHTML = renderToStaticMarkup(React.createElement(StreamplaceThinPlayer, { startMuted: true, channel: "x", onFallback: () => {}, captions }));
     return host;
   } finally {
     delete (dom.window.document as unknown as Record<string, unknown>).pictureInPictureEnabled;
@@ -86,4 +87,17 @@ test("nothing is lost on a narrow bar: what leaves the row is in the options men
   assert.ok(icon?.querySelector("svg"), "the icon it collapses to, shown only on a narrow bar");
   // The menu itself (open state) is run in streamplaceReconnect.render.test.ts; here: the desktop row is untouched.
   for (const e of bar.querySelectorAll("button, input")) assert.equal(classes(e).some((k) => k.startsWith(W) && !k.endsWith("hidden")), false, "no wide-only size: the desktop bar is as it was");
+});
+
+test("with live subtitles on the site: a CC button on the wide bar once the feed is seen, and the narrow row keeps the same controls", () => {
+  const barOf = (host: Element) => [...host.querySelectorAll("div")].find((d) => classes(d).includes("bottom-0") && classes(d).includes("inset-x-0"))!;
+  const shownNarrow = (host: Element) => [...barOf(host).querySelectorAll("button, input")].filter((e) => !hiddenWhenNarrow(e)).map((e) => e.getAttribute("title"));
+  assert.equal(render(true).querySelector('button[title="Subtitles"]'), null, "no feed seen (no transcriber): no CC");
+  receiveCaptions({ type: "captions", now: 1, events: [] });
+  const host = render(true);
+  const cc = barOf(host).querySelector('button[title="Subtitles"]');
+  assert.ok(cc, "the CC button is in the bar");
+  assert.ok(hiddenWhenNarrow(cc), "it leaves a narrow bar (its rows are in the options menu there)");
+  assert.deepEqual(shownNarrow(host), shownNarrow(render(false)), "the narrow row is unchanged, so it still fits");
+  assert.equal(render(false).querySelector('button[title="Subtitles"]'), null, "no CC where the module does not run");
 });

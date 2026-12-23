@@ -196,12 +196,17 @@ test('Test fans out: in-process here, and to stream-ingest over the INTERNAL soc
 });
 
 test('no internal socket connected: the ingest half says so at once instead of waiting', async () => {
-  const cfg = createInstanceConfig({ env: { OPENAI_API_KEY: 'x' }, log: quiet });
+  // Both services read this key: this process answers from its own check, the ingest half at once.
+  const f = stubFetch([[/openai\.com/, json(200, { data: [{}] })]]);
+  const cfg = createInstanceConfig({ env: { OPENAI_API_KEY: 'x' }, log: quiet, fetchImpl: f });
   await cfg.init({ pool: fakePool(), sendInternal: () => 0 });
   const t0 = Date.now();
   const r = await cfg.test('openai.apiKey');
   assert.ok(Date.now() - t0 < 1000);
-  assert.deepEqual(r.body.results.map((x) => [x.package, x.ok, x.detail]), [['stream-ingest', false, 'stream-ingest is not connected to stream-api']]);
+  assert.deepEqual(r.body.results.map((x) => [x.package, x.ok, x.detail]), [
+    ['stream-api', true, 'accepted — 1 listed'],
+    ['stream-ingest', false, 'stream-ingest is not connected to stream-api'],
+  ]);
 });
 
 test('writes are refused while this process has not loaded the layer', async () => {

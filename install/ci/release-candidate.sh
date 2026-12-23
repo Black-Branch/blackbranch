@@ -9,6 +9,8 @@
 #   release-candidate.sh prepare <tree>   a test signing key, the tree copied with that key as the one
 #                                         it trusts, a local registry, the third-party digests, a local
 #                                         feed server, the test domain resolving to this machine
+#   release-candidate.sh ports            (prepare does it) room beside a port 80 or 443 the machine
+#                                         itself holds on another loopback address
 #   release-candidate.sh cut A|B|C        build the release's own images from its tree (the site,
 #                                         stream-api, stream-ingest, backup, the bridge), push them to
 #                                         the local registry — never a public one — and remove them
@@ -43,6 +45,7 @@
 #   release-candidate.sh cut D            this tree (A's) as D, a version above E
 #   release-candidate.sh update-from-published   blackbranch update --apply D, by the PUBLISHED release's
 #                                         own updater → the box runs D, healthy, the admin signs in
+#                                         and a message sent to the homeserver reads back
 #   release-candidate.sh usage start|report   peak memory in use and the least disk free, sampled
 #   release-candidate.sh versions         the three versions (from RC_TAG: v1.2.3 → 1.2.3-ci.1 …)
 #   release-candidate.sh version A|B|C|D|E   one of them (D, E: once the published step has run)
@@ -222,6 +225,7 @@ prepare() {
   [ ! -e "$W/key" ] || die "$W already holds a rehearsal's key: start again with a new RC_WORK (and a fresh machine)"
   read -r a b c <<<"$(versions)"
   mkdir -p "$W"; usage start
+  ports_beside
   say "A throwaway signing key, and the tree trusting it ($a, $b, $c)"
   node "$src/tools/release.mjs" keygen --out "$W/key"
   rm -rf "$W/tree-A"; mkdir -p "$W/tree-A"
@@ -257,7 +261,7 @@ prepare() {
   sed 's/^/   /' "$W/digests.json"
   local ref
   # shellcheck disable=SC2016 # JavaScript, not shell
-  while IFS= read -r ref; do docker image rm "$ref" >/dev/null 2>&1 || true; done < <(node -e 'for (const [k, v] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")))) console.log(`${k}@${v.digest}`)' "$W/digests.json")
+  while IFS= read -r ref; do docker image rm "$ref" >/dev/null 2>&1 || true; done < <(node -e 'for (const [k, v] of Object.entries(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")))) console.log(`${k.split("@")[0]}@${v.digest}`)' "$W/digests.json")
 }
 
 # forget_image <repo> <version> <digest> — a pushed image of ours off this machine, so the box must pull
@@ -340,6 +344,30 @@ cut_release() {
 }
 
 # ── install ──────────────────────────────────────────────────────────────────────────────────
+# ports_held <when> — what holds ports 80 and 443 (every socket state, with its process) and which
+# containers publish them: printed before each install, and again when a step failed.
+ports_held() {
+  local out
+  say "Ports 80 and 443 $1"
+  out=$({ box ss -Htuanp '( sport = :80 or sport = :443 )'; box docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}' | grep -E ':(80|443)->'; } 2>&1 || true)
+  if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/   | /'; else info "nothing holds either"; fi
+}
+# ports_beside — some GitHub runners run a proxy of GitHub's own on 127.0.0.2:443 (outbound-proxy; seen
+# 2026-12-22, actions/runner-images issue 15496), and a port held on one address cannot be published on
+# all of them, as the bundle does: caddy did not start, three times. The proxy is left alone. Only where
+# another loopback address holds 80 or 443, Docker is told to publish on 127.0.0.1, where the test domain
+# resolves, for every network made after this (a machine's setting: the release itself is not changed).
+ports_beside() {
+  local conf="${RC_DOCKER_CONF:-/etc/docker/daemon.json}" held new
+  held=$(ss -Hltn '( sport = :80 or sport = :443 )' | awk '{print $4}' | grep -E '^127\.' | grep -v '^127\.0\.0\.1:' || true)
+  if [ -z "$held" ]; then info "no other loopback address holds port 80 or 443"; return 0; fi
+  say "$(tr '\n' ' ' <<<"$held")is held by this machine: Docker publishes on 127.0.0.1 here"
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  new=$({ box cat "$conf" 2>/dev/null || true; } | node -e 'const s=require("fs").readFileSync(0,"utf8").trim(); const c=s?JSON.parse(s):{}; const o=c["default-network-opts"]??={}; (o.bridge??={})["com.docker.network.bridge.host_binding_ipv4"]="127.0.0.1"; console.log(JSON.stringify(c,null,2))') \
+    || die "$conf could not be read as JSON"
+  printf '%s\n' "$new" | box tee "$conf" >/dev/null
+  box systemctl restart docker || die "Docker did not restart with $conf"
+}
 one_line() { # the published form, exactly as an operator types it (the feed's install.sh, piped)
   curl -fsSL "$FEED/install.sh" | box bash -s -- --domain "$DOMAIN" --mode internal --site-name "$SITE_NAME" \
     --release-key "$W/key/release-key.pub" --no-swap
@@ -353,6 +381,7 @@ install_box() {
   done
   ! docker image inspect "$WEB_REPO@$d" >/dev/null 2>&1 || die "the site's image is already on this machine: the install would not pull it"
   grep -q "^BOOTSTRAP_VERSION=\"$a\"\$" "$W/feed/install.sh" || die "the feed's install.sh is not release A's (cut A first)"
+  ports_held "before the install"
   say "curl -fsSL $FEED/install.sh | sudo bash -s -- --domain $DOMAIN --mode internal --site-name \"$SITE_NAME\" --release-key … --no-swap"
   t0=$(date +%s)
   # Its output, minus the setup link (the link is the way in to the first admin: never in a log).
@@ -521,6 +550,7 @@ install_published() {
   pv=$(cat "$W/published/version" 2>/dev/null) || die "run the published step first"
   [ -s "$W/feed/stable.json" ] || die "cut E first: the box reads this feed as soon as it is installed"
   [ ! -e "$BOX/.env" ] || die "$BOX already holds an install: this runs on a fresh machine only"
+  ports_held "before the install"
   say "The published $pv installer, as a person pipes it — trusting the throwaway key, reading this feed"
   t0=$(date +%s)
   set +e
@@ -595,6 +625,30 @@ rollback_to_published() {
   curl -fsSk -o /dev/null "https://matrix.$DOMAIN/auth/login" || die "the sign-in page (https://matrix.$DOMAIN/auth/login) does not answer"
   info "the homeserver, its sign-in metadata and the sign-in page answer"
 }
+# homeserver_message — the first admin makes a room, sends a message and reads it back, through the
+# homeserver's public name: after the update its database takes writes, not only sign-ins. The token
+# goes to curl on stdin and is never printed.
+homeserver_message() {
+  local tok hs="https://matrix.$DOMAIN/_matrix/client/v3" room text out
+  tok=$(box docker compose --project-directory "$BOX" exec -T mas mas-cli manage issue-compatibility-token "$ADMIN" "RCMSG$(date +%s)" 2>&1 | grep -oE 'mct_[A-Za-z0-9_]+' | head -1 || true)
+  [ -n "$tok" ] || die "the account server issued no token for $ADMIN"
+  text="release candidate message $(date +%s)"
+  as_admin() { printf 'Authorization: Bearer %s\n' "$tok" | curl -sSk -m 30 -H @- "$@"; }
+  room=$(as_admin -X POST --data '{"preset":"private_chat"}' "$hs/createRoom" | sed -n 's/.*"room_id":"\([^"]*\)".*/\1/p')
+  [ -n "$room" ] || die "the homeserver made no room for the first admin"
+  out=$(as_admin -X PUT --data "{\"msgtype\":\"m.text\",\"body\":\"$text\"}" "$hs/rooms/$room/send/m.room.message/rc1")
+  [[ "$out" == *'"event_id"'* ]] || die "the homeserver did not take a message"
+  out=$(as_admin "$hs/rooms/$room/messages?dir=b&limit=5")
+  grep -qF "$text" <<<"$out" || die "the message sent to the homeserver does not read back"
+  info "a message sent to the homeserver reads back"
+}
+# What the homeserver's two services did to their databases as they started on the new release.
+homeserver_steps() {
+  say "The homeserver's own database steps in this update"
+  box docker compose --project-directory "$BOX" logs --no-color synapse mas 2>/dev/null \
+    | grep -E 'prepare_database|Running pending database migrations|Starting up version|background_updates' | cut -c1-240 | sed 's/^/   | /' || true
+  info "the homeserver's database schema: $(cat "$W/published/synapse-schema" 2>/dev/null || echo unknown) before, $(synapse_schema || echo unknown) after"
+}
 update_from_published() {
   local pv d rc=0
   pv=$(cat "$W/published/version" 2>/dev/null) || die "run the published step first"
@@ -605,11 +659,14 @@ update_from_published() {
   expect_last updated "$pv" "$d"
   expect_runs "$d"
   expect_pinned "$d" D
+  homeserver_steps
   expect_status "$d" "@$ADMIN:$DOMAIN"
   expect_health admin
+  homeserver_message
 }
 
 logs() {
+  ports_held "now, after the failure"
   box docker compose --project-directory "$BOX" ps -a 2>&1 || true
   box docker compose --project-directory "$BOX" logs --no-color --tail 150 2>&1 || true
   for f in update-last.json update-state.json update-feed.json; do echo "--- results/$f"; box cat "$BOX/results/$f" 2>/dev/null || true; done
@@ -636,6 +693,7 @@ case "$step" in
   update-good)   update_good ;;
   update-bad)    update_bad ;;
   usage)         usage "$@" ;;
+  ports)         ports_beside ;;
   logs)          logs ;;
   *) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; [ -z "$step" ] || exit 2 ;;
 esac

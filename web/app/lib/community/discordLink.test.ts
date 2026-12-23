@@ -27,10 +27,13 @@ const MXID = "@blackbranch:example.test";
 const GUILD = "100000000000000101";
 const CHANNEL = "100000000000000201";
 const MAX_AGE_S = 365 * 24 * 60 * 60;
+// The same object at run time. Only the types differ: @types/node 26 types SubtleCrypto's data as a
+// Uint8Array over an ArrayBuffer, and iron-webcrypto 1.2.1 (pinned to OOYE's version) declares any Uint8Array.
+const ironCrypto = webcrypto as unknown as Parameters<typeof unseal>[0];
 
 /** h3 1.15 unsealSession with OOYE's config: what the bridge does with the cookie. */
 async function bridgeReads(sealed: string, password = `${AS_TOKEN}2`) {
-  const s = await unseal(webcrypto, sealed, password, { ...defaults, ttl: MAX_AGE_S * 1e3 }) as { id: string; createdAt: number; data: Record<string, unknown> };
+  const s = await unseal(ironCrypto, sealed, password, { ...defaults, ttl: MAX_AGE_S * 1e3 }) as { id: string; createdAt: number; data: Record<string, unknown> };
   if (Date.now() - (s.createdAt || Number.NEGATIVE_INFINITY) > MAX_AGE_S * 1e3) throw new Error("Session expired!");
   return s;
 }
@@ -102,6 +105,8 @@ test("link.js: each action is the bridge's own path and body; its refusal comes 
     assert.deepEqual(JSON.parse(u.out), { ok: false, status: 400, data: `Channel ID ${CHANNEL} is not currently bridged` });
     assert.deepEqual(seen.map((s) => [s.path, s.body]), [
       ["/api/link-space", { guild_id: GUILD, space_id: "!hub:example.test" }],
+      // Linking the space also switches off the bridge's own Discord link previews.
+      ["/api/url-preview", { guild_id: GUILD }],
       ["/api/privacy-level", { guild_id: GUILD, privacy_level: "link" }],
       ["/api/unlink-space", { guild_id: GUILD }],
       ["/api/unlink", { guild_id: GUILD, channel_id: CHANNEL }],

@@ -63,16 +63,18 @@ test("a list shows whole lines only: its lines wrap away and are clipped (never 
 });
 
 test("after the review (A): in Edit layout a card is as opaque as outside it — its own fill over the canvas — so the cells show only in the gaps and empty cells; the cells a card will take are ONE outline drawn over the cards", () => {
-  assert.match(block, /\[data-home-grid\]\[data-editing\] > \[data-widget\] \{ background: linear-gradient\(var\(--color-surface-2\), var\(--color-surface-2\)\), var\(--color-canvas\); \}/);
-  assert.match(block, /html\.card-custom \[data-home-grid\]\[data-editing\] > \.bb-card \{ background: linear-gradient\(var\(--card-bg\), var\(--card-bg\)\), var\(--color-canvas\); \}/, "a picked card colour likewise");
+  // The fill is the Card's (surface-1), on the Card inside the grid item (Widget.tsx).
+  assert.match(block, /\[data-home-grid\]\[data-editing\] > \[data-widget\] > \.bb-card \{ background: linear-gradient\(var\(--color-surface-1\), var\(--color-surface-1\)\), var\(--color-canvas\); \}/);
+  assert.match(block, /html\.card-custom \[data-home-grid\]\[data-editing\] > \[data-widget\] > \.bb-card \{ background: linear-gradient\(var\(--card-bg\), var\(--card-bg\)\), var\(--color-canvas\); \}/, "a picked card colour likewise");
   const target = block.match(/\[data-home-grid\] > \[data-home-target\] \{[^}]*\}/g)!.join(" ");
   assert.match(target, /z-index: 25;/, "over the cards (under a lifted one, z-30)");
   assert.match(target, /background: none;/, "an outline, never a fill over a card");
 });
 
 test("second review 3: a card with its title off pads its first line by the title line's own reserve — 1.75rem (pr-7) for the arrow, 3.5rem (pr-14) for the arrow and the choices button", () => {
-  assert.match(block, /\[data-widget\]\[data-head-room="caret"\] > \[data-card-body\] > :first-child:not\(\.home-lines\),\n\[data-widget\]\[data-head-room="caret"\] > \[data-card-body\] > \.home-lines > :first-child \{ padding-right: 1\.75rem; \}/);
-  assert.match(block, /\[data-widget\]\[data-head-room="tools"\] > \[data-card-body\] > :first-child:not\(\.home-lines\),\n\[data-widget\]\[data-head-room="tools"\] > \[data-card-body\] > \.home-lines > :first-child \{ padding-right: 3\.5rem; \}/);
+  // The body sits inside the Card in the grid item (Widget.tsx): the rule reaches it at any depth.
+  assert.match(block, /\[data-widget\]\[data-head-room="caret"\] \[data-card-body\] > :first-child:not\(\.home-lines\),\n\[data-widget\]\[data-head-room="caret"\] \[data-card-body\] > \.home-lines > :first-child \{ padding-right: 1\.75rem; \}/);
+  assert.match(block, /\[data-widget\]\[data-head-room="tools"\] \[data-card-body\] > :first-child:not\(\.home-lines\),\n\[data-widget\]\[data-head-room="tools"\] \[data-card-body\] > \.home-lines > :first-child \{ padding-right: 3\.5rem; \}/);
 });
 
 test("vacuity anchor: the block was read to its end (its last rule)", () => {

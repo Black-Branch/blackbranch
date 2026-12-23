@@ -316,6 +316,7 @@ function donationPayer(card, body) {
 }
 
 function createAlert({ broadcast, showAlert = broadcast, bufferPush, supportBar, obs, tts, outputs = null, logSupport, logUnpriced, persistCard, maskBlacklist, timerLocked, holding = () => false,
+  settingsLoaded = null, // instanceConfig.loaded: settles on the first real read of the settings
   ledgerRetryMs = LEDGER_RETRY_MS, ledgerSlowMs = LEDGER_SLOW_MS, ledgerMaxAttempts = LEDGER_MAX_ATTEMPTS, sleep = sleepMs }) {
   // Anything arriving through an external payment platform — Ko-fi, Patreon,
   // Streamlabs, YouTube superchats — reaches the TTS voice, the OBS alert and
@@ -327,6 +328,30 @@ function createAlert({ broadcast, showAlert = broadcast, bufferPush, supportBar,
   // Stripe events are already masked by buildEventCard, and masking twice is a
   // no-op.
   const mask = typeof maskBlacklist === 'function' ? maskBlacklist : (s) => s;
+
+  // A sub or membership bought elsewhere is priced from the "Counts as" setting. Until the settings
+  // have really been read (`loaded`, never `ready`, which a timeout also settles), that setting
+  // answers with the platform defaults: such an event waits here for the read, as long as a failing
+  // ledger write is retried (≈ 2 min). Past that it is refused, never priced at a default.
+  let pricesKnown = !settingsLoaded;
+  if (settingsLoaded) settingsLoaded.then(() => { pricesKnown = true; });
+  async function pricesReady({ platform, eventType, eventId, userId }) {
+    let boundMs = 0;
+    for (let i = 0; i < ledgerMaxAttempts - 1; i++) boundMs += ledgerRetryMs[Math.min(i, ledgerRetryMs.length - 1)];
+    console.warn('[alert] %s/%s event=%s: HELD until the settings are read (its price comes from them)', platform, eventType, eventId || '?');
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(r, boundMs, true); });
+    const timedOut = await Promise.race([settingsLoaded.then(() => false), late]);
+    clearTimeout(timer);
+    if (!timedOut) return;
+    console.error('[alert] UNRECORDED payment — %s/%s event=%s userId=%s: the settings could not be read in %dms, so it has no price: reconcile BY HAND from this line',
+      platform, eventType, eventId || '?', userId || '?', boundMs);
+    notify('money.ledger-write-failed', 'Support ledger write FAILED',
+      `${platform}/${eventType} — the settings could not be read, so a credit has no price and was not recorded`, { critical: true });
+    throw new LedgerWriteError(`no price for ${platform}/${eventType} event=${eventId || '?'}: the settings could not be read`,
+      { permanent: false, recorded: false });
+  }
+
   // Stream-side effects shared by external alerts AND native Stripe (everything
   // EXCEPT the chat card — native Stripe builds its own gift/donation card).
   async function fireStreamEffects(input) {
@@ -335,10 +360,12 @@ function createAlert({ broadcast, showAlert = broadcast, bufferPush, supportBar,
     // path that did not is refused at this one choke point — nothing fires, nothing is credited, and
     // every caller's error path answers non-2xx (/chat/event: 503 ledger_unavailable, which web
     // retries), so the sender brings it back once the door is open.
-    if (holding()) {
+    const refuseWhileHeld = () => {
+      if (!holding()) return;
       throw new LedgerWriteError('the front door is closed for an update: the ledger takes no write a rollback could erase — send it again once the site is open',
         { permanent: false, recorded: false });
-    }
+    };
+    refuseWhileHeld();
     // Mask BEFORE anything reads the text: the TTS voice, the OBS alert frame,
     // the WS broadcast and the persisted card all derive from these. Donor-supplied
     // display names are masked too — a slur in the name is as public as one in the
@@ -370,6 +397,10 @@ function createAlert({ broadcast, showAlert = broadcast, bufferPush, supportBar,
     // a ceiling would silently truncate a genuinely large donation, which is the
     // failure mode this whole path exists to avoid.
     const suppliedTakeHome = input.takeHomeUSD != null;
+    if (!suppliedTakeHome && !pricesKnown && economics.pricedFromTable(platform, eventType)) {
+      await pricesReady({ platform, eventType, eventId: input.eventId, userId: input.userId });
+      refuseWhileHeld(); // the door may have closed during the wait
+    }
     const rawTakeHome = suppliedTakeHome
       ? Number(input.takeHomeUSD)
       : economics.takeHome(platform, eventType, input);

@@ -14,10 +14,10 @@
 // so a Stripe outage costs one request a minute, not one per page view — and an outage hides the
 // subscription for that minute rather than offering a checkout that cannot start.
 
-import { instanceString } from "./instanceConfigServer.ts";
 import { getStripe, stripeConfigured } from "./stripe.ts";
 import { paypalPlanState, paypalPlans, paypalSubscriptionsConfigured, type PaypalPlanState } from "./paypalSubscriptions.ts";
-import { TIERS } from "./tiers.ts";
+import { tierById } from "./tiers.ts";
+import { SUPPORTER_ID } from "./tierList.ts";
 
 export type SupporterPrice = {
   /** The Stripe Price id the checkout charges. */
@@ -61,7 +61,8 @@ type Deps = {
 
 const realDeps: Deps = {
   configured: stripeConfigured,
-  priceId: () => instanceString("stripe.supporterPriceId"),
+  // The Supporter tier's own price, else stripe.supporterPriceId (tiers.ts).
+  priceId: () => tierById(SUPPORTER_ID)?.priceId ?? null,
   retrieve: (id) => getStripe().prices.retrieve(id) as Promise<PriceLike>,
   now: () => Date.now(),
   log: console,
@@ -83,7 +84,7 @@ export function createSupporterPrice(deps: Deps = realDeps) {
       const p = await deps.retrieve(id);
       const problem = priceProblem(p);
       if (problem) {
-        warnOnce(`${id}:${problem}`, `[billing] the Supporter price ${id} ${problem} — subscriptions and gifts are not offered until it is fixed (Admin Panel → Payments → Connections, card Stripe)`);
+        warnOnce(`${id}:${problem}`, `[billing] the Supporter price ${id} ${problem} — subscriptions and gifts are not offered until it is fixed (Admin Panel → Payments → Stripe)`);
         cached = { id, at: deps.now(), ttl: OK_TTL_MS, value: null };
         return null;
       }
@@ -116,6 +117,19 @@ const G = globalThis as typeof globalThis & { __supporterPrice?: () => Promise<S
 /** The usable Supporter price, or null (see the header). One cache per process. */
 export function supporterPrice(): Promise<SupporterPrice | null> {
   return (G.__supporterPrice ??= createSupporterPrice())();
+}
+
+const tierPrices = new Map<string, () => Promise<SupporterPrice | null>>();
+/** A tier's usable Stripe price, or null — read and checked the way the Supporter price is, one
+ *  cache per tier. Supporter's is supporterPrice() itself. */
+export function tierPrice(tierId: string): Promise<SupporterPrice | null> {
+  if (tierId === SUPPORTER_ID) return supporterPrice();
+  let read = tierPrices.get(tierId);
+  if (!read) {
+    read = createSupporterPrice({ ...realDeps, priceId: () => tierById(tierId)?.priceId ?? null });
+    tierPrices.set(tierId, read);
+  }
+  return read();
 }
 
 // ── Is a subscription for sale here, and at what price? ─────────────────────────────────────────
@@ -174,5 +188,5 @@ export const subscriptionOffer = createSubscriptionOffer();
  *  subscriptions configured (paypalSubscriptionsConfigured). No provider is asked, so it is right
  *  for a page's words (the About page, the legal terms) and wrong for a price. */
 export function subscriptionsSetUp(): boolean {
-  return (stripeConfigured() && Boolean(TIERS.supporter.priceId)) || paypalSubscriptionsConfigured();
+  return (stripeConfigured() && Boolean(tierById(SUPPORTER_ID)?.priceId)) || paypalSubscriptionsConfigured();
 }

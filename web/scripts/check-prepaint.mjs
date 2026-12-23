@@ -37,6 +37,8 @@ const ALLOWLIST = new Set([
   // absent (first load after the settings v2 update, before settingsMigrate
   // converts this browser's copy). See layout.tsx "LEGACY FALLBACK".
   "theme_chatStart", "theme_chatOpacity", "theme_videoOpacity",
+  // The old Alternating rows switch, the same kind of fallback (settings v3).
+  "chatStyle_altRows",
 ]);
 
 // ── registry: map every entry's ls-key → prePaint flag ─────────────────────────

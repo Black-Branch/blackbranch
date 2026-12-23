@@ -109,13 +109,13 @@ export type AdminPanelProps = {
  * registered the Admin Panel has only the product's places.
  */
 export type AdminPanelEntry = {
-  /** The Admin Panel section it sits in ("ai", "utility", …). */
+  /** The Admin Panel group it sits in ("ai", "stream", …: adminLayout.ts ADMIN_SECTIONS). */
   section: string;
-  /** Its key — the `sub` in the panel's URL. Unique within the section. */
+  /** Its key — its address (`/admin?at=<key>`). Never a product place's id. */
   key: string;
   /** The rail's word for it. Must not be a label the Mod Panel uses. */
   label: string;
-  /** The section item it follows and nests under; omitted = the section's end, not nested. */
+  /** The place id it follows, at the same depth; omitted = its group's end. */
   after?: string;
   /** Its own panel. Omitted in the AI section: the place lists the plugin's AI tasks that belong
    *  to its key (adminLayout.ts aiSubOf), on the AI page's own cards. */

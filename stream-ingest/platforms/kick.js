@@ -22,6 +22,7 @@ import { postAlert, postPlatformDelete, postPlatformUnban } from '../lib/api.js'
 import { instanceConfig } from '../lib/instanceConfig.js';
 import { payloadShape, shapedId } from '../lib/logShape.js';
 import { noteHint } from '../lib/liveHints.js';
+import { createReaderGap } from '../lib/readerGap.js';
 
 const REALTIME_API = 'https://web.kick.com/api/v1/realtime';
 const KICK_ORIGIN = 'https://kick.com';
@@ -435,18 +436,21 @@ function flagsFromBadges(identity, sender, channelSlug) {
     isMod: types.has('moderator') || Boolean(info.moderator || info.mod),
     isBroadcaster: isChannelOwner(sender, types, channelSlug),
     isVip: types.has('vip') || Boolean(info.vip),
-    isMember: types.has('subscriber') || types.has('founder') || types.has('og'),
+    // `og` is not a sub: it is a status the channel gives by hand (Kick's /og, beside /vip).
+    isMember: types.has('subscriber') || types.has('founder'),
     tier: types.has('founder') ? 'founder' : types.has('subscriber') ? 'subscriber' : '',
   };
 }
 
+// One chat event to the sink. Answers Kick's message id ('' when the frame has none or is not JSON).
 function handleChatEvent(dataStr, sink, channelSlug) {
   let payload;
   try {
-    payload = JSON.parse(dataStr);
+    payload = typeof dataStr === 'string' ? JSON.parse(dataStr) : dataStr;
   } catch {
-    return;
+    return '';
   }
+  if (!payload || typeof payload !== 'object') return '';
   const sender = payload.sender || {};
   const { text, emotes } = extractEmotes(payload.content);
   const flags = flagsFromBadges(sender.identity, sender, channelSlug);
@@ -469,6 +473,68 @@ function handleChatEvent(dataStr, sink, channelSlug) {
     platformMsgId: payload.id != null ? String(payload.id) : undefined,
     usernameColor: sender.identity?.color || undefined,
   });
+  return payload.id != null ? String(payload.id) : '';
+}
+
+// ── After a gap: what was said while the socket was gone ────────────────────────────────────
+// Kick's socket keeps no history (the subscribe answer is empty, `recover` is not honoured, the
+// `history` command answers error 108). Its web page's history route answers a guest: newest first,
+// 25 a page, `?cursor=` the next older 25 with no overlap. Each message has the socket's chat-event
+// shape (id, content, type, metadata, sender, created_at at second resolution). Paid events ride
+// `channel.<id>`, not chat, so none can arrive this way: a sub, a gift or Kicks sent during a gap is
+// not read back.
+const HISTORY_API = 'https://web.kick.com/api/v1/chat';
+const HISTORY_MAX_PAGES = 20;
+const CHAT_TYPES = new Set(['message', 'reply']);
+
+async function fetchHistoryPage(channelId, cursor) {
+  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  const headers = { Accept: 'application/json', 'User-Agent': UA, Origin: KICK_ORIGIN, Referer: `${KICK_ORIGIN}/` };
+  const res = await fetch(`${HISTORY_API}/${encodeURIComponent(channelId)}/history${q}`, { headers, signal: AbortSignal.timeout(10_000) });
+  const text = await res.text().catch(() => '');
+  if (!res.ok) throw new Error(`history ${res.status} ${refusalText(res, text)}`);
+  return JSON.parse(text);
+}
+
+/**
+ * Read back what was said on Kick from `from` (ms) to `to` (ms) and store it as caught-up: through the
+ * normal pipeline with its own time and `caughtUp`, so nothing reacts to it (lib/pipeline.js,
+ * stream-api chat.js). Pages back until a page reaches `from`, at most 20 pages. A message the socket
+ * already delivered (`seen`) is dropped here; stream-api drops one already stored. Exported for
+ * platforms/kickGap.test.js. Resolves to { stored, pages, reached }.
+ */
+export async function fillKickGap({ channelId, from, to, seen, sink, channelSlug, fetchPage = fetchHistoryPage, maxPages = HISTORY_MAX_PAGES }) {
+  const fromSec = Math.floor(from / 1000) * 1000;
+  const toSec = Math.floor(to / 1000) * 1000 + 1000; // the second the socket came back is still read
+  const found = [];
+  let cursor = null;
+  let pages = 0;
+  let reached = false;
+  while (pages < maxPages) {
+    const page = await fetchPage(channelId, cursor);
+    pages += 1;
+    const msgs = Array.isArray(page?.data?.messages) ? page.data.messages : [];
+    for (const m of msgs) {
+      const t = Date.parse(m?.created_at);
+      if (!Number.isFinite(t)) continue;
+      if (t < fromSec) { reached = true; continue; }
+      if (t < toSec) found.push({ m, t });
+    }
+    cursor = typeof page?.data?.cursor === 'string' && page.data.cursor ? page.data.cursor : null;
+    if (!msgs.length || !cursor) reached = true; // nothing older exists
+    if (reached) break;
+  }
+  found.sort((a, b) => a.t - b.t);
+  let stored = 0;
+  for (const { m, t } of found) {
+    const id = m.id != null ? String(m.id) : '';
+    if (!id || seen.has(id)) continue;
+    if (typeof m.type === 'string' && !CHAT_TYPES.has(m.type)) continue;
+    seen.add(id);
+    handleChatEvent(m, (msg) => sink({ ...msg, caughtUp: true, at: new Date(t).toISOString() }), channelSlug);
+    stored += 1;
+  }
+  return { stored, pages, reached };
 }
 
 // ── Realtime transport ──────────────────────────────────────────────────────────────────────
@@ -481,6 +547,19 @@ function realtimeHeaders() {
     Origin: KICK_ORIGIN,
     Referer: `${KICK_ORIGIN}/`,
   };
+}
+
+// A refused answer's body for the journal, at most 200 characters. Kick's web.kick.com refuses with
+// a Cloudflare HTML page whose first 200 characters are comments that name nothing, so an HTML body
+// is reported by its <title>, Cloudflare's `cf-mitigated` header and its error code — never markup.
+function refusalText(res, text) {
+  const html = /html/i.test(res.headers.get('content-type') || '') || /^\s*</.test(text);
+  if (!html) return text.slice(0, 200);
+  const title = text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1].trim();
+  const code = text.match(/cf-error-code[^>]*>\s*(\d+)/i)?.[1] || text.match(/error code:?\s*(\d{4})/i)?.[1];
+  const mitigated = res.headers.get('cf-mitigated');
+  const parts = [title ? `"${title}"` : 'an HTML page', mitigated && `cf-mitigated: ${mitigated}`, code && `error ${code}`].filter(Boolean);
+  return parts.join(', ').replace(/[<>]/g, '').slice(0, 200);
 }
 
 // `what` leads the message so a journal line says which step failed: "descriptor 403 …", "token …".
@@ -497,7 +576,7 @@ async function postRealtime(what, url, body) {
     throw new Error(`${what} request failed: ${e.cause?.message || e.message}`, { cause: e });
   }
   const text = await res.text().catch(() => '');
-  if (!res.ok) throw new Error(`${what} ${res.status} ${text.slice(0, 200)}`);
+  if (!res.ok) throw new Error(`${what} ${res.status} ${refusalText(res, text)}`);
   try {
     return JSON.parse(text);
   } catch {
@@ -533,8 +612,12 @@ async function fetchToken(clientId) {
 // pings plus slack. After it, the same rule applied to the interval the server states.
 const DEFAULT_STALE_MS = 65_000;
 const staleFromPing = (pingSec) => (pingSec * 2 + 15) * 1000;
-// Refresh a minute before expiry (half-way when the ttl is shorter) so a slow token fetch still lands.
-const refreshDelayMs = (ttlSec) => (ttlSec > 120 ? ttlSec - 60 : ttlSec / 2) * 1000;
+// The first refresh try is at half the token's life: the open socket keeps delivering until expiry,
+// so a refused try (Kick's token call is refused in stretches since 2026-12-01, the longest 1443 s
+// of a 2700 s token) has the whole second half to be retried in. Retries: 30 s, then every 60 s —
+// soon enough to catch a short stretch, slow enough not to press on a refusing server.
+const refreshDelayMs = (ttlSec) => ttlSec * 500;
+const DEFAULT_REFRESH_RETRY_MS = 30_000;
 
 /**
  * @param {object} [opts]
@@ -571,7 +654,18 @@ export async function startKick(opts = {}) {
   // chatroom cannot be found (with the reason), `running` once subscribed.
   let lookupError = '';
   let subscribed = false;
+  // Home connection only: each stretch without the chat subscription is a recorded fact
+  // (lib/readerGap.js), and one that touched a live stream is read back from Kick's history.
+  const gap = onMessage ? null : createReaderGap('kick');
+  const seenIds = new Set(); // the socket's recent message ids, so a read-back never repeats one
+  let filling = Promise.resolve();
+  const fillAfter = (stretch) => {
+    filling = filling.then(() => fillKickGap({ channelId, from: stretch.from, to: stretch.to, seen: seenIds, sink, channelSlug: slug }))
+      .then((r) => console.log(`[${tag}] gap ${Math.round((stretch.to - stretch.from) / 1000)}s read back: ${r.stored} line${r.stored === 1 ? '' : 's'} from ${r.pages} page${r.pages === 1 ? '' : 's'}${r.reached ? '' : ' (stopped at the page cap before the gap\'s start)'}`),
+        (e) => console.warn(`[${tag}] gap read-back failed: ${e.message}`));
+  };
   const STALE_OVERRIDE_MS = Number(process.env.KICK_STALE_MS) || 0;
+  const REFRESH_RETRY_MS = Number(process.env.KICK_REFRESH_RETRY_MS) || DEFAULT_REFRESH_RETRY_MS;
 
   const clearSocketTimers = () => {
     clearTimeout(refreshTimer);
@@ -598,7 +692,11 @@ export async function startKick(opts = {}) {
   // shape across the change of transport, so the handlers above are transport-independent.
   const dispatch = ({ event, data, channel }) => {
     if (event === 'App\\Events\\ChatMessageEvent') {
-      handleChatEvent(data, sink, slug);
+      const id = handleChatEvent(data, sink, slug);
+      if (id && gap) {
+        seenIds.add(id);
+        if (seenIds.size > 2000) seenIds.delete(seenIds.values().next().value);
+      }
     } else if (!onMessage && KICK_MODERATION_EVENTS.has(event)) {
       // Home connection only: log it, then mirror Kick-side deletes/bans into site chat.
       handleKickModeration(event, data);
@@ -643,19 +741,32 @@ export async function startKick(opts = {}) {
       try { sock.terminate(); } catch { /* already gone */ }
     }, Math.min(5_000, Math.max(250, staleMs / 2)));
 
+    // One timer (refreshTimer, cleared by clearSocketTimers): the first try at half the ttl, then a
+    // refused try retried while this socket is the current one, open and short of its expiry.
     const scheduleRefresh = (ttlSec) => {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(async () => {
+      const expiresAt = Date.now() + ttlSec * 1000;
+      const current = () => !stopped && ws === sock && sock.readyState === WebSocket.OPEN;
+      const attempt = async (tries) => {
         refreshTimer = null;
         try {
           const fresh = await fetchToken(clientId);
-          if (stopped || ws !== sock || sock.readyState !== WebSocket.OPEN) return;
+          if (!current()) return;
           send({ refresh: { token: fresh } }, 'refresh');
         } catch (e) {
+          if (!current()) return;
+          const wait = tries === 0 ? REFRESH_RETRY_MS : REFRESH_RETRY_MS * 2;
+          const left = expiresAt - Date.now();
+          if (wait < left) {
+            console.warn(`[${tag}] ${e.message} — token refresh refused; retrying in ${Math.round(wait / 1000)}s, socket still open, token expires in ${Math.round(left / 1000)}s`);
+            refreshTimer = setTimeout(() => attempt(tries + 1), wait);
+            return;
+          }
           // Not fatal: at expiry the server closes the socket and the ladder reconnects with a new token.
           console.warn(`[${tag}] ${e.message} — token refresh failed; the socket will be closed at expiry and reconnect`);
         }
-      }, refreshDelayMs(ttlSec));
+      };
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => attempt(0), refreshDelayMs(ttlSec));
     };
 
     const onConnected = (c) => {
@@ -693,7 +804,11 @@ export async function startKick(opts = {}) {
         pending.delete(frame.id);
         if (frame.connect) onConnected(frame.connect);
         else if (frame.subscribe) {
-          if (what?.startsWith('chatrooms.')) subscribed = true;
+          if (what?.startsWith('chatrooms.')) {
+            subscribed = true;
+            const stretch = gap?.up();
+            if (stretch) fillAfter(stretch);
+          }
           console.log(`[${tag}] subscribed ${what}${what?.startsWith('channel.') ? ' for monetization' : ''}`);
         }
         else if (frame.refresh) {
@@ -740,6 +855,7 @@ export async function startKick(opts = {}) {
       if (ws === sock) ws = null;
       if (stopped) return;
       const why = reason?.length ? ` ${String(reason).slice(0, 200)}` : '';
+      gap?.down(`close ${code}`);
       scheduleReconnect(`disconnected (close ${code}${why})`);
     });
 
@@ -756,6 +872,7 @@ export async function startKick(opts = {}) {
       url = await fetchSocketUrl(channelId, clientId);
       token = await fetchToken(clientId);
     } catch (e) {
+      gap?.down(String(e.message).split(' ').slice(0, 2).join(' ')); // "descriptor 403", "token request" — the step and its code
       scheduleReconnect(e.message, e.unsupported ? 'error' : 'warn');
       return;
     }
@@ -807,6 +924,7 @@ export async function startKick(opts = {}) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
       clearSocketTimers();
+      gap?.stop();
       if (ws) ws.close();
     },
   };

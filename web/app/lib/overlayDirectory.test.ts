@@ -69,10 +69,8 @@ test("/overlay is a mod page, and the Admin Panel's OBS place links to it", () =
   assert.match(page, /if \(!\(await isModUser\(\)\)\) redirect\("\/"\);/, "gated exactly like /mod");
   assert.match(page, /<OverlayDirectory \/>/);
   assert.ok(page.trimEnd().endsWith("}"), "END anchor");
-  // The /mod page is the mod window (no text links); the directory is an
-  // OBS concern, linked from Utility → OBS.
-  const admin = stripComments(readFileSync(join(web, "app", "features", "instance", "AdminPanel.tsx"), "utf8"));
-  assert.match(admin, /section === "utility" && sub === "obs" && \(\s*<>\s*<RigPanel note=\{note\} \/>\s*<OverlaysPanel \/>/, "the OBS place renders the overlay cards");
+  // The /mod page is the mod window (no text links); the directory is an OBS concern, linked from
+  // Stream → Alerts and TTS control (rendered in adminPanelGettingThere.render.test.ts).
   const cards = stripComments(readFileSync(join(web, "app", "features", "instance", "OverlaysPanel.tsx"), "utf8"));
   assert.match(cards, /href="\/overlay"/, "and they link the directory");
 });

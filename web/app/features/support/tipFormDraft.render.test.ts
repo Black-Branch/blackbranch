@@ -61,7 +61,7 @@ test("a submitted draft, remembered and handed back as initialDraft, restores th
     initialAmount: 25,
     onSubmit: (d) => { captured = d; },
   });
-  assert.ok(preset(a.host, "$25").className.includes("bg-emerald-500"), "the $25 preset did not seed from initialAmount");
+  assert.equal(preset(a.host, "$25").getAttribute("aria-pressed"), "true", "the $25 preset did not seed from initialAmount");
   const nameA = a.host.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
   assert.equal(nameA.value, "Ada", "the name did not seed from initialName");
 
@@ -84,7 +84,7 @@ test("a submitted draft, remembered and handed back as initialDraft, restores th
     initialDraft: captured!,
     onSubmit: () => {},
   });
-  assert.ok(preset(b.host, "$25").className.includes("bg-emerald-500"), "the amount was lost on the round trip — it fell back to initialAmount instead of the remembered draft");
+  assert.equal(preset(b.host, "$25").getAttribute("aria-pressed"), "true", "the amount was lost on the round trip — it fell back to initialAmount instead of the remembered draft");
   const nameB = b.host.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
   assert.equal(nameB.value, "Ada", "the name was lost on the round trip — it fell back to initialName instead of the remembered draft");
   b.unmount();
@@ -98,7 +98,7 @@ test("a rich remembered draft — custom amount, a long message, anonymous — s
   // FIX 4 holds for a remembered draft too, not only a `?amount=` link: a
   // non-preset amount must show in the editable box, not just the button.
   for (const label of ["$3", "$5", "$10", "$25"]) {
-    assert.ok(!preset(m.host, label).className.includes("bg-emerald-500"), `${label} should not read as selected for a $17 draft`);
+    assert.equal(preset(m.host, label).getAttribute("aria-pressed"), "false", `${label} should not read as selected for a $17 draft`);
   }
   const custom = m.host.querySelector('input[placeholder="Other"]') as HTMLInputElement;
   assert.equal(custom.value, "17", "the $17 draft amount did not seed the custom box");
@@ -121,31 +121,4 @@ test("the name box caps at 32 characters — sanitizeDisplayName's own limit (FI
   const name = m.host.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
   assert.equal(name.getAttribute("maxlength"), "32", "the box can promise more characters than the server keeps (sanitize.ts slices at 32)");
   m.unmount();
-});
-
-// ADR 0145: a signed-in tipper sees, under the name box, what each choice shows in chat — their own
-// name (or blank) wears their badges and colours, any other name is plain. Always shown for them,
-// whatever the box holds, so typing never moves the form; a guest has no account and no line.
-const HINT = "Blank or your own name shows as you; any other name shows plain, not linked to you.";
-test("the name line: shown to a signed-in tipper whatever the box holds, never to a guest", () => {
-  const guest = mount({ busy: false, signedIn: false, initialName: "", onSubmit: () => {} });
-  assert.ok(!guest.host.textContent?.includes(HINT), "a guest has no account for the line to describe");
-  guest.unmount();
-
-  for (const initialName of ["Ada", ""]) {
-    const m = mount({ busy: false, signedIn: true, initialName, onSubmit: () => {} });
-    assert.ok(m.host.textContent?.includes(HINT), `a signed-in tipper (prefill ${JSON.stringify(initialName)}) did not see the line`);
-    m.unmount();
-  }
-
-  // A remembered draft with a deliberately blank, non-anonymous name: still the same line.
-  const draft: TipDraft = { amount: 5, message: "", displayName: "", anonymous: false, announce: true };
-  const blank = mount({ busy: false, signedIn: true, initialName: "Ada", initialDraft: draft, onSubmit: () => {} });
-  const nameField = blank.host.querySelector('input[aria-label="Your name"]') as HTMLInputElement;
-  assert.equal(nameField.value, "");
-  assert.equal(nameField.disabled, false, "not anonymous — the box should stay editable");
-  assert.ok(blank.host.textContent?.includes(HINT));
-  assert.ok(!blank.host.textContent?.includes("Leave blank to use your account name"), "the old hint is gone");
-  assert.ok(!blank.host.textContent?.includes("shows with your badges and colors"), "the longer line is gone (task 105)");
-  blank.unmount();
 });

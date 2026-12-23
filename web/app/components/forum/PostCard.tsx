@@ -106,7 +106,7 @@ export function PostCard({
       className={`bb-card group/post relative w-full text-left flex gap-3 rounded-xl p-3 cursor-pointer transition-colors border ${
         post.pinned
           ? "bg-accent/[0.06] border-accent/25 hover:bg-accent/[0.09]"
-          : "bg-surface-1 border-edge hover:bg-surface-1 hover:border-edge"
+          : "bg-surface-1 border-edge hover:bg-surface-2"
       }`}
     >
       <div className="min-w-0 flex-1">

@@ -16,8 +16,8 @@ import type { InstanceView } from "@/app/lib/instanceAdminView";
 import { currencyLabel, currencyName } from "@/app/lib/currency";
 import { formatCoinsShort } from "@/app/lib/coins";
 import PointsIcon from "@/app/components/PointsIcon";
-import { SettingRow, CardSave, CardTitle } from "@/app/components/SettingRows";
-import { card, h2 } from "./parts";
+import { SettingRow, CardSave } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
 import { keyGroupsFor } from "./adminLayout";
 import KeyCards from "./KeyCards";
 
@@ -85,12 +85,11 @@ function StorePrices({ note }: { note: (m: string) => void }) {
   }
 
   return (
-    <section className={card} aria-label="Store prices">
-      <CardTitle title="Store prices" />
-      {err && <p className="mt-2 text-xs text-red-300">Could not load the prices: {err}</p>}
-      {!data && !err && <p role="status" className="mt-2 text-xs text-muted">Loading prices…</p>}
+    <Card title="Store prices" aria-label="Store prices">
+      {err && <p className="text-xs text-red-300">Could not load the prices: {err}</p>}
+      {!data && !err && <p role="status" className="text-xs text-muted">Loading prices…</p>}
       {data && (
-        <form className="mt-1" onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
+        <form onSubmit={(ev) => { ev.preventDefault(); void save(); }}>
           <p className="text-xs text-secondary" data-typical>A typical viewer earns about {currencyLabel(data.e)} per stream.</p>
           <ul className="mt-2">
             {data.rows.map((r) => <PriceRowEdit key={r.itemKey} row={r} draft={draftOf(r)} setDraft={(v) => setDrafts((d) => ({ ...d, [r.itemKey]: v }))} />)}
@@ -98,7 +97,7 @@ function StorePrices({ note }: { note: (m: string) => void }) {
           <CardSave changes={changed.length} busy={busy} what="Store prices" />
         </form>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -107,15 +106,14 @@ export default function PointsPanel({ inst, reloadInst, note }: {
 }) {
   return (
     <>
-      <section className={card} aria-label="How points look">
-        <h2 className={h2}>How it reads</h2>
-        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-body">
+      <Card title="How it reads" aria-label="How points look">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-body">
           <span className="inline-flex items-center gap-1"><PointsIcon size={16} /> {currencyLabel(150)}</span>
           <span className="tabular-nums">{formatCoinsShort(1475)}</span>
           <span className="text-secondary">“Not enough {currencyName()}.”</span>
         </p>
-      </section>
-      <KeyCards view={inst} groups={keyGroupsFor("site", "points")} onChanged={reloadInst} note={note} />
+      </Card>
+      <KeyCards view={inst} groups={keyGroupsFor("points")} onChanged={reloadInst} note={note} />
       <StorePrices note={note} />
     </>
   );

@@ -96,10 +96,10 @@ const EVENT_BODY = "app/components/chatEventBody.tsx";
 
 test("invoice.paid is handled, through the guarded paid-invoice helper, with an invoice-derived spendId", () => {
   const src = read(WEBHOOK);
-  assert.match(src.slice(-300), /invalidateTier\(matrixId\);\s*\}\s*$/, "vacuity anchor: the route's tail (syncSubscription) changed — re-check the read");
+  assert.match(src.slice(-300), /void notifyBadgesChanged\(\);\s*\}\s*$/, "vacuity anchor: the route's tail (syncSubscription) changed — re-check the read");
   assert.match(src, /case "invoice\.paid":\s*[\s\S]{0,600}?await recordPaidInvoice\(event\.data\.object as Stripe\.Invoice, event\.created\);/,
     "invoice.paid is not routed to recordPaidInvoice — month one and renewals fund nothing again");
-  assert.match(src, /const card = await paidSubscriptionCard\(inv\);\s*if \(!card\) return;/,
+  assert.match(src, /const card = await paidSubscriptionCard\(inv, eventAt\);\s*if \(!card\) return;/,
     "the billing_reason guard must run FIRST");
   assert.match(read(PAID_INVOICE), /kind: "sub",\s*spendId: card\.spendId,/);
   const sync = read(SYNC);

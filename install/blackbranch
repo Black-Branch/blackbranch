@@ -65,14 +65,16 @@
 #   blackbranch alerts check|test      check: the daily check (low disk, certificates, a backup gone
 #                                      quiet) that alerts on a problem; test: send a test alert. The
 #                                      channel is BB_ALERT_NTFY_URL and/or BB_ALERT_EMAIL_COMMAND in
-#                                      .env, else the site's alerts topic (Admin Panel → Site → Site,
+#                                      .env, else the site's alerts topic (Admin Panel → System → Server settings,
 #                                      card Alerts to your phone); with none, alerts are logged only
 #   blackbranch install-files          put the release's host files in place (the installer's step)
 #   blackbranch mail test <address>    send one test message through the mail server (MAIL_SMTP_* in
-#                                      .env, or Admin Panel → Site → Site, card Mail); the doctor shows the answer
+#                                      .env, or Admin Panel → System → Server settings, card Mail); the doctor shows the answer
 #   blackbranch user admin <name> on|off   make an account an admin, or remove one (never the last;
 #                                      a mod-log row). How the site gets an admin back when nobody can
 #                                      sign in as one. <name>: a username here or @user:server
+#   blackbranch user reset-password <name>   set an account's password; the new one is read from
+#                                      standard input (on a terminal: asked twice, not shown)
 #
 # Everything an install is lives in $BB_HOME (default /opt/blackbranch): .env (the one place for
 # its values and secrets, mode 600), compose.yaml, releases/<release>/ (each release's source)
@@ -1242,7 +1244,7 @@ host_state() {
   fi
 }
 
-# Outgoing mail (optional): the mail.* settings (Admin Panel → Site → Site, card Mail, or MAIL_* in .env)
+# Outgoing mail (optional): the mail.* settings (Admin Panel → System → Server settings, card Mail, or MAIL_* in .env)
 # as the render's MX_SMTP_* lines (install/matrix/mail.cjs). Unset host = no mail (MAS's mail is dropped).
 MAIL_CACHE="$STATE/mail.env"
 MAIL_TEST_LAST="mail-test.json"
@@ -1253,7 +1255,7 @@ mail_state() {
     "MX_SMTP_HOST MX_SMTP_PORT MX_SMTP_MODE MX_SMTP_USERNAME MX_SMTP_PASSWORD MX_MAIL_FROM_SET" "$@"
 }
 
-# Sign-in providers (optional, ADR 0154): the signin.* settings (Admin Panel → Site → Site,
+# Sign-in providers (optional, ADR 0154): the signin.* settings (Admin Panel → Site → Sign-in and accounts,
 # card Sign-in providers, or SIGNIN_* in .env) as the render's MX_SIGNIN_* lines (install/matrix/signin.cjs).
 SIGNIN_CACHE="$STATE/signin.env"
 signin_vars() {
@@ -1272,7 +1274,7 @@ cmd_mail() {
   { [ "${1:-}" = test ] && [ "$#" -eq 2 ]; } || die "usage: blackbranch mail test <address>"
   [[ "$2" =~ ^[A-Za-z0-9._%+=-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]] || die "not an address: $2"
   mail_state strict || die "the mail settings could not be read"
-  [ -n "$MX_SMTP_HOST" ] || die "no mail server is set (Admin Panel → Site → Site, card Mail, or MAIL_SMTP_HOST in .env)"
+  [ -n "$MX_SMTP_HOST" ] || die "no mail server is set (Admin Panel → System → Server settings, card Mail, or MAIL_SMTP_HOST in .env)"
   local code rc=0 sender
   sender="${MX_MAIL_FROM_SET:-noreply@$(env_get BB_DOMAIN)}"
   # The settings travel in the environment (-e NAME, no value on the command line).
@@ -1531,7 +1533,7 @@ wait_healthy() { # wait_healthy <seconds> <service>... (BB_HEALTH_WAIT caps the 
       esac
     done
     if [ "${#pending[@]}" -eq 0 ]; then
-      [ -n "$readers" ] && printf '   stream-ingest runs, but a chat reader did not start — blackbranch doctor names it and says why (Admin Panel → Doctor too)\n' >&2
+      [ -n "$readers" ] && printf '   stream-ingest runs, but a chat reader did not start — blackbranch doctor names it and says why (Admin Panel → System → Doctor too)\n' >&2
       [ -n "$bridge" ] && printf '   the Discord bridge runs, but does not answer yet — blackbranch doctor says why (blackbranch logs ooye)\n' >&2
       return 0
     fi
@@ -1553,6 +1555,9 @@ cmd_up() {
   local dm; dm=$(docker_mode)
   case "$dm" in userns|rootless) die "$(docker_mode_words "$dm") — nothing was started" ;; esac
   mkdir -p "$BB_HOME/rendered" "$BB_HOME/requests" "$BB_HOME/results" "$BB_HOME/lab-ca" "$STATE"
+  # results/ is written by root alone (results_dir_ok refuses it otherwise): its mode is set here, as
+  # install.sh sets it, never left to the umask of whoever ran this.
+  chmod 755 "$BB_HOME/results"
   # The install's home: root's and its group's alone (install.sh's mode, kept on a box made before it).
   # A host account that shares a service's uid — 65532 owns cloudflared/, the services' account
   # (BB_APP_UID) the site's drop box and its recovery sheet — cannot walk in by a path (it can still read
@@ -2683,7 +2688,7 @@ cmd_discord() {
   need_root discord; need_install
   p=$(env_get COMPOSE_PROFILES); p="${p// /}"
   if [ "$sub" = on ]; then
-    [ -n "$(env_get DISCORD_BOT_TOKEN)" ] || die "no Discord bot token is set: paste it on the Admin Panel's Discord page first (Site → Discord, Bot)"
+    [ -n "$(env_get DISCORD_BOT_TOKEN)" ] || die "no Discord bot token is set: paste it on the Admin Panel's Discord page first (Community → Discord, Bot)"
     if discord_on; then info "the Discord bridge is already on"; return 0; fi
     want="${p:+$p,}discord"
   else
@@ -3281,8 +3286,8 @@ cmd_restore() {
 
 # ── alerts: the box tells the operator ─────────────────────────────────────────────────────────
 # What only the box can see reaches the person who runs it: a nightly backup or weekly restore check
-# that failed, an update that went back (or could not, or stopped), and the daily check (low disk,
-# a certificate about to run out in direct mode, no good backup for 36 hours). ONE channel, kept in
+# that failed, an update that went back (or could not, or stopped) or was refused, and the daily check
+# (low disk, a certificate about to run out in direct mode, no good backup for 36 hours). ONE channel, kept in
 # .env and never printed or put on a command line: an ntfy topic address (BB_ALERT_NTFY_URL; unset,
 # the site's own alerts topic) and/or a command that sends an email it reads on its standard input,
 # headers first, like `sendmail you@example.com` (BB_ALERT_EMAIL_COMMAND; $BB_ALERT_SUBJECT holds the
@@ -3295,7 +3300,7 @@ ALERT_DISK_FREE_PCT=15
 ALERT_CERT_DAYS=14
 ALERT_BACKUP_AGE_H=36
 # With no BB_ALERT_NTFY_URL, the site's own alerts topic carries the box's alerts too
-# (Admin Panel → Site → Site, card Alerts to your phone): read inside the stream-api image (install/alerts/topic.cjs),
+# (Admin Panel → System → Server settings, card Alerts to your phone): read inside the stream-api image (install/alerts/topic.cjs),
 # the topics last read kept root-only for when the database is down. Priority 4 and up go to the
 # urgent topic, the rest to the quiet one (one topic set takes both).
 ALERT_TOPIC_CACHE="$STATE/alert-topic.env"
@@ -3313,16 +3318,18 @@ site_alert_topic() { # site_alert_topic <priority> → a topic address, or nothi
   done <<< "$lines"
   if [ "$1" -ge 4 ]; then printf '%s' "${wake:-$quiet}"; else printf '%s' "${quiet:-$wake}"; fi
 }
+ALERT_SENT="" # what the last alert went out through ("" = nothing took it)
 alert() { # alert <priority 3|4|5> <title> <message>
   local prio="$1" title msg url cmd via sent="" failed="" subject
+  ALERT_SENT=""
   title="$(jsafe "$(env_get BB_DOMAIN)" | tr -cd 'A-Za-z0-9.-'): $(jsafe "$2" | cut -c1-120)"
   msg=$(printf '%s' "$3" | tr -d '\000-\010\013-\037\177' | head -c 2000)
   printf 'ALERT: %s\n%s\n' "$title" "$msg" | sed '2,$s/^/   /' >&2
   if command -v logger >/dev/null 2>&1; then logger -t blackbranch-alert -- "$title: $(printf '%s' "$msg" | tr '\n' ' ')" 2>/dev/null || true; fi
   url=$(env_get BB_ALERT_NTFY_URL); cmd=$(env_get BB_ALERT_EMAIL_COMMAND); via="the ntfy topic (BB_ALERT_NTFY_URL)"
-  if [ -z "$url" ]; then url=$(site_alert_topic "$prio"); via="the site's alerts topic (Admin Panel → Site → Site, card Alerts to your phone)"; fi
+  if [ -z "$url" ]; then url=$(site_alert_topic "$prio"); via="the site's alerts topic (Admin Panel → System → Server settings, card Alerts to your phone)"; fi
   if [ -z "$url" ] && [ -z "$cmd" ]; then
-    info "no alert channel is set (no alerts topic in Admin Panel → Site → Site, card Alerts to your phone, and no BB_ALERT_NTFY_URL or BB_ALERT_EMAIL_COMMAND in .env): this alert is in the log only" >&2; return 0
+    info "no alert channel is set (no alerts topic in Admin Panel → System → Server settings, card Alerts to your phone, and no BB_ALERT_NTFY_URL or BB_ALERT_EMAIL_COMMAND in .env): this alert is in the log only" >&2; return 0
   fi
   if [ -n "$url" ]; then
     # The address reaches curl through a config file on a descriptor, never its command line.
@@ -3337,6 +3344,7 @@ alert() { # alert <priority 3|4|5> <title> <message>
          | BB_ALERT_SUBJECT="$subject" timeout 60 bash -c "$cmd" >/dev/null 2>&1; then sent+=" email"
     else failed+=" the email command (BB_ALERT_EMAIL_COMMAND)"; fi
   fi
+  ALERT_SENT="$sent"
   [ -z "$sent" ] || info "alert sent:$sent" >&2
   [ -z "$failed" ] || info "the alert could not be sent through$failed: check it with sudo blackbranch alerts test" >&2
   return 0
@@ -3368,6 +3376,20 @@ On the server, run: sudo blackbranch status, then sudo blackbranch update --reco
     interrupted) alert 4 "the update to $to stopped before it finished" "The update to $to stopped before it finished (the server shut down, or the update was stopped).
 On the server, run: sudo blackbranch status" ;;
   esac
+}
+# An update refused before it changed anything: told once per release and reason (state/update-refused holds
+# the last one told), because the nightly timer tries a security release again every night. Another reason or
+# another release is told again. Recorded only once something took the alert: one that could not be sent, or
+# that had no channel yet, goes out the next night. The reason is this script's own fixed words; numbers that
+# change from night to night go in <detail>, never in the reason.
+alert_refused() { # alert_refused <reason> [detail] (U_FROM, U_VERSION: checked versions)
+  local from to key
+  from=$(printf '%s' "$U_FROM" | tr -cd 'A-Za-z0-9._+-'); to=$(printf '%s' "$U_VERSION" | tr -cd 'A-Za-z0-9._+-')
+  key="$to $1"
+  [ "$(stamp_get update-refused)" != "$key" ] || return 0
+  alert 4 "the update to $to was not installed" "The update to $to was not installed: $1${2:+ ($2)}. The server stays on $from.
+See why on the server: sudo blackbranch status"
+  [ -z "$ALERT_SENT" ] || stamp_set update-refused "$key" || true
 }
 # Days until the certificate caddy serves for <name> on this box runs out, or nothing when none was read.
 cert_days_left() {
@@ -3534,6 +3556,7 @@ REPORT_PLAIN_KEYS=(COMPOSE_PROJECT_NAME COMPOSE_PROFILES BB_TLS_MODE COMMUNITY_L
 jbool() { case "$1" in true|false) printf '%s' "$1" ;; *) printf null ;; esac; }
 jnum() { if [[ "$1" =~ ^-?[0-9]+$ ]]; then printf '%s' "$1"; else printf null; fi; }
 disk_free_pct() { df -P "$1" 2>/dev/null | awk 'NR == 2 && $2 > 0 { printf "%d", ($4 * 100) / $2 }'; }
+disk_free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }' || true; } # whole GB, rounded down
 
 # The three public names, as label:hostname.
 public_names() { local d; d=$(env_get BB_DOMAIN); printf '%s\n' "site:$d" "api:api.$d" "matrix:matrix.$d"; }
@@ -3545,7 +3568,7 @@ answer_path() { case "$1" in site) echo /robots.txt ;; api) echo /stream/current
 #   stream-ingest  GET :3010/health   its chat readers (round 1 contract 1) and each platform's live
 #                                     detection (liveness Task 10: a name, one of four states, a kebab
 #                                     code, ISO-like times, stale as a boolean — nothing else)
-#   stream-api     GET :3001/tts/status  read-aloud's switch, key and voice (contract 2; loopback is trusted)
+#   stream-api     GET :3001/tts/status  read-aloud's switch, key, voice and output word (contract 2; loopback is trusted)
 INGEST_HEALTH_JS='const line=(s)=>String(s??"").replace(/[\u0000-\u001f\u007f]/g," ").slice(0,160);
 const iso=(s)=>typeof s==="string"?s.replace(/[^0-9TZ:.+-]/g,"").slice(0,32):null;
 const named=(o)=>Object.entries(o&&typeof o==="object"&&!Array.isArray(o)?o:{}).slice(0,12).filter(([k])=>/^[a-z]{1,20}$/.test(k));
@@ -3560,7 +3583,8 @@ evidence:typeof v.evidence==="string"&&/^[a-z][a-z-]{0,39}$/.test(v.evidence)?v.
 out.liveness=liveness;}
 process.stdout.write(JSON.stringify(out));},()=>process.stdout.write("{\"answered\":false}"));'
 TTS_STATUS_JS='fetch("http://127.0.0.1:3001/tts/status",{signal:AbortSignal.timeout(5000)}).then((r)=>r.ok?r.json():Promise.reject(new Error())).then((j)=>
-process.stdout.write(JSON.stringify({answered:true,enabled:j.enabled===true,keySet:j.keySet===true,voiceSet:j.voiceSet===true})),()=>process.stdout.write("{\"answered\":false}"));'
+process.stdout.write(JSON.stringify({answered:true,enabled:j.enabled===true,keySet:j.keySet===true,voiceSet:j.voiceSet===true,
+output:["satellite","rig","local"].includes(j.output)?j.output:j.output===null?null:undefined})),()=>process.stdout.write("{\"answered\":false}"));'
 app_fact_json() { # app_fact_json <service> <js> → one JSON object, {"answered":false} when it did not answer
   local out
   out=$(compose exec -T "$1" node -e "$2" 2>/dev/null | head -c 8192 | head -n 1 || true)
@@ -3631,10 +3655,11 @@ doctor_host_facts() { # doctor_host_facts [health] — health: the update's run,
   mode=$(env_get BB_TLS_MODE)
   release=$(head -1 "$BB_HOME/release/RELEASE" 2>/dev/null | tr ' ' '-' | tr -cd 'A-Za-z0-9._+-' | cut -c1-40)
   mem=$(awk '/^MemTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)
-  # Disk: where the install lives, and where Docker keeps images and volumes (often the same disk).
-  disk="{\"what\":\"install\",\"freePct\":$(jnum "$(disk_free_pct "$BB_HOME")")}"
+  # Disk: where the install lives, and where Docker keeps images and volumes (often the same disk). freeGb:
+  # counted as the update counts it, for the doctor to hold against what a waiting update needs.
+  disk="{\"what\":\"install\",\"freePct\":$(jnum "$(disk_free_pct "$BB_HOME")"),\"freeGb\":$(jnum "$(disk_free_gb "$BB_HOME")")}"
   docker_root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
-  [ -n "$docker_root" ] && disk+=",{\"what\":\"docker\",\"freePct\":$(jnum "$(disk_free_pct "$docker_root")")}"
+  [ -n "$docker_root" ] && disk+=",{\"what\":\"docker\",\"freePct\":$(jnum "$(disk_free_pct "$docker_root")"),\"freeGb\":$(jnum "$(disk_free_gb "$docker_root")")}"
   case "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" in yes) clock=true ;; no) clock=false ;; *) clock=null ;; esac
   if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] || command -v dpkg-query >/dev/null 2>&1; then
     if grep -qE '^[[:space:]]*APT::Periodic::Unattended-Upgrade[[:space:]]+"1"' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null \
@@ -3932,6 +3957,8 @@ UPDATE_STEPS=8
 if [ -n "${BB_UPDATE_NODE:-}" ]; then RN_WORK="$UPDATE_DIR"; RN_RELEASES="$BB_HOME/releases"; else RN_WORK=/bbu-work; RN_RELEASES=/bbu-releases; fi
 U_VERSION="" U_SECURITY="" U_PUBLISHED="" U_EXPIRES="" U_SRC_URL="" U_SRC_SHA256="" U_SRC_SIZE=""
 U_IMAGES="" U_IMAGE_SIZES="" U_IMAGE_SIZES_COMPLETE="" U_NOTES="" U_DECISION="" U_REASON="" U_MANIFEST="" U_FROM="" U_SINCE="" U_ERR="" ENVN=""
+U_NEED_GB="" U_NEED_WHY=""
+U_NOT_FOR_HERE="this server cannot take this release as a normal update" # the feed is signed, the release refused (release.mjs decide)
 
 jsn() { if [ -n "$1" ]; then printf '"%s"' "$1"; else printf null; fi; }
 current_version() { # the release in use as a version, or "-" (a source checkout has none)
@@ -4029,6 +4056,7 @@ update_check() {
   if ! printf '%s\n' "$U_PUBLISHED" > "$floor.new" || ! replace_file "$floor.new" "$floor"; then
     rm -f "$floor.new"; U_REASON="could not record the feed's time (is the disk full?)"; update_check_record false "$U_REASON"; echo "$U_REASON" >&2; return 1
   fi
+  if [ "$U_DECISION" = newer ]; then update_need; fi
   update_check_record true ""
 }
 # A box from before per-channel floors kept one file: it is the floor of the channel the box is on
@@ -4039,13 +4067,15 @@ update_floor_adopt() {
   if [ ! -e "$floor" ] && [ -f "$STATE/update-feed-published" ]; then mv -f "$STATE/update-feed-published" "$floor"; fi
 }
 update_check_record() { # update_check_record <ok> <error> — results/update-feed.json (fixed fields)
-  local prev at read avail=null refused=null
+  local prev at read avail=null refused=null need=null
   prev=$(cat "$BB_HOME/results/update-feed.json" 2>/dev/null || true)
   at=$(now_utc); read=$(jfield "$prev" readAt | tr -cd '0-9TZ:-')
   if [ "$1" = true ]; then read="$at"; fi
   if [ "$1" = true ] && { [ "$U_DECISION" = newer ] || [ "$U_DECISION" = refused ]; }; then
-    avail=$(printf '{"version":"%s","security":%s,"published":"%s","notes":"%s"}' "$U_VERSION" "$(jbool "$U_SECURITY")" \
-      "$(printf '%s' "$U_PUBLISHED" | tr -cd '0-9TZ:-')" "$(jsafe "$U_NOTES")")
+    # needGb: the room this update asks for (update_need), for the doctor's disk row; none for one refused.
+    [ "$U_DECISION" != newer ] || need=$(jnum "$U_NEED_GB")
+    avail=$(printf '{"version":"%s","security":%s,"published":"%s","notes":"%s","needGb":%s}' "$U_VERSION" "$(jbool "$U_SECURITY")" \
+      "$(printf '%s' "$U_PUBLISHED" | tr -cd '0-9TZ:-')" "$(jsafe "$U_NOTES")" "$need")
   fi
   if [ "$1" = true ] && [ "$U_DECISION" = refused ]; then refused="\"$(jsafe "$U_REASON")\""; fi
   local plain=false; case "$(update_feed_url)" in http://*) plain=true ;; esac
@@ -4111,9 +4141,13 @@ update_attempt() {
   fi
 }
 u_not_applied() { rm -f "$UPDATE_DIR/env.next"; u_record not-applied "$1"; update_state idle 0 ""; echo "not applied: $1" >&2; }
+# Not applied, and the owner is told (alert_refused): <why> is for the record, <reason> the alert's fixed words.
+u_refused() { # u_refused <why> <reason> [detail]
+  u_not_applied "$1"; alert_refused "$2" "${3:-}" || true
+}
 # Refused after the site was stopped for the backup: "not applied" only once the site is back.
-u_not_started_again() { # u_not_started_again <why>
-  if u_start_again; then u_progress ""; u_not_applied "$1"; else u_down "the update to $U_VERSION was not applied: $1" || true; fi
+u_not_started_again() { # u_not_started_again <why> <reason>
+  if u_start_again; then u_progress ""; u_refused "$1" "$2"; else u_down "the update to $U_VERSION was not applied: $1" || true; fi
 }
 update_running() { [ -f "$STATE/update.lock" ] && ! flock -n "$STATE/update.lock" true; }
 
@@ -4340,7 +4374,9 @@ update_put_back() {
       if [ -n "$U_DONE" ]; then
         u_record updated "$U_FROM → $U_VERSION; the health check passed, and again after two restarts — but finishing up afterwards $1 (dropping older releases may not have finished)" "$U_HEALTH" "" "$U_SNAP"
         update_state idle 0 ""
-      else u_not_applied "the update $1 before anything live changed"; fi ;;
+      # Stopped by hand or by a shutdown is not a refusal (the timer tries again); an error is.
+      elif [ "$1" = "was stopped" ]; then u_not_applied "the update $1 before anything live changed"
+      else u_refused "the update $1 before anything live changed" "it stopped on an error before it changed anything"; fi ;;
   esac
 }
 # The update's TERM/INT/HUP trap (a stopped unit, a shutdown).
@@ -4820,12 +4856,14 @@ update_apply() { # update_apply [version] — that version only, when given (the
   U_FROM=$(current_label); U_SINCE=$(now_utc); U_VERSION="${want:-?}"
   ustep 1 "reading the release"
   if ! update_check; then
-    if [ -n "${U_CHECK_NOT_RUN:-}" ]; then u_not_applied "$U_REASON"; else u_not_applied "the update feed could not be read: $U_REASON"; fi
+    U_VERSION="${want:-?}" # a feed that was not accepted leaves none
+    if [ -n "${U_CHECK_NOT_RUN:-}" ]; then u_refused "$U_REASON" "the release check could not run"
+    else u_refused "the update feed could not be read: $U_REASON" "the update feed could not be read"; fi
     return 1
   fi
   case "$U_DECISION" in
     newer) ;;
-    refused) u_not_applied "$U_REASON"; return 1 ;;
+    refused) u_refused "$U_REASON" "$U_NOT_FOR_HERE"; return 1 ;;
     *) update_state idle 0 ""; info "up to date: $U_FROM is the newest release on the $(update_channel) channel"; return 0 ;;
   esac
   if [ -n "$want" ] && [ "$U_VERSION" != "$want" ]; then
@@ -4835,20 +4873,21 @@ update_apply() { # update_apply [version] — that version only, when given (the
   next="$BB_HOME/releases/$U_VERSION"
   # A release's images are fetched beside the running ones (which stay until the checks pass: the
   # way back needs them): room first, not half-way.
-  local need free root
-  update_need; need="$U_NEED_GB"; root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
+  local need="$U_NEED_GB" free root # update_need, in update_check just above
+  root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
   # A folder df cannot read (Docker's root seen from elsewhere) is not checked — never an error exit.
-  free=$(df -Pk "${root:-$BB_HOME}" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }' || true)
+  free=$(disk_free_gb "${root:-$BB_HOME}")
   info "room: this update needs about $need GB where Docker keeps its data ($U_NEED_WHY); ${free:-an unknown number of} GB free"
   if [[ "$need" =~ ^[0-9]{1,4}$ ]] && [[ "$free" =~ ^[0-9]+$ ]] && [ "$free" -lt "$need" ]; then
-    u_not_applied "only $free GB free where Docker keeps its data; this update needs about $need GB ($U_NEED_WHY) — docker image prune -a removes unused images"; return 1
+    u_refused "only $free GB free where Docker keeps its data; this update needs about $need GB ($U_NEED_WHY) — docker image prune -a removes unused images" \
+      "there is not enough free disk space where Docker keeps its data" "it needs about $need GB, and $free GB is free"; return 1
   fi
   ustep 2 "fetching $U_VERSION and checking it against the signed manifest"
-  if ! update_fetch_source "$next"; then u_not_applied "$U_ERR"; return 1; fi
+  if ! update_fetch_source "$next"; then u_refused "$U_ERR" "its files could not be fetched, or are not what the signed release says"; return 1; fi
   ustep 3 "checking .env against $U_VERSION (a dry run on a copy)"
-  if ! update_env_next "$next"; then rm -rf "$next"; u_not_applied "$U_ERR"; return 1; fi
+  if ! update_env_next "$next"; then rm -rf "$next"; u_refused "$U_ERR" "it cannot start with this server's .env"; return 1; fi
   ustep 4 "fetching $U_VERSION's images by digest"
-  if ! update_build "$next"; then u_not_applied "$U_ERR (nothing live was changed)"; return 1; fi
+  if ! update_build "$next"; then u_refused "$U_ERR (nothing live was changed)" "its images could not be fetched, or did not start beside the running site"; return 1; fi
 
   ustep 6 "closing the site's front door, stopping the site and backing up"
   # The chat readers as they run now, to compare with after the switch (readers_check).
@@ -4859,25 +4898,25 @@ update_apply() { # update_apply [version] — that version only, when given (the
   # kill at any point after it finds the door closed AND the way to open it (update_reconcile).
   u_progress stopped
   if ! door_close; then
-    u_progress ""; u_not_applied "could not close the site's front door ($DOOR_DIR/closed could not be written: is the disk full?), so nothing was changed"; return 1
+    u_progress ""; u_refused "could not close the site's front door ($DOOR_DIR/closed could not be written: is the disk full?), so nothing was changed" "the site could not be closed for it"; return 1
   fi
   info "the front door is closed: visitors and webhooks get \"Updating — back in a moment\" (503) until the update has finished"
   compose stop web stream-ingest stream-api mas synapse >/dev/null 2>&1 || true
   local brc=0; u_wait "$(update_deadline BACKUP)" bb_backup >&2 || brc=$?
   if [ "$brc" = 124 ]; then
-    u_not_started_again "the backup before the update did not finish within $(deadline_words BACKUP), so it was stopped and nothing was changed (blackbranch backup says why; BB_UPDATE_DEADLINE_BACKUP sets the limit)"; return 1
+    u_not_started_again "the backup before the update did not finish within $(deadline_words BACKUP), so it was stopped and nothing was changed (blackbranch backup says why; BB_UPDATE_DEADLINE_BACKUP sets the limit)" "the backup before it did not succeed"; return 1
   elif [ "$brc" != 0 ]; then
-    u_not_started_again "the backup before the update failed, so nothing was changed (blackbranch backup says why)"; return 1
+    u_not_started_again "the backup before the update failed, so nothing was changed (blackbranch backup says why)" "the backup before it did not succeed"; return 1
   fi
   snap=$(head -1 "$STATE/backup-snapshot-last" 2>/dev/null || true)
   if ! [[ "$snap" =~ ^[0-9a-f]{8,64}$ ]]; then
-    u_not_started_again "the backup before the update gave no snapshot id, so nothing was changed"; return 1
+    u_not_started_again "the backup before the update gave no snapshot id, so nothing was changed" "the backup before it did not succeed"; return 1
   fi
   ustep 7 "switching to $U_VERSION and starting it"
   prev=$(readlink "$BB_HOME/release")
   if ! install -m 600 "$ENV_FILE" "$UPDATE_DIR/env.before" || ! cmp -s "$ENV_FILE" "$UPDATE_DIR/env.before"; then
     rm -f "$UPDATE_DIR/env.before"
-    u_not_started_again "could not keep a copy of .env to go back to (is the disk full?), so nothing was changed"; return 1
+    u_not_started_again "could not keep a copy of .env to go back to (is the disk full?), so nothing was changed" "a copy of .env to go back to could not be kept"; return 1
   fi
   # Recorded BEFORE release/ moves: cut off from here on, the way back is the previous release and its data.
   U_PREV="$prev"; U_SNAP="$snap"; u_progress switched "$prev" "$snap"
@@ -4962,6 +5001,8 @@ update_auto() {
   update_reconcile || return 1
   update_check || return 1
   update_check_summary
+  # A security release this server cannot take is never tried, so nothing else would say so.
+  if [ "$U_DECISION" = refused ] && [ "$U_SECURITY" = true ]; then U_FROM=$(current_label); alert_refused "$U_NOT_FOR_HERE"; fi
   [ "$U_DECISION" = newer ] || return 0
   [ "$U_SECURITY" = true ] || return 0
   # A release that already failed here is not tried again by the timer (it would go down and back
@@ -5161,9 +5202,79 @@ SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM prev) THEN 'missing'
 COMMIT;
 SQL
 )
+# A new password, through MAS's admin API as the site's own client (the scope MAS grants it for the
+# setup pages' first admin and "Delete my account"). Run by node inside the site's container, which
+# holds the client's secret and reaches the admin listener; the password arrives on stdin and leaves
+# in a JSON body, so it is on no command line: not sudo's, not docker's, not a process's in the box
+# (`mas-cli manage set-password` takes it only as an argument). argv: the username, the token URL.
+# One line out: set | missing | deactivated | weak <MAS's reason> | not_allowed | unreachable | <code>.
+RESET_PW_JS=$(cat <<'JS'
+const [, user, tokenUrl] = process.argv;
+const admin = (process.env.MAS_ADMIN_URL || '').replace(/\/+$/, '');
+const cid = process.env.MATRIX_OAUTH_CLIENT_ID || '', secret = process.env.MATRIX_OAUTH_CLIENT_SECRET || '';
+const done = (w) => { process.stdout.write(w.replace(/[\r\n]+/g, ' ').slice(0, 300) + '\n'); process.exit(w === 'set' ? 0 : 2); };
+const reasonOf = async (r) => { const j = await r.json().catch(() => null); return (Array.isArray(j?.errors) ? j.errors : []).map((e) => typeof e?.title === 'string' ? e.title : '').filter(Boolean).join('; '); };
+let pw = '';
+process.stdin.setEncoding('utf8').on('data', (c) => { pw += c; }).on('end', async () => {
+  if (!pw) return done('empty');
+  if (!admin || !cid || !secret || !tokenUrl) return done('unconfigured');
+  try {
+    const t = await fetch(tokenUrl, { method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + Buffer.from(cid + ':' + secret).toString('base64') },
+      body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'urn:mas:admin' }) });
+    if (!t.ok) return done([400, 401, 403].includes(t.status) ? 'not_allowed' : 'token_http_' + t.status);
+    const tok = (await t.json().catch(() => null))?.access_token;
+    if (typeof tok !== 'string') return done('bad_response');
+    const auth = { Authorization: 'Bearer ' + tok };
+    const u = await fetch(admin + '/users/by-username/' + encodeURIComponent(user), { headers: auth, signal: AbortSignal.timeout(10000) });
+    if (u.status === 404) return done('missing');
+    if (!u.ok) return done('lookup_http_' + u.status);
+    const d = (await u.json().catch(() => null))?.data;
+    if (typeof d?.id !== 'string') return done('bad_response');
+    if (d.attributes?.deactivated_at) return done('deactivated');
+    const p = await fetch(admin + '/users/' + encodeURIComponent(d.id) + '/set-password', { method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw, skip_password_check: false }) });
+    if (p.status === 400 || p.status === 422) return done('weak ' + (await reasonOf(p)));
+    return done(p.ok ? 'set' : 'password_http_' + p.status);
+  } catch { return done('unreachable'); }
+});
+JS
+)
+user_reset_password() {
+  [ "$#" -eq 1 ] || die "usage: blackbranch user reset-password <name>   (the new password on standard input)"
+  local name="$1" server lp pw again out
+  server=$(env_get MATRIX_SERVER_NAME)
+  case "$name" in
+    @*:*) [ "${name#*:}" = "$server" ] || die "$name is not an account on this server ($server)"; lp="${name%%:*}"; lp="${lp#@}" ;;
+    *)    lp="${name#@}" ;;
+  esac
+  [[ "$lp" =~ ^[a-z0-9._=/-]{1,255}$ ]] || die "not an account name: $name (a username, or @user:server)"
+  case "$(service_health mas)" in healthy|running) ;; *) die "the sign-in service (mas) is not running: sudo blackbranch up" ;; esac
+  case "$(service_health web)" in healthy|running) ;; *) die "the site (web) is not running: sudo blackbranch up" ;; esac
+  if [ -t 0 ]; then
+    IFS= read -rs -p "New password for @$lp:$server: " pw || true; echo >&2
+    IFS= read -rs -p "The same again: " again || true; echo >&2
+    [ "$pw" = "$again" ] || die "the two passwords differ: nothing changed"
+  else
+    IFS= read -r pw || true
+  fi
+  [ -n "$pw" ] || die "the password is empty: nothing changed"
+  # printf is bash's own: the password goes down the pipe, never into a command's arguments.
+  out=$(printf '%s' "$pw" | compose exec -T web node -e "$RESET_PW_JS" "$lp" http://mas:8080/oauth2/token 2>/dev/null | head -1) || true
+  pw=""; again=""
+  case "$out" in
+    set)          info "the password for @$lp:$server is set" ;;
+    missing)      die "no account @$lp:$server" ;;
+    deactivated)  die "@$lp:$server is deactivated: nothing changed" ;;
+    "weak "*)     die "the password was refused: ${out#weak }" ;;
+    not_allowed)  die "the sign-in service refused the site's admin access: sudo blackbranch render, then try again" ;;
+    *)            die "the sign-in service did not answer (${out:-no answer}): nothing changed" ;;
+  esac
+}
 cmd_user() {
   need_root user; need_install
-  local usage="usage: blackbranch user admin <name> on|off"
+  if [ "${1:-}" = reset-password ]; then shift; user_reset_password "$@"; return; fi
+  local usage="usage: blackbranch user admin <name> on|off  |  blackbranch user reset-password <name>"
   { [ "${1:-}" = admin ] && [ "$#" -eq 3 ]; } || die "$usage"
   case "$3" in on|off) ;; *) die "$usage" ;; esac
   local name="$2" server mxid out

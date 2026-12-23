@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { CryptoEvent } from "matrix-js-sdk/lib/crypto-api";
+import { ClientEvent } from "matrix-js-sdk/lib/client";
+import type { MatrixEvent } from "matrix-js-sdk";
 import { useMatrixClient } from "@/app/lib/MatrixClientContext";
 import {
   getOwnIdentity,
@@ -92,10 +94,12 @@ export function useMatrixSettings({
         ? await ownIdentity.trustsOurOwnDevice().catch(() => false)
         : false;
     }
+    // Read before any verdict is published, so the card never renders an untrusted device with
+    // the secret-storage answer still missing (it showed "Enter recovery key" for a moment on an
+    // account that has no recovery key).
+    const defaultKeyId = await client.secretStorage.getDefaultKeyId().catch(() => null);
     setHasServerIdentity(ownIdentity != null);
     setCrossSigningOk(trusted);
-
-    const defaultKeyId = await client.secretStorage.getDefaultKeyId().catch(() => null);
     setFourSExists(defaultKeyId != null);
 
     const backupVersion = await crypto.getActiveSessionBackupVersion().catch(() => null);
@@ -111,8 +115,19 @@ export function useMatrixSettings({
     const handler = (changedUserId: string) => {
       if (changedUserId === userId) checkCrossSigningStatus();
     };
+    // The secret-storage pointer is read from the synced account data, and the first sync after a
+    // reload can carry an older one (measured on the throwaway: a reload seconds after a refused
+    // Start fresh got the deleted key, and the emptied pointer in the next sync). Read again when
+    // the pointer changes.
+    const onAccountData = (event: MatrixEvent) => {
+      if (event.getType() === "m.secret_storage.default_key") checkCrossSigningStatus();
+    };
     client.on(CryptoEvent.UserTrustStatusChanged, handler);
-    return () => { client.off(CryptoEvent.UserTrustStatusChanged, handler); };
+    client.on(ClientEvent.AccountData, onAccountData);
+    return () => {
+      client.off(CryptoEvent.UserTrustStatusChanged, handler);
+      client.off(ClientEvent.AccountData, onAccountData);
+    };
   }, [status, client, checkCrossSigningStatus]);
 
   // Traffic light: fires whenever verification state or device list changes.

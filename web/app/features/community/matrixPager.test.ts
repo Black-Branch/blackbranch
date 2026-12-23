@@ -372,7 +372,7 @@ test("the pager: MatrixTimeline's scroller trades the both-axes overscroll-conta
   // while freeing the horizontal axis to chain.
   assert.match(
     TIMELINE,
-    /flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar/,
+    /flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar/,
     "MatrixTimeline's scroll-layer class string changed shape — re-check overscroll-y-contain is still there",
   );
   // Token-boundary matched so `overscroll-y-contain` does not fool the
@@ -396,7 +396,7 @@ test("ThreadPanel's scroller trades the both-axes overscroll-contain for overscr
   // would not.
   assert.match(
     THREAD,
-    /flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar/,
+    /flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar/,
     "ThreadPanel's scroll-layer class string changed shape — re-check overscroll-y-contain is still there",
   );
   assert.doesNotMatch(

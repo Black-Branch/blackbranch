@@ -1,13 +1,17 @@
 // Where stream-api's sounds and spoken turns are played — the "rig sink".
 //
 // One choice, in order:
-//   1. the audio satellite — AUDIO_SATELLITE_URL set (an install whose server is not the streaming
+//   1. the audio satellite — instance key audio.satelliteUrl set (an install whose server is not the streaming
 //      PC and whose PC runs audio-satellite.js on the same network);
 //   2. the rig page — a browser source in OBS connected to /rig (rig.js): the page plays the clip
 //      and OBS mixes the browser source's audio;
-//   3. this machine — pw-play into a PipeWire sink (stream-api on the streaming PC itself).
+//   3. this machine — pw-play into a PipeWire sink (stream-api on the streaming PC itself), when
+//      pw-play is on PATH (looked for once, at load: the release's image has none).
 // Every path returns the same { done, kill }: `done` resolves at the end of the audio and never
-// rejects, which is what the TTS queue and the avatar wait on.
+// rejects, which is what the TTS queue and the avatar wait on. It resolves `false` when the clip is
+// not known to have played to its end or to our kill at the time limit (a paid one is refunded); any
+// other value = it ended. Only the
+// satellite answers that so far: the rig page and pw-play here resolve the same way for every end.
 
 'use strict';
 const fs = require('fs');
@@ -18,11 +22,19 @@ const { spawn } = require('child_process');
 const satellite = require('./audio-satellite-client');
 const { rig } = require('./rig');
 
-/** Which path a clip would take now: 'satellite' | 'rig' | 'local'. */
+/** Is `name` an executable file in one of PATH's folders. */
+function onPath(name) {
+  return (process.env.PATH || '').split(path.delimiter).filter(Boolean).some((dir) => {
+    try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); return true; } catch { return false; }
+  });
+}
+const LOCAL_PLAYER = onPath('pw-play');
+
+/** Which path a clip would take now: 'satellite' | 'rig' | 'local', or null when nothing can play it. */
 function which() {
   if (satellite.enabled()) return 'satellite';
   if (rig.connected()) return 'rig';
-  return 'local';
+  return LOCAL_PLAYER ? 'local' : null;
 }
 
 function playLocal(file, sink) {

@@ -270,7 +270,7 @@ test("the redaction gates run before anything is posted", () => {
   assert.match(block, /credit < REDACT_MIN_CREDIT/, "the social-credit gate is gone");
   assert.match(block, /if \(body\.spend\)[\s\S]*redact_no_spend/, "a bought card/read-aloud could publish hidden words");
   // The filter and length limit judge the plaintext.
-  assert.ok(route.indexOf("const message = red.plain;") < route.indexOf("classify(wordFilterForm(message))"),
+  assert.ok(route.indexOf("const message = red.plain;") < route.indexOf("classify(message)"),
     "the word filter must judge the plaintext");
 });
 

@@ -36,7 +36,7 @@ export type AuthMetadata = {
 
 export type MetadataProblem =
   | "not_json" | "issuer_mismatch" | "missing_endpoint" | "bad_endpoint"
-  | "endpoint_off_issuer_origin" | "no_s256" | "grant_unsupported";
+  | "endpoint_off_issuer_origin" | "endpoints_split_origin" | "no_s256" | "grant_unsupported";
 
 type MetadataErrorCode = MetadataProblem | "unreachable" | "http_error" | "not_configured";
 
@@ -48,7 +48,7 @@ class AuthMetadataError extends Error {
   }
 }
 
-function endpoint(raw: unknown, issuerUrl: URL, sameOriginRequired: boolean, field: string): string {
+function endpoint(raw: unknown, issuerUrl: URL, field: string): string {
   if (typeof raw !== "string" || !raw) throw new AuthMetadataError("missing_endpoint", field);
   let u: URL;
   try {
@@ -59,15 +59,11 @@ function endpoint(raw: unknown, issuerUrl: URL, sameOriginRequired: boolean, fie
   // An https issuer only ever hands out https endpoints; plain http is a dev issuer's only.
   const okScheme = u.protocol === "https:" || (u.protocol === "http:" && issuerUrl.protocol === "http:");
   if (!okScheme || u.username || u.password || u.hash) throw new AuthMetadataError("bad_endpoint", field);
-  // The token and revocation endpoints receive the client secret, the authorize endpoint
-  // receives the browser. All of them belong to the issuer — an endpoint on another origin is
-  // refused rather than trusted, so a bad metadata document cannot send the secret elsewhere.
-  if (sameOriginRequired && u.origin !== issuerUrl.origin) throw new AuthMetadataError("endpoint_off_issuer_origin", field);
   return u.href;
 }
 
-function optionalEndpoint(raw: unknown, issuerUrl: URL, sameOriginRequired: boolean, field: string): string | null {
-  return raw === undefined || raw === null || raw === "" ? null : endpoint(raw, issuerUrl, sameOriginRequired, field);
+function optionalEndpoint(raw: unknown, issuerUrl: URL, field: string): string | null {
+  return raw === undefined || raw === null || raw === "" ? null : endpoint(raw, issuerUrl, field);
 }
 
 /**
@@ -97,13 +93,36 @@ export function parseAuthMetadata(json: unknown, expectedIssuer: string | null):
   if (Array.isArray(grants) && !(grants.includes("authorization_code") && grants.includes("refresh_token"))) {
     throw new AuthMetadataError("grant_unsupported");
   }
+  const authorizationEndpoint = endpoint(j.authorization_endpoint, issuerUrl, "authorization_endpoint");
+  const tokenEndpoint = endpoint(j.token_endpoint, issuerUrl, "token_endpoint");
+  const revocationEndpoint = optionalEndpoint(j.revocation_endpoint, issuerUrl, "revocation_endpoint");
+  const registrationEndpoint = optionalEndpoint(j.registration_endpoint, issuerUrl, "registration_endpoint");
+  const accountManagementUri = optionalEndpoint(j.account_management_uri, issuerUrl, "account_management_uri");
+  if (expectedIssuer !== null) {
+    // OUR OWN issuer: the token and revocation endpoints receive this site's client secret, the
+    // authorize endpoint receives the browser. Every endpoint belongs to the issuer — one on another
+    // origin is refused, so a bad document cannot send the secret elsewhere.
+    for (const e of [authorizationEndpoint, tokenEndpoint, revocationEndpoint, accountManagementUri, registrationEndpoint]) {
+      if (e !== null && new URL(e).origin !== issuerUrl.origin) throw new AuthMetadataError("endpoint_off_issuer_origin");
+    }
+  } else {
+    // An OUTSIDE server (public client, no secret): what its vouched document publishes is what is
+    // trusted. Its sign-in pages may live on another origin than the issuer's name (the Matrix spec
+    // allows `https://<domain>/` as the issuer with every page on `https://matrix.<domain>/`), but the
+    // endpoints that receive the browser, the code, the tokens and the client registration share ONE
+    // origin with each other. The account page is only a link: scheme rules only.
+    const origin = new URL(authorizationEndpoint).origin;
+    for (const e of [tokenEndpoint, revocationEndpoint, registrationEndpoint]) {
+      if (e !== null && new URL(e).origin !== origin) throw new AuthMetadataError("endpoints_split_origin");
+    }
+  }
   return {
     issuer,
-    authorizationEndpoint: endpoint(j.authorization_endpoint, issuerUrl, true, "authorization_endpoint"),
-    tokenEndpoint: endpoint(j.token_endpoint, issuerUrl, true, "token_endpoint"),
-    revocationEndpoint: optionalEndpoint(j.revocation_endpoint, issuerUrl, true, "revocation_endpoint"),
-    accountManagementUri: optionalEndpoint(j.account_management_uri, issuerUrl, true, "account_management_uri"),
-    registrationEndpoint: optionalEndpoint(j.registration_endpoint, issuerUrl, true, "registration_endpoint"),
+    authorizationEndpoint,
+    tokenEndpoint,
+    revocationEndpoint,
+    accountManagementUri,
+    registrationEndpoint,
     signupAdvertised: Array.isArray(j.prompt_values_supported) ? j.prompt_values_supported.includes("create") : null,
   };
 }

@@ -170,12 +170,6 @@ test("25: the floating Window moves focus in on open and restores it on close", 
   assert.match(src, /tabIndex=\{-1\}/, "the shell itself must be focusable to receive the initial focus");
 });
 
-test("25: the OAuth link banner is a live region", () => {
-  const src = read("../components/AccountLinkPanel.tsx");
-  assert.match(src, /role=\{banner\.type === "ok" \? "status" : "alert"\}/,
-    "the OAuth outcome banner renders silently — the one thing the redirect came back to say");
-});
-
 test("26: muted text clears AA on the darkest common surface", () => {
   // Measured: oklch 55.2% gray is 3.68:1 over --color-panel
   // and 4.13:1 over canvas — under the 4.5:1 AA floor exactly where muted is

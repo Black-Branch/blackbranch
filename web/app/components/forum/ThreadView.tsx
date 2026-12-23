@@ -5,6 +5,7 @@ import type { EmoteMap } from "@/app/lib/useEmotes";
 import type { ForumReplyView, ForumThreadView } from "@/app/lib/forumModel";
 import type { ForumViewer } from "@/app/lib/forumPermissions";
 import { ForumAuthor, ForumMessage, quoteFor, type ForumActs, type ForumMsg } from "./ForumMessage";
+import { Card } from "@/app/components/chrome";
 
 // The thread the Forums tab shows, from the server model: the post in full and its comments, each
 // drawn with the community row's parts (ForumMessage) — pictures, emotes, reactions, a reply's
@@ -72,7 +73,8 @@ export function ThreadView({
           <p className="text-muted">{loading ? "Loading…" : gone ? "This post was removed." : error ? "Couldn't load this thread right now." : ""}</p>
         ) : (
           <>
-            <article className="bb-card rounded-xl border border-edge bg-surface-1 p-3 flex flex-col gap-2">
+            <Card as="article" size="compact">
+              <div className="flex flex-col gap-2">
               {rootMsg.removed ? (
                 <p data-removed="" className="text-muted italic">[removed]</p>
               ) : (
@@ -98,7 +100,8 @@ export function ThreadView({
                   />
                 </>
               )}
-            </article>
+              </div>
+            </Card>
             {thread.replies.length === 0 && <p className="text-muted">No replies yet.</p>}
             {thread.replies.map((r) => (
               <div key={r.id} className="px-1">

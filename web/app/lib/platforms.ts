@@ -14,6 +14,7 @@ export const PLATFORM_LABELS: Record<string, string> = {
   discord: "Discord",
   kick: "Kick",
   streamplace: "Streamplace",
+  peertube: "PeerTube",
   patreon: "Patreon",
   native: siteName(),
   all: "all platforms",

@@ -6,6 +6,7 @@
 // patreonCopy.ts's.
 import { useCallback, useEffect, useState } from "react";
 import PlatformIcon, { PLATFORM_COLORS } from "@/app/components/PlatformIcon";
+import { Tile } from "@/app/components/chrome";
 import { getJson, postJson } from "@/app/lib/http";
 import { patreonWords } from "@/app/lib/patreonCopy";
 import type { PatreonStatus } from "@/app/lib/subscriptions/patreon";
@@ -65,7 +66,9 @@ export default function PatreonLink({ className = "" }: { className?: string }) 
   }
 
   return (
-    <div className={`flex items-center gap-4 rounded-xl border border-edge bg-surface-1 px-4 py-3 ${className}`}>
+    <div className={className}>
+    <Tile>
+    <div className="flex items-center gap-4">
       <div className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg" style={{ backgroundColor: `${COLOR}22`, color: COLOR }}>
         <PlatformIcon platform="patreon" size="1.1em" />
       </div>
@@ -90,6 +93,8 @@ export default function PatreonLink({ className = "" }: { className?: string }) 
           </>
         )}
       </div>
+    </div>
+    </Tile>
     </div>
   );
 }

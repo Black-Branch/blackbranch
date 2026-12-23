@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import type { Room } from "matrix-js-sdk";
 import { useEmotes } from "@/app/lib/useEmotes";
 import { useEmoteAutocomplete } from "@/app/lib/useEmoteAutocomplete";
@@ -11,7 +11,8 @@ import UserMenu from "./UserMenu";
 import { PaperPlaneRight } from "@phosphor-icons/react/dist/ssr";
 import { ctlBox, CTL_ICON } from "@/app/lib/composerControls";
 import { keepFocus } from "@/app/lib/keepFocus";
-import { AttachButton, stagedFilesSlot, useComposerAttachments } from "./composerAttachments";
+import { AttachButton, stagedFilesSlot, useComposerAttachments, type AttachmentReply } from "./composerAttachments";
+import { useMatrixGif } from "./useMatrixGif";
 import { useSetting } from "@/app/lib/useSetting";
 
 export function MatrixInput({
@@ -27,7 +28,10 @@ export function MatrixInput({
   railBeside = false,
   room,
   thread,
+  reply,
   onSent,
+  onFilesSent,
+  dropZoneRef,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -52,8 +56,14 @@ export function MatrixInput({
    * the file sent before it. Absent: the main channel, no relation.
    */
   thread?: { rootId: string; latestId: () => string };
+  /** Outside a thread, the message the box replies to (read at send time): the first file answers it. */
+  reply?: () => AttachmentReply | undefined;
   /** Staged files all went: the last posted event (a failed send reports nothing). */
   onSent?: (eventId: string) => void;
+  /** Staged files all went (never a GIF): the Reply strip they answered clears. */
+  onFilesSent?: () => void;
+  /** The room around this box: files dropped on it are attached (composerAttachments). */
+  dropZoneRef?: React.RefObject<HTMLElement | null>;
 }) {
   const emotes = useEmotes();
   const { client } = useMatrixClient();
@@ -67,8 +77,11 @@ export function MatrixInput({
   const [focused, setFocused] = useState(false);
   const composing = focused && value.trim().length > 0;
   // The attach flow (composerAttachments.tsx — shared with the live chat's box while a DM holds it).
-  const att = useComposerAttachments({ client, room, thread, value, onChange, onSent, inputRef });
+  // Staged files went: the box's own onSent, then onFilesSent (a GIF pick never calls the latter).
+  const onAttachSent = useCallback((id: string) => { onSent?.(id); onFilesSent?.(); }, [onSent, onFilesSent]);
+  const att = useComposerAttachments({ client, room, thread, reply, value, onChange, onSent: onAttachSent, inputRef, dropZoneRef });
   const { uploading, staged, sendStaged, fieldNote } = att;
+  const gif = useMatrixGif({ client, room, thread, onSent });
 
   const {
     overlayMatches, overlaySel,
@@ -136,6 +149,7 @@ export function MatrixInput({
           expanded={composing}
           enterKeyHint={newlineMode ? "enter" : "send"}
           note={fieldNote}
+          gif={gif}
           attachments={stagedFilesSlot(att)}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -153,7 +167,7 @@ export function MatrixInput({
           onClick={submit}
           onMouseDown={keepFocus}
           disabled={disabled || uploading || (!value.trim() && !staged.length)}
-          className="tap-press chat-send-btn shrink-0 inline-flex items-center justify-center disabled:opacity-30 rounded-full text-on-accent hover:brightness-110 transition-[filter,background-color]"
+          className="press chat-send-btn shrink-0 inline-flex items-center justify-center disabled:opacity-30 rounded-full text-on-accent hover:brightness-110"
           style={{ ...ctlBox, backgroundColor: "var(--accent)" }}
           aria-label="Send"
           // New-line mode has no Return-to-send, so the arrow shows whatever the Send-button setting says.

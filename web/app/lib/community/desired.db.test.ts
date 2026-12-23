@@ -98,7 +98,7 @@ test("readDesired maps spaces and rooms to the typed rows, in order-key order", 
     assert.deepEqual(rooms.map((r) => r.name), [`${PREFIX}zeroth`, `${PREFIX}first`, `${PREFIX}second`]);
     assert.deepEqual(rooms[2], {
       id: rooms[2]?.id, spaceId: hubId, kind: "text", name: `${PREFIX}second`, topic: null, avatarMxc: null,
-      orderKey: "a0a", see: "mods", post: "mods", retentionDays: null, encrypted: true, published: false,
+      orderKey: "a0a", see: "mods", post: "mods", seeTier: null, postTier: null, retentionDays: null, encrypted: true, published: false,
       archived: false, matrixRoomId: null, discordChannelId: null,
     });
     assert.equal(typeof rooms[0]?.id, "number");

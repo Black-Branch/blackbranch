@@ -31,7 +31,7 @@ export function revokesOnGate(gate: SignupDecision): boolean {
 }
 
 /** revokeIssued's `revoke` for an OUTSIDE account server (the federated callback): its own
- *  revocation endpoint — the one the callback vouched for on the issuer's origin — as the client this
+ *  revocation endpoint — the one the callback re-discovered from the vouching server — as the client this
  *  sign-in registered, through the caller's SSRF-guarded fetch (revokeAt: a 5 s deadline, a capped
  *  reply). No endpoint published: nothing is sent, the tokens expire on their own. */
 export function revokeAtIssuer(

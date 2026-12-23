@@ -10,7 +10,8 @@ import { getJson, postJsonOrThrow } from "@/app/lib/http";
 import type { DoctorView } from "@/app/lib/doctor/doctorServer";
 import { DOCTOR } from "@/app/lib/doctor.generated.mjs";
 import { StateLabel } from "@/app/components/SettingRows";
-import { card, h2, btn, chip, ago } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { btn, chip, ago } from "./parts";
 
 type Row = DoctorView["rows"][number];
 const STALE_MS = 10 * 60_000;
@@ -82,7 +83,10 @@ function GroupLine({ g, grey }: { g: Group; grey?: Group }) {
   );
 }
 
-export default function DoctorPanel({ opener }: { opener?: Opener }) {
+/** The Doctor's answer, as the Doctor page and the Overview both read it: the last answer, then —
+ *  when the box's facts are missing or old on a bundle install — the one fresh check (`busy` while
+ *  it runs), and "Check again". */
+export function useDoctor(): { view: DoctorView | null; error: string | null; busy: boolean; recheck: () => void } {
   const [view, setView] = useState<DoctorView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -99,6 +103,7 @@ export default function DoctorPanel({ opener }: { opener?: Opener }) {
   useEffect(() => {
     getJson<DoctorView>("/api/admin/doctor", { cache: "no-store" })
       .then((v) => {
+        if (!Array.isArray(v?.rows)) throw new Error("no rows in the answer");
         setView(v); setError(null);
         // The box's facts are made on demand: fetch fresh ones when there are none or they are old.
         const stale = v.bundle && (!v.hostAt || Date.now() - new Date(v.hostAt).getTime() > STALE_MS);
@@ -106,6 +111,11 @@ export default function DoctorPanel({ opener }: { opener?: Opener }) {
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "could not load"));
   }, [recheck]);
+  return { view, error, busy, recheck };
+}
+
+export default function DoctorPanel({ opener }: { opener?: Opener }) {
+  const { view, error, busy, recheck } = useDoctor();
 
   if (error && !view) return <p className="text-sm text-red-300">Could not run the doctor: {error}</p>;
   if (!view) return <p role="status" className="text-sm text-muted">Running the checks…</p>;
@@ -115,18 +125,12 @@ export default function DoctorPanel({ opener }: { opener?: Opener }) {
   const grey = groups.find((g) => g.status === "grey");
   return (
     <>
-      <section className={card} aria-label="Doctor">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className={h2}>Doctor</h2>
-            {/* Where to get help: two links, no sentence (task 103; the report to attach is the wiki's). */}
-            <p data-help className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
-              <a className="underline hover:text-strong" href={DOCTOR.HELP.docs} target="_blank" rel="noreferrer">Guides ↗</a>
-              <a className="underline hover:text-strong" href={DOCTOR.HELP.discord} target="_blank" rel="noreferrer">Discord ↗</a>
-            </p>
-          </div>
-          <button type="button" className={btn} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>
-        </div>
+      <Card title="Doctor" action={<button type="button" className={btn} disabled={busy} onClick={recheck}>{busy ? "Checking…" : "Check again"}</button>}>
+        {/* Where to get help: two links, no sentence (task 103; the report to attach is the wiki's). */}
+        <p data-help className="flex flex-wrap gap-x-3 text-xs text-muted">
+          <a className="underline hover:text-strong" href={DOCTOR.HELP.docs} target="_blank" rel="noreferrer">Guides ↗</a>
+          <a className="underline hover:text-strong" href={DOCTOR.HELP.discord} target="_blank" rel="noreferrer">Discord ↗</a>
+        </p>
         <ul className="mt-3 space-y-1" role="status" aria-label="Summary">
           {groups.filter((g) => g.status !== "grey").map((g) => <GroupLine key={g.status} g={g} grey={g.status === "ok" ? grey : undefined} />)}
         </ul>
@@ -137,14 +141,13 @@ export default function DoctorPanel({ opener }: { opener?: Opener }) {
         </p>
         {view.hostNote && <p className="mt-1 text-xs text-amber-300 break-words">{view.hostNote}</p>}
         {error && <p className="mt-1 text-xs text-red-300 break-words">Could not check again: {error}</p>}
-      </section>
+      </Card>
       {areas.map((a) => (
-        <section key={a} className={card} aria-label={a}>
-          <h2 className={h2}>{a}</h2>
-          <ul className="mt-3 space-y-2.5">
+        <Card key={a} title={a}>
+          <ul className="space-y-2.5">
             {view.rows.filter((r) => r.area === a).map((r) => <DoctorRowItem key={r.id} r={r} opener={opener} />)}
           </ul>
-        </section>
+        </Card>
       ))}
     </>
   );

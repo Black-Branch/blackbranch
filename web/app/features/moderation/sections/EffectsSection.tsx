@@ -8,8 +8,8 @@ import { useId, useState } from "react";
 import { postJson } from "@/app/lib/http";
 import { useStreamTimer } from "@/app/lib/useStreamTimer";
 import { Toggle } from "@/app/components/SettingsControls";
-import { SettingRow, CardSave, CardTitle, boxClass } from "@/app/components/SettingRows";
-import { card } from "../shared";
+import { SettingRow, CardSave, boxClass } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
 
 export default function EffectsSection({ note }: { note: (m: string) => void }) {
   const timer = useStreamTimer();
@@ -40,9 +40,8 @@ export default function EffectsSection({ note }: { note: (m: string) => void }) 
   }
 
   return (
-    <section className={card} aria-label="Low-timer effects">
-      <CardTitle title="Low-timer effects" />
-      <form className="mt-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <Card title="Low-timer effects" aria-label="Low-timer effects">
+      <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {/* The switch applies at once and sits above the boxes. */}
         <SettingRow layout="line" name="Pulse" control={
           <>
@@ -62,6 +61,6 @@ export default function EffectsSection({ note }: { note: (m: string) => void }) 
         } />
         <CardSave changes={Object.keys(typed).length} busy={busy} what="Low-timer effects" />
       </form>
-    </section>
+    </Card>
   );
 }

@@ -9,7 +9,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "./testSource.ts";
 import { STICKER_BASE_EM } from "./coins.ts";
+import { dom, mountHook } from "./testDom.ts";
+import { installResizeObserverStub } from "./testTsx.ts";
+import { useAnchoredChat } from "./useAnchoredChat.ts";
 
+// The scrollers are watched by a ResizeObserver; jsdom has none (module scope, before any mount).
+const ro = installResizeObserverStub();
 const fit = await import("./stickerFit.ts").catch(() => null);
 const web = join(import.meta.dirname, "..", "..");
 const read = (rel: string, end: RegExp) => {
@@ -49,32 +54,100 @@ test("before the chat is measured, a sticker is drawn no larger than unboosted",
   assert.doesNotMatch(h, /vh/, "never the window's height: a chat is often far shorter");
 });
 
-test("the chat's height is written on the scroller, and only when it changed; the first write never animates", () => {
-  assert.ok(fit, "app/lib/stickerFit.ts exists");
+/** A jsdom scroller whose reads and writes land in `log`, in order. */
+function scroller(log: string[], height: number) {
+  const el = dom.window.document.createElement("div");
+  let h = height;
+  Object.defineProperty(el, "clientHeight", { get() { log.push("read clientHeight"); return h; } });
+  Object.defineProperty(el, "scrollHeight", { get() { log.push("read scrollHeight"); return 2000; } });
+  Object.defineProperty(el, "offsetHeight", { get() { log.push("flush"); return h; } });
+  const set = el.setAttribute.bind(el);
+  el.setAttribute = (k: string, v: string) => { log.push(`+${k}`); set(k, v); };
+  const remove = el.removeAttribute.bind(el);
+  el.removeAttribute = (k: string) => { log.push(`-${k}`); remove(k); };
+  return { el, resize: (to: number) => { h = to; } };
+}
+
+/** The value the stickers inside `el` read, from the rule that names it ("" if there is none). */
+function ruleHeight(el: HTMLElement): string {
+  const id = el.getAttribute("data-chat-box");
+  const sheets = (dom.window.document as unknown as { adoptedStyleSheets?: CSSStyleSheet[] }).adoptedStyleSheets ?? [];
+  for (const sheet of sheets) {
+    for (const rule of Array.from(sheet.cssRules) as CSSStyleRule[]) {
+      if (id && rule.selectorText === `[data-chat-box="${id}"] .sticker-grow`) return rule.style.getPropertyValue("--chat-box-h");
+    }
+  }
+  return "";
+}
+
+// A height change costs one layout of the list: the scroller is pinned first (its scrollHeight read is
+// the frame's one layout), the height is read after it on a clean layout, and the value reaches only
+// the stickers, through one rule per scroller, never as an inherited property on the scroller that
+// restyles every row. The rule goes with the scroller.
+test("a height change pins first, then hands the height to that scroller's stickers only; the first never animates", () => {
   const log: string[] = [];
-  const props = new Map<string, string>();
-  const el = {
-    clientHeight: 412,
-    get offsetHeight() { log.push("flush"); return 412; },
-    setAttribute: (k: string) => log.push(`+${k}`),
-    removeAttribute: (k: string) => log.push(`-${k}`),
-    style: {
-      getPropertyValue: (k: string) => props.get(k) ?? "",
-      setProperty: (k: string, v: string) => { log.push(`${k}=${v}`); props.set(k, v); },
-    },
-  } as unknown as HTMLElement;
-  fit!.setChatBoxHeight(el);
+  const a = scroller(log, 412);
+  const b = scroller([], 270);
+  const stopA = fit!.watchChatBox(a.el, null, () => { a.el.scrollTop = a.el.scrollHeight; });
+  const stopB = fit!.watchChatBox(b.el, null, () => {});
+  ro.fire();
   // The first measurement replaces the stand-in at once: the grow transition is held off around it,
   // with a style flush before it is let go (else the browser sees one change and animates it).
-  assert.deepEqual(log, ["+data-chat-box-first", "--chat-box-h=412px", "flush", "-data-chat-box-first"]);
-  fit!.setChatBoxHeight(el);
-  assert.equal(log.length, 4, "no change, no write");
-  (el as unknown as { clientHeight: number }).clientHeight = 300;
-  fit!.setChatBoxHeight(el);
-  assert.deepEqual(log.slice(4), ["--chat-box-h=300px"], "later changes are plain writes (a boost's grow keeps its animation)");
+  assert.deepEqual(log, ["read scrollHeight", "read clientHeight", "+data-chat-box", "+data-chat-box-first", "flush", "-data-chat-box-first"]);
+  assert.equal(ruleHeight(a.el), "412px");
+  assert.equal(ruleHeight(b.el), "270px", "each scroller has its own rule");
+  assert.equal(a.el.style.getPropertyValue("--chat-box-h"), "", "never the scroller's own inherited property");
+  log.length = 0;
+  ro.fire();
+  assert.deepEqual(log, ["read scrollHeight", "read clientHeight"], "no change, no write");
+  a.resize(300);
+  ro.fire();
+  assert.deepEqual(log.slice(2), ["read scrollHeight", "read clientHeight"], "later changes are plain writes (a boost's grow keeps its animation)");
+  assert.equal(ruleHeight(a.el), "300px");
+  assert.equal(ruleHeight(b.el), "270px");
+  stopA();
+  assert.equal(a.el.getAttribute("data-chat-box"), null);
+  const left = (dom.window.document as unknown as { adoptedStyleSheets: CSSStyleSheet[] }).adoptedStyleSheets.flatMap((s) => Array.from(s.cssRules));
+  assert.equal(left.length, 1, "the gone scroller's rule is removed; the other stays");
+  stopB();
 });
 
-test("wiring: the chat row sizes its sticker by the rule; every chat scroller writes its height", () => {
+// Safari before 16.4 (a declared target) has no constructable stylesheets: the height goes on the
+// scroller inline there, as before, so boosted stickers still grow.
+test("without constructable stylesheets the height is written on the scroller, and removed with it", () => {
+  const log: string[] = [];
+  const a = scroller(log, 412);
+  const old = { CSSStyleSheet: function () { throw new TypeError("Illegal constructor"); } };
+  Object.defineProperty(a.el, "ownerDocument", { value: { defaultView: old } });
+  const stop = fit!.watchChatBox(a.el, null, () => { a.el.scrollTop = a.el.scrollHeight; });
+  ro.fire();
+  assert.equal(a.el.style.getPropertyValue("--chat-box-h"), "412px");
+  assert.deepEqual(log, ["read scrollHeight", "read clientHeight", "+data-chat-box-first", "flush", "-data-chat-box-first"]);
+  a.resize(300);
+  ro.fire();
+  assert.equal(a.el.style.getPropertyValue("--chat-box-h"), "300px");
+  stop();
+  assert.equal(a.el.style.getPropertyValue("--chat-box-h"), "");
+});
+
+test("the live chat's scroller (useAnchoredChat) hands its height to its stickers, and drops its rule on unmount", async () => {
+  const el = dom.window.document.createElement("div");
+  Object.defineProperty(el, "clientHeight", { value: 512, configurable: true });
+  Object.defineProperty(el, "scrollHeight", { value: 2000, configurable: true });
+  const items = ["a"];
+  const h = await mountHook(() => {
+    const r = useAnchoredChat<string>({ items, getKey: (s) => s });
+    if (!r.scrollRef.current) r.scrollRef.current = el;
+    return r;
+  });
+  await h.act(() => { ro.fire(); });
+  assert.equal(ruleHeight(el), "512px");
+  assert.equal(el.style.getPropertyValue("--chat-box-h"), "");
+  await h.unmount();
+  assert.equal(ruleHeight(el), "");
+});
+
+test("wiring: the chat row sizes its sticker by the rule", () => {
   const msg = read("app/features/chat/ChatMessage.tsx", /\}\);\s*$/);
   const sticker = msg.slice(msg.indexOf('className="sticker-grow"'));
   const style = sticker.slice(0, sticker.indexOf("/>"));
@@ -85,11 +158,6 @@ test("wiring: the chat row sizes its sticker by the rule; every chat scroller wr
   assert.match(grow, /naturalWidth \/ img\.naturalHeight/, "the proportions come from the picture itself");
   assert.match(grow, /if \(img\?\.complete\) readRatio\(img\);/, "a picture loaded before hydration is read from the element");
   assert.match(grow, /return \{ rowRef, stickerImgRef, stickerScale, stickerRatio, onStickerLoad \};/);
-  // The site's chat panel and the chat window (useAnchoredChat), and the OBS overlay.
-  const anchored = read("app/lib/useAnchoredChat.ts", /\}\s*$/);
-  assert.match(anchored, /const assertBottom = \(\) => \{\s*setChatBoxHeight\(el\);/);
-  const overlay = read("app/features/chat/ChatOverlay.tsx", /\}\s*$/);
-  assert.match(overlay, /const assertBottom = \(\) => \{ setChatBoxHeight\(el\); el\.scrollTop = el\.scrollHeight; \};/);
   // The grow animation runs on the width too (it ends at the bounded size: the transition's target
   // is the computed min()).
   const css = readFileSync(join(web, "app/globals.css"), "utf8");

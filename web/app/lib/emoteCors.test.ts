@@ -46,7 +46,7 @@ const SITES: Array<[string, RegExp]> = [
   ["app/lib/emoteWarmer.ts", /emoteCrossOrigin\(url\)/],
   ["app/features/chat/ChatMessage.tsx", /crossOrigin=\{emoteCrossOrigin\(msg\.emoteUrl \?\? ""\)\}/],
   ["app/components/EmoteCompletionList.tsx", /crossOrigin=\{emoteCrossOrigin\(url\)\}/],
-  ["app/components/ReactionPicker.tsx", /crossOrigin=\{emoteCrossOrigin\(e\.url\)\}[\s\S]*crossOrigin=\{emoteCrossOrigin\(info\.url\)\}/],
+  ["app/components/ReactionPicker.tsx", /crossOrigin=\{emoteCrossOrigin\(e\.url\)\}/], // the pill; its picker is EmotePicker's
   ["app/features/home/widgets/BoardsWidget.tsx", /crossOrigin=\{emoteCrossOrigin\(r\.emoteUrl \?\? ""\)\}/],
 ];
 

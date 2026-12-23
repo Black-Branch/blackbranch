@@ -29,6 +29,20 @@ test("the bot step shows the Discord setup list's own steps, with the descriptio
   assert.match(out, /aria-label="Discord bot token"/);
 });
 
+test("the steps carry no how-to: one link to the Discord guide at their head, and no step paragraph", async () => {
+  const out = render(guide);
+  const links = [...out.matchAll(/<a [^>]*data-guide-docs[^>]*>([^<]*)<\/a>/g)];
+  assert.equal(links.length, 1, "exactly one guide link");
+  assert.match(links[0]![0], /href="https:\/\/blackbranch\.app\/docs\/platforms\/discord\/"/);
+  assert.match(links[0]![1]!, /setup guide ↗/);
+  assert.ok(out.indexOf("data-guide-docs") < out.indexOf("On Discord&#x27;s side"), "the link heads the steps");
+  const raw = (await import("../../lib/instanceSchema.generated.mjs")).SETUP_CORE.find((c: { id: string }) => c.id === "discord")!;
+  for (const s of raw.steps as { explain: string }[]) {
+    const lead = s.explain.slice(0, 40).replace(/'/g, "&#x27;").replace(/"/g, "&quot;");
+    assert.ok(!out.includes(lead), `a step's explanation is still shown: ${s.explain.slice(0, 40)}`);
+  }
+});
+
 test("while the guide has not loaded: the field is there, the steps say they are loading", () => {
   const out = render(null);
   assert.match(out, /aria-label="Discord bot token"/);

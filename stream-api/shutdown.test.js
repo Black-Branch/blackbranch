@@ -190,6 +190,11 @@ test('the night clock is saved at the stop: after everything that can move it, b
     assert.ok(at(before) < iSave, `the clock is saved before ${before}: a later write could move it`);
   }
   assert.ok(iSave < at('await pool.end()'), 'the clock is saved after the pool ended: the save is lost');
+  // A slow PeerTube never holds the clock's save or the bans' flush past the grace: its sweep is
+  // told to stop early and only awaited after both, still before the pool ends.
+  assert.ok(at('peertube.stop()') < iSave, 'the PeerTube sweep is not told to stop before the clock is saved');
+  assert.ok(at('await chatMod.flushPlatformEvents()') < at('await peertubeStopped'), 'a PeerTube sweep is awaited before the bans are flushed');
+  assert.ok(at('await peertubeStopped') < at('await pool.end()'), 'the PeerTube refresh in flight is not awaited before the pool ends');
 });
 
 test('the Streamlabs socket is closed so no donation lands after the pool is gone', () => {

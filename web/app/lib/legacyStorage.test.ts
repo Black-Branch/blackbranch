@@ -51,13 +51,13 @@ test("a newer value under the new name wins; the old name is removed either way,
   assert.deepEqual(again.ls, first.ls);
 });
 
-test("the player: its volume key and its stored source value move; the palette value too; nothing else is touched", () => {
+test("the player: its volume key (into the one level) and its stored source value move; the palette value too; nothing else is touched", () => {
   const { ls } = run({
     player_volume_oldsite: "0.4", player_live_source: "oldsite", "ov:chatStyle_platformPalette": "oldsite",
     chatStyle_platformPalette: "brand", oldsite_term_history: "[]", oldsite_unknown: "1", player_volume_youtube: "0.9",
   });
   assert.deepEqual(ls, {
-    player_volume_native: "0.4", player_live_source: "native", "ov:chatStyle_platformPalette": "native",
+    player_volume_device: "0.4", player_live_source: "native", "ov:chatStyle_platformPalette": "native",
     chatStyle_platformPalette: "brand", oldsite_term_history: "[]", oldsite_unknown: "1", player_volume_youtube: "0.9",
   }, "an owner plugin's own old-prefix keys and unknown names stay where they are");
 });

@@ -9,8 +9,8 @@
 
 import { useId, useState } from "react";
 import { postJson } from "@/app/lib/http";
-import { SettingRow, CardSave, CardTitle, boxClass } from "@/app/components/SettingRows";
-import { card } from "../shared";
+import { SettingRow, CardSave, boxClass } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
 
 export default function BarSection({ note }: { note: (m: string) => void }) {
   const [goal, setGoal] = useState("");
@@ -34,9 +34,8 @@ export default function BarSection({ note }: { note: (m: string) => void }) {
   }
 
   return (
-    <section className={card} aria-label="Support bar">
-      <CardTitle title="Support bar" />
-      <form className="mt-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <Card title="Support bar" aria-label="Support bar">
+      <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <SettingRow layout="line" name="Goal ($)" labelFor={`${id}-goal`} control={
           <input id={`${id}-goal`} className={boxClass("number")} value={goal} inputMode="decimal" placeholder="200" onChange={(e) => setGoal(e.target.value)} />
         } />
@@ -45,6 +44,6 @@ export default function BarSection({ note }: { note: (m: string) => void }) {
         } />
         <CardSave changes={(goal.trim() ? 1 : 0) + (rate.trim() ? 1 : 0)} busy={busy} what="Support bar" />
       </form>
-    </section>
+    </Card>
   );
 }

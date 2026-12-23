@@ -37,7 +37,7 @@ export function carryLegacyStorageScript(legacy: string | null = legacyNativePla
         if(r.indexOf(L)===0&&'_.:'.indexOf(r.charAt(L.length))>=0&&r.length>L.length+1){
           var rest=r.slice(L.length+1);
           for(j=0;j<S.length;j++){var s=S[j],fam=/[_:]$/.test(s);if(fam?rest.indexOf(s)===0:rest===s){nk=sc+'bb_'+rest;break;}}
-        }else if(r==='player_volume_'+L){nk=sc+'player_volume_native';}
+        }else if(r==='player_volume_'+L){nk=sc+'player_volume_device';}
         if(nk!==null){var v=st.getItem(k);if(st.getItem(nk)===null&&v!==null)st.setItem(nk,v);st.removeItem(k);}
       }
       for(i=0;i<V.length;i++)for(j=0;j<2;j++){var vk=(j?'ov:':'')+V[i];if(st.getItem(vk)===L)st.setItem(vk,'native');}

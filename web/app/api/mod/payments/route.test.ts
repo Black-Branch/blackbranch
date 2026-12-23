@@ -27,8 +27,8 @@ test("no payer name — the WHO column is site.users.display_name, joined", () =
 // Task 96: a recorded payment whose support-ledger credit is still owed is SHOWN, whatever the filters.
 test("the reply carries the owed credits, read through the one ledger module", () => {
   assert.match(src, /import \{ ledgerCredits \} from "@\/app\/lib\/ledgerCredits";/);
-  assert.match(src, /const \[problems, received, totals, owed, settled\] = await Promise\.all\(\[[\s\S]*ledgerCredits\.listOwed\(\),\s*wantSettled \? ledgerCredits\.listSettled\(\{ before, limit \}\) : null,\s*\]\);/);
-  assert.match(src, /\s{4}owed,\n\s{4}last30:/);
+  assert.match(src, /const \[problems, received, totals, owed, settled, unmatched\] = await Promise\.all\(\[[\s\S]*ledgerCredits\.listOwed\(\),\s*wantSettled \? ledgerCredits\.listSettled\(\{ before, limit \}\) : null,\s*listUnmatchedPayments\(\),\s*\]\);/);
+  assert.match(src, /\s{4}owed,\n\s{4}unmatched,\n\s{4}last30:/);
 });
 
 // Task 108: a refused credit settled by hand stays in the history, among the site's own rows.

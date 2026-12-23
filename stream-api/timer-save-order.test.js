@@ -9,9 +9,9 @@
 //
 // Now one save is in flight at a time. A save asked for while one is in flight is written when that
 // one has ended, from the state AT THAT MOMENT (a burst of changes costs one more write, never one
-// each, and never an older state). A failed save is as loud as ever and the next one goes. A hung
-// one is bounded by the pool's own timeouts (db-pool.js). stop() waits for the save in flight, then
-// writes the final state last.
+// each, and never an older state). A failed save is as loud as ever, and the heartbeat tick tries
+// again until one lands. A hung one is bounded by the pool's own timeouts (db-pool.js). stop() waits
+// for the save in flight, then writes once more only if memory is still ahead of the row.
 //
 // A stand-in pool holds each UPDATE until the test lets it land (or fails it), in whatever order the
 // test chooses: the database finishing two statements in reverse. The same orderings against a real
@@ -130,7 +130,7 @@ test('saves leave one at a time; the one asked for meanwhile is built when it is
   assert.equal(pool.row.remaining_sec, 10980);
 });
 
-test('a failed save, then a good one: the good one is stored, and the failure is as loud as before', async () => {
+test('a failed save, then a change: the next heartbeat writes the state, and the failure is as loud as before', async () => {
   const pool = heldPool();
   const alerts = [];
   const t = await pausedTimer(pool, (...a) => alerts.push(a));
@@ -141,7 +141,10 @@ test('a failed save, then a good one: the good one is stored, and the failure is
     await settle();
     pool.held.shift().fail('connection reset');
     await settle(); await settle();
-    assert.equal(pool.held.length, 1, 'the next save still leaves after a failure');
+    assert.equal(pool.held.length, 0, 'nothing leaves on its own after a failure');
+    t.__test.heartbeatTick(); // the retry
+    await settle();
+    assert.equal(pool.held.length, 1, 'the heartbeat tick tries again');
     await landAll(pool);
   });
   assert.equal(pool.row.remaining_sec, 11700, 'the good save is the one stored');
@@ -168,6 +171,8 @@ test('a hung save, then a payment, then the bound: the payment\'s seconds are st
   assert.equal(pool.held.length, 1, 'the payment\'s save waits behind the hung one');
   const { errors } = await quiet(async () => {
     pool.held.shift().fail('Query read timeout');
+    await settle();
+    t.__test.heartbeatTick(); // the retry
     await landAll(pool);
   });
   assert.ok(errors.some((e) => /save FAILED/.test(e) && /Query read timeout/.test(e)), 'the hang ended loudly');
@@ -177,7 +182,7 @@ test('a hung save, then a payment, then the bound: the payment\'s seconds are st
   assert.equal(pool.row.remaining_sec, s.remainingSec, 'the row has the payment\'s seconds (and the "+1m" the hung save carried)');
 });
 
-test('stop() waits for the save in flight, then writes the final state last', async () => {
+test('stop() waits for the save in flight and the one behind it: the final state is the last written', async () => {
   const pool = heldPool();
   const t = await pausedTimer(pool);
   t.adjust('10m', 1);
@@ -192,10 +197,6 @@ test('stop() waits for the save in flight, then writes the final state last', as
   await stopping;   // … then the final state
   await settle();
   assert.equal(pool.row.remaining_sec, 11700, 'the final state is the last one written');
-  const after = pool.sent;
-  t.adjust('1m', 1); // nothing this process does after stop() reaches the row
-  await settle();
-  assert.equal(pool.sent, after, 'a save after stop() left the process');
 });
 
 test('RESTART: stop in the middle of a burst of twenty payments: the row equals memory, and a new process loads it', async () => {
@@ -248,7 +249,9 @@ test('RETRY: a payment redelivered while its save is queued adds nothing twice',
   assert.ok(bought > 0);
   deliver('evt-1', 10); // the provider redelivers while that save is queued
   const { errors } = await quiet(async () => {
-    first.fail('connection reset'); // and the save in flight fails: the queued one is the retry
+    first.fail('connection reset'); // and the save in flight fails
+    await settle();
+    t.__test.heartbeatTick(); // the retry writes the state as it is
     await landAll(pool);
   });
   assert.equal(errors.length, 1, 'one failure, one line');
@@ -297,9 +300,9 @@ test('a failed save on a paused clock is tried again by the next heartbeat until
 });
 
 // ── Nothing is saved before the start-up load has finished ─────────────────────────────────────
-// index.js starts the OBS scene sync (2 s) and the heartbeat (15 s) beside init(), not after it. A
-// first read that connects but answers slowly used to let either one save the coded defaults (no
-// night) over the row, and the load then read those back: a funded night gone.
+// index.js starts the OBS scene sync, the heartbeat, the edges and the watchdog after init() has
+// resolved. The guard in the save path holds anyway: a first read that answers slowly once let a
+// tick save the coded defaults (no night) over the row, and the load then read those back.
 
 const PAUSE_SCENE = 'Be right back';
 function sceneObs(scene) {
@@ -382,9 +385,7 @@ test('a slow first read: the scene sync and a heartbeat before it save nothing, 
   assert.equal(pool.row.night_active, true);
 });
 
-test('a slow first read on the marathon: the pause scene seen before the load still pauses the loaded clock', async (t) => {
-  // What should stand from before the load: the scene OBS is on (it is still on it). What never
-  // should: the coded default numbers.
+test('the marathon on the pause scene at a restart: the scene sync, wired after the load as index.js does, pauses the loaded clock', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const prevScene = process.env.TIMER_PAUSE_SCENE;
   process.env.TIMER_PAUSE_SCENE = PAUSE_SCENE;
@@ -395,20 +396,18 @@ test('a slow first read on the marathon: the pause scene seen before the load st
   });
   const t1 = createTimer({ broadcast: () => {}, obs: sceneObs(PAUSE_SCENE), pool });
   const loading = quiet(() => t1.init());
+  pool.answerRead();
+  await loading;
   t1.wireScenePause();
   t.mock.timers.tick(2000);
   await settle(); await settle();
-  assert.equal(pool.sent, 0, 'a save left before the load');
-  pool.answerRead();
-  await loading;
   await t1.__test.saved();
   const s = t1.snapshot();
-  assert.equal(s.remainingSec, 5000, 'the loaded clock is the row\'s, not the coded default');
+  assert.ok(Math.abs(s.remainingSec - 5000) <= 1, 'the loaded clock is the row\'s, not the coded default');
   assert.equal(s.running, false, 'OBS sits on the pause scene: the loaded marathon must be paused');
   assert.equal(t1.pauseOwner(), 'scene');
   assert.equal(pool.row.running, false);
   assert.equal(pool.row.paused_by, 'scene');
-  assert.equal(pool.row.remaining_sec, 5000);
 });
 
 test('a slow first read: a timer edge ticked before the load does not count the coded defaults as a clock seen above zero', async () => {
@@ -435,19 +434,19 @@ test('a slow first read: a timer edge ticked before the load does not count the 
 // ── The clock cannot be left not saving, and a slow load leaves a trace ────────────────────────
 // (task 117 re-review, lows 1 and 2)
 
-test('a throw after the row is applied leaves the clock saving: a payment reaches the row, and stop() writes', async () => {
+test('a throw after the row is applied leaves the clock saving: a payment reaches the row', async () => {
   // Nothing known throws between the read and the end of init(); if anything ever did, the clock in
   // memory IS the row by then, and it must keep saving: payments are still taken after a failed
-  // init() (index.js opens the port either way), so a clock that stopped saving would keep them
-  // only in memory, not even written at stop. The throw is injected in the output hold, which a
-  // running night loaded after a minute down takes after the row is applied: a hold length that is
-  // not a number makes it throw.
+  // init() (index.js opens the port either way). The throw is injected in the load's own frame (the
+  // support bar's total, read once).
   const pool = heldPool();
   pool.holding = false;
   const downAt = new Date(Date.now() - 60_000);
   Object.assign(pool.row, FUNDED_NIGHT, { running: true, paused_by: null, running_since: downAt, updated_at: downAt });
-  const t1 = createTimer({ broadcast: () => {}, obs: null, pool, notify: () => {} });
-  const { value: threw } = await quiet(() => t1.init({ outputHoldMs: Symbol('not a number') }).then(() => null, (e) => e));
+  let calls = 0;
+  const getBarTotal = () => { calls += 1; if (calls === 1) throw new TypeError('the bar is not ready'); return 0; };
+  const t1 = createTimer({ broadcast: () => {}, obs: null, pool, notify: () => {}, getBarTotal });
+  const { value: threw } = await quiet(() => t1.init().then(() => null, (e) => e));
   assert.ok(threw instanceof TypeError, `premise: init() threw after the row was applied (${threw})`);
   assert.equal(t1.snapshot().night.active, true, 'premise: memory is the row');
   const before = pool.sent;
@@ -458,9 +457,7 @@ test('a throw after the row is applied leaves the clock saving: a payment reache
   assert.equal(pool.sent, before + 1, 'the payment was taken into memory and never saved');
   assert.ok(Math.abs(pool.row.remaining_sec - t1.snapshot().remainingSec) <= 1,
     `the row holds the payment (row ${pool.row.remaining_sec}, memory ${t1.snapshot().remainingSec})`);
-  assert.ok(pool.row.remaining_sec > 1800, 'premise: the payment added time');
-  await quiet(() => t1.stop());
-  assert.equal(pool.sent, before + 2, 'stop() did not write the final state');
+  assert.ok(pool.row.remaining_sec > 1800 - 60, 'premise: the payment added time');
 });
 
 test('a first read slower than 10 s logs one warning; a fast one logs none', async (t) => {

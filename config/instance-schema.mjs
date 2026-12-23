@@ -36,6 +36,7 @@
 //     setting anyone should edit by hand. Their defaults are neutral (null / [] / off).
 
 import { MODULES } from './modules.mjs';
+import { CAPTION_LANGUAGES } from './caption-languages.mjs';
 
 /** @typedef {'string'|'list'|'origin'|'wsOrigin'|'url'|'serverName'|'matrixId'|'localpart'|'localpartTemplate'|'enum'|'secret'|'bool'|'number'|'aiRoute'|'aiTasks'|'aiConnections'|'memoryState'|'setupState'|'backupRepository'} InstanceKind */
 /** @typedef {'web'|'stream-api'|'stream-ingest'} InstancePackage */
@@ -64,6 +65,8 @@ import { MODULES } from './modules.mjs';
  * @property {number} [max]
  * @property {number} [maxLength]   string kind
  * @property {boolean} [productDefault] a non-empty default that is the PRODUCT's own (never an install's)
+ * @property {boolean} [json]       string kind: JSON text an Admin Panel card of its own writes; like the
+ *                                  structured AI kinds it has no env name (JSON is not an env setting)
  * @property {boolean} [legacyOn]   a module switch whose part was always on before it had one (config/modules.mjs)
  * @property {boolean} [settable]   install tier: a display value `sudo blackbranch set` changes (install/blackbranch
  *                                  SETTABLE_KEYS; install/bundle.test.mjs holds the two equal)
@@ -167,6 +170,9 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['UPDATES_QUIET_HOUR'], packages: ['web'],
     label: 'Quiet hour',
     description: 'The hour of the day (0–23, in the site\'s time zone) when backups and security updates run, outside streams. Unset = 4.' },
+  { key: 'ops.notifyEnabled', kind: 'bool', default: true, productDefault: true, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['OPS_NOTIFY_ENABLED'], packages: ['stream-api', 'stream-ingest'],
+    label: 'Send alerts to your phone', description: 'Off = nothing is pushed to the alert topics below, the server\'s own alerts included; the topics are kept.' },
   { key: 'bugReports.enabled', kind: 'bool', default: false, scope: 'server', module: 'core', secret: false,
     reload: 'live', tier: 'instance', env: ['BUG_REPORTS_ENABLED'], packages: ['web'],
     label: 'Send bug reports',
@@ -412,6 +418,10 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['STREAMER_DISPLAY_NAME'], packages: ['web'],
     label: 'Streamer display name',
     description: 'The streamer\'s name as shown above the player and in the stream title fallback.' },
+  { key: 'streamer.picture', kind: 'string', default: null, scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['STREAMER_AVATAR_URL'], packages: ['web'],
+    label: 'Streamer picture',
+    description: 'The picture beside the title on the watch page: a path on this site (/site-files/me.png) or an https address. Unset = the YouTube channel\'s picture, else the streamer account\'s own.' },
   { key: 'streamer.matrixId', kind: 'matrixId', default: null, scope: 'public', module: 'core', secret: false,
     reload: 'live', tier: 'instance', env: ['STREAMER_MATRIX_ID', 'BROADCASTER_MATRIX_ID'], packages: ['web'],
     label: 'Streamer account',
@@ -454,6 +464,19 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['KICK_USER_ID'], packages: ['web'],
     label: 'Kick user id',
     description: 'The channel\'s numeric Kick id. Kick moderation refuses without it.' },
+  { key: 'platform.peertube.url', kind: 'origin', default: null, scope: 'public', module: 'peertube', secret: false,
+    reload: 'live', tier: 'instance', env: ['PEERTUBE_URL'], packages: ['stream-api', 'web'],
+    label: 'PeerTube address',
+    description: 'Your PeerTube\'s address (https://…). Past streams are read from it and played from it.' },
+  { key: 'platform.peertube.channel', kind: 'string', maxLength: 255, default: null, scope: 'public', module: 'peertube', secret: false,
+    reload: 'live', tier: 'instance', env: ['PEERTUBE_CHANNEL'], packages: ['stream-api', 'web'],
+    label: 'PeerTube channel',
+    description: 'The channel your streams are recorded in, by its handle (the name in its address, …/c/<name>).' },
+  // stream-api peertube.js: each placed recording's embed privacy set to an allowlist of the site's
+  // own host, and set back by the recheck. Off: no embed-privacy call; nothing already set is undone.
+  { key: 'platform.peertube.restrictEmbeds', kind: 'bool', default: true, productDefault: true, scope: 'server', module: 'peertube', secret: false,
+    reload: 'live', tier: 'instance', env: ['PEERTUBE_RESTRICT_EMBEDS'], packages: ['stream-api'],
+    label: 'Recordings play only on this site', description: 'Off: recordings are left as embeddable as PeerTube has them.' },
   { key: 'platform.streamplace.did', kind: 'string', default: null, scope: 'public', module: 'core', secret: false,
     reload: 'live', tier: 'instance', env: ['STREAMPLACE_STREAMER_DID'], packages: ['web', 'stream-ingest'], test: 'streamplace',
     label: 'Streamplace account',
@@ -470,6 +493,25 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'instance', env: ['PLAYER_EMBEDS_OFF'], packages: ['web'],
     label: 'Player sources switched off',
     description: 'The live sources the watch page does not offer: native (the site\'s own player), streamplace, youtube, twitch, kick. Empty = all of them. Switched in the Stream tab; switching every one off is ignored.' },
+  { key: 'player.fallbackTitle', kind: 'string', maxLength: 200, default: null, scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['STREAM_TITLE'], packages: ['web'],
+    label: 'Title when no platform gives one',
+    description: 'The watch page\'s title while live, when no platform reports a title. Unset = no title.' },
+  // The composers' emote picker's Gif tab searches ONE GIF service, GIPHY or KLIPY, straight from the
+  // viewer's browser, so each key is public by design, like Stripe's publishable key; the browser is
+  // handed the chosen service's key with the room's GIF mode (/api/mod/slowmode).
+  { key: 'gifs.provider', kind: 'enum', values: ['giphy', 'klipy'], default: 'giphy', scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['GIF_PROVIDER'], packages: ['web'],
+    label: 'GIF search service',
+    description: 'Which service the emote picker\'s Gif tab searches: giphy or klipy. Only that service\'s key opens the tab.' },
+  { key: 'klipy.apiKey', kind: 'string', maxLength: 200, default: null, scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['KLIPY_API_KEY'], packages: ['web'],
+    label: 'KLIPY app key',
+    description: 'The key the emote picker\'s Gif tab searches KLIPY with, from each viewer\'s browser, when KLIPY is the GIF search service. Public by design. Unset = no Gif tab.' },
+  { key: 'giphy.apiKey', kind: 'string', maxLength: 200, default: null, scope: 'public', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['GIPHY_API_KEY'], packages: ['web'],
+    label: 'GIPHY API key',
+    description: 'The key the emote picker\'s Gif tab searches GIPHY with, from each viewer\'s browser, when GIPHY is the GIF search service. Public by design. Unset = no Gif tab.' },
 
   // ── Payments ─────────────────────────────────────────────────────────────────────────────
   // The publishable key is public by design (Stripe.js in the browser needs it), so it is a plain
@@ -486,7 +528,14 @@ export const INSTANCE_KEYS = [
   { key: 'money.subscribeUrl', kind: 'url', default: null, scope: 'public', module: 'core', secret: false,
     reload: 'live', tier: 'instance', env: ['SUBSCRIBE_URL'], packages: ['web'],
     label: 'Outside subscribe link',
-    description: 'Where the Subscribe button goes, used only when neither Stripe nor PayPal sells the Supporter subscription (no Stripe Supporter price and no PayPal plan). For example a Patreon page. Unset then = no Subscribe button.' },
+    description: 'Where the Support window\'s Subscribe link goes, used only when neither Stripe nor PayPal sells the Supporter subscription (no Stripe Supporter price and no PayPal plan). For example a Patreon page. Unset then = no Subscribe link.' },
+  // What a subscription bought elsewhere is worth here (stream-api/economics.js resolveCountsAs
+  // says the shape and every default): each outside level's gross price, the creator's share, and
+  // the site tier it counts as. JSON, written by the Admin Panel's "Counts as" table; no env name.
+  { key: 'money.countsAs', kind: 'string', json: true, maxLength: 8000, default: null, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: [], packages: ['web', 'stream-api'],
+    label: 'Counts as',
+    description: 'Each outside subscription level\'s price and your share, as JSON: Twitch Tier 1, 2, 3 and Prime, a Kick sub, each YouTube membership level by name, and Patreon\'s share. The support bar, the timer and the money records use them. Unset = the platforms\' own prices and shares; a YouTube level not named is credited at the lowest named price, else $4.99.' },
   { key: 'money.supportLine', kind: 'string', maxLength: 400, default: null, scope: 'public', module: 'core', secret: false,
     reload: 'live', tier: 'instance', env: ['DONO_LINKS'], packages: ['stream-ingest'],
     label: '!dono reply',
@@ -557,8 +606,23 @@ export const INSTANCE_KEYS = [
     description: 'How long a message the upvotes pinned stays at the top of chat. A moderator\'s pin stays until it is taken down.' },
   // The streamer's highlight (web/app/lib/chatSpotlight.ts): an admin's click on a chat message
   // shows it to everyone as the message being answered. Read at every click (spotlightSwitch.ts).
+  // Whose OWN name color a platform chat line shows (web/app/lib/chatNameColor.ts): everyone's,
+  // only a line carrying the platform's subscriber or member badge, or nobody's. A name refused
+  // its color is painted by each viewer's "Names with no color" choice. Stream.place has no subs.
+  { key: 'chat.ownNameColor.twitch', kind: 'enum', values: ['everyone', 'subs', 'nobody'], default: 'everyone', productDefault: true,
+    scope: 'public', module: 'core', secret: false, reload: 'live', tier: 'instance', env: ['CHAT_OWN_NAME_COLOR_TWITCH'], packages: ['web'],
+    label: 'Twitch', description: 'Whose own name color a Twitch chat line shows: everyone\'s, a subscriber\'s only, or nobody\'s.' },
+  { key: 'chat.ownNameColor.kick', kind: 'enum', values: ['everyone', 'subs', 'nobody'], default: 'everyone', productDefault: true,
+    scope: 'public', module: 'core', secret: false, reload: 'live', tier: 'instance', env: ['CHAT_OWN_NAME_COLOR_KICK'], packages: ['web'],
+    label: 'Kick', description: 'Whose own name color a Kick chat line shows: everyone\'s, a subscriber\'s only, or nobody\'s.' },
+  { key: 'chat.ownNameColor.youtube', kind: 'enum', values: ['everyone', 'subs', 'nobody'], default: 'everyone', productDefault: true,
+    scope: 'public', module: 'core', secret: false, reload: 'live', tier: 'instance', env: ['CHAT_OWN_NAME_COLOR_YOUTUBE'], packages: ['web'],
+    label: 'YouTube', description: 'Whose own name color a YouTube chat line shows: everyone\'s, a member\'s only, or nobody\'s.' },
+  { key: 'chat.ownNameColor.streamplace', kind: 'enum', values: ['everyone', 'nobody'], default: 'everyone', productDefault: true,
+    scope: 'public', module: 'core', secret: false, reload: 'live', tier: 'instance', env: ['CHAT_OWN_NAME_COLOR_STREAMPLACE'], packages: ['web'],
+    label: 'Streamplace', description: 'Whose own name color a Streamplace chat line shows: everyone\'s or nobody\'s.' },
   { key: 'chat.spotlight.off', kind: 'bool', default: false, scope: 'server', module: 'core', secret: false,
-    reload: 'live', tier: 'instance', env: ['CHAT_SPOTLIGHT_OFF'], packages: ['web'],
+    reload: 'live', tier: 'instance', env: ['CHAT_SPOTLIGHT_OFF'], packages: ['web', 'stream-api'],
     label: 'Turn off the streamer highlight',
     description: 'On = clicking a chat message no longer highlights it for everyone, and a highlight showing now is taken down.' },
   // The economy: instance tier, live. Defaults are the product's own numbers.
@@ -684,14 +748,70 @@ export const INSTANCE_KEYS = [
     ...(m.legacyOn ? { legacyOn: true } : {}),
     label: m.label, description: m.description,
   })),
+  // Subtitle translation's spending cap (stream-api captions.js): the cost of each call is its own
+  // token counts times these prices, summed since the stream started. No price defaults: a cap
+  // counted at another model's prices would be wrong, so translation waits until both are set.
+  // A chat message the streamer reads aloud is recognised (stream-api captions.js, read-aloud.js):
+  // the highlight as his click makes it, and quotation marks in the live subtitles.
+  { key: 'captions.readAloud', kind: 'bool', default: true, productDefault: true, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_READ_ALOUD'], packages: ['stream-api'],
+    label: 'Recognize chat messages read aloud', description: 'Off: nothing is recognized.' },
+  // The subtitles' languages, from ONE menu (config/caption-languages.mjs): what the streamer speaks
+  // (the transcript's language; the reading text is made only for English), and what the subtitles
+  // are translated into, live and after the stream (in the menu's order; never the spoken one).
+  { key: 'captions.spokenLanguage', kind: 'enum', values: [...CAPTION_LANGUAGES.CODES], default: CAPTION_LANGUAGES.DEFAULT_SPOKEN, productDefault: true,
+    scope: 'server', module: 'captions', secret: false, reload: 'live', tier: 'instance', env: ['CAPTIONS_SPOKEN_LANGUAGE'], packages: ['stream-api', 'web'],
+    label: 'Spoken language', description: 'The language the streamer speaks: the subtitles as spoken, and the language translations are made from.' },
+  { key: 'captions.translateLanguages', kind: 'list', values: [...CAPTION_LANGUAGES.CODES], default: [...CAPTION_LANGUAGES.DEFAULT_TARGETS], productDefault: true,
+    scope: 'server', module: 'captions', secret: false, reload: 'live', tier: 'instance', env: ['CAPTIONS_TRANSLATE_LANGUAGES'], packages: ['stream-api', 'web'],
+    label: 'Translation languages', description: 'The languages the subtitles are translated into, live and after the stream. The spoken language is never one of them.' },
+  { key: 'captions.translateCapUsd', kind: 'number', min: 0, max: 1000, default: 1, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_TRANSLATE_CAP_USD'], packages: ['stream-api'],
+    label: 'Translation cap per stream ($)', description: 'Subtitle translation stops for the rest of the stream once its cost reaches this. The original subtitles go on.' },
+  { key: 'captions.translatePriceInPerM', kind: 'number', min: 0, max: 1000, default: null, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_TRANSLATE_PRICE_IN'], packages: ['stream-api'],
+    label: 'Translation input price ($ per million tokens)', description: 'What the translation model charges per million tokens sent to it. Unset = no translation.' },
+  { key: 'captions.translatePriceOutPerM', kind: 'number', min: 0, max: 1000, default: null, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_TRANSLATE_PRICE_OUT'], packages: ['stream-api'],
+    label: 'Translation output price ($ per million tokens)', description: 'What the translation model charges per million tokens it writes. Unset = no translation.' },
+  // The after-stream text (stream-api after-stream-text.js): a stream's kept English transcript made
+  // into a reading text, then translated at the translation prices above. One cap per stream for
+  // both; no reading price, no pass (the transcript is kept and uploaded as it was heard).
+  { key: 'captions.afterCapUsd', kind: 'number', min: 0, max: 1000, default: 2, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_AFTER_CAP_USD'], packages: ['stream-api'],
+    label: 'After-stream text cap per stream ($)', description: 'The reading text and translations of a stream\'s transcript stop once their cost reaches this, keeping what is done.' },
+  { key: 'captions.readingPriceInPerM', kind: 'number', min: 0, max: 1000, default: null, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_READING_PRICE_IN'], packages: ['stream-api'],
+    label: 'Reading text input price ($ per million tokens)', description: 'What the reading text model charges per million tokens sent to it. Unset = no reading text and no after-stream translations.' },
+  { key: 'captions.readingPriceOutPerM', kind: 'number', min: 0, max: 1000, default: null, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_READING_PRICE_OUT'], packages: ['stream-api'],
+    label: 'Reading text output price ($ per million tokens)', description: 'What the reading text model charges per million tokens it writes. Unset = no reading text and no after-stream translations.' },
+  // The after-stream subtitles on the stream's YouTube recording (stream-api recording-subtitles.js,
+  // through web's streamInfoPlatforms.ts writeVideoCaptions): whether they are written there (each
+  // track costs YouTube units), and the name of the track the site writes and finds again as its own.
+  { key: 'captions.youtubeTrack', kind: 'bool', default: true, productDefault: true, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_YOUTUBE_TRACK'], packages: ['stream-api'],
+    label: 'Subtitles on YouTube recordings', description: 'Off: the after-stream subtitles go to PeerTube only, and spend no YouTube units.' },
+  { key: 'captions.youtubeTrackName', kind: 'string', maxLength: 150, default: 'Every speaker', productDefault: true, scope: 'server', module: 'captions', secret: false,
+    reload: 'live', tier: 'instance', env: ['CAPTIONS_YOUTUBE_TRACK_NAME'], packages: ['web'],
+    label: 'YouTube subtitle track name', description: 'The name of the subtitle track the site writes on each YouTube recording; a track of another name is never touched.' },
+  // A past stream's player (web pastStreamTimeline.ts): when two platforms' recordings cover the
+  // stream alike, the one named first here plays. Unknown names are left out; a platform left out
+  // follows in the default order.
+  { key: 'pastStreams.playOrder', kind: 'list', default: ['peertube', 'youtube', 'twitch'], productDefault: true, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['PAST_STREAMS_PLAY_ORDER'], packages: ['web'],
+    label: 'Plays first', description: 'peertube, youtube and twitch, in the order a past stream plays them when their recordings cover it alike.' },
   { key: 'obs.url', kind: 'wsOrigin', default: null, scope: 'server', module: 'obs', secret: false,
     reload: 'restart', tier: 'install', env: ['OBS_WS_URL'], packages: ['stream-api'],
     label: 'OBS WebSocket address', description: 'Where OBS listens (ws://host:4455), for a server on the same network as OBS. Unset = no OBS WebSocket: the rig page browser source is the only path to OBS.' },
   // OBS finds scenes and sources BY NAME, and the names are the streamer's own. No default names
   // one: each unset name switches off just the part it drives, quietly. Read at use time.
-  { key: 'obs.soundSource', kind: 'string', default: null, scope: 'server', module: 'obs', secret: false,
+  { key: 'obs.audioScene', kind: 'string', default: null, scope: 'server', module: 'obs', secret: false,
+    reload: 'live', tier: 'instance', env: ['OBS_AUDIO_SCENE'], packages: ['stream-api'],
+    label: 'Alert sound scene', description: 'The scene that holds the alert sound sources. Unset = Audio.' },
+  { key: 'obs.soundSource', kind: 'list', default: [], scope: 'server', module: 'obs', secret: false,
     reload: 'live', tier: 'instance', env: ['OBS_SOUND_SOURCE'], packages: ['stream-api'],
-    label: 'Alert sound source', description: 'The media source (in the OBS_AUDIO_SCENE scene, "Audio" unless set) replayed for an alert. Unset = alerts play no OBS sound.' },
+    label: 'Alert sound sources', description: 'One or more media sources (in the alert sound scene), separated by commas. Each alert replays one of them, picked at random and never the one that played last. Empty = alerts play no OBS sound.' },
   { key: 'obs.botScene', kind: 'string', default: null, scope: 'server', module: 'obs', secret: false,
     reload: 'live', tier: 'instance', env: ['OBS_BOT_SCENE'], packages: ['stream-api'],
     label: 'Bot avatar scene', description: 'The scene that holds the bot\'s avatar source. Unset (or no avatar source) = the avatar is never shown or hidden.' },
@@ -704,30 +824,41 @@ export const INSTANCE_KEYS = [
   { key: 'timer.pauseScene', kind: 'string', default: null, scope: 'server', module: 'obs', secret: false,
     reload: 'live', tier: 'instance', env: ['TIMER_PAUSE_SCENE'], packages: ['stream-api'],
     label: 'Timer pause scene', description: 'With no night running, the stream timer pauses while OBS shows this scene and plays on any other. A night ignores scenes: it ends at the time it was given. Unset = scene changes never pause or play the timer.' },
+  { key: 'support.reminderMinutes', kind: 'number', integer: true, min: 1, max: 1440, default: 25, productDefault: true, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: ['SUPPORT_REMINDER_MIN'], packages: ['stream-api'],
+    label: 'Support reminder every (minutes)', description: 'How often the support reminder bubble is shown on stream while live.' },
   // The rig page's key is derived from STREAM_API_SECRET and this generation (stream-api/rig.js);
   // "Regenerate" on the OBS page raises it. Never the key itself: nothing stores a usable key.
   // The env name only pins a generation (Regenerate then changes nothing, and says so).
   { key: 'obs.rigKeyVersion', kind: 'number', integer: true, nullable: true, min: 1, max: 1000000000, default: null, scope: 'server', module: 'obs', secret: false,
     reload: 'live', tier: 'instance', env: ['OBS_RIG_KEY_VERSION'], packages: ['stream-api'], surface: 'rig',
     label: 'Rig page key generation', description: 'Raised by "Regenerate" on the OBS page; the rig page key is made from it and the chat service\'s secret.' },
+  { key: 'audio.satelliteUrl', kind: 'url', default: null, scope: 'server', module: 'tts', secret: false,
+    reload: 'live', tier: 'instance', env: ['AUDIO_SATELLITE_URL'], packages: ['stream-api'],
+    label: 'Audio satellite address', description: 'The address (http://host:port) of the audio satellite, the program that plays sounds and speech on another computer. Unset = the rig page, else this machine, plays them.' },
   { key: 'tts.sink', kind: 'string', default: null, scope: 'server', module: 'tts', secret: false,
     reload: 'live', tier: 'instance', env: ['TTS_SINK'], packages: ['stream-api'],
     label: 'Speech output', description: 'The PipeWire sink spoken audio is played into (its monitor can feed OBS and a lip-sync avatar). Unset = the default audio output.' },
-  { key: 'tts.dualVoice', kind: 'bool', default: false, scope: 'server', module: 'tts', secret: false,
-    reload: 'live', tier: 'instance', env: ['TTS_DUAL_VOICE'], packages: ['stream-api'],
-    label: 'Loud voice for shouting', description: 'Speak ALL-CAPS and "!!" sentences with the loud voice (ELEVENLABS_VOICE_LOUD) and the rest with the casual one. Off = one voice for everything.' },
   { key: 'tts.clipsDir', kind: 'string', default: null, scope: 'server', module: 'tts', secret: false,
     reload: 'live', tier: 'instance', env: ['TTS_CLIPS_DIR'], packages: ['stream-api'],
     label: 'Voice clips folder', description: 'The folder of the bot\'s own short sounds (<id>.v0.mp3 …) played on its voice output; a relative path is inside the chat service\'s folder. Unset = no clips.' },
   { key: 'tts.enabled', kind: 'bool', default: false, scope: 'server', module: 'tts', secret: false,
     reload: 'restart', tier: 'instance', env: ['ALERT_TTS_ENABLED'], packages: ['stream-api'],
-    label: 'Speak alerts and paid messages', description: 'Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voices below.' },
+    label: 'Speak alerts and paid messages', description: 'Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voice below.' },
   { key: 'tts.voiceCasual', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
     reload: 'live', tier: 'instance', env: ['ELEVENLABS_VOICE_CASUAL'], packages: ['stream-api'],
     label: 'Voice', description: 'The ElevenLabs voice id everything is spoken with (from the Voices page of your ElevenLabs account).' },
-  { key: 'tts.voiceLoud', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
-    reload: 'live', tier: 'instance', env: ['ELEVENLABS_VOICE_LOUD'], packages: ['stream-api'],
-    label: 'Loud voice', description: 'The ElevenLabs voice id for shouted lines when "Loud voice for shouting" is on. Unset = the main voice.' },
+  // Default null, not a model id: the schema's defaults are neutral words only; tts.js holds what
+  // unset means.
+  { key: 'tts.alertModel', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
+    reload: 'live', tier: 'instance', env: ['ELEVENLABS_MODEL'], packages: ['stream-api'],
+    label: 'Alert voice model', description: 'The ElevenLabs model id alerts and paid messages are spoken with. Unset = eleven_flash_v2_5.' },
+  { key: 'tts.botModel', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
+    reload: 'live', tier: 'instance', env: ['ELEVENLABS_BOT_MODEL'], packages: ['stream-api'],
+    label: 'Bot voice model', description: 'The ElevenLabs model id the bot\'s own lines are spoken with; alerts and paid messages use the alert voice model. Unset = eleven_v4_turbo.' },
+  { key: 'tts.fallbackModel', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'tts', secret: false,
+    reload: 'live', tier: 'instance', env: ['ELEVENLABS_FALLBACK_MODEL'], packages: ['stream-api'],
+    label: 'Fallback voice model', description: 'The ElevenLabs model id a line is tried on once more when its own model refuses it. Unset = eleven_flash_v2_5.' },
 
   // ── Credentials (secret tier) ────────────────────────────────────────────────────────────
   { key: 'backup.s3.accessKeyId', kind: 'secret', default: null, scope: 'server', module: 'core', secret: true,
@@ -758,7 +889,7 @@ export const INSTANCE_KEYS = [
     reload: 'live', tier: 'secret', env: ['ANTHROPIC_API_KEY'], packages: ['stream-api', 'stream-ingest'],
     test: 'anthropic', label: 'Anthropic API key', description: 'The built-in Anthropic connection: every AI task routed to it.' },
   { key: 'openai.apiKey', kind: 'secret', default: null, scope: 'server', module: 'ai', secret: true,
-    reload: 'live', tier: 'secret', env: ['OPENAI_API_KEY'], packages: ['stream-ingest'],
+    reload: 'live', tier: 'secret', env: ['OPENAI_API_KEY'], packages: ['stream-api', 'stream-ingest'],
     test: 'openai', label: 'OpenAI API key', description: 'The built-in OpenAI connection: every AI task routed to it, and memory embeddings.' },
   { key: 'elevenlabs.apiKey', kind: 'secret', default: null, scope: 'server', module: 'tts', secret: true,
     reload: 'live', tier: 'secret', env: ['ELEVENLABS_API_KEY'], packages: ['stream-api'],
@@ -772,6 +903,9 @@ export const INSTANCE_KEYS = [
   { key: 'stripe.supporterPriceId', kind: 'string', maxLength: 64, default: null, scope: 'server', module: 'stripe', secret: false,
     reload: 'live', tier: 'instance', env: ['STRIPE_PRICE_SUPPORTER'], packages: ['web'],
     label: 'Supporter subscription price', description: 'The Stripe Price id (price_…) of the monthly Supporter subscription. Its amount and currency are read from Stripe and shown on the site; gifts charge the same. Unset = card subscriptions and gift subscriptions are not offered (a PayPal plan can still sell the subscription).' },
+  { key: 'billing.tiers', kind: 'string', json: true, maxLength: 8000, default: null, scope: 'server', module: 'core', secret: false,
+    reload: 'live', tier: 'instance', env: [], packages: ['web'],
+    label: 'Tiers', description: 'The subscription tiers, lowest first, as JSON: [{"id":"supporter","name":"Supporter","priceId":null,"badgeId":null,"perks":["badge","chat","polls","rooms","automodSkip"],"hidden":false}]. A tier\'s id never changes. Set it in Admin Panel → Payments → Tiers. Unset = one tier, Supporter, at the Supporter subscription price with every perk.' },
   { key: 'paypal.clientId', kind: 'secret', default: null, scope: 'public', module: 'paypal', secret: true,
     reload: 'live', tier: 'secret', env: ['PAYPAL_CLIENT_ID'], packages: ['web'],
     test: 'paypal', label: 'PayPal client id', description: 'Public by design (the PayPal button needs it); stored with the secret it pairs with.' },
@@ -831,7 +965,7 @@ export const INSTANCE_KEYS = [
     label: 'Patreon creator refresh token', description: 'From the same client\'s page. The site reads your campaign\'s members with it (never writes), and keeps the renewed token itself; paste a new one only if Patreon stops taking it.' },
   { key: 'patreon.tierMap', kind: 'string', maxLength: 4000, default: null, scope: 'server', module: 'patreon', secret: false,
     reload: 'live', tier: 'instance', env: ['PATREON_TIER_MAP'], packages: ['web'],
-    label: 'Patreon perks', description: 'What each Patreon tier gives a linked patron here, as JSON {"<Patreon tier id>":"supporter"}; a tier not named gives nothing. Set it with the tier list above. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them).' },
+    label: 'Patreon perks', description: 'What each Patreon tier gives a linked patron here, as JSON {"<Patreon tier id>":"<site tier id>"}; a tier not named gives nothing. Set it in Payments › Tiers, Counts as. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them).' },
   { key: 'streamlabs.socketToken', kind: 'secret', default: null, scope: 'server', module: 'streamlabs', secret: true,
     reload: 'restart', tier: 'secret', env: ['STREAMLABS_SOCKET_TOKEN'], packages: ['stream-api'],
     label: 'Streamlabs socket token', description: 'The Streamlabs donation feed.' },
@@ -1528,7 +1662,8 @@ export async function runProviderCheck(test, get, fetchImpl) {
       const key = String(get('stripe.secretKey'));
       const mode = /^(sk|rk)_live_/.test(key) ? 'live' : 'test';
       const reads = [['account', '/v1/account'], ['customers', '/v1/customers?limit=1'], ['subscriptions', '/v1/subscriptions?limit=1'],
-        ['invoices', '/v1/invoices?limit=1'], ['payment_intents', '/v1/payment_intents?limit=1'], ['checkout_sessions', '/v1/checkout/sessions?limit=1']];
+        ['invoices', '/v1/invoices?limit=1'], ['payment_intents', '/v1/payment_intents?limit=1'], ['checkout_sessions', '/v1/checkout/sessions?limit=1'],
+        ['refunds', '/v1/refunds?limit=1'], ['disputes', '/v1/disputes?limit=1']];
       const denied = [];
       for (const [name, path] of reads) {
         const res = await fetchImpl(`https://api.stripe.com${path}`, { headers: { authorization: `Bearer ${key}` }, signal: timeout() });
@@ -1676,7 +1811,7 @@ export function normalizeCheckResult(r) {
   const OK = ['accepted', 'connected', 'limited'];
   const BAD = ['rejected', 'http_error', 'not_set', 'timeout', 'request_failed', 'no_token', 'not_connected', 'unreachable', 'no_check', 'unanswered', 'unreadable',
     'not_found', 'mismatch', 'denied', 'disabled', 'missing_events', 'wrong_target', 'bad_format', 'metadata_bad', 'no_portal'];
-  const READS = ['account', 'customers', 'subscriptions', 'invoices', 'payment_intents', 'checkout_sessions', 'billing_portal'];
+  const READS = ['account', 'customers', 'subscriptions', 'invoices', 'payment_intents', 'checkout_sessions', 'refunds', 'disputes', 'billing_portal'];
   if (!r || typeof r !== 'object' || ![...OK, ...BAD].includes(r.code)) return { ok: false, code: 'unreadable' };
   const out = { ok: OK.includes(r.code), code: r.code };
   if (Number.isInteger(r.status) && r.status >= 100 && r.status <= 599) out.status = r.status;

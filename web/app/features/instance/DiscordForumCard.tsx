@@ -12,7 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import type { MirrorView } from "@/app/lib/forumMirror/mirrorAdmin";
 import { SettingRow, StateLabel, boxClass } from "@/app/components/SettingRows";
-import { ago, btn, card, Fold, h2, h3 } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { ago, btn, Fold, h3 } from "./parts";
 
 const URL_ = "/api/admin/community/discord/forum";
 
@@ -86,19 +87,16 @@ export default function DiscordForumCard({ note }: { note: (m: string) => void }
     } finally { setBusy(false); }
   }, [note, load]);
 
-  if (err) return <section className={card} aria-label="Forum"><p className="text-sm text-red-300">Could not load the forum mirror: {err}</p></section>;
-  if (!view) return <section className={card} aria-label="Forum"><p role="status" className="text-sm text-muted">Loading the forum mirror…</p></section>;
+  if (err) return <Card aria-label="Forum"><p className="text-sm text-red-300">Could not load the forum mirror: {err}</p></Card>;
+  if (!view) return <Card aria-label="Forum"><p role="status" className="text-sm text-muted">Loading the forum mirror…</p></Card>;
   const picked = view.channels?.find((c) => c.id === channel) ?? null;
 
   return (
-    <section className={`${card} space-y-2`} aria-label="Forum" data-forum-mirror={view.enabled ? "on" : "off"}>
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className={h2}>5. Forum</h2>
-        <StateLabel tone={view.enabled ? "good" : "plain"}>{view.enabled ? "Mirroring" : "Off"}</StateLabel>
-        {view.pausedAt && <StateLabel tone="warn">Paused {ago(view.pausedAt)}</StateLabel>}
-        {view.bridgeUpdate && <StateLabel tone="warn">Bridge update needed</StateLabel>}
-        <span className="mr-auto" />
-      </div>
+    <Card title="5. Forum" aria-label="Forum" data-forum-mirror={view.enabled ? "on" : "off"} state={<>
+      <StateLabel tone={view.enabled ? "good" : "plain"}>{view.enabled ? "Mirroring" : "Off"}</StateLabel>
+      {view.pausedAt && <StateLabel tone="warn">Paused {ago(view.pausedAt)}</StateLabel>}
+      {view.bridgeUpdate && <StateLabel tone="warn">Bridge update needed</StateLabel>}
+    </>}><div className="space-y-2">
       {!view.available ? (
         <p className="text-xs text-amber-300">Set the bridge&apos;s address and key in the Bridge card first.</p>
       ) : (
@@ -238,6 +236,6 @@ export default function DiscordForumCard({ note }: { note: (m: string) => void }
           )}
         </>
       )}
-    </section>
+    </div></Card>
   );
 }

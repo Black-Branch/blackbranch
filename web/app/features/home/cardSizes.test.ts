@@ -23,9 +23,10 @@ test("the row is a folded card: frame (24 + 2) + a title line (20) = 46; with th
   assert.deepEqual([ROW_PX, GAP_PX, PITCH_PX], [46, 12, 58]);
 });
 
-test("Active threads: whole lines at its smallest, its default and 12 rows — title on and off, details on and off", () => {
+test("Active threads: whole lines at its smallest, its default and 12 rows — title, details and pictures on and off", () => {
   assert.deepEqual([2, 4, 12].map((r) => at("threads", r)), [1, 4, 15]);
-  assert.deepEqual([2, 4, 12].map((r) => at("threads", r, { d: false })), [2, 6, 24]);
+  assert.deepEqual([2, 4, 12].map((r) => at("threads", r, { d: false })), [1, 4, 15], "a picture (36) holds the line at the details' height");
+  assert.deepEqual([2, 4, 12].map((r) => at("threads", r, { d: false, p: false })), [2, 6, 24]);
   assert.deepEqual([2, 4, 12].map((r) => at("threads", r, { t: false })), [2, 4, 15]);
   assert.equal(linesFor(card(productLayout(), "threads"), IN, 2), 4, "no height chosen: its 4 lines");
 });
@@ -194,8 +195,8 @@ test("F5: the own card's rows fit at the smallest, the default and the largest p
       const sus = at(su, s) + (shape.status ? Math.max(16 * s, 64 / 3) : 0);
       const mid = wide ? Math.max(at(st, s), sus) : at(st, s) + sus;
       const acc = shape.account === "open" ? at(ME_PARTS.half, s) + (8 + extra) * at(ME_PARTS.row, s) : at(ME_PARTS.half, s);
-      const content = at(ME_PARTS.head, s) + at(ME_PARTS.bio, s) + mid + acc + at(ME_PARTS.foot, s);
-      const cell = n * (ROW_FIXED + ROW_TEXT * s + 12) - 12;
+      const content: number = at(ME_PARTS.head, s) + at(ME_PARTS.bio, s) + mid + acc + at(ME_PARTS.foot, s);
+      const cell: number = n * (ROW_FIXED + ROW_TEXT * s + 12) - 12;
       assert.ok(cell - content >= ME_SLACK, `${JSON.stringify(shape)} wide=${wide} extra=${extra} at ${s * 100} %: ${Math.round(cell - content)} px of slack (≥ ${ME_SLACK})`);
     }
   }

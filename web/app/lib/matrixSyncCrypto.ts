@@ -1,104 +1,83 @@
-// What each /sync asks of the encryption engine, cut to what actually changed.
+// Three corrections to what the SDK's encryption engine does on its own:
+//  - `refusedKeyUploadFetch` (the client's fetch): a key upload the server refuses with 400 for its
+//    one-time keys is marked done instead of re-sent after every sync.
+//  - `markTrackedDevicesStale`: the device-list refresh the client calls once per start.
+//  - `holdIdleSyncs`: a sync that carries nothing for the engine is not handed to it.
 //
-// Every call into the engine's `receiveSyncChanges` commits a store transaction, and the commit
-// copies the Account through a pickle round trip that recomputes the public half of EVERY one-time
-// key the device holds (one curve25519 base-point multiplication per key). A device holding a few
-// thousand keys pays that on every /sync — seconds per sync where WebAssembly runs interpreted
-// (GrapheneOS / Vanadium). The SDK makes the call up to three times per sync: the to-device
-// messages, the device-list changes, and the key counts (sent by the server on every sync).
+// (Until matrix-js-sdk 45 a "sync door" here also wrapped RustCrypto's private receiveSyncChanges:
+// the SDK handed each sync's to-device messages to the engine without the key count, which the
+// engine read as "the server holds none", and every such sync uploaded 50 more keys. Since 42.4 the
+// SDK passes each sync to the engine in ONE call with its count, and the door is gone; measured on
+// the throwaway pair, 2026-12-10: no upload after 20 to-device messages or 25 idle syncs.)
 //
-// Two rules, applied at RustCrypto's own `receiveSyncChanges` (the one door those three use):
-//  1. A call that carries no key count (to-device or device-list only) is given a count that asks
-//     for nothing: the last counts the server reported, with the one-time-key count raised to at
-//     least the engine's target. The crypto engine in use (18.5.0) reads a MISSING count as "the
-//     server holds none", so every sync that carried a to-device message would generate and upload
-//     50 more keys — a pile-up that grows the device's key set without bound.
-//     The last REPORTED count is not enough on its own: the engine also learns the count from its
-//     own upload's answer, which this door never sees. A device whose sync said "0" uploads 50; if
-//     the next sync brings a to-device message, replaying that "0" makes it upload 50 more.
-//     The real count still decides: it arrives later in the same sync (the SDK always processes key
-//     counts last), and a count below the target, the only kind that makes keys, always differs
-//     from the stand-in, so it is never skipped.
-//  2. A key-count-only call identical to the last one given to the engine is skipped: the engine
-//     would store the same numbers and decide the same thing. One still goes through every
-//     REFRESH_MS, so time-based upkeep (fallback-key expiry) keeps running.
-//
-// A third rule lives in `refusedKeyUploadFetch` below (the client's fetch): a one-time-key upload
-// the server refuses for holding too many already. `markTrackedDevicesStale` is the device-list
-// door the client calls once per start.
-//
-// Type-only: nothing here imports the SDK, so the shape is checked against node_modules by
-// matrixSyncCrypto.test.ts, which fails when an SDK or engine upgrade changes it.
+// Type-only: nothing here imports the SDK, so the shapes are checked against node_modules by
+// matrixSyncCrypto.test.ts, which fails when an SDK or engine upgrade changes them.
 
-/** What the SDK's RustCrypto passes to its `receiveSyncChanges`. */
+/** What the SDK's sync loop hands the engine once per sync (RustCrypto.processSyncChanges). */
 export type SyncChanges = {
-  events?: unknown[];
-  oneTimeKeysCounts?: Map<string, number>;
-  unusedFallbackKeys?: Set<string>;
-  devices?: unknown;
+  toDeviceEvents?: unknown[];
+  deviceLists?: { changed?: string[]; left?: string[] };
+  oneTimeKeysCounts?: Record<string, number>;
+  unusedFallbackKeys?: string[];
+  useMsc4186?: boolean;
 };
+type SyncDoor = { processSyncChanges?: (changes: SyncChanges) => Promise<unknown[]> };
 
-type CryptoDoor = { receiveSyncChanges?: (changes: SyncChanges) => Promise<unknown[]> };
+/** The one-time keys the engine keeps on the server: below this count it makes and uploads more
+ *  (matrix-sdk-crypto generate_one_time_keys_if_needed; pinned by a real engine in the test).
+ *  @test-only exported so matrixSyncCrypto.test.ts holds a real engine to this number. */
+export const ENGINE_KEEPS_OTKS = 50;
 
-type SyncDoorState = {
-  /** The counts last given to the engine (real or stood in). */
-  counts: Map<string, number> | null;
-  /** The unused-fallback-key list last given to the engine, as a sorted key. */
-  fallback: string | null;
-  /** When the engine last received key counts. */
-  at: number;
-};
+/** The longest an idle client goes without handing the engine a sync. The engine's time-based work
+ *  on that call is the fallback key's rotation (a week old) and the verification clean-up: a
+ *  request expires after 10 minutes, an emoji comparison after 60 s without a message or 5 minutes
+ *  in all, and the engine notices (cancels it, tells the page) only on this call. Five minutes keeps
+ *  the expiry of an abandoned request at most half its own length late and the rotation on time;
+ *  every live step of a verification is a to-device message, which always passes.
+ *  @test-only exported so matrixSyncCrypto.test.ts can move its clock past it. */
+export const IDLE_PASS_MS = 5 * 60_000;
 
 const OTK = "signed_curve25519";
-/** At or above the engine's one-time-key target (50), so a stood-in count never generates keys. */
-const NOTHING_NEEDED = 50;
-export const REFRESH_MS = 10 * 60_000;
-
-const freshSyncDoorState = (): SyncDoorState => ({ counts: null, fallback: null, at: -Infinity });
-
-const fallbackKey = (s: Set<string>) => [...s].sort().join(",");
-const sameCounts = (a: Map<string, number>, b: Map<string, number> | null) =>
-  !!b && a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 
 /**
- * The call to forward, or null to skip it. Updates `state` for a forwarded call.
- * Pure apart from `state`: the rules above, in one place.
+ * Hand the engine only the syncs that carry something for it. Since matrix-js-sdk 45.2 the sync
+ * loop calls the crypto backend's processSyncChanges once per sync, and the engine then rewrites
+ * its whole account record in its store (`core.put`), even for a sync with nothing in it: on a
+ * device whose record holds thousands of unused one-time keys that is 0.3 to 2 s on a phone, four
+ * times a minute (vault systems/matrix-crypto.md). Wrapped on the backend instance (the sync loop
+ * calls it there: client.js `cryptoCallbacks: this.cryptoBackend`), the call passes through when
+ * it is this client's first; it carries to-device messages or device-list changes; the key count
+ * is missing (sync v2: the engine reads that as none), below what the engine keeps, or not the last
+ * one passed (a count at or above the engine's 50 with nothing else changes nothing in it); the
+ * unused fallback key types differ from the last passed; or IDLE_PASS_MS has gone by. Otherwise it
+ * returns [] — the SDK's "nothing received" — and the engine is not called. onSyncCompleted and the
+ * outgoing requests are untouched. Returns false when the backend lacks the method.
  */
-function planSyncChanges(state: SyncDoorState, changes: SyncChanges, now: number): SyncChanges | null {
-  const given = changes.oneTimeKeysCounts;
-  const counts = new Map(state.counts ?? [[OTK, NOTHING_NEEDED]]);
-  for (const [k, v] of given ?? []) counts.set(k, v);
-  if (!given?.has(OTK)) counts.set(OTK, Math.max(counts.get(OTK) ?? 0, NOTHING_NEEDED));
-  const keyCountsOnly = !changes.events?.length && changes.devices === undefined;
-  const fallback = changes.unusedFallbackKeys ? fallbackKey(changes.unusedFallbackKeys) : null;
-  if (keyCountsOnly && given?.has(OTK) && sameCounts(counts, state.counts)
-      && (fallback === null || fallback === state.fallback) && now - state.at < REFRESH_MS) {
-    return null;
-  }
-  state.counts = counts;
-  if (fallback !== null) state.fallback = fallback;
-  state.at = now;
-  return { ...changes, oneTimeKeysCounts: counts };
-}
-
-/**
- * Put the rules in front of the client's crypto backend (RustCrypto). Call once, right after
- * `initRustCrypto` and before the first sync. Returns false (and changes nothing) when the backend
- * no longer has the method — matrixSyncCrypto.test.ts fails first in that case.
- */
-export function installSyncCryptoDoor(crypto: unknown, now: () => number = Date.now): boolean {
-  const door = crypto as CryptoDoor | null;
-  const original = door?.receiveSyncChanges;
-  if (!door || typeof original !== "function") return false;
-  const state = freshSyncDoorState();
-  door.receiveSyncChanges = function (this: unknown, changes: SyncChanges) {
-    const next = planSyncChanges(state, changes ?? {}, now());
-    return next ? original.call(this, next) : Promise.resolve([]);
+export function holdIdleSyncs(crypto: unknown, now: () => number = () => Date.now()): boolean {
+  const door = crypto as SyncDoor | null;
+  if (!door || typeof door.processSyncChanges !== "function") return false;
+  const pass = door.processSyncChanges.bind(door);
+  let last: { counts: string; fallback: string; at: number } | null = null;
+  door.processSyncChanges = async (changes: SyncChanges) => {
+    const count = changes.oneTimeKeysCounts?.[OTK];
+    const counts = JSON.stringify(Object.entries(changes.oneTimeKeysCounts ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+    const fallback = changes.unusedFallbackKeys === undefined ? "absent" : JSON.stringify([...changes.unusedFallbackKeys].sort());
+    const idle = last !== null
+      && !changes.toDeviceEvents?.length
+      && !changes.deviceLists?.changed?.length && !changes.deviceLists?.left?.length
+      && typeof count === "number" && count >= ENGINE_KEEPS_OTKS
+      && counts === last.counts && fallback === last.fallback
+      && now() - last.at < IDLE_PASS_MS;
+    if (idle) return [];
+    last = null; // a call that throws is not a call the engine took: the next one passes
+    const received = await pass(changes);
+    last = { counts, fallback, at: now() };
+    return received;
   };
   return true;
 }
 
-type DeviceListDoor = { markAllTrackedUsersAsDirty?: () => Promise<void> };
+type DeviceListDoor ={ markAllTrackedUsersAsDirty?: () => Promise<void> };
 
 /**
  * Ask the server again for the devices of everyone the engine tracks. Call once per client start,
@@ -120,14 +99,18 @@ export async function markTrackedDevicesStale(crypto: unknown): Promise<boolean>
 const KEYS_UPLOAD = /\/_matrix\/client\/(?:v3|r0)\/keys\/upload(?:\?|$)/;
 
 /**
- * `fetch` for createClient. The homeserver caps how many one-time keys a device may hold
- * (Synapse 1.162: 500) and answers a batch that would pass the cap with 400 M_TOO_LARGE. The
- * engine keeps a refused batch unpublished and re-signs and re-sends it after EVERY sync, for as
- * long as the device has keys on the server — which, at the cap, is indefinitely. A refusal of a
- * batch that carries ONLY one-time keys (the engine sends an empty `fallback_keys` beside them) is answered instead with the server's own current counts
- * (an empty upload returns them), so the engine marks the batch done and stops: the server already
- * holds plenty of this device's keys, and the refused 50 are simply never handed out. Anything
- * else — device keys, a fallback key, another error — passes through untouched.
+ * `fetch` for createClient. The engine keeps a refused key batch unpublished and re-sends the
+ * identical signed batch after EVERY sync, for as long as the device has keys on the server. A 400
+ * on a batch with one-time keys is the server's final word on that body: it holds too many already
+ * (Synapse caps a device at 500, M_TOO_LARGE), or a forked store offers key ids the server already
+ * holds with other keys ("One time key … already exists"); re-sending can never change the answer.
+ * Synapse refuses the batch at its one-time keys and stores nothing after them, so a fallback key
+ * sent beside them (the engine replaces its fallback key once it is a week old) never arrives.
+ * So the same body WITHOUT its one-time keys is sent once more and its answer handed back: the
+ * device keys and fallback key in it are stored for real, the counts are the server's own, and the
+ * engine marks the batch done (matrix-sdk-crypto's receive_keys_upload_response: shared, every key
+ * in it published) and moves on; the refused one-time keys are simply never handed out. Refused
+ * again, or any other status or body, the original answer stands.
  */
 export function refusedKeyUploadFetch(base: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
   return async (input, init) => {
@@ -137,13 +120,12 @@ export function refusedKeyUploadFetch(base: typeof fetch = (...a) => globalThis.
     if (!KEYS_UPLOAD.test(url) || typeof init?.body !== "string") return res;
     let sent: Record<string, unknown>;
     try { sent = JSON.parse(init.body) as Record<string, unknown>; } catch { return res; }
-    const carries = (v: unknown) => v !== null && typeof v === "object" && Object.keys(v).length > 0;
-    if (!carries(sent.one_time_keys) || Object.entries(sent).some(([k, v]) => k !== "one_time_keys" && carries(v))) return res;
-    const err = await res.clone().json().catch(() => null) as { errcode?: string } | null;
-    if (err?.errcode !== "M_TOO_LARGE") return res;
-    const counts = await base(input, { ...init, body: "{}" }).catch(() => null);
+    if (sent === null || typeof sent !== "object") return res;
+    const { one_time_keys: refused, ...rest } = sent;
+    if (refused === null || typeof refused !== "object" || Object.keys(refused).length === 0) return res;
+    const counts = await base(input, { ...init, body: JSON.stringify(rest) }).catch(() => null);
     if (!counts?.ok) return res;
-    console.warn("[Matrix] the server refused 50 more one-time keys (it holds its limit); marking the batch done");
+    console.warn("[Matrix] the server refused a one-time-key batch (400); the rest of it sent alone, the batch marked done");
     return counts;
   };
 }

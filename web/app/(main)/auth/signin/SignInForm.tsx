@@ -32,6 +32,39 @@ const SIGNUP_REFUSED: Record<Extract<SignupDecision, { allowed: false }>["reason
   unavailable: "Sign-in is unavailable right now — try again in a few minutes.",
 };
 const isSignupRefusal = (code: string): code is keyof typeof SIGNUP_REFUSED => Object.hasOwn(SIGNUP_REFUSED, code);
+// Every other refusal either callback sends (mas-callback, matrix-callback, federatedSignIn.ts),
+// under the main button like the two above; a code not named here still says the sign-in stopped.
+const AGAIN = "Sign-in didn't finish — try again.";
+const SERVER_STOPPED = "The account server didn't finish the sign-in — try again.";
+const UNVERIFIED = "That server's sign-in couldn't be verified.";
+const SIGNIN_REFUSED: Record<string, string> = {
+  cancelled: "Sign-in was canceled.",
+  session_expired: "Sign-in took too long — try again.",
+  signin_unavailable: SIGNUP_REFUSED.unavailable,
+  rate_limited: "Too many tries — wait a minute.",
+  device_mismatch: "The account server signed in another device — try again.",
+  token_exchange_failed: SERVER_STOPPED,
+  whoami_failed: SERVER_STOPPED,
+  homeserver_mismatch: UNVERIFIED,
+  issuer_mismatch: UNVERIFIED,
+  invalid_mxid: "That account's address isn't valid.",
+};
+// What matrix-discover and matrix-initiate answer about the outside server (4xx, so the body
+// reaches the page through the proxy).
+const FEDERATED_ERRORS: Record<string, string> = {
+  federated_signin_disabled: SERVER_NOT_ENABLED,
+  [OWN_SERVER_SIGN_IN]: OWN_SERVER_LINE,
+  no_oidc: "That server doesn't support OIDC login yet.",
+  well_known_unreachable: "Couldn't reach that Matrix server.",
+  well_known_failed: "That server's .well-known returned an error.",
+  no_homeserver_url: "No homeserver published.",
+  oidc_discovery_unreachable: "Couldn't reach that server's OIDC provider.",
+  oidc_discovery_failed: "Server sign-in unavailable.",
+  oidc_invalid: "Unsupported sign-in setup.",
+  no_registration_endpoint: "That server doesn't support dynamic client registration.",
+  registration_failed: "Server refused registration.",
+  rate_limited: "Too many tries.",
+};
 
 // Theme tokens (bg-strong/text-on-accent), not bg-white/text-black, so the primary button follows the
 // active theme. Sign in and Create account share it: two equal ways in.
@@ -54,8 +87,14 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
       Promise.resolve().then(() => setSigninError(refused));
       return;
     }
-    const msg = code ? CALLBACK_ERRORS[code] : undefined;
-    if (msg) Promise.resolve().then(() => setFederatedError(msg));
+    if (!code) return;
+    const msg = Object.hasOwn(CALLBACK_ERRORS, code) ? CALLBACK_ERRORS[code] : undefined;
+    if (msg) {
+      Promise.resolve().then(() => setFederatedError(msg));
+      return;
+    }
+    const refused = Object.hasOwn(SIGNIN_REFUSED, code) ? SIGNIN_REFUSED[code]! : AGAIN;
+    Promise.resolve().then(() => setSigninError(refused));
   }, []);
 
   // `create`: open the account server on its register screen (signInPrompt.ts) — the same
@@ -105,20 +144,12 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
       const discovered = await discoverRes.json();
 
       if (!discoverRes.ok) {
-        const msgs: Record<string, string> = {
-          federated_signin_disabled: SERVER_NOT_ENABLED,
-          [OWN_SERVER_SIGN_IN]: OWN_SERVER_LINE,
-          no_oidc: "That server doesn't support OIDC login yet.",
-          well_known_unreachable: "Couldn't reach that Matrix server.",
-          well_known_failed: "That server's .well-known returned an error.",
-          oidc_discovery_unreachable: "Couldn't reach that server's OIDC provider.",
-        };
-        setFederatedError(msgs[discovered.error] ?? "Discovery failed. Try again.");
+        setFederatedError(FEDERATED_ERRORS[discovered.error] ?? "Discovery failed. Try again.");
         return;
       }
 
       if (!discovered.registrationEndpoint) {
-        setFederatedError("That server doesn't support dynamic client registration.");
+        setFederatedError(FEDERATED_ERRORS.no_registration_endpoint ?? null);
         return;
       }
 
@@ -146,11 +177,7 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
       const initiated = await initiateRes.json();
 
       if (!initiateRes.ok) {
-        setFederatedError(
-          initiated?.error === "federated_signin_disabled" ? SERVER_NOT_ENABLED
-            : initiated?.error === OWN_SERVER_SIGN_IN ? OWN_SERVER_LINE
-              : "Failed to start login with that server. Try again.",
-        );
+        setFederatedError(FEDERATED_ERRORS[initiated?.error] ?? "Failed to start login with that server. Try again.");
         return;
       }
 
@@ -195,8 +222,9 @@ export default function SignInForm({ options }: { options: SignInOptions }) {
             </button>
           )}
           {signinError && <p className="text-xs text-red-400">{signinError}</p>}
-          {/* Nothing known about new accounts: nothing promised either way. */}
-          {line !== null && <p className="text-xs text-muted text-center" data-signup-line={options.signup}>{line}</p>}
+          {/* Nothing known about new accounts: nothing promised either way. The red sentence
+              already saying the same words (sign-up paused): said once. */}
+          {line !== null && line !== signinError && <p className="text-xs text-muted text-center" data-signup-line={options.signup}>{line}</p>}
           {/* A refused federated sign-in coming back while the box is hidden still says why. */}
           {fedLine === null && federatedError && <p className="text-xs text-red-400">{federatedError}</p>}
         </div>

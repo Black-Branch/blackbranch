@@ -40,28 +40,11 @@ export function writeDockTab(tab: SiteTabKey | null): string {
   return tab ?? "";
 }
 
-/** Does the tab row alone fit? (The collapsed dock is exactly the row.) */
-// @test-only dockState.test.ts pins the tab-row height boundary.
+/** Does the tab row fit? Whole-dock visibility, open or collapsed: the row shows alone whenever
+ *  it fits, so a video limited by its width never leaves an empty faded strip under it (the open
+ *  tab's content has its own floor, viewForHeight). */
 export function dockVisible(leftoverPx: number, tabRowPx: number): boolean {
   return leftoverPx >= tabRowPx;
-}
-
-/**
- * Whole-dock visibility. OPEN: the dock shows only while its content can —
- * the tabs fade WITH the content (a tab row you can't open anything under is
- * noise; the space rule already hides the content).
- * COLLAPSED: the row alone is the dock, so only the row has to fit.
- * Uses just the hidden/not-hidden edge of viewForHeight — the shared 30px
- * content floor — not News's ticker/list split.
- */
-export function dockShown(
-  openTab: SiteTabKey | null,
-  leftoverPx: number,
-  tabRowPx: number,
-  contentHidden: boolean,
-): boolean {
-  if (openTab === null) return dockVisible(leftoverPx, tabRowPx);
-  return !contentHidden;
 }
 
 /**

@@ -6,7 +6,9 @@ import { readLastPayMethod, rememberPayMethod, type PayMethod } from "./payMetho
 import { pointsForCents } from "@/app/lib/coins";
 import { currencyName } from "@/app/lib/currency";
 import { formatPrice, currencySign } from "@/app/lib/moneyFormat";
+import { PrimaryButton, PRIMARY_FILL } from "@/app/components/PayControls";
 import type { TipDraft } from "./types";
+import type { PaypalHeld } from "./paypalOutcome";
 
 // The split "Tip $X [▾]" button, so PayPal is never hidden behind a collapsed
 // disclosure and the in-site Support panel offers it too:
@@ -47,7 +49,7 @@ export function TipPayButton(props: {
   locked: boolean;
   onLockChange: (locked: boolean) => void;
   onCardSubmit: () => void;
-  onPaypalCaptured: () => void;
+  onPaypalCaptured: (held: PaypalHeld | null) => void;
   /** What the button buys — TipForm passes "points" when its own Announce
    *  switch is off; everything else is a tip. Default "tip" keeps every
    *  existing caller unchanged. */
@@ -66,7 +68,6 @@ export function TipPayButton(props: {
   const cardLabel = points
     ? (busy ? "Starting checkout…" : `Buy ${pointsCount} ${currencyName()}`)
     : (busy ? "Starting…" : `Tip ${tipAmount}`);
-  const cardColour = points ? "bg-yellow-500 hover:brightness-110" : "bg-emerald-500 hover:bg-emerald-400";
 
   const [chosenMethod, setMethod] = useState<PayMethod>("card");
   // With card off, "card" is never a method: the state still starts at "card"
@@ -179,19 +180,14 @@ export function TipPayButton(props: {
     <div className="mt-3">
       <div className="flex">
         {method === "card" ? (
-          <button
-            type="button"
-            onClick={submitCard}
-            disabled={disabledCard || locked}
-            className={`h-10 flex-1 px-4 text-sm font-semibold text-on-accent ${cardColour} disabled:opacity-50 transition-colors ${
-              paypalClientId ? "rounded-l-lg" : "rounded-lg"
-            }`}
-          >
-            {/* No "via Card": Stripe's box also offers Apple Pay, Google Pay,
-                Link, Cash App and Amazon Pay, so naming one of them would
-                mislead. The menu row says it. */}
-            {cardLabel}
-          </button>
+          <div className="flex-1 min-w-0">
+            <PrimaryButton onClick={submitCard} disabled={disabledCard || locked} split={Boolean(paypalClientId)}>
+              {/* No "via Card": Stripe's box also offers Apple Pay, Google Pay,
+                  Link, Cash App and Amazon Pay, so naming one of them would
+                  mislead. The menu row says it. */}
+              {cardLabel}
+            </PrimaryButton>
+          </div>
         ) : (
           <div className="flex-1">
             <PayPalButton
@@ -219,13 +215,13 @@ export function TipPayButton(props: {
               aria-label="Choose how to pay"
               onClick={() => (menuOpen ? setMenuOpen(false) : openMenu())}
               disabled={locked}
-              className={`flex h-10 w-11 items-center justify-center rounded-r-lg border-l border-canvas/20 disabled:opacity-50 ${
+              className={`flex h-11 sm:h-10 w-11 items-center justify-center rounded-r-lg border-l border-canvas/20 disabled:opacity-50 ${
                 // The ▾ wears the colour of the button beside it,
                 // so the pair reads as ONE button whichever method is chosen.
                 // No `transition-colors`: PayPal's own button swaps instantly,
                 // so a fading ▾ would lag behind it and read as a flicker.
                 method === "card"
-                  ? `${cardColour} text-on-accent`
+                  ? PRIMARY_FILL
                   : method === "paypal"
                     ? "bg-paypal text-on-accent hover:brightness-95"
                     : "bg-venmo text-strong hover:brightness-110"
@@ -234,7 +230,7 @@ export function TipPayButton(props: {
               {/* An inline SVG chevron, not the text glyph "▾" — the glyph
                   reads as too small to notice at a normal reading distance.
                   currentColor tracks both halves' colour schemes
-                  (emerald-on-accent for Card, body for PayPal/Venmo). */}
+                  (the primary pair for Card, the brands' own for PayPal/Venmo). */}
               <svg
                 aria-hidden="true"
                 viewBox="0 0 20 20"

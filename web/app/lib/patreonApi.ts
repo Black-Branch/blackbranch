@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { decToken, encToken } from "./tokenCrypto.ts";
 import { instanceString } from "./instanceConfigServer.ts";
+import { deliveryRecorder } from "./deliveries.ts";
 import type { PatreonMember } from "./subscriptions/patreonRecords.ts";
 import { OAUTH_ERROR_CODES, type OAuthErrorCode } from "./subscriptions/patreonSetup.ts";
 
@@ -318,9 +319,14 @@ export function createPatreonApi(deps: PatreonApiDeps) {
       }
       const refresh = (held?.seed_hash === hash ? decToken(held.refresh_token) : null) ?? seed;
       const c = clientPair();
-      const r = await call("creator token renewal", TOKEN_URL, tokenForm({ grant_type: "refresh_token", refresh_token: refresh, client_id: c.id, client_secret: c.secret }), "token");
+      // The renewal's result on `token/patreon` (deliveries.ts). The install's own token: nobody is
+      // told when Patreon refuses it, so every failure is unexplained (three days unread, 2026-11).
+      const record = deliveryRecorder((sql, p) => deps.pool.query(sql, p));
+      const r = await call("creator token renewal", TOKEN_URL, tokenForm({ grant_type: "refresh_token", refresh_token: refresh, client_id: c.id, client_secret: c.secret }), "token")
+        .catch((e: unknown) => { void record("token/patreon", "unexplained", { code: e instanceof PatreonRefused ? `refused_${e.status}${e.code ? `_${e.code}` : ""}` : "no_answer" }); throw e; });
       const body = (r?.json ?? {}) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
       const access = str(body.access_token);
+      void record("token/patreon", access ? "ok" : "unexplained", access ? {} : { code: `no_token_${r ? r.status : 404}` });
       if (!access) throw new PatreonRefused("creator token renewal", r ? r.status : 404, true);
       const next = str(body.refresh_token) ?? refresh;
       const lifeMs = typeof body.expires_in === "number" && body.expires_in > 0 ? body.expires_in * 1000 : 3_600_000;

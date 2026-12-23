@@ -1,12 +1,12 @@
 -- Fresh-install BASELINE — the schema a full replay of migrations/schema.sql + every
--- migration up to v198 leaves, with NO data.
+-- migration up to v216 leaves, with NO data.
 --
 -- 🔴 GENERATED. Never edit by hand: run `node tools/check-baseline.mjs --generate`.
 -- CI fails until this file matches the chain,
 -- so every new migration lands together with a regenerated baseline.
 --
 -- Applied ONCE, to an EMPTY database, followed by baseline/seed.sql and then every migration
--- newer than v198. It is not re-runnable on purpose: a database that already holds a
+-- newer than v216. It is not re-runnable on purpose: a database that already holds a
 -- schema must take migrations, never a second baseline. See migrations/baseline/README.md.
 
 --
@@ -68,6 +68,86 @@ COMMENT ON EXTENSION vector IS 'vector data type and ivfflat and hnsw access met
 CREATE FUNCTION stream.name_fold(name text) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     RETURN translate(lower((translate(regexp_replace(NORMALIZE(name, NFKD), '[\u0001-\u001F\u007F-\u009F\u00AD\u0300-\u036F\u0483-\u0489\u0591-\u05BD\u05BF\u05C1-\u05C2\u05C4-\u05C5\u05C7\u0610-\u061A\u061C\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED\u0711\u0730-\u074A\u07A6-\u07B0\u07EB-\u07F3\u07FD\u0816-\u0819\u081B-\u0823\u0825-\u0827\u0829-\u082D\u0859-\u085B\u0897-\u089F\u08CA-\u08E1\u08E3-\u0902\u093A\u093C\u0941-\u0948\u094D\u0951-\u0957\u0962-\u0963\u0981\u09BC\u09C1-\u09C4\u09CD\u09E2-\u09E3\u09FE\u0A01-\u0A02\u0A3C\u0A41-\u0A42\u0A47-\u0A48\u0A4B-\u0A4D\u0A51\u0A70-\u0A71\u0A75\u0A81-\u0A82\u0ABC\u0AC1-\u0AC5\u0AC7-\u0AC8\u0ACD\u0AE2-\u0AE3\u0AFA-\u0AFF\u0B01\u0B3C\u0B3F\u0B41-\u0B44\u0B4D\u0B55-\u0B56\u0B62-\u0B63\u0B82\u0BC0\u0BCD\u0C00\u0C04\u0C3C\u0C3E-\u0C40\u0C46-\u0C48\u0C4A-\u0C4D\u0C55-\u0C56\u0C62-\u0C63\u0C81\u0CBC\u0CBF\u0CC6\u0CCC-\u0CCD\u0CE2-\u0CE3\u0D00-\u0D01\u0D3B-\u0D3C\u0D41-\u0D44\u0D4D\u0D62-\u0D63\u0D81\u0DCA\u0DD2-\u0DD4\u0DD6\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\u0EB1\u0EB4-\u0EBC\u0EC8-\u0ECE\u0F18-\u0F19\u0F35\u0F37\u0F39\u0F71-\u0F7E\u0F80-\u0F84\u0F86-\u0F87\u0F8D-\u0F97\u0F99-\u0FBC\u0FC6\u102D-\u1030\u1032-\u1037\u1039-\u103A\u103D-\u103E\u1058-\u1059\u105E-\u1060\u1071-\u1074\u1082\u1085-\u1086\u108D\u109D\u115F-\u1160\u135D-\u135F\u1712-\u1714\u1732-\u1733\u1752-\u1753\u1772-\u1773\u17B4-\u17B5\u17B7-\u17BD\u17C6\u17C9-\u17D3\u17DD\u180B-\u180F\u1885-\u1886\u18A9\u1920-\u1922\u1927-\u1928\u1932\u1939-\u193B\u1A17-\u1A18\u1A1B\u1A56\u1A58-\u1A5E\u1A60\u1A62\u1A65-\u1A6C\u1A73-\u1A7C\u1A7F\u1AB0-\u1ADD\u1AE0-\u1AEB\u1B00-\u1B03\u1B34\u1B36-\u1B3A\u1B3C\u1B42\u1B6B-\u1B73\u1B80-\u1B81\u1BA2-\u1BA5\u1BA8-\u1BA9\u1BAB-\u1BAD\u1BE6\u1BE8-\u1BE9\u1BED\u1BEF-\u1BF1\u1C2C-\u1C33\u1C36-\u1C37\u1CD0-\u1CD2\u1CD4-\u1CE0\u1CE2-\u1CE8\u1CED\u1CF4\u1CF8-\u1CF9\u1DC0-\u1DFF\u200B-\u200F\u202A-\u202E\u2060-\u206F\u20D0-\u20F0\u2800\u2CEF-\u2CF1\u2D7F\u2DE0-\u2DFF\u302A-\u302D\u3099-\u309A\u3164\uA66F-\uA672\uA674-\uA67D\uA69E-\uA69F\uA6F0-\uA6F1\uA802\uA806\uA80B\uA825-\uA826\uA82C\uA8C4-\uA8C5\uA8E0-\uA8F1\uA8FF\uA926-\uA92D\uA947-\uA951\uA980-\uA982\uA9B3\uA9B6-\uA9B9\uA9BC-\uA9BD\uA9E5\uAA29-\uAA2E\uAA31-\uAA32\uAA35-\uAA36\uAA43\uAA4C\uAA7C\uAAB0\uAAB2-\uAAB4\uAAB7-\uAAB8\uAABE-\uAABF\uAAC1\uAAEC-\uAAED\uAAF6\uABE5\uABE8\uABED\uFB1E\uFE00-\uFE0F\uFE20-\uFE2F\uFEFF\uFFA0\uFFF0-\uFFF8\U000101FD\U000102E0\U00010376-\U0001037A\U00010A01-\U00010A03\U00010A05-\U00010A06\U00010A0C-\U00010A0F\U00010A38-\U00010A3A\U00010A3F\U00010AE5-\U00010AE6\U00010D24-\U00010D27\U00010D69-\U00010D6D\U00010EAB-\U00010EAC\U00010EFA-\U00010EFF\U00010F46-\U00010F50\U00010F82-\U00010F85\U00011001\U00011038-\U00011046\U00011070\U00011073-\U00011074\U0001107F-\U00011081\U000110B3-\U000110B6\U000110B9-\U000110BA\U000110C2\U00011100-\U00011102\U00011127-\U0001112B\U0001112D-\U00011134\U00011173\U00011180-\U00011181\U000111B6-\U000111BE\U000111C9-\U000111CC\U000111CF\U0001122F-\U00011231\U00011234\U00011236-\U00011237\U0001123E\U00011241\U000112DF\U000112E3-\U000112EA\U00011300-\U00011301\U0001133B-\U0001133C\U00011340\U00011366-\U0001136C\U00011370-\U00011374\U000113BB-\U000113C0\U000113CE\U000113D0\U000113D2\U000113E1-\U000113E2\U00011438-\U0001143F\U00011442-\U00011444\U00011446\U0001145E\U000114B3-\U000114B8\U000114BA\U000114BF-\U000114C0\U000114C2-\U000114C3\U000115B2-\U000115B5\U000115BC-\U000115BD\U000115BF-\U000115C0\U000115DC-\U000115DD\U00011633-\U0001163A\U0001163D\U0001163F-\U00011640\U000116AB\U000116AD\U000116B0-\U000116B5\U000116B7\U0001171D\U0001171F\U00011722-\U00011725\U00011727-\U0001172B\U0001182F-\U00011837\U00011839-\U0001183A\U0001193B-\U0001193C\U0001193E\U00011943\U000119D4-\U000119D7\U000119DA-\U000119DB\U000119E0\U00011A01-\U00011A0A\U00011A33-\U00011A38\U00011A3B-\U00011A3E\U00011A47\U00011A51-\U00011A56\U00011A59-\U00011A5B\U00011A8A-\U00011A96\U00011A98-\U00011A99\U00011B60\U00011B62-\U00011B64\U00011B66\U00011C30-\U00011C36\U00011C38-\U00011C3D\U00011C3F\U00011C92-\U00011CA7\U00011CAA-\U00011CB0\U00011CB2-\U00011CB3\U00011CB5-\U00011CB6\U00011D31-\U00011D36\U00011D3A\U00011D3C-\U00011D3D\U00011D3F-\U00011D45\U00011D47\U00011D90-\U00011D91\U00011D95\U00011D97\U00011EF3-\U00011EF4\U00011F00-\U00011F01\U00011F36-\U00011F3A\U00011F40\U00011F42\U00011F5A\U00013440\U00013447-\U00013455\U0001611E-\U00016129\U0001612D-\U0001612F\U00016AF0-\U00016AF4\U00016B30-\U00016B36\U00016F4F\U00016F8F-\U00016F92\U00016FE4\U0001BC9D-\U0001BC9E\U0001BCA0-\U0001BCA3\U0001CF00-\U0001CF2D\U0001CF30-\U0001CF46\U0001D167-\U0001D169\U0001D173-\U0001D182\U0001D185-\U0001D18B\U0001D1AA-\U0001D1AD\U0001D242-\U0001D244\U0001DA00-\U0001DA36\U0001DA3B-\U0001DA6C\U0001DA75\U0001DA84\U0001DA9B-\U0001DA9F\U0001DAA1-\U0001DAAF\U0001E000-\U0001E006\U0001E008-\U0001E018\U0001E01B-\U0001E021\U0001E023-\U0001E024\U0001E026-\U0001E02A\U0001E08F\U0001E130-\U0001E136\U0001E2AE\U0001E2EC-\U0001E2EF\U0001E4EC-\U0001E4EF\U0001E5EE-\U0001E5EF\U0001E6E3\U0001E6E6\U0001E6EE-\U0001E6EF\U0001E6F5\U0001E8D0-\U0001E8D6\U0001E944-\U0001E94A\U000E0000-\U000E0FFF]'::text, ''::text, 'g'::text), 'АВЕЅІЈКМНОРСТХУԜԚΑΒΕΖΗΙΚΜΝΟΡΤΥΧ'::text, 'ABESIJKMHOPCTXYWQABEZHIKMNOPTYX'::text) COLLATE pg_c_utf8)), 'аеорсухѕіјԁһӏԛԝкοικνρυχς'::text, 'aeopcyxsijdhlqwkoikvpuxσ'::text);
+
+--
+-- Name: record_delivery(text, text, text, text, text, boolean); Type: FUNCTION; Schema: stream; Owner: -
+--
+
+CREATE FUNCTION stream.record_delivery(p_path text, p_outcome text, p_code text DEFAULT NULL::text, p_error text DEFAULT NULL::text, p_ref text DEFAULT NULL::text, p_no_retry boolean DEFAULT false) RETURNS text
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  v_bucket timestamptz := date_bin('15 minutes', now(), timestamptz '2000-01-01 00:00:00+00');
+  v_busy   boolean := split_part(p_path, '/', 1) IN ('chat-copy', 'push');
+  v_code   text := left(p_code, 60);
+  v_error  text := left(p_error, 120);
+  r        stream.delivery_paths%ROWTYPE;
+  v_ok     integer;
+  v_bad    integer;
+  v_failing boolean;
+  v_pending text;
+BEGIN
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'refused', 'unexplained') THEN
+    RAISE EXCEPTION 'record_delivery: outcome must be ok, refused or unexplained';
+  END IF;
+
+  INSERT INTO stream.delivery_paths (path) VALUES (p_path) ON CONFLICT (path) DO NOTHING;
+  SELECT * INTO r FROM stream.delivery_paths WHERE path = p_path FOR UPDATE;
+
+  INSERT INTO stream.delivery_counts (path, bucket, ok, refused, unexplained)
+  VALUES (p_path, v_bucket, (p_outcome = 'ok')::int, (p_outcome = 'refused')::int, (p_outcome = 'unexplained')::int)
+  ON CONFLICT (path, bucket) DO UPDATE SET
+    ok = stream.delivery_counts.ok + EXCLUDED.ok,
+    refused = stream.delivery_counts.refused + EXCLUDED.refused,
+    unexplained = stream.delivery_counts.unexplained + EXCLUDED.unexplained;
+  DELETE FROM stream.delivery_counts WHERE path = p_path AND bucket < v_bucket - interval '2 days';
+
+  IF p_outcome <> 'ok' THEN
+    INSERT INTO stream.delivery_failures (path, class, code, error, ref)
+    VALUES (p_path, p_outcome, v_code, v_error, left(p_ref, 80));
+    DELETE FROM stream.delivery_failures
+     WHERE path = p_path
+       AND id <= (SELECT id FROM stream.delivery_failures WHERE path = p_path ORDER BY id DESC OFFSET 300 LIMIT 1);
+  END IF;
+
+  IF p_outcome = 'refused' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT coalesce(sum(ok), 0), coalesce(sum(unexplained), 0) INTO v_ok, v_bad
+    FROM stream.delivery_counts WHERE path = p_path AND bucket >= v_bucket - interval '15 minutes';
+  v_pending := r.pending_alarm;
+
+  IF p_outcome = 'ok' THEN
+    v_failing := v_busy AND v_bad >= 5 AND v_bad > v_ok;
+    IF r.alarmed_since IS NOT NULL AND NOT v_failing THEN
+      r.alarmed_since := NULL;
+      v_pending := CASE WHEN r.pending_alarm = 'fail' THEN NULL ELSE 'recover' END;
+    END IF;
+    UPDATE stream.delivery_paths
+       SET last_ok_at = now(), failing_since = NULL, fail_streak = 0,
+           alarmed_since = r.alarmed_since, pending_alarm = v_pending
+     WHERE path = p_path;
+  ELSE
+    r.fail_streak := r.fail_streak + 1;
+    v_failing := CASE WHEN v_busy THEN v_bad >= 5 AND v_bad > v_ok
+                      -- a chat reader alarms only by stream-api's 3-minute rule (deliveries.js)
+                      WHEN p_path LIKE 'reader/%' THEN false
+                      ELSE r.fail_streak >= 2 OR p_no_retry END;
+    IF r.alarmed_since IS NULL AND v_failing THEN
+      r.alarmed_since := now();
+      v_pending := CASE WHEN r.pending_alarm = 'recover' THEN NULL ELSE 'fail' END;
+    END IF;
+    UPDATE stream.delivery_paths
+       SET last_fail_at = now(), failing_since = coalesce(failing_since, now()), fail_streak = r.fail_streak,
+           last_code = v_code, last_error = v_error,
+           alarmed_since = r.alarmed_since, pending_alarm = v_pending
+     WHERE path = p_path;
+  END IF;
+
+  RETURN CASE WHEN v_pending IS DISTINCT FROM r.pending_alarm THEN v_pending END;
+END;
+$$;
 
 SET default_tablespace = '';
 
@@ -421,7 +501,8 @@ CREATE TABLE site.chat_messages (
     dest_platforms text,
     encrypted_text text,
     emotes jsonb,
-    client_msg_id uuid
+    client_msg_id uuid,
+    gifs jsonb
 );
 
 --
@@ -456,6 +537,12 @@ CREATE TABLE site.chat_settings (
     slow_mode_seconds integer DEFAULT 0 NOT NULL,
     updated_by text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    gif_mode text DEFAULT 'subscribers'::text NOT NULL,
+    gif_gap_seconds integer DEFAULT 30 NOT NULL,
+    gif_rating text DEFAULT 'pg'::text NOT NULL,
+    CONSTRAINT chat_settings_gif_gap_seconds_check CHECK (((gif_gap_seconds >= 0) AND (gif_gap_seconds <= 3600))),
+    CONSTRAINT chat_settings_gif_mode_check CHECK ((gif_mode = ANY (ARRAY['off'::text, 'subscribers'::text, 'everyone'::text]))),
+    CONSTRAINT chat_settings_gif_rating_check CHECK ((gif_rating = ANY (ARRAY['g'::text, 'pg'::text, 'pg-13'::text, 'r'::text]))),
     CONSTRAINT chat_settings_id_check CHECK ((id = 1)),
     CONSTRAINT chat_settings_slow_mode_seconds_check CHECK ((slow_mode_seconds >= 0))
 );
@@ -708,6 +795,8 @@ CREATE TABLE site.community_rooms (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     discord_import_id text,
+    see_tier text,
+    post_tier text,
     CONSTRAINT community_rooms_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'announcement'::text, 'forum'::text]))),
     CONSTRAINT community_rooms_post_rule_check CHECK ((post_rule = ANY (ARRAY['everyone'::text, 'supporters'::text, 'staff'::text, 'mods'::text]))),
     CONSTRAINT community_rooms_retention_days_check CHECK (((retention_days >= 1) AND (retention_days <= 3650))),
@@ -731,6 +820,18 @@ COMMENT ON COLUMN site.community_rooms.retention_days IS 'Days messages are kept
 --
 
 COMMENT ON COLUMN site.community_rooms.discord_import_id IS 'the Discord channel this room was imported from (v176); NULL = not imported. Not a link: discord_channel_id is.';
+
+--
+-- Name: COLUMN community_rooms.see_tier; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.community_rooms.see_tier IS 'With see_rule supporters: the lowest tier (an id of billing.tiers) that sees the channel. NULL = every tier carrying the rooms perk.';
+
+--
+-- Name: COLUMN community_rooms.post_tier; Type: COMMENT; Schema: site; Owner: -
+--
+
+COMMENT ON COLUMN site.community_rooms.post_tier IS 'With post_rule supporters: the lowest tier (an id of billing.tiers) that posts in the channel. NULL = every tier carrying the rooms perk.';
 
 --
 -- Name: community_rooms_id_seq; Type: SEQUENCE; Schema: site; Owner: -
@@ -1520,7 +1621,11 @@ CREATE TABLE stream.sessions (
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
     avg_message_words double precision,
-    yt_video_id text
+    yt_video_id text,
+    signal_started_at timestamp with time zone,
+    signal_ended_at timestamp with time zone,
+    signal_from text,
+    CONSTRAINT sessions_signal_from_check CHECK ((signal_from = ANY (ARRAY['encoder'::text, 'platform'::text])))
 );
 
 --
@@ -1957,14 +2062,18 @@ CREATE TABLE site.provider_tokens (
     refreshed_at timestamp with time zone,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     renewing_until timestamp with time zone,
-    CONSTRAINT provider_tokens_provider_check CHECK ((provider = 'patreon'::text))
+    account_id text,
+    account_name text,
+    connected_at timestamp with time zone,
+    refused_at timestamp with time zone,
+    CONSTRAINT provider_tokens_provider_check CHECK ((provider = ANY (ARRAY['patreon'::text, 'twitch-bot'::text])))
 );
 
 --
 -- Name: TABLE provider_tokens; Type: COMMENT; Schema: site; Owner: -
 --
 
-COMMENT ON TABLE site.provider_tokens IS 'v192: a service''s creator/owner token pair the site keeps renewed (Patreon: the campaign''s members are read with it). Encrypted (web tokenCrypto.ts). web/app/lib/patreonApi.ts is the only writer.';
+COMMENT ON TABLE site.provider_tokens IS 'A service''s token pair the site keeps renewed, one row per service, encrypted (web tokenCrypto.ts). patreon: the campaign''s members are read with it (web/app/lib/patreonApi.ts writes it). twitch-bot: the bot''s own Twitch account, which reads and writes chat (web/app/lib/twitchBot.ts writes it).';
 
 --
 -- Name: push_address_deliveries; Type: TABLE; Schema: site; Owner: -
@@ -2208,16 +2317,6 @@ CREATE SEQUENCE site.push_subscriptions_id_seq
 --
 
 ALTER SEQUENCE site.push_subscriptions_id_seq OWNED BY site.push_subscriptions.id;
-
---
--- Name: radio_likes; Type: TABLE; Schema: site; Owner: -
---
-
-CREATE TABLE site.radio_likes (
-    matrix_id text NOT NULL,
-    track_id integer NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
 
 --
 -- Name: reports; Type: TABLE; Schema: site; Owner: -
@@ -2591,7 +2690,7 @@ CREATE TABLE site.subscription_records (
     last_checked_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT subscription_records_provider_check CHECK ((provider = ANY (ARRAY['stripe'::text, 'paypal'::text, 'patreon'::text, 'kofi'::text, 'twitch'::text, 'kick'::text]))),
+    CONSTRAINT subscription_records_provider_check CHECK ((provider = ANY (ARRAY['stripe'::text, 'paypal'::text, 'patreon'::text, 'kofi'::text, 'twitch'::text, 'kick'::text, 'youtube'::text]))),
     CONSTRAINT subscription_records_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'past_due'::text, 'paused'::text, 'ended'::text])))
 );
 
@@ -2688,54 +2787,6 @@ CREATE SEQUENCE site.support_tickets_id_seq
 --
 
 ALTER SEQUENCE site.support_tickets_id_seq OWNED BY site.support_tickets.id;
-
---
--- Name: term_accounts; Type: TABLE; Schema: site; Owner: -
---
-
-CREATE TABLE site.term_accounts (
-    matrix_id text NOT NULL,
-    packages text[] DEFAULT '{}'::text[] NOT NULL,
-    passwd_salt text,
-    passwd_hash text,
-    passwd_set_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
---
--- Name: term_files; Type: TABLE; Schema: site; Owner: -
---
-
-CREATE TABLE site.term_files (
-    matrix_id text NOT NULL,
-    path text NOT NULL,
-    kind text NOT NULL,
-    mode text NOT NULL,
-    body text DEFAULT ''::text NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT term_files_kind_check CHECK ((kind = ANY (ARRAY['file'::text, 'dir'::text])))
-);
-
---
--- Name: term_snapshots; Type: TABLE; Schema: site; Owner: -
---
-
-CREATE TABLE site.term_snapshots (
-    matrix_id text NOT NULL,
-    day date NOT NULL,
-    files jsonb NOT NULL,
-    taken_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
---
--- Name: term_usage; Type: TABLE; Schema: site; Owner: -
---
-
-CREATE TABLE site.term_usage (
-    day date NOT NULL,
-    name text NOT NULL,
-    hits integer DEFAULT 0 NOT NULL
-);
 
 --
 -- Name: user_behavior; Type: TABLE; Schema: site; Owner: -
@@ -3043,7 +3094,9 @@ CREATE TABLE stream.bot_trace (
     rut_hits jsonb,
     rut_retry_used boolean,
     drift jsonb,
-    prompts_hash text
+    prompts_hash text,
+    said_lines integer,
+    picture boolean
 );
 
 --
@@ -3107,7 +3160,8 @@ CREATE TABLE stream.chat_log (
     username_color text,
     is_deleted boolean DEFAULT false NOT NULL,
     clean_word_count smallint,
-    intelligence double precision
+    intelligence double precision,
+    gifs jsonb
 );
 
 --
@@ -3126,6 +3180,68 @@ CREATE SEQUENCE stream.chat_log_id_seq
 --
 
 ALTER SEQUENCE stream.chat_log_id_seq OWNED BY stream.chat_log.id;
+
+--
+-- Name: delivery_counts; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.delivery_counts (
+    path text NOT NULL,
+    bucket timestamp with time zone NOT NULL,
+    ok integer DEFAULT 0 NOT NULL,
+    refused integer DEFAULT 0 NOT NULL,
+    unexplained integer DEFAULT 0 NOT NULL
+);
+
+--
+-- Name: delivery_failures; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.delivery_failures (
+    id bigint NOT NULL,
+    path text NOT NULL,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    class text NOT NULL,
+    code text,
+    error text,
+    ref text,
+    CONSTRAINT delivery_failures_class_check CHECK ((class = ANY (ARRAY['refused'::text, 'unexplained'::text])))
+);
+
+--
+-- Name: delivery_failures_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.delivery_failures_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: delivery_failures_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.delivery_failures_id_seq OWNED BY stream.delivery_failures.id;
+
+--
+-- Name: delivery_paths; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.delivery_paths (
+    path text NOT NULL,
+    last_ok_at timestamp with time zone,
+    last_fail_at timestamp with time zone,
+    failing_since timestamp with time zone,
+    fail_streak integer DEFAULT 0 NOT NULL,
+    last_code text,
+    last_error text,
+    alarmed_since timestamp with time zone,
+    pending_alarm text,
+    CONSTRAINT delivery_paths_path_check CHECK ((path ~ '^[a-z][a-z0-9-]{0,30}/[a-z0-9][a-z0-9._-]{0,47}$'::text)),
+    CONSTRAINT delivery_paths_pending_alarm_check CHECK ((pending_alarm = ANY (ARRAY['fail'::text, 'recover'::text])))
+);
 
 --
 -- Name: erased_restrictions; Type: TABLE; Schema: stream; Owner: -
@@ -3165,6 +3281,38 @@ CREATE TABLE stream.links (
     platform_id text NOT NULL,
     canonical text NOT NULL
 );
+
+--
+-- Name: live_lines; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.live_lines (
+    id bigint NOT NULL,
+    stream_id text NOT NULL,
+    source text NOT NULL,
+    label text,
+    starts_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    text text NOT NULL,
+    CONSTRAINT live_lines_source_check CHECK ((source ~ '^[a-z0-9_-]{1,16}$'::text))
+);
+
+--
+-- Name: live_lines_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.live_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: live_lines_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.live_lines_id_seq OWNED BY stream.live_lines.id;
 
 --
 -- Name: memory_opt_out_platform_ids; Type: TABLE; Schema: stream; Owner: -
@@ -3242,6 +3390,23 @@ CREATE TABLE stream.patreon_pledges (
 COMMENT ON TABLE stream.patreon_pledges IS 'Patreon pledge chains seen starting (member id + pledge_relationship_start): the evidence a later Paid charge is a new pledge, and which charge was credited. stream-api patreon-pledges.js is the only writer.';
 
 --
+-- Name: platform_credentials; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.platform_credentials (
+    platform text NOT NULL,
+    client_id text,
+    client_secret text,
+    refresh_token text,
+    access_token text,
+    expires_at timestamp with time zone,
+    account text,
+    origin text,
+    embed_domain text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
 -- Name: poll_votes; Type: TABLE; Schema: stream; Owner: -
 --
 
@@ -3289,36 +3454,24 @@ CREATE SEQUENCE stream.polls_id_seq
 ALTER SEQUENCE stream.polls_id_seq OWNED BY stream.polls.id;
 
 --
--- Name: radio_tracks; Type: TABLE; Schema: stream; Owner: -
+-- Name: reader_gaps; Type: TABLE; Schema: stream; Owner: -
 --
 
-CREATE TABLE stream.radio_tracks (
-    id integer NOT NULL,
-    kind text DEFAULT 'song'::text NOT NULL,
-    filename text NOT NULL,
-    mime text DEFAULT 'audio/mpeg'::text NOT NULL,
-    duration_s real,
-    bytes bigint,
-    title text,
-    artist text,
-    genre text,
-    segment_type text,
-    intro_track_id integer,
-    transcript text,
-    meta jsonb DEFAULT '{}'::jsonb NOT NULL,
-    generated_at timestamp with time zone,
-    enabled boolean DEFAULT true NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT radio_tracks_kind_check CHECK ((kind = ANY (ARRAY['song'::text, 'dj'::text]))),
-    CONSTRAINT radio_tracks_segment_type_check CHECK ((segment_type = ANY (ARRAY['news'::text, 'station_id'::text, 'shoutout'::text, 'banter'::text])))
+CREATE TABLE stream.reader_gaps (
+    id bigint NOT NULL,
+    platform text NOT NULL,
+    from_at timestamp with time zone NOT NULL,
+    to_at timestamp with time zone NOT NULL,
+    why text,
+    CONSTRAINT reader_gaps_order_check CHECK ((to_at >= from_at)),
+    CONSTRAINT reader_gaps_platform_check CHECK ((platform ~ '^[a-z0-9][a-z0-9._-]{0,47}$'::text))
 );
 
 --
--- Name: radio_tracks_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+-- Name: reader_gaps_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
 --
 
-CREATE SEQUENCE stream.radio_tracks_id_seq
-    AS integer
+CREATE SEQUENCE stream.reader_gaps_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3326,10 +3479,118 @@ CREATE SEQUENCE stream.radio_tracks_id_seq
     CACHE 1;
 
 --
--- Name: radio_tracks_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+-- Name: reader_gaps_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
 --
 
-ALTER SEQUENCE stream.radio_tracks_id_seq OWNED BY stream.radio_tracks.id;
+ALTER SEQUENCE stream.reader_gaps_id_seq OWNED BY stream.reader_gaps.id;
+
+--
+-- Name: recording_pieces; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.recording_pieces (
+    id bigint NOT NULL,
+    stream_id text NOT NULL,
+    platform text NOT NULL,
+    recording_id text NOT NULL,
+    first_frame_at timestamp with time zone,
+    length_s double precision,
+    present boolean DEFAULT true NOT NULL,
+    checked_at timestamp with time zone DEFAULT now() NOT NULL,
+    reported_start_at timestamp with time zone,
+    reported_end_at timestamp with time zone,
+    unsure boolean DEFAULT false NOT NULL,
+    first_frame_by text,
+    first_frame_margin_s real,
+    hearing_tries smallint DEFAULT 0 NOT NULL,
+    CONSTRAINT recording_pieces_first_frame_by_check CHECK (((first_frame_by IS NULL) OR (first_frame_by = 'sound'::text))),
+    CONSTRAINT recording_pieces_first_frame_measured_check CHECK (((first_frame_at IS NULL) = (first_frame_by IS NULL))),
+    CONSTRAINT recording_pieces_platform_check CHECK ((platform = ANY (ARRAY['peertube'::text, 'youtube'::text, 'twitch'::text])))
+);
+
+--
+-- Name: recording_pieces_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.recording_pieces_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: recording_pieces_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.recording_pieces_id_seq OWNED BY stream.recording_pieces.id;
+
+--
+-- Name: sound_prints; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.sound_prints (
+    stream_id text NOT NULL,
+    rate smallint NOT NULL,
+    starts double precision[] NOT NULL,
+    counts integer[] NOT NULL,
+    packed bytea NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+--
+-- Name: stream_chapters; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.stream_chapters (
+    id bigint NOT NULL,
+    stream_id text NOT NULL,
+    at timestamp with time zone NOT NULL,
+    title text NOT NULL
+);
+
+--
+-- Name: stream_chapters_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.stream_chapters_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: stream_chapters_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.stream_chapters_id_seq OWNED BY stream.stream_chapters.id;
+
+--
+-- Name: stream_check_runs; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.stream_check_runs (
+    stream_id text NOT NULL,
+    ran_at timestamp with time zone NOT NULL,
+    final boolean NOT NULL,
+    window_end timestamp with time zone,
+    results jsonb NOT NULL,
+    pushed text[] DEFAULT '{}'::text[] NOT NULL
+);
+
+--
+-- Name: subtitle_tracks; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.subtitle_tracks (
+    piece_id bigint NOT NULL,
+    language text NOT NULL,
+    first_frame_at timestamp with time zone NOT NULL,
+    length_s double precision,
+    written_at timestamp with time zone DEFAULT now() NOT NULL,
+    failed_tries smallint DEFAULT 0 NOT NULL
+);
 
 --
 -- Name: support_events; Type: TABLE; Schema: stream; Owner: -
@@ -3444,6 +3705,61 @@ COMMENT ON COLUMN stream.timer_state.paused_by IS 'v195: who holds the clock pau
 --
 
 COMMENT ON COLUMN stream.timer_state.running_since IS 'v195: when the current running stretch began; NULL while paused. Bounds the liveness refund.';
+
+--
+-- Name: transcript_lines; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.transcript_lines (
+    id bigint NOT NULL,
+    stream_id text NOT NULL,
+    language text NOT NULL,
+    starts_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    speaker text,
+    text text NOT NULL,
+    word_starts integer[],
+    reading_text text,
+    reading_starts integer[],
+    CONSTRAINT transcript_lines_speaker_check CHECK (((char_length(speaker) >= 1) AND (char_length(speaker) <= 40)))
+);
+
+--
+-- Name: transcript_lines_id_seq; Type: SEQUENCE; Schema: stream; Owner: -
+--
+
+CREATE SEQUENCE stream.transcript_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+--
+-- Name: transcript_lines_id_seq; Type: SEQUENCE OWNED BY; Schema: stream; Owner: -
+--
+
+ALTER SEQUENCE stream.transcript_lines_id_seq OWNED BY stream.transcript_lines.id;
+
+--
+-- Name: transcripts; Type: TABLE; Schema: stream; Owner: -
+--
+
+CREATE TABLE stream.transcripts (
+    stream_id text NOT NULL,
+    language text NOT NULL,
+    posted_at timestamp with time zone DEFAULT now() NOT NULL,
+    after_state text,
+    after_spent_usd numeric DEFAULT 0 NOT NULL,
+    made_from text,
+    CONSTRAINT transcripts_after_state_check CHECK (((after_state IS NULL) OR (after_state = ANY (ARRAY['reading'::text, 'translating'::text, 'done'::text]))))
+);
+
+--
+-- Name: COLUMN transcripts.made_from; Type: COMMENT; Schema: stream; Owner: -
+--
+
+COMMENT ON COLUMN stream.transcripts.made_from IS 'NULL: posted by the transcriber. Else the language this transcript was translated from by the after-stream pass (never written to YouTube; replaced when that language is posted again).';
 
 --
 -- Name: unpriced_support; Type: TABLE; Schema: stream; Owner: -
@@ -3842,6 +4158,18 @@ ALTER TABLE ONLY stream.bot_trace ALTER COLUMN id SET DEFAULT nextval('stream.bo
 ALTER TABLE ONLY stream.chat_log ALTER COLUMN id SET DEFAULT nextval('stream.chat_log_id_seq'::regclass);
 
 --
+-- Name: delivery_failures id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_failures ALTER COLUMN id SET DEFAULT nextval('stream.delivery_failures_id_seq'::regclass);
+
+--
+-- Name: live_lines id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.live_lines ALTER COLUMN id SET DEFAULT nextval('stream.live_lines_id_seq'::regclass);
+
+--
 -- Name: message_embeddings id; Type: DEFAULT; Schema: stream; Owner: -
 --
 
@@ -3854,16 +4182,34 @@ ALTER TABLE ONLY stream.message_embeddings ALTER COLUMN id SET DEFAULT nextval('
 ALTER TABLE ONLY stream.polls ALTER COLUMN id SET DEFAULT nextval('stream.polls_id_seq'::regclass);
 
 --
--- Name: radio_tracks id; Type: DEFAULT; Schema: stream; Owner: -
+-- Name: reader_gaps id; Type: DEFAULT; Schema: stream; Owner: -
 --
 
-ALTER TABLE ONLY stream.radio_tracks ALTER COLUMN id SET DEFAULT nextval('stream.radio_tracks_id_seq'::regclass);
+ALTER TABLE ONLY stream.reader_gaps ALTER COLUMN id SET DEFAULT nextval('stream.reader_gaps_id_seq'::regclass);
+
+--
+-- Name: recording_pieces id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.recording_pieces ALTER COLUMN id SET DEFAULT nextval('stream.recording_pieces_id_seq'::regclass);
+
+--
+-- Name: stream_chapters id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_chapters ALTER COLUMN id SET DEFAULT nextval('stream.stream_chapters_id_seq'::regclass);
 
 --
 -- Name: support_events id; Type: DEFAULT; Schema: stream; Owner: -
 --
 
 ALTER TABLE ONLY stream.support_events ALTER COLUMN id SET DEFAULT nextval('stream.support_events_id_seq'::regclass);
+
+--
+-- Name: transcript_lines id; Type: DEFAULT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.transcript_lines ALTER COLUMN id SET DEFAULT nextval('stream.transcript_lines_id_seq'::regclass);
 
 --
 -- Name: unpriced_support id; Type: DEFAULT; Schema: stream; Owner: -
@@ -4612,13 +4958,6 @@ ALTER TABLE ONLY site.push_subscriptions
     ADD CONSTRAINT push_subscriptions_pkey PRIMARY KEY (id);
 
 --
--- Name: radio_likes radio_likes_pkey; Type: CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.radio_likes
-    ADD CONSTRAINT radio_likes_pkey PRIMARY KEY (matrix_id, track_id);
-
---
 -- Name: reports reports_pkey; Type: CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -4780,34 +5119,6 @@ ALTER TABLE ONLY site.support_tickets
     ADD CONSTRAINT support_tickets_pkey PRIMARY KEY (id);
 
 --
--- Name: term_accounts term_accounts_pkey; Type: CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_accounts
-    ADD CONSTRAINT term_accounts_pkey PRIMARY KEY (matrix_id);
-
---
--- Name: term_files term_files_pkey; Type: CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_files
-    ADD CONSTRAINT term_files_pkey PRIMARY KEY (matrix_id, path);
-
---
--- Name: term_snapshots term_snapshots_pkey; Type: CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_snapshots
-    ADD CONSTRAINT term_snapshots_pkey PRIMARY KEY (matrix_id, day);
-
---
--- Name: term_usage term_usage_pkey; Type: CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_usage
-    ADD CONSTRAINT term_usage_pkey PRIMARY KEY (day, name);
-
---
 -- Name: user_behavior user_behavior_pkey; Type: CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -4913,6 +5224,27 @@ ALTER TABLE ONLY stream.chat_log
     ADD CONSTRAINT chat_log_pkey PRIMARY KEY (id);
 
 --
+-- Name: delivery_counts delivery_counts_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_counts
+    ADD CONSTRAINT delivery_counts_pkey PRIMARY KEY (path, bucket);
+
+--
+-- Name: delivery_failures delivery_failures_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_failures
+    ADD CONSTRAINT delivery_failures_pkey PRIMARY KEY (id);
+
+--
+-- Name: delivery_paths delivery_paths_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_paths
+    ADD CONSTRAINT delivery_paths_pkey PRIMARY KEY (path);
+
+--
 -- Name: erased_restrictions erased_restrictions_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
 --
 
@@ -4932,6 +5264,13 @@ ALTER TABLE ONLY stream.go_live_events
 
 ALTER TABLE ONLY stream.links
     ADD CONSTRAINT links_pkey PRIMARY KEY (platform, platform_id);
+
+--
+-- Name: live_lines live_lines_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.live_lines
+    ADD CONSTRAINT live_lines_pkey PRIMARY KEY (id);
 
 --
 -- Name: memory_opt_out_platform_ids memory_opt_out_platform_ids_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
@@ -4976,6 +5315,13 @@ ALTER TABLE ONLY stream.patreon_pledges
     ADD CONSTRAINT patreon_pledges_pkey PRIMARY KEY (member_id, pledge_start);
 
 --
+-- Name: platform_credentials platform_credentials_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.platform_credentials
+    ADD CONSTRAINT platform_credentials_pkey PRIMARY KEY (platform);
+
+--
 -- Name: poll_votes poll_votes_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
 --
 
@@ -4990,11 +5336,25 @@ ALTER TABLE ONLY stream.polls
     ADD CONSTRAINT polls_pkey PRIMARY KEY (id);
 
 --
--- Name: radio_tracks radio_tracks_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+-- Name: reader_gaps reader_gaps_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
 --
 
-ALTER TABLE ONLY stream.radio_tracks
-    ADD CONSTRAINT radio_tracks_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY stream.reader_gaps
+    ADD CONSTRAINT reader_gaps_pkey PRIMARY KEY (id);
+
+--
+-- Name: recording_pieces recording_pieces_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.recording_pieces
+    ADD CONSTRAINT recording_pieces_pkey PRIMARY KEY (id);
+
+--
+-- Name: recording_pieces recording_pieces_platform_recording_key; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.recording_pieces
+    ADD CONSTRAINT recording_pieces_platform_recording_key UNIQUE (platform, recording_id);
 
 --
 -- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
@@ -5002,6 +5362,41 @@ ALTER TABLE ONLY stream.radio_tracks
 
 ALTER TABLE ONLY stream.sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (stream_id);
+
+--
+-- Name: sound_prints sound_prints_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.sound_prints
+    ADD CONSTRAINT sound_prints_pkey PRIMARY KEY (stream_id);
+
+--
+-- Name: stream_chapters stream_chapters_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_chapters
+    ADD CONSTRAINT stream_chapters_pkey PRIMARY KEY (id);
+
+--
+-- Name: stream_chapters stream_chapters_stream_at_key; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_chapters
+    ADD CONSTRAINT stream_chapters_stream_at_key UNIQUE (stream_id, at);
+
+--
+-- Name: stream_check_runs stream_check_runs_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_check_runs
+    ADD CONSTRAINT stream_check_runs_pkey PRIMARY KEY (stream_id);
+
+--
+-- Name: subtitle_tracks subtitle_tracks_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.subtitle_tracks
+    ADD CONSTRAINT subtitle_tracks_pkey PRIMARY KEY (piece_id, language);
 
 --
 -- Name: support_events support_events_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
@@ -5023,6 +5418,20 @@ ALTER TABLE ONLY stream.support_reversal_holds
 
 ALTER TABLE ONLY stream.timer_state
     ADD CONSTRAINT timer_state_pkey PRIMARY KEY (id);
+
+--
+-- Name: transcript_lines transcript_lines_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.transcript_lines
+    ADD CONSTRAINT transcript_lines_pkey PRIMARY KEY (id);
+
+--
+-- Name: transcripts transcripts_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.transcripts
+    ADD CONSTRAINT transcripts_pkey PRIMARY KEY (stream_id, language);
 
 --
 -- Name: unpriced_support unpriced_support_pkey; Type: CONSTRAINT; Schema: stream; Owner: -
@@ -5571,12 +5980,6 @@ CREATE UNIQUE INDEX push_subscriptions_pushkey_idx ON site.push_subscriptions US
 CREATE INDEX push_subscriptions_session_idx ON site.push_subscriptions USING btree (session_id);
 
 --
--- Name: radio_likes_track_idx; Type: INDEX; Schema: site; Owner: -
---
-
-CREATE INDEX radio_likes_track_idx ON site.radio_likes USING btree (track_id);
-
---
 -- Name: reports_pending_idx; Type: INDEX; Schema: site; Owner: -
 --
 
@@ -5757,6 +6160,18 @@ CREATE INDEX idx_chat_log_stream_id ON stream.chat_log USING btree (stream_id);
 CREATE INDEX idx_chat_log_user_id ON stream.chat_log USING btree (user_id);
 
 --
+-- Name: idx_delivery_failures_path; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_delivery_failures_path ON stream.delivery_failures USING btree (path, id);
+
+--
+-- Name: idx_live_lines_stream; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_live_lines_stream ON stream.live_lines USING btree (stream_id, ends_at);
+
+--
 -- Name: idx_message_embeddings_created_at; Type: INDEX; Schema: stream; Owner: -
 --
 
@@ -5769,10 +6184,28 @@ CREATE INDEX idx_message_embeddings_created_at ON stream.message_embeddings USIN
 CREATE INDEX idx_message_embeddings_username_lower ON stream.message_embeddings USING btree (lower(username));
 
 --
+-- Name: idx_reader_gaps_to; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_reader_gaps_to ON stream.reader_gaps USING btree (to_at);
+
+--
+-- Name: idx_recording_pieces_stream; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_recording_pieces_stream ON stream.recording_pieces USING btree (stream_id);
+
+--
 -- Name: idx_support_events_user_id; Type: INDEX; Schema: stream; Owner: -
 --
 
 CREATE INDEX idx_support_events_user_id ON stream.support_events USING btree (user_id);
+
+--
+-- Name: idx_transcript_lines_stream; Type: INDEX; Schema: stream; Owner: -
+--
+
+CREATE INDEX idx_transcript_lines_stream ON stream.transcript_lines USING btree (stream_id, language, starts_at);
 
 --
 -- Name: message_embeddings_hnsw; Type: INDEX; Schema: stream; Owner: -
@@ -5785,24 +6218,6 @@ CREATE INDEX message_embeddings_hnsw ON stream.message_embeddings USING hnsw (em
 --
 
 CREATE INDEX polls_active_idx ON stream.polls USING btree (status) WHERE (status = 'active'::text);
-
---
--- Name: radio_tracks_dj_idx; Type: INDEX; Schema: stream; Owner: -
---
-
-CREATE INDEX radio_tracks_dj_idx ON stream.radio_tracks USING btree (segment_type) WHERE ((kind = 'dj'::text) AND enabled);
-
---
--- Name: radio_tracks_intro_idx; Type: INDEX; Schema: stream; Owner: -
---
-
-CREATE INDEX radio_tracks_intro_idx ON stream.radio_tracks USING btree (intro_track_id) WHERE (intro_track_id IS NOT NULL);
-
---
--- Name: radio_tracks_song_idx; Type: INDEX; Schema: stream; Owner: -
---
-
-CREATE INDEX radio_tracks_song_idx ON stream.radio_tracks USING btree (genre) WHERE ((kind = 'song'::text) AND enabled);
 
 --
 -- Name: support_events_event_id_key; Type: INDEX; Schema: stream; Owner: -
@@ -6162,13 +6577,6 @@ ALTER TABLE ONLY site.push_subscriptions
     ADD CONSTRAINT push_subscriptions_session_id_fkey FOREIGN KEY (session_id) REFERENCES site.user_sessions(session_id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 --
--- Name: radio_likes radio_likes_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.radio_likes
-    ADD CONSTRAINT radio_likes_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
-
---
 -- Name: reports reports_reported_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -6267,20 +6675,6 @@ ALTER TABLE ONLY site.support_tickets
     ADD CONSTRAINT support_tickets_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.users(matrix_id) ON DELETE CASCADE;
 
 --
--- Name: term_files term_files_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_files
-    ADD CONSTRAINT term_files_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.term_accounts(matrix_id) ON DELETE CASCADE;
-
---
--- Name: term_snapshots term_snapshots_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
---
-
-ALTER TABLE ONLY site.term_snapshots
-    ADD CONSTRAINT term_snapshots_matrix_id_fkey FOREIGN KEY (matrix_id) REFERENCES site.term_accounts(matrix_id) ON DELETE CASCADE;
-
---
 -- Name: user_nudges user_nudges_matrix_id_fkey; Type: FK CONSTRAINT; Schema: site; Owner: -
 --
 
@@ -6323,6 +6717,20 @@ ALTER TABLE ONLY stream.chat_log
     ADD CONSTRAINT chat_log_user_id_fkey FOREIGN KEY (user_id) REFERENCES stream.users(id);
 
 --
+-- Name: delivery_counts delivery_counts_path_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_counts
+    ADD CONSTRAINT delivery_counts_path_fkey FOREIGN KEY (path) REFERENCES stream.delivery_paths(path) ON DELETE CASCADE;
+
+--
+-- Name: delivery_failures delivery_failures_path_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.delivery_failures
+    ADD CONSTRAINT delivery_failures_path_fkey FOREIGN KEY (path) REFERENCES stream.delivery_paths(path) ON DELETE CASCADE;
+
+--
 -- Name: go_live_events go_live_events_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
 --
 
@@ -6335,6 +6743,13 @@ ALTER TABLE ONLY stream.go_live_events
 
 ALTER TABLE ONLY stream.links
     ADD CONSTRAINT links_canonical_fkey FOREIGN KEY (canonical) REFERENCES stream.users(id);
+
+--
+-- Name: live_lines live_lines_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.live_lines
+    ADD CONSTRAINT live_lines_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
 
 --
 -- Name: nameidx nameidx_canonical_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
@@ -6351,11 +6766,39 @@ ALTER TABLE ONLY stream.poll_votes
     ADD CONSTRAINT poll_votes_poll_id_fkey FOREIGN KEY (poll_id) REFERENCES stream.polls(id) ON DELETE CASCADE;
 
 --
--- Name: radio_tracks radio_tracks_intro_track_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+-- Name: recording_pieces recording_pieces_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
 --
 
-ALTER TABLE ONLY stream.radio_tracks
-    ADD CONSTRAINT radio_tracks_intro_track_id_fkey FOREIGN KEY (intro_track_id) REFERENCES stream.radio_tracks(id) ON DELETE SET NULL;
+ALTER TABLE ONLY stream.recording_pieces
+    ADD CONSTRAINT recording_pieces_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
+
+--
+-- Name: sound_prints sound_prints_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.sound_prints
+    ADD CONSTRAINT sound_prints_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
+
+--
+-- Name: stream_chapters stream_chapters_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_chapters
+    ADD CONSTRAINT stream_chapters_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
+
+--
+-- Name: stream_check_runs stream_check_runs_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.stream_check_runs
+    ADD CONSTRAINT stream_check_runs_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
+
+--
+-- Name: subtitle_tracks subtitle_tracks_piece_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.subtitle_tracks
+    ADD CONSTRAINT subtitle_tracks_piece_id_fkey FOREIGN KEY (piece_id) REFERENCES stream.recording_pieces(id) ON DELETE CASCADE;
 
 --
 -- Name: support_events support_events_reverses_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
@@ -6377,6 +6820,20 @@ ALTER TABLE ONLY stream.support_events
 
 ALTER TABLE ONLY stream.support_events
     ADD CONSTRAINT support_events_user_id_fkey FOREIGN KEY (user_id) REFERENCES stream.users(id);
+
+--
+-- Name: transcript_lines transcript_lines_transcript_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.transcript_lines
+    ADD CONSTRAINT transcript_lines_transcript_fkey FOREIGN KEY (stream_id, language) REFERENCES stream.transcripts(stream_id, language) ON DELETE CASCADE;
+
+--
+-- Name: transcripts transcripts_stream_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
+--
+
+ALTER TABLE ONLY stream.transcripts
+    ADD CONSTRAINT transcripts_stream_id_fkey FOREIGN KEY (stream_id) REFERENCES stream.sessions(stream_id) ON DELETE CASCADE;
 
 --
 -- Name: user_stats user_stats_user_id_fkey; Type: FK CONSTRAINT; Schema: stream; Owner: -
@@ -6605,6 +7062,24 @@ INSERT INTO public.schema_migrations (version, note) VALUES
   (195, 'baseline'),
   (196, 'baseline'),
   (197, 'baseline'),
-  (198, 'baseline')
+  (198, 'baseline'),
+  (199, 'baseline'),
+  (200, 'baseline'),
+  (201, 'baseline'),
+  (202, 'baseline'),
+  (203, 'baseline'),
+  (204, 'baseline'),
+  (205, 'baseline'),
+  (206, 'baseline'),
+  (207, 'baseline'),
+  (208, 'baseline'),
+  (209, 'baseline'),
+  (210, 'baseline'),
+  (211, 'baseline'),
+  (212, 'baseline'),
+  (213, 'baseline'),
+  (214, 'baseline'),
+  (215, 'baseline'),
+  (216, 'baseline')
 ON CONFLICT (version) DO NOTHING;
 -- baseline:end

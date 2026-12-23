@@ -14,7 +14,7 @@
 //   grype/<advisory>/<package>@<version>/image:<image>            the image scan, a fix available
 //   behaviour/<test>/image:<image>[:<folder>]                     a behaviour test inside the image
 //   pin/<name>@<version>                                          a pinned piece behind an upstream security release
-//   alert/<owner/repo>/<dependabot|code-scanning|secret-scanning>/<number>
+//   alert/<owner/repo>/<dependabot|code-scanning|secret-scanning|code-quality>/<number>   (code-quality: the public repository only)
 //   tool/<what>                                                   a check that did not run: never excepted
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -219,17 +219,22 @@ export function nodeFindings(image, nodeVersion, index, coreVulns) {
 /**
  * Every third-party image the release pins, as the repo writes it: { name: "<image>:<tag>" } (the
  * names install/update/release.mjs IMAGE_NAMES uses). The one reading: tools/release.mjs cut pins
- * these, and the check compares them with their upstream. Throws naming what is missing.
+ * these, and the check compares them with their upstream. `restic` is the image install/Dockerfile's
+ * restic stage (`AS restic`) is built FROM: since 2026-12-12 the Go image restic is compiled with, no
+ * longer upstream's restic image; the name stays so every published box's updater reads the manifest
+ * as before (it knows restic as build-only). Postgres and that Go image may already carry their digest
+ * ("<image>:<tag>@sha256:…"): the repo holds it there, and a cut uses it as it stands. Throws naming
+ * what is missing.
  */
 export function pinnedImageRefs(compose, docker) {
   const find = (re, text, what) => { const m = re.exec(text); if (!m) throw new Error(`no ${what} image in the bundle`); return m[1]; };
   return {
-    postgres: find(/^\s+image:\s*(pgvector\/pgvector:[^\s@]+)\s*$/m, compose, "postgres"),
+    postgres: find(/^\s+image:\s*(pgvector\/pgvector:[^\s@]+(?:@sha256:[0-9a-f]{64})?)\s*$/m, compose, "postgres"),
     synapse: find(/^\s+image:\s*(ghcr\.io\/element-hq\/synapse:[^\s@]+)\s*$/m, compose, "synapse"),
     mas: find(/^\s+image:\s*(ghcr\.io\/element-hq\/matrix-authentication-service:[^\s@]+)\s*$/m, compose, "mas"),
     caddy: find(/^\s+image:\s*(caddy:[^\s@]+)\s*$/m, compose, "caddy"),
     cloudflared: find(/^\s+image:\s*(cloudflare\/cloudflared:[^\s@]+)\s*$/m, compose, "cloudflared"),
-    restic: find(/^FROM\s+(restic\/restic:[^\s@]+)/m, docker, "restic"),
+    restic: find(/^FROM\s+(golang:[^\s@]+(?:@sha256:[0-9a-f]{64})?)\s+AS\s+restic\s*$/m, docker, "restic stage's Go"),
     node: find(/^ARG NODE_IMAGE=([^\s@]+)$/m, docker, "node"),
     dockerfile: find(/^# syntax=([^\s@]+)$/m, docker, "the Dockerfile frontend (# syntax=)"),
   };
@@ -241,13 +246,19 @@ function tagVersion(tag) {
   return m && m[0].replace(/^v/, "").split(".").length >= 3 ? m[0] : null;
 }
 
-/** The pinned pieces the check compares with upstream: the bundle's images and the bridge's tag and base image. */
+/** The pinned pieces the check compares with upstream: the bundle's images (the restic stage's Go
+ *  image as `golang`, held to Go's line), the restic release the backup image builds (`restic`, held
+ *  to restic's releases), and the bridge's tag and base image. */
 export function pinnedRefs(compose, docker, ooyeDocker) {
-  const pins = Object.entries(pinnedImageRefs(compose, docker)).map(([name, ref]) => {
-    const tag = ref.slice(ref.lastIndexOf(":") + 1), version = tagVersion(tag);
-    const where = `${name === "restic" || name === "node" || name === "dockerfile" ? "install/Dockerfile" : "install/compose.yaml"} (${ref})`;
+  const pins = Object.entries(pinnedImageRefs(compose, docker)).map(([image, ref]) => {
+    const name = image === "restic" ? "golang" : image;
+    const named = ref.split("@")[0], tag = named.slice(named.lastIndexOf(":") + 1), version = tagVersion(tag);
+    const where = `${name === "golang" || name === "node" || name === "dockerfile" ? "install/Dockerfile" : "install/compose.yaml"} (${ref})`;
     return version ? { name, version, where } : { name, version: tag, where, moving: true };
   });
+  const restic = /^ARG RESTIC_VERSION=(\S+)$/m.exec(docker)?.[1];
+  if (!restic || !tagVersion(restic)) throw new Error("install/Dockerfile names no restic release (ARG RESTIC_VERSION=<x.y.z>)");
+  pins.push({ name: "restic", version: restic, where: `install/Dockerfile (RESTIC_VERSION=${restic})` });
   const ref = /^ARG OOYE_REF=(\S+)$/m.exec(ooyeDocker)?.[1];
   const base = /^FROM\s+node:([^\s@]+)@sha256:[0-9a-f]{64}/m.exec(ooyeDocker)?.[1];
   if (!ref || !base || !tagVersion(base)) throw new Error("install/ooye/Dockerfile names no OOYE_REF or no node base image pinned by digest");
@@ -263,7 +274,7 @@ export function pinnedRefs(compose, docker, ooyeDocker) {
  * an upstream advisory's range, fails.
  */
 export function pinFindings(pin, up) {
-  if (pin.moving) return [{ id: `pin-moving/${pin.name}@${pin.version}`, what: `${pin.name} is pinned by the moving tag ${pin.version}`, where: pin.where, clear: "nothing: the release pins the tag's digest of the day it is cut", fail: false }];
+  if (pin.moving) return [{ id: `pin-moving/${pin.name}@${pin.version}`, what: `${pin.name} is pinned by the moving tag ${pin.version}`, where: pin.where, clear: pin.where.includes("@sha256:") ? "nothing: the bundle holds it at the digest it names" : "nothing: the release pins the tag's digest of the day it is cut", fail: false }];
   const findings = [];
   // A pre-release upstream counts only for a pin that is itself a pre-release.
   const releases = (up.releases ?? []).filter((r) => parseVersion(r.version) && (isPre(pin.version) || !isPre(r.version)));
@@ -278,6 +289,33 @@ export function pinFindings(pin, up) {
     findings.push({ id: `pin-behind/${pin.name}@${pin.version}`, what: `${pin.name} ${pin.version} is behind ${newer[0].version}`, where: pin.where, clear: `${pin.name} ${newer[0].version}`, fail: false });
   }
   return findings;
+}
+
+/**
+ * The Go toolchain's upstream, for pinFindings: its line's releases (go.dev's list, [{ version:
+ * "go1.27.5", stable }]), each a security release when it carries the fix of an advisory the Go
+ * vulnerability database holds against the pinned version (`vulns`: OSV records, ecosystem Go, packages
+ * stdlib and toolchain, as OSV answers for that version). go.dev marks no release as security; that database does.
+ * An advisory with no fix in the line counts by itself.
+ */
+export function goLineUpstream(version, dl, vulns) {
+  const line = String(version).split(".").slice(0, 2).join(".");
+  const inLine = (v) => v === line || v.startsWith(`${line}.`);
+  const fixes = [], advisories = [];
+  for (const v of vulns ?? []) {
+    if (v.withdrawn) continue;
+    const fixed = (v.affected ?? []).filter((a) => a.package?.name === "stdlib" || a.package?.name === "toolchain")
+      .flatMap((a) => (a.ranges ?? []).flatMap((r) => (r.events ?? []).map((e) => e.fixed).filter(Boolean)))
+      .filter((f) => inLine(f) && compareVersions(f, version) > 0).sort(compareVersions);
+    if (fixed.length) fixes.push({ id: v.id, fixed: fixed[0] });
+    else advisories.push({ id: v.id, range: `=${version}`, patched: "" });
+  }
+  const releases = (dl ?? []).map((r) => String(r.version ?? "").replace(/^go/, "")).filter((v) => inLine(v) && parseVersion(v) && !isPre(v))
+    .map((v) => {
+      const carried = fixes.filter((f) => compareVersions(f.fixed, v) <= 0).map((f) => f.id);
+      return carried.length ? { version: v, security: true, why: `fixes ${carried.join(", ")}` } : { version: v };
+    });
+  return { releases, advisories };
 }
 
 /**
@@ -335,12 +373,16 @@ export function behaviourFindings(image, results) {
   return findings;
 }
 
-/** node --test's TAP summary → { ok, detail }: a skip, a todo, no test at all or a non-zero exit is not a pass. */
+/**
+ * node --test's TAP summary → { ok, detail }: a skip, a todo, no test at all or a non-zero exit is not a
+ * pass, and neither is a summary without those counts. Node prints `# skipped N`; `# skip N` is read too.
+ */
 export function bridgeUploadVerdict(status, tap) {
-  const n = (k) => Number(new RegExp(`^# ${k} (\\d+)$`, "m").exec(tap ?? "")?.[1] ?? NaN);
-  const pass = n("pass"), fail = n("fail"), skip = n("skip"), todo = n("todo"), cancelled = n("cancelled");
+  const n = (k) => Number(new RegExp(`^# (?:${k}) (\\d+)$`, "m").exec(tap ?? "")?.[1] ?? NaN);
+  const pass = n("pass"), fail = n("fail"), skip = n("skipped|skip"), todo = n("todo"), cancelled = n("cancelled");
   if (status !== 0) return { ok: false, detail: `exit ${status}${Number.isFinite(fail) ? `, ${fail} failed` : ""}${Number.isFinite(cancelled) && cancelled ? `, ${cancelled} cancelled` : ""}` };
   if (!Number.isFinite(pass)) return { ok: false, detail: "no test summary in its output" };
+  if (Number.isNaN(skip) || Number.isNaN(todo)) return { ok: false, detail: "no count of skipped or todo tests in its summary" };
   if (skip > 0 || todo > 0) return { ok: false, detail: `${skip} skipped, ${todo} todo: a skipped test proves nothing` };
   if (pass === 0) return { ok: false, detail: "no test ran" };
   return { ok: true, detail: `${pass} passed` };
@@ -380,6 +422,77 @@ export function dependabotFindings(repo, alerts, read) {
     const hit = installed.filter((it) => satisfies(it.version, range));
     if (hit.length) return { ...f, where: `${f.where} (${hit.map((h) => `${h.version} at ${h.where.split(":").slice(2).join(":")}`).join("; ")})` };
     return { ...f, id: `alert-not-here/${repo}/dependabot/${a.number}`, what: `${f.what} — open on GitHub, not in this commit (${lockfile} installs ${installed.length ? installed.map((h) => `${name} ${h.version}`).join(", ") : `no ${name}`})`, clear: "close the alert on GitHub", fail: false };
+  });
+}
+
+/**
+ * The private path a file of the public tree is cut from (tools/public-export.sh): the public root's
+ * own files (README.md, SECURITY.md, CONTRIBUTING.md, LICENSE, .gitleaks.toml, .github/) come from
+ * public-root/; the product folders, the migrations, the shipped tools, docs/public/,
+ * docs/DESIGN-STANDARD.md and .gitignore keep their path. Anything else is no file the export makes: null.
+ */
+export function publicSourcePath(p) {
+  const s = String(p ?? "");
+  if (!s || s.split("/").some((x) => x === "" || x === "." || x === "..")) return null;
+  if (/^((README|SECURITY|CONTRIBUTING)\.md|LICENSE|\.gitleaks\.toml|\.github\/.+)$/.test(s)) return `public-root/${s}`;
+  if (/^((config|install|stream-api|stream-ingest|web|docs\/public)\/.+|migrations\/(baseline\/.+|migrate-v\d+\.sql|README\.md)|docs\/DESIGN-STANDARD\.md|\.gitignore)$/.test(s)) return s;
+  const tool = /^tools\/([^/]+)$/.exec(s)?.[1];
+  return tool && PUBLIC_TOOLS.includes(tool) ? s : null;
+}
+// The tools the public export ships (tools/public-export.sh PUBLIC_TOOLS).
+export const PUBLIC_TOOLS = ["check-orphans.mjs", "check-owner-literals.mjs", "check-owner-seam.mjs", "check-env-names.mjs", "gen-instance-schema.mjs", "gen-platform-docs.mjs", "release.mjs",
+  "secrets-scan.sh", "public-suites.sh", "literals.json", "owner-literals.baseline.json", "check-migration-commit.mjs", "check-migration-numbers.mjs", "tmp-guard.mjs", "install-shards.mjs",
+  "release-check.mjs", "release-check-lib.mjs", "release-check-exceptions.json", "release-check-inventory.cjs", "release-check-fetch-crash.cjs", "release-check-ws-flood.cjs", "README.md"];
+
+/**
+ * The public repository's code-quality findings, judged against the commit being checked: the page
+ * describes the public tree, which catches up only at the release's source push. A finding fails while
+ * the commit's file (publicSourcePath) still holds the finding's lines exactly as the public tree's file
+ * has them: at the same line numbers, or anywhere with the CODE_QUALITY_CONTEXT lines before them or
+ * the ones after them intact (lines that moved, or got a new neighbour on one side, are still there; the
+ * same text elsewhere among other lines on both sides, as a repeated `r = await run()` whose value is
+ * used there, is not the finding); it is listed when the commit changed those lines or removed the
+ * file, or when GitHub has closed it. A path the export does not make, lines the public file lacks, a
+ * public file that was not read, or a commit's file that could not be read (a tool failure as well)
+ * fails: never a silent pass. read(path) → the commit's file; it throws with `missing: true` only for a
+ * path the commit does not have (release-check.mjs commitReader). publicTexts: { public path: text }.
+ */
+const CODE_QUALITY_CONTEXT = 2;
+export function codeQualityFindings(repo, findings, read, publicTexts) {
+  return findings.flatMap((a) => {
+    const loc = a.location ?? {};
+    const base = {
+      id: `alert/${repo}/code-quality/${a.number}`,
+      what: `code-quality finding #${a.number}: ${a.rule?.id ?? "rule"}: ${a.rule?.title ?? ""} — ${a.message?.text ?? ""}`,
+      where: `${repo}, ${loc.path ?? "?"}:${loc.start_line ?? "?"}`,
+      clear: "fix the code, or an exception naming the run that proved it harmless",
+      fail: true,
+    };
+    const listed = (why) => ({ ...base, id: `alert-not-here/${repo}/code-quality/${a.number}`, what: `${base.what} — ${why}`, clear: "nothing here: GitHub closes it after the next source push", fail: false });
+    const unchecked = (why) => ({ ...base, what: `${base.what} — not checked against this commit: ${why}` });
+    if (a.state !== "open") return listed(`closed on GitHub (${a.state})`);
+    const mapped = publicSourcePath(loc.path);
+    if (!mapped) return unchecked(`${loc.path} is no file the public export (tools/public-export.sh) cuts`);
+    const pub = publicTexts?.[loc.path];
+    if (typeof pub !== "string") return unchecked("the public tree's file was not read");
+    const s = Number(loc.start_line), e = Number(loc.end_line ?? loc.start_line);
+    const pubLines = pub.split("\n");
+    if (!(Number.isInteger(s) && Number.isInteger(e) && s >= 1 && e >= s && e <= pubLines.length)) return unchecked(`the public tree's file has no lines ${loc.start_line}–${loc.end_line}`);
+    let mine;
+    try { mine = read(mapped).split("\n"); } catch (err) {
+      if (err?.missing === true) return listed(`open on GitHub, not in this commit (${mapped} is gone)`);
+      return [{ id: `tool/reading ${mapped} at the commit`, what: `reading ${mapped} at the commit did not run: ${err?.message ?? err}`, where: "the check itself", clear: "run the check again once git can read the commit; a check that did not run is never a pass", fail: true },
+        unchecked(`${mapped} could not be read at the commit`)];
+    }
+    const at = (block, i) => block.every((l, j) => mine[i + j] === l);
+    // Still there: the same lines at the same numbers, or anywhere with the context before them or the
+    // context after them intact (one side is enough: a line added just above or below the flagged one).
+    const flagged = pubLines.slice(s - 1, e);
+    const before = pubLines.slice(Math.max(0, s - 1 - CODE_QUALITY_CONTEXT), s - 1), after = pubLines.slice(e, e + CODE_QUALITY_CONTEXT);
+    const sides = [before.length ? [...before, ...flagged] : null, after.length ? [...flagged, ...after] : null].filter(Boolean);
+    const still = at(flagged, s - 1) || sides.some((block) => mine.some((_, i) => at(block, i)));
+    if (!still) return listed(`open on GitHub, not in this commit (its lines changed in ${mapped})`);
+    return { ...base, where: `${base.where} (this commit's ${mapped})` };
   });
 }
 

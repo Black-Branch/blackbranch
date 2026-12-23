@@ -131,6 +131,8 @@ export function MatrixTimeline({
   // Own username color — localStorage-backed (cross-tab + same-tab updates).
   const [ownColor] = useLocalStorageString("chatUsernameColor");
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The whole room is where a dragged file can be dropped to attach it.
+  const roomRef = useRef<HTMLDivElement>(null);
   const emotes = useEmotes();
   const userColors = useUserColors();
   const tsFormat = (useSetting("chatStyle_tsFormat") ?? "standard") as TsFormat;
@@ -352,14 +354,20 @@ export function MatrixTimeline({
   // The room's own topic, never a bridge's bookkeeping (lib/roomTopic.ts).
   const topic = !compact ? roomTopic(room) : null;
 
+  // Files sent while the strip shows a reply answer that message, as a typed line does.
+  const fileReply = useCallback(
+    () => (replyTo && !editing ? { eventId: replyTo.getId()!, senderUserId: replyTo.getSender() ?? "" } : undefined),
+    [replyTo, editing]
+  );
+
   const replyToSender = replyTo
-    ? senderLabel(getMemberDisplayName(room, replyTo.getSender() ?? ""), replyTo.getSender() ?? "").label
+    ?senderLabel(getMemberDisplayName(room, replyTo.getSender() ?? ""), replyTo.getSender() ?? "").label
     : null;
 
   return (
     // data-mx-pane="narrow": MatrixView's mode 1 (a phone, the side panel) — the Cozy gutter's
     // 32px picture and the head's short time (globals.css, Community). The pane, not the viewport.
-    <div data-mx-pane={compact ? "narrow" : undefined} className={`flex flex-col min-h-0 ${compact ? "flex-1" : "h-full"}`}>
+    <div ref={roomRef} data-mx-pane={compact ? "narrow" : undefined} className={`flex flex-col min-h-0 ${compact ? "flex-1" : "h-full"}`}>
       <Bar slot="top" name="mx-header" center={
         <>
           {onBack && (
@@ -479,8 +487,9 @@ export function MatrixTimeline({
           // ChatSidebar's `.chat-scroll-layer` (see the comment there for the
           // full mechanism). `overscroll-y-contain` keeps vertical
           // containment and frees the horizontal axis to chain.
-          // mx-scroll: its top padding is the head row's hover-bar reach (globals.css).
-          className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll pb-1 no-scrollbar ${
+          // mx-scroll: its top padding is the head row's hover-bar reach, its bottom padding the
+          // last row's room above the composer (globals.css).
+          className={`flex-1 overflow-y-auto overscroll-y-contain mx-scroll no-scrollbar ${
             anchored ? "[overflow-anchor:none]" : "[overflow-anchor:auto]"
           }`}
         >
@@ -637,6 +646,10 @@ export function MatrixTimeline({
               // Off a phone the rail is docked beside this timeline, its profile tile on screen (#255).
               railBeside={!compact}
               room={room}
+              reply={fileReply}
+              // The files went: the reply strip went with them, as after a typed reply.
+              onFilesSent={() => setReplyTo(null)}
+              dropZoneRef={roomRef}
             />
           </form>
         }

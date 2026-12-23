@@ -14,7 +14,8 @@ import { diffImport, proposeCommunity, TIER_WORDS, TIERS, type ImportChoices, ty
 import { POST_WORDS, SEE_WORDS } from "@/app/lib/community/communityWords";
 import type { PostRule, SeeRule } from "@/app/lib/community/desired";
 import { StateLabel } from "@/app/components/SettingRows";
-import { btn, card, chip, h2, h3, input } from "./parts";
+import { Card, Notice } from "@/app/components/chrome";
+import { btn, chip, h3, input } from "./parts";
 
 const LONG_MS = 120_000;
 const select = `${input} h-6 bg-surface-2`;
@@ -67,8 +68,7 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
   const can = !!bot?.canCall && !!bot.bot?.ok;
 
   return (
-    <section className={`${card} space-y-2`} aria-label="Import from Discord">
-      <h2 className={h2}>2. Import the Discord server</h2>
+    <Card title="2. Import the Discord server" aria-label="Import from Discord"><div className="space-y-2">
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void readNow(); }}>
         {servers.length > 0 ? (
           <select className={select} aria-label="Discord server" value={pick} onChange={(e) => setGuildId(e.target.value)} disabled={!!busy}>
@@ -93,16 +93,18 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
             {" "}Emoji: {proposal.emoji.static} of {proposal.emoji.limit} still, {proposal.emoji.animated} of {proposal.emoji.limit} animated{proposal.emoji.fits ? "" : " (over the limit)"}.
           </p>
           {proposal.needsChoice.length > 0 && (
-            <div className="space-y-1 rounded-md border border-amber-400/40 p-2" aria-label="Needs your choice">
-              <h3 className={h3}>Needs your choice ({proposal.needsChoice.length})</h3>
-              {proposal.needsChoice.map((n) => (
-                <div key={n.discordId} className="text-2xs">
-                  <Fold summary={`#${n.name}: ${n.words.join(" ")}`}>
-                    <ul className="list-disc pl-4 font-mono text-muted">{n.overwrites.map((o) => <li key={o} className="break-all">{o}</li>)}</ul>
-                  </Fold>
-                </div>
-              ))}
-            </div>
+            <Notice tone="warn" aria-label="Needs your choice">
+              <div className="space-y-1">
+                <h3 className={h3}>Needs your choice ({proposal.needsChoice.length})</h3>
+                {proposal.needsChoice.map((n) => (
+                  <div key={n.discordId} className="text-2xs">
+                    <Fold summary={`#${n.name}: ${n.words.join(" ")}`}>
+                      <ul className="list-disc pl-4 font-mono text-muted">{n.overwrites.map((o) => <li key={o} className="break-all">{o}</li>)}</ul>
+                    </Fold>
+                  </div>
+                ))}
+              </div>
+            </Notice>
           )}
 
           <div className="space-y-1">
@@ -192,6 +194,6 @@ export default function DiscordImportStep({ bot, note, onImported }: { bot: BotV
           </div>
         </div>
       )}
-    </section>
+    </div></Card>
   );
 }

@@ -6,7 +6,7 @@
 // Run: env -u DATABASE_URL systemd-run --user --scope -p MemoryMax=8G node --test app/features/support/paypalOutcome.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { paypalErrorClass, paypalTrace, notChargedSentence, unsureSentence, captureCharged } from "./paypalOutcome.ts";
+import { paypalErrorClass, paypalTrace, notChargedSentence, unsureSentence, captureCharged, captureHeld, heldSentence } from "./paypalOutcome.ts";
 
 test("PayPal's error text becomes a class and, when it carries one, PayPal's UPPER_CASE code — nothing else", () => {
   assert.deepEqual(paypalErrorClass(new Error("Detected popup close")), { cls: "popup_closed", code: null });
@@ -47,4 +47,19 @@ test("what the capture answer says about money: our own refusals and a PayPal 4x
   assert.equal(captureCharged(502, null), "unknown", "an older server's 502 says nothing: unknown");
   assert.equal(captureCharged(500, { charged: "no" }), "unknown", "only our 502 speaks for PayPal");
   assert.equal(captureCharged(null, null), "unknown", "no answer at all (offline mid-capture)");
+});
+
+// Task 124: PayPal accepted a capture but held the money; the button said it worked and the payer
+// paid again. Every done view now reads the capture route's `held` and shows one of two sentences.
+test("a held capture is read from the route's answer: echeck or review, anything else is not held", () => {
+  assert.equal(captureHeld({ ok: true, held: "echeck" }), "echeck");
+  assert.equal(captureHeld({ ok: true, held: "review" }), "review");
+  assert.equal(captureHeld({ ok: true }), null);
+  assert.equal(captureHeld({ ok: true, held: "something else" }), null);
+  assert.equal(captureHeld(null), null);
+});
+
+test("the two held sentences, word for word", () => {
+  assert.equal(heldSentence("echeck"), "PayPal is holding this until your bank payment clears, usually a few days. It shows up here when it does. You do not need to send it again.");
+  assert.equal(heldSentence("review"), "PayPal is reviewing this payment. It shows up here when PayPal releases it. You do not need to send it again.");
 });

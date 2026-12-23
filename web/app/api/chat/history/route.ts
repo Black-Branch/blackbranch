@@ -81,14 +81,20 @@ export async function latestChatHistory(viewer: HistoryViewer, limit: number): P
 /** A page of combined history, oldest first, each row a ChatMsg plus its
  *  full-precision `cts` cursor. `cursor` null = the first page (bounded by the
  *  epoch-ms `before` alone). */
-export async function loadChatHistory({ before, limit, cursor = null, viewer }: {
+export async function loadChatHistory({ before, after = null, limit, cursor = null, viewer }: {
   before: number;
+  /** Epoch ms: only rows at or after it (a past stream's replay window); null = no lower bound. */
+  after?: number | null;
   limit: number;
   cursor?: { beforeTs: string; beforePlatform: string; beforeId: string } | null;
   viewer: HistoryViewer;
 }): Promise<{ messages: (ChatMsg & { cts: string })[]; hasMore: boolean }> {
   const hasCursor = cursor !== null;
   const { me, isMod } = viewer;
+  // The lower bound takes the next free parameter, referenced by both subqueries.
+  const afterAt = hasCursor ? 6 : 4;
+  const platformAfter = after === null ? "" : ` AND cl.created_at >= to_timestamp($${afterAt} / 1000.0)`;
+  const nativeAfter = after === null ? "" : ` AND m.created_at >= to_timestamp($${afterAt} / 1000.0)`;
 
   // Params are numbered so EVERY one is referenced in both modes (an unused $N
   // makes Postgres fail type inference): $1 limit, $2 isMod, then $3 is the time
@@ -119,9 +125,9 @@ export async function loadChatHistory({ before, limit, cursor = null, viewer }: 
              cl.reply_to_id, cl.reply_to_username, cl.reply_to_text,
              NULL AS event_kind, NULL::jsonb AS event_json,
              FALSE AS encrypted,
-             cl.emotes, cl.is_deleted, cl.created_at, cl.created_at::text AS cts
+             cl.emotes, cl.gifs, cl.is_deleted, cl.created_at, cl.created_at::text AS cts
       FROM stream.chat_log cl
-      WHERE ${platformBound} AND cl.platform NOT IN ${NATIVE_SQL}
+      WHERE ${platformBound}${platformAfter} AND cl.platform NOT IN ${NATIVE_SQL}
         AND (${messageVisibleSql("cl")} OR $2)
       ORDER BY cl.created_at DESC, cl.platform DESC, cl.id DESC LIMIT $1)`;
   const nativeSub =
@@ -142,10 +148,10 @@ export async function loadChatHistory({ before, limit, cursor = null, viewer }: 
              -- Personal Twitch emotes (v114): native messages carry their own
              -- per-message map now, same shape as stream.chat_log.emotes — the
              -- row mapper below already passes it through as emotes.
-             m.emotes, m.is_deleted, m.created_at, m.created_at::text AS cts
+             m.emotes, m.gifs, m.is_deleted, m.created_at, m.created_at::text AS cts
       FROM site.chat_messages m
       LEFT JOIN site.users u ON u.matrix_id = m.matrix_id
-      WHERE ${nativeBound}
+      WHERE ${nativeBound}${nativeAfter}
         AND (${messageVisibleSql("m")} OR $2)
       ORDER BY m.created_at DESC, m.id DESC LIMIT $1)`;
 
@@ -153,6 +159,7 @@ export async function loadChatHistory({ before, limit, cursor = null, viewer }: 
   const params: unknown[] = cursor
     ? [limit, isMod, cursor.beforeTs, normalizePlatform(cursor.beforePlatform), cursor.beforeId]
     : [limit, isMod, before];
+  if (after !== null) params.push(after);
   const { rows } = await pool.query(
     // The sender's pronouns (♂ ♀ ⚲ in the row) come from their canonical; the
     // ORDER BY is qualified because stream.users has its own id / created_at.
@@ -231,6 +238,8 @@ export async function loadChatHistory({ before, limit, cursor = null, viewer }: 
       reply_to_username: r.reply_to_username ?? null,
       reply_to_text: r.reply_to_text ?? null,
       emotes: r.emotes ?? null,
+      // A line's GIFs (v199), the same shape the live frame carries; never on a hidden or deleted line.
+      gifs: r.encrypted === true || r.is_deleted ? null : (r.gifs ?? null),
       encrypted: r.encrypted === true,
       deleted: r.is_deleted ?? false,
       ts: new Date(r.created_at).getTime(),

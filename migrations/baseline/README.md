@@ -30,7 +30,7 @@ node tools/check-baseline.mjs --generate
 ```
 
 and commit the rewritten `schema.sql` with it. Generation replays the chain into a throwaway
-`pgvector/pgvector:pg18` container (Docker required) and writes the dump; it is deterministic, so
+`pgvector/pgvector:pg18` container, at the digest `install/compose.yaml` pins (Docker required) and writes the dump; it is deterministic, so
 regenerating an up-to-date baseline changes nothing.
 
 Before that, the same failing run has already told you whether the new migration applies to a

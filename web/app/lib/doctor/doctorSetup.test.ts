@@ -75,8 +75,8 @@ test("a step skipped in setup and set later in the panel is not listed; a step w
   const records = ["stripe:webhook", "paypal:webhook", "obs:rig", "stripe:portal", "twitch:channel", "nosuch:step"];
   // Nothing set yet: the steps with values are named by page and step, with the place to set them.
   assert.deepEqual(openSkips(records, pages, none), [
-    "Card payments (Stripe): The webhook (Admin Panel → Payments → Connections)",
-    "PayPal and Venmo: The webhook (Admin Panel → Payments → Connections)",
+    "Card payments (Stripe): The webhook (Admin Panel → Payments → Stripe)",
+    "PayPal and Venmo: The webhook (Admin Panel → Payments → PayPal)",
     "Twitch: Your Twitch channel (Admin Panel → Platforms → Twitch)",
   ]);
   // The Stripe webhook secret saved later in the Admin Panel: that step leaves the list.

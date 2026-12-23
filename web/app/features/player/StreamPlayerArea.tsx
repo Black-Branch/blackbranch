@@ -7,8 +7,7 @@ import { TwitchPlayer } from "./TwitchPlayer";
 import { usePlayerAdapter } from "./usePlayerAdapter";
 import { PlayerFailurePanel } from "./PlayerFailurePanel";
 import { createYouTubeAdapter } from "./adapters/youtube";
-import { createScriptLoader, browserScriptEnv } from "@/app/lib/playerScripts";
-import type { AdapterSource } from "@/app/lib/playerAdapter";
+import { playerScriptLoader, type ScriptSource } from "@/app/lib/playerScripts";
 import { communitySrc, type CommunityStatus, type CommunitySource, type LoopVideo } from "@/app/lib/streamView";
 import { loopPlaylistSrc, resumePlan } from "@/app/lib/loopPlaylist";
 import { readLoopResume, saveLoopResume } from "@/app/lib/loopResume";
@@ -17,11 +16,21 @@ import { YT_EMBED_PARAMS, KICK_EMBED_CAPTION, type PlayerState } from "@/app/lib
 import { type Vod } from "@/app/lib/vods";
 import { usePlayerSeen } from "@/app/lib/usePlayerSeen";
 import { setPlayerSeen, setPlayerSrc } from "@/app/lib/playerHealth";
+import { useUnknownDelay } from "@/app/lib/playerDelay";
 import { usePlayerDebug } from "./usePlayerDebug";
+import { CaptionsOverlay } from "./Captions";
+import { PastStreamPlayer } from "./PastStreamPlayer";
+import type { PastStream } from "@/app/lib/pastStreams";
+import type { RecordingPlatform } from "@/app/lib/replayClock";
 import { platformLabel } from "@/app/lib/platforms";
 import type { LiveCardReason } from "@/app/lib/livePlatforms";
 
 const NO_CARD: LiveCardReason = { kind: "none" };
+
+/** A playlist video's own title and channel, as YouTube's player says them. */
+export type PlaylistVideo = { title: string; channel: string };
+/** A past stream of the site's own, open in the Replay tab (StreamView). */
+export type OpenReplay = { stream: PastStream; startAt: number | null; peertube: string | null };
 
 type StreamPlayerAreaProps = {
   tab: PlayerState["tab"];
@@ -80,6 +89,17 @@ type StreamPlayerAreaProps = {
   /** The stream's own title, streamer and picture — the site's player hands them to the lock
    *  screen and the notification shade (Media Session). */
   media?: PlayerMedia;
+  /** The live subtitles module runs on this install: the CC control on every live source. */
+  captions?: boolean;
+  /** The site's own past stream the Replay tab plays (a pick whose Vod has `streamId`); null
+   *  while it loads, or for a mirror VOD. */
+  replay?: OpenReplay | null;
+  /** That past stream's read failed (404, network): the player says so. */
+  replayFailed?: boolean;
+  /** The platform the viewer chose in Watch on; null = none chosen. */
+  replaySource?: RecordingPlatform | null;
+  /** The playlist's video changed: its own title and channel. */
+  onPlaylistVideo?: (v: PlaylistVideo) => void;
 };
 
 // What every cross-origin player iframe carries. YouTube's own oEmbed markup,
@@ -95,23 +115,19 @@ type StreamPlayerAreaProps = {
 const IFRAME_ALLOW = "autoplay; fullscreen; picture-in-picture; encrypted-media";
 const IFRAME_REFERRER = "strict-origin-when-cross-origin";
 const IFRAME_CLASS = "absolute inset-0 w-full h-full border-0";
+// Every embed's frame sits in a box React owns, and the box is what React removes when the player
+// changes. A frame is not React's alone: something outside React can take it out of its parent (a
+// click-to-load blocker swaps it for a placeholder; a platform script may move or replace it).
+// React removing a frame someone else already moved threw "removeChild: not a child" and took the
+// player into its boundary as the stream went live (playerSwapSurvives.render.test.ts). Our own
+// adapters are not that someone: YouTube's destroy() does remove the frame, but it runs in an
+// effect cleanup, after React has detached the node. TwitchPlayer does the same.
+const EMBED_BOX = "absolute inset-0";
 // Local rather than platforms.ts's platformLabel(): keyed on CommunitySource["platform"], so tsc refuses a platform this map does not name.
 const COMMUNITY_PLATFORM_LABEL: Record<CommunitySource["platform"], string> = {
   youtube: "YouTube",
   twitch: "Twitch",
 };
-
-// One loader for the whole app, not one per mount: StreamPlayerArea unmounts
-// whenever the frame is folded (see the `!folded` guard at its call site), and
-// a fresh loader per remount would re-append a <script> tag it already fetched
-// last time. Constructed lazily — never at module load — because
-// browserScriptEnv() reads `window`/`document`, and this module is first
-// imported during this "use client" component's SERVER render.
-let scriptLoader: ReturnType<typeof createScriptLoader> | null = null;
-function playerScriptLoader() {
-  if (!scriptLoader) scriptLoader = createScriptLoader(browserScriptEnv());
-  return scriptLoader;
-}
 
 // Attaches the IFrame Player API to an existing YouTube embed. Unlike Twitch,
 // YouTube's API never builds its own frame, so every call site keeps the exact
@@ -134,7 +150,7 @@ function playerScriptLoader() {
  * storage, which the server render cannot read, and an iframe whose src changed at hydration would
  * load twice. Recorded video: no live-edge correction.
  */
-function LoopFrame({ ids, ready }: { ids: string; ready: (source: "youtube") => boolean }) {
+function LoopFrame({ ids, ready, onVideo }: { ids: string; ready: (source: "youtube") => boolean; onVideo?: (v: PlaylistVideo) => void }) {
   const mounted = useClientValue(() => true, false);
   const [plan] = useState(() => resumePlan(ids.split(","), readLoopResume()));
   const onPosition = useCallback((p: { videoId: string; time: number; duration: number | null }) => {
@@ -154,11 +170,14 @@ function LoopFrame({ ids, ready }: { ids: string; ready: (source: "youtube") => 
       ready={ready}
       vod
       onPosition={onPosition}
+      onVideo={onVideo}
     />
   );
 }
 
-function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey, ready, vod = false, onPosition }: {
+function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey, ready, vod = false, onPosition, onVideo }: {
+  /** Told each video's own title and channel (the playlist: the bar under the video names it). */
+  onVideo?: (v: PlaylistVideo) => void;
   src: string;
   title: string;
   className: string;
@@ -215,11 +234,13 @@ function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey,
   // disallowed) and 153 (referer refused) are exactly the failures that would
   // otherwise render an identical black rectangle a viewer cannot act on.
   const { blocked, failure, dismissFailure, play } = usePlayerAdapter({
-    source: "youtube", key: playerKey, create, liveEdge: !vod, onPosition,
+    source: "youtube", key: playerKey, create, liveEdge: !vod, onPosition, onVideo,
   });
 
+  // The frame sits in a box of its own (EMBED_BOX): a frame can leave its parent without React, so
+  // React must never be the one to remove the frame itself.
   return (
-    <>
+    <div className={EMBED_BOX}>
       <iframe
         ref={ref}
         src={src}
@@ -230,7 +251,7 @@ function YouTubeFrame({ src, title, className, allow, referrerPolicy, playerKey,
         allowFullScreen
       />
       <PlayerFailurePanel blocked={blocked} failure={failure} onPlay={play} onDismiss={dismissFailure} />
-    </>
+    </div>
   );
 }
 
@@ -257,7 +278,8 @@ export function StreamPlayerArea({
   tab, live, active, spSrc, ytSrc, twSrc, kkSrc, twitchChannel, twStartMuted, community, communitySource,
   loopVideos, embedHost, selectedVod, vodStartMuted, spThinPlayer, spStartMuted, spChannel,
   onToggleSpPlayer, isSignedIn, fallbackCollapsed, onToggleFallbackCollapsed, onPlayerLive,
-  livePlayable = true, liveCard = NO_CARD, kickChannel = "", media,
+  livePlayable = true, liveCard = NO_CARD, kickChannel = "", media, captions = false,
+  replay = null, replayFailed = false, replaySource = null, onPlaylistVideo,
 }: StreamPlayerAreaProps) {
   const { ids: fallbackIds, fallbackFor } = usePlayerFallbacks();
   const fallback = fallbackFor(tab);
@@ -273,7 +295,7 @@ export function StreamPlayerArea({
   // scripts load only after mount. Reading the loader there threw and 500'd the home page whenever
   // Twitch or YouTube was the first source (playerSsr.render.test.ts).
   const ready = useCallback(
-    (source: AdapterSource) => typeof window !== "undefined" && playerScriptLoader().ready(source),
+    (source: ScriptSource) => typeof window !== "undefined" && playerScriptLoader().ready(source),
     [],
   );
 
@@ -308,6 +330,12 @@ export function StreamPlayerArea({
     setPlayerSrc(src);
     return () => setPlayerSrc("none");
   }, [src]);
+  // The live embeds whose APIs publish no delay figure (YouTube, Kick, the stream.place embed):
+  // unknown, counted as such (app/lib/playerDelay.ts). Our own player and Twitch measure themselves.
+  useUnknownDelay(src === "youtube" || src === "kick" || src === "streamplace" ? src : null);
+  // Live subtitles over an embed (our own player draws its own, inside its fullscreen box). An embed
+  // cannot say whether it is playing: its figure, when it has one (Twitch), counts as it comes.
+  const captionEmbed = captions && tab === "live" && (src === "youtube" || src === "kick" || src === "streamplace" || src === "twitch") ? src : null;
 
   return (
     <div className="player-area">
@@ -336,7 +364,26 @@ export function StreamPlayerArea({
               wherever the browser honours delegated activation (where it does not,
               YouTube shows a paused player — nothing worse); only the device's own
               "start muted" setting mutes it. */}
-          {tab === "replay" && selectedVod && (
+          {/* The site's own past stream: its recordings joined on the clock, its own position bar. */}
+          {tab === "replay" && selectedVod?.streamId && replay && replay.stream.streamId === selectedVod.streamId && (
+            <PastStreamPlayer
+              key={`stream-${replay.stream.streamId}`}
+              stream={replay.stream}
+              peertubeOrigin={replay.peertube}
+              startAt={replay.startAt}
+              prefer={replaySource ?? undefined}
+              startMuted={vodStartMuted}
+              embedHost={embedHost}
+              captions={captions}
+            />
+          )}
+          {/* Its read failed: the words a frame that cannot play says (adapters/youtube.ts). */}
+          {tab === "replay" && selectedVod?.streamId && replayFailed && (
+            <div className="absolute inset-0 flex items-center justify-center bg-scrim-heavy px-6 text-center">
+              <p className="text-sm text-body-dim">This video can&apos;t play here.</p>
+            </div>
+          )}
+          {tab === "replay" && selectedVod && !selectedVod.streamId && (
             <YouTubeFrame
               key={`vod-${selectedVod.id}`}
               src={`https://www.youtube.com/embed/${selectedVod.id}?${YT_EMBED_PARAMS}${vodStartMuted ? "&mute=1" : ""}`}
@@ -374,16 +421,18 @@ export function StreamPlayerArea({
           )}
           {tab === "live" && playLive && active === "sp" && (
             spThinPlayer ? (
-              <StreamplaceThinPlayer startMuted={spStartMuted} channel={spChannel} onFallback={onToggleSpPlayer} media={media} />
+              <StreamplaceThinPlayer startMuted={spStartMuted} channel={spChannel} onFallback={onToggleSpPlayer} media={media} captions={captions} />
             ) : (
-              <iframe
-                src={spSrc}
-                title="Live stream — Streamplace"
-                className={IFRAME_CLASS}
-                allow={IFRAME_ALLOW}
-                referrerPolicy={IFRAME_REFERRER}
-                allowFullScreen
-              />
+              <div className={EMBED_BOX}>
+                <iframe
+                  src={spSrc}
+                  title="Live stream — Streamplace"
+                  className={IFRAME_CLASS}
+                  allow={IFRAME_ALLOW}
+                  referrerPolicy={IFRAME_REFERRER}
+                  allowFullScreen
+                />
+              </div>
             )
           )}
           {tab === "live" && playLive && active === "yt" && ytSrc && (
@@ -426,9 +475,9 @@ export function StreamPlayerArea({
               frame gives up the caption's line rather than the box growing — every layout mode
               sizes the box from tokens. */}
           {tab === "live" && playLive && active === "kk" && kkSrc && (
-            <div className="flex h-full w-full flex-col">
+            // Keyed on the box, not the frame: a new source replaces the whole box (EMBED_BOX).
+            <div key={kkSrc} className="flex h-full w-full flex-col">
               <iframe
-                key={kkSrc}
                 src={kkSrc}
                 title="Live stream — Kick"
                 className="min-h-0 w-full flex-1 border-0"
@@ -455,6 +504,7 @@ export function StreamPlayerArea({
               key={loopSrc}
               ids={loopSrc}
               ready={ready}
+              onVideo={onPlaylistVideo}
             />
           )}
           {tab === "community" && community && communitySource && (
@@ -493,6 +543,9 @@ export function StreamPlayerArea({
               />
             )
           )}
+          {/* The caption box is the one thing of ours allowed over an embed's frame (pointer-events
+              none); its CC control is in the top bar (StreamEmbedBar). */}
+          {captionEmbed && <CaptionsOverlay player={{ source: captionEmbed, mode: null }} playing />}
         </div>
       </div>
     </div>

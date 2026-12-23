@@ -41,7 +41,7 @@ export function endpointShape(raw: unknown, extraHosts: readonly string[] = []):
   const r = shapeOnly(raw);
   if (!r.ok) return r;
   if (!pushHostAllowed(r.host, extraHosts)) {
-    return { ok: false, error: `your browser's notification service (${r.host}) is not one this site sends to; the site's admin can add it in Admin Panel → Utility → Notifications` };
+    return { ok: false, error: `your browser's notification service (${r.host}) is not one this site sends to; the site's admin can add it in Admin Panel → Announcements → Going live and devices` };
   }
   return r;
 }

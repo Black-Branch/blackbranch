@@ -45,7 +45,7 @@ test("the raid switch's refusal revokes the tokens it received, before redirecti
   const gate = at("const gate = await checkSignupAllowed(matrixId);");
   const refused = at("if (!gate.allowed) {", gate);
   const revoke = at("if (revokesOnGate(gate)) await revokeIssued(tokens, oauthRevoke);", refused);
-  const redirect = at("return NextResponse.redirect(new URL(`/auth/signin?error=${gate.reason}`, BASE_URL));", refused);
+  const redirect = at(`return NextResponse.redirect(new URL(\`/auth/signin?error=\${gate.reason}\`, BASE_URL));`, refused);
   assert.ok(revoke < redirect, "revoked before the person is sent back");
   // No half-made session: the refusal comes before the first row of any kind.
   assert.ok(redirect < at("INSERT INTO site.users"), "refused before the account row");
@@ -80,7 +80,7 @@ test("raid switch: a newcomer refused by the switch is revoked; an unreadable ch
 });
 
 // The FEDERATED callback (matrix-callback): an outside server's tokens are revoked at THAT server's
-// revocation endpoint — the one completeFederatedCallback vouched for on the issuer's origin — as
+// revocation endpoint — the one completeFederatedCallback re-discovered from the vouching server — as
 // the client this sign-in registered, through the SSRF-guarded fetch the exchange used.
 test("an outside server's tokens go to its own revocation endpoint, as its own client", async () => {
   const sent: { url: string; body: string }[] = [];

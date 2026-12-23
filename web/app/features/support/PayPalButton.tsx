@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
+import { Notice } from "@/app/components/chrome";
 import { rememberPayMethod } from "./payMethod";
 import { paypalSandbox } from "@/app/lib/paypalSdkEnv";
 import { paypalCurrencyCode } from "@/app/lib/moneyFormat";
 import type { TipDraft } from "./types";
 import { reportClientError } from "@/app/lib/clientError";
-import { paypalErrorClass, paypalTrace, notChargedSentence, unsureSentence, captureCharged, type PaypalTraceInput } from "./paypalOutcome";
+import { paypalErrorClass, paypalTrace, notChargedSentence, unsureSentence, captureCharged, captureHeld, type PaypalHeld, type PaypalTraceInput } from "./paypalOutcome";
 
 // PayPal's own gold/blue button, the PayPal/Venmo half of the split tip
 // button. The tip form STAYS mounted beside it (PayPal is a first-class
@@ -253,7 +254,8 @@ export function PayPalButton({
   valid: boolean;
   getDraft: () => TipDraft;
   onLockChange: (locked: boolean) => void;
-  onCaptured: () => void;
+  /** `held`: PayPal accepted the capture but holds the money (null = taken). */
+  onCaptured: (held: PaypalHeld | null) => void;
   /** What the order is for — "points" posts the quiet points-purchase order body
    *  instead of the tip body. TipForm passes "points" when its own
    *  Announce switch is off; everything else is a tip. */
@@ -401,7 +403,8 @@ export function PayPalButton({
             onLockChangeRef.current(false);
             return;
           }
-          onCapturedRef.current();
+          // PayPal may have accepted it but be holding the money (task 124): the done view says so.
+          onCapturedRef.current(captureHeld(await res.json().catch(() => null)));
         } catch {
           // No answer: the capture may have reached PayPal.
           trace({ step: "capture", outcome: "error", cls: "network", charged: "unknown" });
@@ -446,7 +449,8 @@ export function PayPalButton({
 
   if (status === "failed" || status === "retrying") {
     return (
-      <div className="flex flex-col items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+      <Notice tone="warn">
+      <div className="flex flex-col items-start gap-3">
         <p className="text-sm text-body">We couldn’t load PayPal.</p>
         <p className="text-xs text-secondary">
           An ad blocker, privacy filter or network blocklist is usually what stops it. Nothing has
@@ -461,6 +465,7 @@ export function PayPalButton({
           {status === "retrying" ? "Trying…" : "Try again"}
         </button>
       </div>
+      </Notice>
     );
   }
 

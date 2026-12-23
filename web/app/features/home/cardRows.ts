@@ -33,8 +33,9 @@ const titled = (f: LineFacts) => (f.title ? TITLE_PX : 0);
 // Line heights (px): a text-sm line is 20, a text-xs line 16 (1rem); a clamped text is two
 // text-sm lines (40); a line with two-line text is held at its full height by min-h-10/12/14. The list's own gap after each line is its gap-1.5 (6) or gap-2 (8).
 const KINDS: Record<string, Kind> = {
-  // ThreadsWidget: the title (one line, truncated) + replies · room · time (one text-xs line).
-  threads: { line: (f) => (f.details ? 36 : 20), gap: 6, head: titled },
+  // ThreadsWidget: the title (one line, truncated) + replies · room · time (one text-xs line), beside
+  // a w-16 h-9 picture (36) where the thread has one.
+  threads: { line: (f) => Math.max(f.details ? 36 : 20, f.pictures ? 36 : 0), gap: 6, head: titled },
   // HighlightsWidget: the message (two lines, clamped) + who · when.
   highlights: { line: (f) => (f.details ? 56 : 40), gap: 8, head: titled },
   // NewsWidget: the headline (two lines) + source · time, beside a w-16 h-12 picture (48).
@@ -169,7 +170,7 @@ export const ME_MIN_ROWS = meRows({ stats: false, status: false, account: "half"
 // (truncate: it ends in an ellipsis only at the largest sizes in the narrowest column), About ·
 // Privacy (text-xs, 16 × the size). The platforms line, when there is a mark to draw: 6 + its text
 // on one line (truncate, 20 × the size) + mt-1 4 + the marks 16. Counted with the button wrapped
-// and the first line on two; what a shape does not use sits above About · Privacy (mt-auto).
+// and the first line on two; what a shape does not use sits under About · Privacy, which follows the list.
 /** @test-only the sign-in card's parts (above). */
 export const SIGN_IN_PARTS = { base: { f: 26 + 64 + 8 + 4 + 6 + 12, t: 40 + 20 + 16 }, marks: { f: 6 + 4 + 16, t: 20 } } as const;
 

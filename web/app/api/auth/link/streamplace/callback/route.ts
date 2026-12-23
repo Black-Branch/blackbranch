@@ -62,7 +62,8 @@ export async function GET(req: NextRequest) {
        matrix_id            = EXCLUDED.matrix_id,
        scope                = EXCLUDED.scope,
        linked_at            = now(),
-       account_display_name = EXCLUDED.account_display_name`,
+       account_display_name = EXCLUDED.account_display_name,
+       refresh_failed_at    = NULL`,
     [matrixId, did, "atproto transition:generic", handle ?? did]
   );
 

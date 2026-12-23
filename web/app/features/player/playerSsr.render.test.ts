@@ -43,6 +43,28 @@ for (const active of ["tw", "yt", "sp", "kk"] as const) {
   });
 }
 
+// Every frame the player renders, as rendered: an accessible name, the referrer policy YouTube
+// insists on (error 153 without it), the one shared allow list, fullscreen.
+test("every player frame carries a title, the referrer policy, the shared allow list and fullscreen", () => {
+  const entry = { key: "UCx", display_name: "X", youtube_channel_id: "UCx", video_id: "abcdefghijk", stream_title: "", avatar_url: null,
+    twitch_login: "xx", sources: [{ platform: "youtube", id: "abcdefghijk" }, { platform: "twitch", id: "xx" }], scheduled: null };
+  const shapes: Record<string, unknown>[] = [
+    ...(["tw", "yt", "sp", "kk"] as const).map((active) => ({ active })),
+    { tab: "community", live: false, community: entry, communitySource: entry.sources[0] },
+    { tab: "community", live: false, community: entry, communitySource: entry.sources[1] },
+    { tab: "replay", selectedVod: { id: "vodvodvod01", title: "A made-up replay" } },
+  ];
+  for (const shape of shapes) {
+    const frames = serverRender(shape).match(/<iframe\b[^>]*>/g) ?? [];
+    assert.equal(frames.length, 1, `one frame for ${JSON.stringify(shape).slice(0, 80)}`);
+    const f = frames[0]!;
+    assert.match(f, /\btitle="[^"]+"/, `an accessible name: ${f}`);
+    assert.match(f, /\breferrerPolicy="strict-origin-when-cross-origin"/i, `the referrer policy: ${f}`);
+    assert.match(f, /\ballow="autoplay; fullscreen; picture-in-picture; encrypted-media"/, `the shared allow list: ${f}`);
+    assert.match(f, /\ballowFullScreen=""/i, `fullscreen: ${f}`);
+  }
+});
+
 test("a community entry on YouTube and on Twitch renders on the server too", () => {
   const yt = { key: "UCx", display_name: "X", youtube_channel_id: "UCx", video_id: "abcdefghijk", stream_title: "", avatar_url: null,
     twitch_login: "xx", sources: [{ platform: "youtube", id: "abcdefghijk" }, { platform: "twitch", id: "xx" }], scheduled: null };

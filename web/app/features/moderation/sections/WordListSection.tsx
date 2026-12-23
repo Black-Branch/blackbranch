@@ -5,12 +5,12 @@
 // 1 = allowed (the whitelist), 3 = held for a mod (the blacklist); 4 (destroy) stays code-only.
 // Also the AI automod switch, which a mod may flip (/api/mod/automod/enabled).
 
-import { Fold } from "@/app/components/chrome";
+import { Card, Fold } from "@/app/components/chrome";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { Toggle } from "@/app/components/SettingsControls";
 import { SettingRow, StateLabel } from "@/app/components/SettingRows";
-import { card, h2, btn, input, timeAgo, shortName } from "../shared";
+import { btn, input, timeAgo, shortName } from "../shared";
 
 type Override = {
   kind: "word" | "host"; term: string; severity: number; action: string;
@@ -64,8 +64,7 @@ export default function WordListSection({ note }: { note: (m: string) => void })
   const listed = (sev: number) => (rows ?? []).filter((r) => (sev === 1 ? r.severity === 1 : r.severity > 1));
 
   return (
-    <section className={card} aria-label="Word lists">
-      <h2 className={h2}>AI automod and word lists</h2>
+    <Card title="AI automod and word lists" aria-label="Word lists">
       <div className="mb-3">
         <SettingRow layout="line" name="AI automod" control={
           <Toggle on={ai === true} onToggle={() => void flipAi()} disabled={busy || ai === null} label="AI automod" />
@@ -107,6 +106,6 @@ export default function WordListSection({ note }: { note: (m: string) => void })
         </Fold>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

@@ -131,10 +131,11 @@ Restores, rollback, password resets and moving to a bigger server: [docs/public/
 
 ## Known limits
 
-Mail is optional: with a mail server set (Admin Panel → Site → Site, card Mail) the sign-in page
+Mail is optional: with a mail server set (Admin Panel → System → Server settings, card Mail) the sign-in page
 offers "Forgot password?"; without one, a forgotten password is reset on the server. YouTube chat is
-read, not posted to; the Discord bridge comes later; and neither front door (tunnel or direct) has
-been rehearsed end to end on a fresh public server by the project. The full list: [install — known limits](docs/public/install.md#known-limits-of-this-preview).
+read, not posted to. The project has installed a release end to end on a fresh public server through
+each front door (tunnel and direct) and updated it through the release feed; nobody new to servers has
+installed from these pages yet. The full list: [install — known limits](docs/public/install.md#known-limits-of-this-preview).
 
 ## Getting help
 

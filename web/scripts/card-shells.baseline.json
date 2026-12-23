@@ -1,0 +1,10 @@
+{
+  "_": "check-chrome rule 6: hand-written boxes per file while they move to Card / Tile / Inset / Notice. Only goes down: node scripts/check-chrome.mjs --update",
+  "counts": {
+    "app/components/forum/PostCard.tsx": 1,
+    "app/features/community/NewMessageSearch.tsx": 1,
+    "app/features/moderation/sections/AutomodSection.tsx": 1,
+    "app/features/moderation/sections/ChatHistorySection.tsx": 1,
+    "app/features/store/StoreSpend.tsx": 1
+  }
+}

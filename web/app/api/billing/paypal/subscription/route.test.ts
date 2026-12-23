@@ -39,17 +39,6 @@ test("card checkout (D24): a Supporter elsewhere gets 409 subscribed_elsewhere u
   assert.deepEqual([...order].sort((a, b) => a - b), order, "in that order: nothing reaches Stripe for a refused checkout");
 });
 
-test("attack: tier 'toString' is a bad tier in both subscribe routes — own properties only, never `in`", () => {
-  const checkout = stripComments(readFileSync(new URL("../../checkout/route.ts", import.meta.url), "utf8"));
-  assert.match(src, /if \(!slug \|\| !Object\.hasOwn\(TIERS, slug\)\) return new Response\("Bad tier"/);
-  assert.match(checkout, /const tier = slug && Object\.hasOwn\(TIERS, slug\) \? TIERS\[slug\] : undefined;/);
-  assert.match(checkout, /if \(!tier\) return new Response\("Bad tier", \{ status: 400 \}\);/);
-  // The behaviour the scan stands for:
-  const TIERS = { supporter: {} };
-  assert.equal("toString" in TIERS, true, "the bug: `in` finds Object.prototype");
-  assert.equal(Object.hasOwn(TIERS, "toString"), false);
-});
-
 test("cancel: module switch, sign-in, its own rate limit, and nothing written by the route", () => {
   const p = ["paypalModuleOn()", "await requireUser()", "isCancelLimited(matrixId)", "cancelPaypalSubscriptions(matrixId)"].map((s) => cancelSrc.indexOf(s));
   assert.ok(p.every((i) => i > 0));

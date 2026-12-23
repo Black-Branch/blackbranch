@@ -139,12 +139,12 @@ export default function RigOverlay() {
 
     const connect = async () => {
       if (stopped) return;
-      if (!key) { say("No key in the address — copy it from Admin Panel → Utility → OBS."); return; }
+      if (!key) { say("No key in the address — copy it from Admin Panel → Stream → Alerts and TTS control."); return; }
       const st = await obsState();
       let opened = false;
       // The key travels in the upgrade (its subprotocol), so the server refuses a wrong one before
       // any socket exists. A key with characters a protocol name cannot hold is no key at all.
-      try { ws = new WebSocket(WS, rigProtocols(key)); } catch { say("The key in this address is not valid — copy it again from Admin Panel → Utility → OBS."); return; }
+      try { ws = new WebSocket(WS, rigProtocols(key)); } catch { say("The key in this address is not valid — copy it again from Admin Panel → Stream → Alerts and TTS control."); return; }
       ws.onopen = () => {
         opened = true;
         backoff = 1_000;
@@ -167,8 +167,8 @@ export default function RigOverlay() {
         if (stopped) return;
         // A refused upgrade (no socket at all: wrong key, module off, too many pages) shows as a
         // close that never opened; a key regenerated while connected closes with 4401.
-        say(ev.code === 4401 ? "The key was changed — copy the new address from Admin Panel → Utility → OBS."
-          : !opened ? "Not connected — check that this address's key is the current one (Admin Panel → Utility → OBS) and that the OBS module is on. Trying again…"
+        say(ev.code === 4401 ? "The key was changed — copy the new address from Admin Panel → Stream → Alerts and TTS control."
+          : !opened ? "Not connected — check that this address's key is the current one (Admin Panel → Stream → Alerts and TTS control) and that the OBS module is on. Trying again…"
           : "Not connected — trying again…");
         retry = setTimeout(() => { void connect(); }, backoff);
         backoff = Math.min(backoff * 2, ev.code === 4401 ? 60_000 : 15_000);

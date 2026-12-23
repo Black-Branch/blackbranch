@@ -12,16 +12,14 @@ const view = stripComments(readFileSync(join(process.cwd(), "app/components/Stre
 const sidebar = stripComments(readFileSync(join(process.cwd(), "app/features/chat/ChatSidebar.tsx"), "utf8"));
 
 test("the first paint is already the visit's shape: nothing stored seeds from the server's stream state, on the server and the client alike", () => {
-  // The pinned `const folded = parsePlayerMode(storedMode) === "none";` stays; `storedMode` is now the seeded read.
+  // `storedMode` is the seeded read; what it mounts is run in playerFold.render.test.ts.
   // The seed is visitFold.firstPaintFor (its agreement with foldForVisit is run in visitFold.test.ts),
   // fed the server's live state and the offline player's status (task 65).
   assert.match(view, /const communityAtLoad = !isLive && !!initialPlayer\?\.community;/);
-  assert.match(view, /const firstPaint = firstPaintFor\(\{ live: isLive, community: communityAtLoad, playlist: \(initialPlayer\?\.loopVideos\.length \?\? 0\) > 0, offlineTab \}\);/);
   assert.match(view, /const \[tab, setTab\] = useState<PlayerState\["tab"\]>\(firstPaint\.tab\);/);
   assert.match(view, /useStreamStatusPoll\(isLive, viewerCount, initialYtVideoId, setTab, sourceRef, offlineTab, initialPlayer\);/);
   assert.match(view, /const \[storedModeRaw, setStoredMode\] = useLocalStorageString\(PLAYER_MODE_KEY\);/);
   assert.match(view, /const storedMode = storedModeRaw \?\? firstPaint\.playerMode;/);
-  assert.match(view, /const folded = parsePlayerMode\(storedMode\) === "none";/);
   // The chat (side panel) is shown on a first visit, live or not; after that it is what was stored.
   assert.match(view, /usePanelResize\(\{ rootRef, panelRef: chatPanelRef, narrow, defaultMode: "normal" \}\)/);
 });
@@ -33,27 +31,23 @@ test("the visit rule runs once, BEFORE paint, from the server's isLive and the s
   // the seeded "none"), so a hook-read rule would see "already folded" and leave
   // a stored unfolded player open on an offline desktop visit.
   assert.match(view, /const communityOn = communityAtLoad;/);
-  assert.match(view, /const v = foldForVisit\(\{ live: isLive, community: communityOn, narrow: narrowViewportNow\(\), storedPlayerMode: lsGet\(PLAYER_MODE_KEY\) \?\? storedMode, storedPanelMode: lsGet\("panelMode"\) \}\);/);
+  assert.match(view, /const v = foldForVisit\(\{ live: isLive, community: communityOn, narrow: narrowViewportNow\(\), storedPlayerMode: lsGet\(PLAYER_MODE_KEY\) \?\? storedMode, storedPanelMode: lsGet\("panelMode"\), replay: replayAtLoad \}\);/);
   // A fold applied before paint has nothing to animate, so no armFold: the player is simply never mounted.
   assert.match(view, /if \(v\.player === "fold"\) setStoredMode\("none"\);/);
   assert.doesNotMatch(view, /if \(v\.player === "fold"\) \{ armFold\(\);/);
-  assert.match(view, /else if \(v\.player === "unfold"\) setStoredMode\(modeForTab\(isLive \? "live" : communityOn \? "community" : offlineTab\)\);/);
+  assert.match(view, /else if \(v\.player === "unfold"\) setStoredMode\(modeForTab\(replayAtLoad \? "replay" : isLive \? "live" : communityOn \? "community" : offlineTab\)\);/);
   assert.match(view, /if \(v\.chat !== null\) applyMode\(v\.chat\);/);
   assert.match(view, /if \(v\.openHome\) \{\s*if \(!narrowViewportNow\(\)\) setDockTabRaw\(writeDockTab\("home"\)\);\s*window\.dispatchEvent\(new Event\(OPEN_HOME_EVENT\)\);\s*\}/);
   // Once: a ref guard at the top and honest deps at the bottom; the pinned live-edge line untouched.
   assert.match(view, /if \(visitRan\.current\) return;\s*visitRan\.current = true;\s*const communityOn = [^\n]*\n\s*const v = foldForVisit\(/);
-  assert.match(view, /\}, \[isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, communityAtLoad\]\);/);
-  assert.match(view, /if \(folded && live && !prevLiveRef\.current\) setStoredMode\(modeForTab\(tab\)\);/);
+  assert.match(view, /\}, \[isLive, storedMode, setStoredMode, applyMode, setDockTabRaw, offlineTab, communityAtLoad, replayAtLoad\]\);/);
+  assert.match(view, /if \(folded && live && !prevLiveRef\.current && tab !== "replay"\) setStoredMode\(modeForTab\(tab\)\);/);
 });
 
 test("the live edge unfolds the chat on desktop and opens Live on the phone", () => {
   assert.match(view, /if \(live && !prevLiveChatRef\.current\) \{\s*if \(!narrow && panelMode === "chatFolded"\) applyMode\("normal"\);\s*window\.dispatchEvent\(new Event\(OPEN_LIVE_EVENT\)\);\s*\}/);
   assert.match(view, /prevLiveChatRef\.current = live;/);
   assert.match(view, /\{ ssr: false \}\);\s*$/); // END anchor
-});
-
-test("picking a VOD from a folded player pulls it down — on a phone too, where the row could otherwise only highlight", () => {
-  assert.match(view, /const pickVod = \(v: Vod\) => \{\s*setSelectedVod\(v\);\s*setTab\("replay"\);\s*if \(folded\) setStoredMode\(modeForTab\("replay"\)\);\s*\};/);
 });
 
 test("the phone pane answers both events, and only on a phone", () => {

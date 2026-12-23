@@ -214,6 +214,13 @@ export const COPIES = [
     "stream-api": { file: "stream-api/addressRule.generated.js", format: "cjs" },
     web: { file: "web/app/lib/addressRule.generated.mjs", format: "esm" },
   } },
+  // Which GIF addresses a chat line may carry: stream-ingest's Twitch reader and stream-api's chat
+  // routes where a GIF enters, web's chat row where it is drawn.
+  { source: "config/gif-address.mjs", name: "GIF_ADDRESS", noun: "rule", targets: {
+    "stream-ingest": { file: "stream-ingest/lib/gifAddress.generated.js", format: "esm" },
+    "stream-api": { file: "stream-api/gifAddress.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/gifAddress.generated.mjs", format: "esm" },
+  } },
   // A Patreon member or user id where it must not be kept in the clear: an erased person's kept lines
   // (stream-api) and every log line about a member (stream-api and web) — one keyed derivation.
   { source: "config/patreon-ids.mjs", name: "PATREON_IDS", noun: "derivation", targets: {
@@ -250,6 +257,24 @@ export const COPIES = [
     "stream-ingest": { file: "stream-ingest/lib/platformLiveness.generated.js", format: "esm" },
     "stream-api": { file: "stream-api/platformLiveness.generated.js", format: "cjs" },
     web: { file: "web/app/lib/platformLiveness.generated.mjs", format: "esm" },
+  } },
+  // The stream clock: the live delay figures, each platform's recording start figure, and the
+  // lookups between a moment and a recording's position. stream-api's sweep and subtitles and web's
+  // past streams and captions read ONE set of figures.
+  { source: "config/stream-clock.mjs", name: "STREAM_CLOCK", noun: "clock", targets: {
+    "stream-api": { file: "stream-api/streamClock.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/streamClock.generated.mjs", format: "esm" },
+  } },
+  // A transcript's passage (a speaker's lines that follow each other): web's past-stream subtitles
+  // show one as a block, stream-api's after-stream reading text edits one at a time. ONE rule.
+  { source: "config/passage.mjs", name: "PASSAGE", noun: "rule", targets: {
+    "stream-api": { file: "stream-api/passage.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/passage.generated.mjs", format: "esm" },
+  } },
+  // The subtitles' languages: stream-api translates into them and web offers them, from ONE menu.
+  { source: "config/caption-languages.mjs", name: "CAPTION_LANGUAGES", noun: "menu", targets: {
+    "stream-api": { file: "stream-api/captionLanguages.generated.js", format: "cjs" },
+    web: { file: "web/app/lib/captionLanguages.generated.mjs", format: "esm" },
   } },
 ];
 // The AI adapter's copies — the two backends only (web makes no model calls).

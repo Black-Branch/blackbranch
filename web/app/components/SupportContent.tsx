@@ -1,7 +1,7 @@
 "use client";
 
 import PatreonLink from "./PatreonLink";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EmbeddedCheckoutProvider, EmbeddedCheckout } from "@stripe/react-stripe-js";
 import { useStripe, useBillingAvailability } from "@/app/lib/useStripe";
 import StripeUnavailable from "./StripeUnavailable";
@@ -10,14 +10,21 @@ import { formatPrice } from "@/app/lib/moneyFormat";
 import { postJson, getJson, HttpError } from "@/app/lib/http";
 import { LoadingState } from "./Spinner";
 import {
-  TipForm, type TipDraft, checkoutRequestFor,
+  TipForm, type TipDraft, checkoutRequestFor, heldSentence, type PaypalHeld,
   PayPalSubscribeButton, recordLine, isLiveRecord, elsewhereWarning, type SubscriptionRecordView,
+  TierSubscribe, TierChange, useTierOffer,
 } from "@/app/features/support";
 import { pointsForCents } from "@/app/lib/coins";
-import { currencyOnItsWay } from "@/app/lib/currency";
+import { currencyOnItsWay, currencyTitle } from "@/app/lib/currency";
+import { dispatchClaimable } from "@/app/lib/claimableEvent";
+import type { SupportOutside } from "@/app/lib/useUserMenuEvents";
+import { ArrowSquareOut } from "@phosphor-icons/react/dist/ssr";
+import PointsIcon from "./PointsIcon";
 import { subscriptionStatusLine, supporterPill, queuedGiftLine, giftSubscribeNotes, giftPurchaseLine, giftReceivedLine, type GiftPurchaseView, type GiftReceivedView } from "@/app/lib/supportStatus";
 import type { SubscriptionView } from "@/app/lib/supportStatus";
 import { usePaymentResult } from "@/app/lib/usePaymentResult";
+import { Card, Notice, Segmented } from "@/app/components/chrome";
+import { PrimaryButton, ChoiceChip, CHECK_ROW, CHECK_BOX, GIFT_FILL } from "./PayControls";
 
 // The whole "Support" experience in one client component: subscription state +
 // one-time donations, with Stripe Embedded Checkout rendered inline (no redirect,
@@ -54,18 +61,33 @@ const TONE_CLASS = {
 
 type Mode = "subscription" | "donation" | "gift";
 
+// One card shape for Supporter, tip and gift (redesign 2026-12-09): the site's Card, its title the
+// icon and the name, the price or terms on the title line's right; then the choices, then ONE
+// PrimaryButton.
+const cardTitle = (icon: ReactNode, name: string) => <><span aria-hidden="true" className="mr-2">{icon}</span>{name}</>;
+
+const GIFT_TYPES = [
+  { key: "direct", label: "To a user" },
+  { key: "community", label: "Community" },
+] as const;
+
 const ALL_SECTIONS: Mode[] = ["subscription", "donation", "gift"];
+
+// A full-width row: an outside link or the top-up (the Manage subscription button's shape).
+const ROW = "flex h-11 sm:h-10 w-full items-center justify-center gap-2 rounded-lg bg-raised px-4 text-sm font-medium text-heading hover:bg-control transition-colors";
 
 export default function SupportContent({
   onClose,
   initialGiftRecipient = null,
   sections,
   signedIn,
+  outside = null,
+  onSignIn,
 }: {
   onClose?: () => void;
   initialGiftRecipient?: string | null;
   /** Which sections to show in the home view. Omitted/empty = all three.
-   *  Lets a scoped entry point (the Donate / Subscribe / Gift buttons) open
+   *  Lets a scoped entry point (a profile card's Gift, the guest window) open
    *  straight to the relevant part while the menu's "Support" shows everything. */
   sections?: Mode[] | null;
   /** Threaded straight to the donation section's TipForm (its own `signedIn`
@@ -75,11 +97,16 @@ export default function SupportContent({
    *  matrixId) and StreamView's GuestSupportContent (always signed out) —
    *  and a default here would let either one silently forget which it is. */
   signedIn: boolean;
+  /** The streamer's outside links, sent by the player's Support button: each shows as a link
+   *  where its section is not offered in place. */
+  outside?: SupportOutside | null;
+  /** The guest window's sign-in line (StreamView): subscribing, gifting and the store need an account. */
+  onSignIn?: () => void;
 }) {
   // Either provider opens the panel (k, 2026-10-19). Subscriptions and gifts are
   // Stripe checkouts, so with Stripe off they give way to one plain line; the tip
   // form stays, with PayPal/Venmo as its pay button.
-  const { stripe: stripeOn, paypalClientId, supporter } = useBillingAvailability();
+  const { stripe: stripeOn, paypalClientId, supporter, subscribe } = useBillingAvailability();
   // Subscriptions and gifts need a usable Supporter price at Stripe (R1.10): without one they are
   // not offered at all — never a button that answers "not set up".
   const subsOn = stripeOn && supporter !== null;
@@ -104,11 +131,19 @@ export default function SupportContent({
     return () => { alive = false; };
   }, [paypalClientId, shown]);
   const paypalSubOn = Boolean(paypalClientId && paypalSub?.offered && paypalSub.price);
+  // The tiers on sale by card: more than one = listed side by side, and Change tier (TierChoice.tsx).
+  const tierOffer = useTierOffer(subsOn && shown.includes("subscription"));
+  const manyTiers = tierOffer.tiers.length > 1;
   // A subscription is offered by a card (Stripe) or by PayPal; gifts are Stripe checkouts only.
   const subscribeOn = subsOn || paypalSubOn;
   const show = (s: Mode) => shown.includes(s) && (s === "donation" || (s === "subscription" ? subscribeOn : subsOn));
   // Asked for (the whole panel, or a Subscribe/Gift entry point) but not offered here.
-  const subsMissing = shown.includes("subscription") && !subscribeOn;
+  // The outside links (the player's Support button sends them): the donate link where no provider
+  // takes a tip here, the subscribe link where this site sells no subscription (`subscribe`, either
+  // provider) — the same addresses the player's old Donate and Subscribe buttons opened.
+  const donateOutside = configured ? null : outside?.donation ?? null;
+  const subscribeOutside = subscribeOn || subscribe !== null ? null : outside?.subscribe ?? null;
+  const subsMissing = shown.includes("subscription") && !subscribeOn && !subscribeOutside;
   const giftsMissing = shown.includes("gift") && !subsOn;
   const stripeOnlyAsked = subsMissing || giftsMissing;
 
@@ -118,6 +153,8 @@ export default function SupportContent({
   const [view, setView] = useState<"home" | "checkout" | "confirming" | "done">("home");
   // PayPal approved, but its webhook had not made the record by the time we stopped watching.
   const [confirmLate, setConfirmLate] = useState(false);
+  // PayPal accepted the tip but holds the money (task 124): the done view says so instead of thanks.
+  const [held, setHeld] = useState<PaypalHeld | null>(null);
   // The viewer read "you'd be paying twice" and chose to subscribe anyway.
   const [elsewhereAck, setElsewhereAck] = useState(false);
   const [elsewhereDismissed, setElsewhereDismissed] = useState(false);
@@ -320,6 +357,7 @@ export default function SupportContent({
   async function mountCheckout(next: Mode, endpoint: string, body: object) {
     setBusy(true);
     setErr(null);
+    setHeld(null); // a card checkout is not a PayPal hold
     try {
       const res = await postJson(endpoint, body);
       if (res.status === 409) {
@@ -370,8 +408,8 @@ export default function SupportContent({
     }
   }
 
-  function startSubscriptionCheckout() {
-    return mountCheckout("subscription", "/api/billing/checkout", { tier: "supporter", alsoElsewhere: elsewhereAck });
+  function startSubscriptionCheckout(tier: unknown = "supporter") {
+    return mountCheckout("subscription", "/api/billing/checkout", { tier: typeof tier === "string" ? tier : "supporter", alsoElsewhere: elsewhereAck });
   }
 
   function startGift() {
@@ -447,10 +485,10 @@ export default function SupportContent({
           ← Back
         </button>
         {declined && (
-          <div className="flex flex-col gap-1 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <Notice tone="warn">
             <p className="text-sm text-body">{declined.title}</p>
-            <p className="text-xs text-secondary">{declined.body}</p>
-          </div>
+            <p className="mt-1 text-xs text-secondary">{declined.body}</p>
+          </Notice>
         )}
         {stripeStatus === "failed" || stripeStatus === "retrying" ? (
           <StripeUnavailable onRetry={retryStripe} retrying={stripeStatus === "retrying"} />
@@ -491,16 +529,18 @@ export default function SupportContent({
               ? giftType === "direct"
                 ? "Gift sent — thank you! The recipient gets Supporter right away."
                 : "Gifts sent — thank you! Community members claim them when they sign in (they stay claimable for 90 days)."
-              : donationDraft && !donationDraft.announce
-                ? "Purchase complete — thank you!"
-                : "Thank you for the support! ♥"}
+              : held
+                ? heldSentence(held)
+                : donationDraft && !donationDraft.announce
+                  ? "Purchase complete — thank you!"
+                  : "Thank you for the support! ♥"}
         </p>
         {/* Donation only, and only signed in — Qorm crediting needs a
             matrix_id, and subscriptions/gifts don't pay Qorm (D1 is tips
             only). "On its way" (not "landed"): the webhook credits it,
             usually within seconds, but this view never claims it already
             has. */}
-        {mode === "donation" && signedIn && donationDraft && (
+        {mode === "donation" && signedIn && donationDraft && !held && (
           <p className="text-xs text-secondary">
             {currencyOnItsWay(pointsForCents(Math.round(donationDraft.amount * 100)))}
           </p>
@@ -515,10 +555,43 @@ export default function SupportContent({
     );
   }
 
+  // What the window holds besides its cards (k, 2026-12-13: the player's one Support button opens
+  // this window, so everything its old buttons reached is here): the outside links, the currency's
+  // top-up (the store, as the old store button opened it), and a guest's way to sign in.
+  const outsideLink = (href: string, word: string) => (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={ROW}>
+      {word}<ArrowSquareOut size={14} weight="bold" aria-hidden="true" />
+    </a>
+  );
+  const extras = (
+    <>
+      {donateOutside && outsideLink(donateOutside, "Donate")}
+      {subscribeOutside && outsideLink(subscribeOutside, "Subscribe")}
+      {signedIn && (
+        <button type="button" onClick={() => dispatchClaimable("bb:open-store", { tab: "topup" })} className={ROW}>
+          <PointsIcon size={14} />Buy {currencyTitle()}
+        </button>
+      )}
+      {/* Only where the site sells the subscription itself: elsewhere signing in leads to
+          "not available", and the outside link above is the way to subscribe. */}
+      {onSignIn && subscribe !== null && (
+        <button type="button" onClick={onSignIn} className="self-center text-sm text-secondary underline hover:text-body">
+          Sign in to subscribe
+        </button>
+      )}
+    </>
+  );
+
   // After the checkout and done views, on purpose: a switch read while a payment
   // is open must not pull the box out from under it.
   if (!configured) {
-    return <p className="text-sm text-amber-400/80">Billing isn’t configured on the server yet.</p>;
+    return (
+      <div className="flex flex-col gap-3">
+        {/* An operator's line: never to a viewer the player's Support button sent (`outside` set). */}
+        {!outside && <p className="text-sm text-amber-400/80">Billing isn’t configured on the server yet.</p>}
+        {extras}
+      </div>
+    );
   }
 
   // ── Home view: subscription + donation ──────────────────────────────────────
@@ -526,20 +599,16 @@ export default function SupportContent({
     <div className="flex flex-col gap-5">
       {/* Subscription */}
       {show("subscription") && (
-      <section className="rounded-xl border border-raised bg-panel/60 p-4">
-        <div className="flex items-center gap-2">
-          <span className="text-amber-400">★</span>
-          <h3 className="text-sm font-semibold text-heading">Supporter</h3>
-          {subscribedHere && (
-            <span className="ml-auto rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300">
-              {supporterPill({ subStatus: me?.subStatus, paypalPastDue: paypalRecords.some((r) => r.status === "past_due") })}
-            </span>
-          )}
-        </div>
-        {/* The price and what it gets, as values (task 104): no sentence around them. */}
-        <p className="mt-2 text-sm text-secondary" data-supporter-offer="">
-          <span className="text-body">{monthlyPrice || (paypalSub?.price ? formatPrice(paypalSub.price.amount, paypalSub.price.currency) : "")}/month</span> · Supporter badge · faster chat
-        </p>
+      <Card title={cardTitle(<span className="text-amber-400">★</span>, "Supporter")} action={<>
+        {subscribedHere && (
+          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-2xs font-medium text-amber-300">
+            {supporterPill({ subStatus: me?.subStatus, paypalPastDue: paypalRecords.some((r) => r.status === "past_due") })}
+          </span>
+        )}
+        {!manyTiers && <span data-supporter-offer="">{monthlyPrice || (paypalSub?.price ? formatPrice(paypalSub.price.amount, paypalSub.price.currency) : "")}/month</span>}
+      </>}>
+        {/* What it gets, as values (task 104): no sentence around them. Several tiers: each row says. */}
+        {!manyTiers && <p className="text-sm text-secondary">Supporter badge · faster chat</p>}
         {/* A patron links Patreon here too: what it gives, and paying twice (task 71). */}
         <PatreonLink className="mt-3" />
         {loadingMe ? (
@@ -570,11 +639,15 @@ export default function SupportContent({
               );
             })}
             {cancelNote && <p className="mt-1 text-xs text-secondary">{cancelNote}</p>}
+            {subActive && manyTiers && tierOffer.card && (
+              <TierChange tiers={tierOffer.tiers} card={tierOffer.card} onError={setErr}
+                onChanged={() => { tierOffer.reload(); void refreshMe(); }} />
+            )}
             {subActive && (
               <button
                 onClick={manage}
                 disabled={busy}
-                className="mt-2 rounded-lg bg-raised px-4 py-2 text-sm font-medium text-heading hover:bg-control disabled:opacity-50 transition-colors"
+                className="mt-4 h-11 sm:h-10 w-full rounded-lg bg-raised px-4 text-sm font-medium text-heading hover:bg-control disabled:opacity-50 transition-colors"
               >
                 {busy ? "Opening…" : "Manage subscription"}
               </button>
@@ -590,41 +663,42 @@ export default function SupportContent({
             {warnElsewhere && elsewhere ? (
               // Before any payment: a Supporter through another service would pay twice (§10.1, D24).
               elsewhereDismissed ? null : (
-                <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-                  <p className="text-xs text-body">{elsewhereWarning(elsewhere)}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={() => { setElsewhereAck(true); setServerElsewhere(null); }}
-                      className="rounded-lg bg-raised px-3 py-1.5 text-xs font-medium text-heading hover:bg-control transition-colors"
-                    >
-                      Subscribe anyway
-                    </button>
-                    <button
-                      onClick={() => { if (onClose) onClose(); else setElsewhereDismissed(true); }}
-                      className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 transition-colors"
-                    >
-                      Keep what I have
-                    </button>
+                <Notice tone="warn">
+                  <div className="flex flex-col gap-2">
+                    <p className="text-xs text-body">{elsewhereWarning(elsewhere)}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => { setElsewhereAck(true); setServerElsewhere(null); }}
+                        className="rounded-lg bg-raised px-3 py-1.5 text-xs font-medium text-heading hover:bg-control transition-colors"
+                      >
+                        Subscribe anyway
+                      </button>
+                      <button
+                        onClick={() => { if (onClose) onClose(); else setElsewhereDismissed(true); }}
+                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-amber-400 transition-colors"
+                      >
+                        Keep what I have
+                      </button>
+                    </div>
                   </div>
-                </div>
+                </Notice>
               )
             ) : (
-              <div className="flex flex-col items-start gap-2">
+              <div className="mt-4 flex flex-col gap-2">
                 {subsOn && giftNotes.card && <p className="text-xs text-secondary">{giftNotes.card}</p>}
-                {subsOn && (
-                  <button
-                    onClick={startSubscriptionCheckout}
-                    disabled={busy}
-                    className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-on-accent hover:bg-amber-400 disabled:opacity-50 transition-colors"
-                  >
+                {subsOn && manyTiers && (
+                  <TierSubscribe tiers={tierOffer.tiers} busy={busy} onSubscribe={(id) => void startSubscriptionCheckout(id)} />
+                )}
+                {subsOn && !manyTiers && (
+                  <PrimaryButton onClick={startSubscriptionCheckout} disabled={busy}>
                     {busy ? "Starting…" : "Become a Supporter"}
-                  </button>
+                  </PrimaryButton>
                 )}
                 {paypalSubOn && paypalClientId && paypalSub?.price && signedIn && giftNotes.paypal && (
                   <p className="text-xs text-secondary">{giftNotes.paypal}</p>
                 )}
                 {paypalSubOn && paypalClientId && paypalSub?.price && signedIn && (
-                  <div className="w-full max-w-xs">
+                  <div className="w-full">
                     <PayPalSubscribeButton
                       clientId={paypalClientId}
                       currency={paypalSub.price.currency}
@@ -638,16 +712,12 @@ export default function SupportContent({
             )}
           </div>
         )}
-      </section>
+      </Card>
       )}
 
       {/* Donation */}
       {show("donation") && (
-      <section className="rounded-xl border border-raised bg-panel/60 p-4">
-        <div className="flex items-center gap-2">
-          <span className="text-emerald-400">♥</span>
-          <h3 className="text-sm font-semibold text-heading">One-time tip</h3>
-        </div>
+      <Card title={cardTitle(<span className="text-emerald-400">♥</span>, "One-time tip")} action="One-time">
         <TipForm
           busy={busy}
           signedIn={signedIn}
@@ -660,41 +730,31 @@ export default function SupportContent({
           }}
           paypalClientId={paypalClientId}
           cardAvailable={stripeOn}
-          onPaypalCaptured={(d) => {
+          onPaypalCaptured={(d, h) => {
             setDonationDraft(d);
+            setHeld(h);
             setMode("donation");
             setView("done");
           }}
         />
-      </section>
+      </Card>
       )}
 
       {/* Gift */}
       {show("gift") && (
-      <section className="rounded-xl border border-raised bg-panel/60 p-4">
-        <div className="flex items-center gap-2">
-          <span className="text-violet-400">🎁</span>
-          <h3 className="text-sm font-semibold text-heading">Gift Supporter</h3>
-        </div>
-        {/* A paid line (task 104 "stays", as values): it is paid once and does not renew. */}
-        <p className="mt-2 text-sm text-secondary" data-gift-terms="">One-time · no auto-renew</p>
-
-        {/* Direct vs community */}
-        <div className="mt-3 inline-flex rounded-lg bg-raised p-0.5 text-xs font-medium">
-          {(["direct", "community"] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => {
-                setGiftType(t);
-                setErr(null);
-              }}
-              className={`rounded-md px-3 py-1.5 transition-colors ${
-                giftType === t ? "bg-violet-500 text-on-accent" : "text-body-dim hover:text-strong"
-              }`}
-            >
-              {t === "direct" ? "To a user" : "Community"}
-            </button>
-          ))}
+      // The terms are a paid line (task 104 "stays", as values): paid once, does not renew.
+      <Card title={cardTitle(<span className="text-violet-400">🎁</span>, "Gift Supporter")} action={<span data-gift-terms="">One-time · no auto-renew</span>}>
+        {/* Direct vs community: the standard segmented control, 44px a segment on a phone. */}
+        <div className="[--chrome-segmented-h:2.75rem] sm:[--chrome-segmented-h:2rem]">
+          <Segmented
+            label="Gift to"
+            items={GIFT_TYPES}
+            value={giftType}
+            onChange={(t) => {
+              setGiftType(t);
+              setErr(null);
+            }}
+          />
         </div>
 
         {giftType === "direct" ? (
@@ -715,7 +775,7 @@ export default function SupportContent({
               placeholder="Username"
               aria-label="Gift recipient username"
               autoComplete="off"
-              className="w-full rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-heading outline-none focus:border-violet-500"
+              className="h-11 sm:h-9 w-full rounded-lg border border-edge-strong form-field px-3 text-sm text-heading outline-none focus:border-edge-bright"
             />
             {suggestOpen && suggests.length > 0 && (
               <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-control bg-panel shadow-xl">
@@ -726,7 +786,7 @@ export default function SupportContent({
                     onMouseDown={(e) => { e.preventDefault(); pickSuggest(s.username); }}
                     onMouseEnter={() => setSuggestSel(i)}
                     className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm transition-colors ${
-                      i === suggestSel ? "bg-violet-500/20 text-strong" : "text-body-dim hover:bg-surface-2"
+                      i === suggestSel ? "bg-surface-3 text-strong" : "text-body-dim hover:bg-surface-2"
                     }`}
                   >
                     <span className="font-medium">{s.username}</span>
@@ -738,15 +798,15 @@ export default function SupportContent({
               </div>
             )}
             {recipientInfo && (
-              <p className="mt-1 text-xs text-violet-300">
+              <p className="mt-1 text-xs text-secondary">
                 Gifting {recipientInfo.displayName || recipient.trim()} ✓
               </p>
             )}
             {recipientErr && <p role="alert" className="mt-1 text-xs text-red-400">{recipientErr}</p>}
           </div>
         ) : (
-          <div className="mt-3 flex items-center gap-2">
-            <label className="text-sm text-secondary">Random viewers</label>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <label className="text-sm text-body">Random viewers</label>
             <input
               type="number"
               min={1}
@@ -757,7 +817,7 @@ export default function SupportContent({
                 setGiftCount(Math.trunc(Number(e.target.value)) || 0);
                 setErr(null);
               }}
-              className="w-20 rounded-lg border border-control bg-canvas px-3 py-2 text-sm text-heading outline-none focus:border-violet-500"
+              className="h-11 sm:h-9 w-20 rounded-lg border border-edge-strong form-field px-3 text-sm text-heading outline-none focus:border-edge-bright"
             />
           </div>
         )}
@@ -765,38 +825,38 @@ export default function SupportContent({
         {/* Months */}
         <div className="mt-3 flex flex-wrap gap-2">
           {GIFT_MONTHS.map((m) => (
-            <button
+            <ChoiceChip
               key={m}
+              selected={giftMonths === m}
               onClick={() => {
                 setGiftMonths(m);
                 setErr(null);
               }}
-              className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
-                giftMonths === m ? "bg-violet-500 text-on-accent" : "bg-raised text-body hover:bg-control"
-              }`}
             >
               {m} mo
-            </button>
+            </ChoiceChip>
           ))}
         </div>
 
-        <label className="mt-3 flex items-center gap-2 text-xs text-secondary select-none cursor-pointer">
+        <label className={`${CHECK_ROW} mt-1`}>
           <input
             type="checkbox"
             checked={giftAnon}
             onChange={(e) => setGiftAnon(e.target.checked)}
-            className="accent-violet-500"
+            className={CHECK_BOX}
           />
           Gift anonymously
         </label>
 
-        <button
-          onClick={startGift}
-          disabled={busy || (giftType === "direct" ? !recipient.trim() : giftCount < 1)}
-          className="mt-3 rounded-lg bg-violet-500 px-4 py-2 text-sm font-semibold text-on-accent hover:bg-violet-400 disabled:opacity-50 transition-colors"
-        >
-          {busy ? "Starting…" : `Gift ${giftTotal}`}
-        </button>
+        <div className="mt-3 sm:mt-4">
+          <PrimaryButton
+            fill={GIFT_FILL}
+            onClick={startGift}
+            disabled={busy || (giftType === "direct" ? !recipient.trim() : giftCount < 1)}
+          >
+            {busy ? "Starting…" : `Gift ${giftTotal}`}
+          </PrimaryButton>
+        </div>
 
         {/* The ledger: what this viewer has given, one row per purchase,
             newest first (server order). A community gift shows how many
@@ -832,8 +892,10 @@ export default function SupportContent({
             </ul>
           </div>
         )}
-      </section>
+      </Card>
       )}
+
+      {extras}
 
       {/* One line, not empty sections: a Subscribe or Gift entry point must not
           open to a blank panel on a PayPal-only site. */}

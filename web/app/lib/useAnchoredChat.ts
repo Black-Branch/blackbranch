@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { setChatBoxHeight } from "./stickerFit.ts";
+import { watchChatBox } from "./stickerFit.ts";
 
 // Shared scroll engine for the live chat and the Matrix timeline.
 //
@@ -229,27 +229,18 @@ export function useAnchoredChat<T>({
   }, []);
 
   // Geometry changes that don't go through React: container resizes (panel
-  // drag, keyboard, breakpoints) and content resizes (fonts, emote loads).
-  // RO callbacks run after layout but before paint, so this never flickers.
+  // drag, keyboard, breakpoints, and the visual viewport, where an iOS keyboard
+  // that overlays instead of resizing announces itself) and content resizes
+  // (fonts, emote loads). RO callbacks run after layout but before paint, so
+  // this never flickers. The pin comes first and the stickers' height is
+  // measured after it, on a clean layout (stickerFit.ts watchChatBox).
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const assertBottom = () => {
-      setChatBoxHeight(el);
+    return watchChatBox(el, contentRef.current, () => {
       if (anchoredRef.current) el.scrollTop = el.scrollHeight;
       else restoreReading();
-    };
-    const ro = new ResizeObserver(assertBottom);
-    ro.observe(el);
-    if (contentRef.current) ro.observe(contentRef.current);
-    // Mobile keyboards that overlay instead of resizing the layout (iOS)
-    // only announce themselves here.
-    const vv = window.visualViewport;
-    vv?.addEventListener("resize", assertBottom);
-    return () => {
-      ro.disconnect();
-      vv?.removeEventListener("resize", assertBottom);
-    };
+    });
   }, [restoreReading]);
 
   // User-intent listeners. The scrollbar is hidden (no-scrollbar), so wheel,

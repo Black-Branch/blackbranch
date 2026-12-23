@@ -49,7 +49,7 @@ test("a touch BarButton is 2.5rem wide and the bar's full height, and does not s
   const cs = dom.window.getComputedStyle(m.btn);
   assert.match(m.btn.className, /\bchrome-bar-btn\b/, "still the one bar-button class");
   assert.match(m.btn.className, /\bchrome-bar-btn--touch\b/);
-  assert.equal(cs.width, "2.5rem");
+  assert.equal(cs.width, "40px"); // 2.5rem: jsdom 30 computes lengths in px
   assert.equal(cs.height, "100%");
   // Six of them share a 390px header with the channel name: the name gives
   // way (truncate), never a button.
@@ -61,8 +61,8 @@ test("a plain BarButton keeps its 26px box — the touch size is opt-in", async 
   const m = await mount({ label: "Close" });
   const cs = dom.window.getComputedStyle(m.btn);
   assert.doesNotMatch(m.btn.className, /--touch/);
-  assert.equal(cs.height, "1.625rem");
-  assert.equal(cs.minWidth, "1.625rem");
+  assert.equal(cs.height, "26px"); // 1.625rem: jsdom 30 computes lengths in px
+  assert.equal(cs.minWidth, "26px");
   await m.unmount();
 });
 
@@ -226,10 +226,33 @@ test("every community header (mx-header) button is a touch BarButton — the for
   assert.ok(buttons >= 14, `the headers' buttons were found (${buttons})`);
 });
 
-test("the player's top bar (gear, theatre, fold) wears the touch size", () => {
-  const tags = barButtons(stripComments(read("../StreamEmbedBar.tsx")));
-  assert.equal(tags.length, 3, "gear, theatre and fold");
-  for (const t of tags) assert.match(t.tag, /\bsize="touch"/, t.tag.slice(0, 80));
+test("the player's top bar (gear, theatre, fold, the folded close) wears the touch size", async () => {
+  // The bar's imports read `self` (a browser global jsdom keeps on its window).
+  Object.assign(globalThis, { self: dom.window });
+  const { StreamEmbedBar } = await import("../StreamEmbedBar.tsx");
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => {
+    root.render(React.createElement(StreamEmbedBar, {
+      overlay: false, hidden: false, occluded: false, mode: "live",
+      tones: { live: "live", community: "off" } as never, detail: null, onSelectMode: () => {},
+      liveSource: "twitch", liveOn: ["twitch"], onSelectLiveSource: () => {},
+      communityPlatforms: [], communityPlatform: null, onSelectCommunityPlatform: () => {},
+      folded: true, onFold: () => {}, onClose: () => {}, isMod: true, setShowEmbedMgr: () => {},
+      narrow: false, panelMode: "normal", applyMode: () => {},
+    }));
+  });
+  try {
+    for (const label of ["Manage Featured", "Theater mode (Alt+R)", "Unfold player", "Close player"]) {
+      const btn = host.querySelector(`button[aria-label="${label}"]`);
+      assert.ok(btn, label);
+      assert.ok(btn.classList.contains("chrome-bar-btn--touch"), `${label} wears the touch size`);
+    }
+  } finally {
+    await act(async () => { root.unmount(); });
+    host.remove();
+  }
 });
 
 test("vacuity: the Timeline scan read the whole file", () => {

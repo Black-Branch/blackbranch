@@ -40,8 +40,8 @@ export const ctlBox = { width: CTL_SIZE, height: CTL_SIZE } as const;
  */
 export function ctlClass(active = false): string {
   return [
-    "tap-press shrink-0 inline-flex items-center justify-center rounded-full border",
-    "transition-colors disabled:opacity-40",
+    "press shrink-0 inline-flex items-center justify-center rounded-full border",
+    "disabled:opacity-40",
     active
       ? "bg-surface-3 border-edge-strong text-strong"
       : "bg-surface-2 border-edge text-secondary hover:bg-surface-3 hover:text-body",

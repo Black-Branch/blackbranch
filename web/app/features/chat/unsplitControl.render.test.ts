@@ -27,7 +27,7 @@ const { createRoot } = await import("react-dom/client");
 
 type Key = Parameters<typeof ChatTabBar>[0]["rowKeys"][number];
 function Harness({ rowKeys, folded }: { rowKeys: Key[]; folded?: boolean }) {
-  const v = useChatSplitView(rowKeys, null);
+  const v = useChatSplitView(rowKeys, null, () => {});
   return React.createElement("aside", { ref: v.asideRef, "data-split": v.split ? "on" : "off" },
     React.createElement(ChatTabBar, {
       compactOverlay: false, split: v.split, setSplitPref: v.setSplitPref, tab: v.tab, setTab: v.setTab,

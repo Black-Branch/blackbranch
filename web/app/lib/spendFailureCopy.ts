@@ -12,9 +12,32 @@ import { currencyName } from "./currency.ts";
 
 type SpendErrorBody = {
   error?: string;
+  reason?: string;
   retryAfterSeconds?: number;
   price?: number;
 };
+
+/** A paid read-aloud that was not spoken (refunded either way): "empty" means nothing was left to
+ *  say; "refused" means the voice service refused the text under its terms (no provider is named:
+ *  any install's voice); any other reason, or none (an older stream-api), means the voice could not
+ *  speak it. */
+export function notSpokenCopy(reason: unknown, refunded: string): string {
+  if (reason === "empty") return `Nothing to read aloud — a link or emotes alone don't have words. ${refunded}`;
+  if (reason === "refused") return `The voice service refused that text. ${refunded}`;
+  return `That couldn't be read aloud. ${refunded}`;
+}
+
+/** The error a composer spend throws when the route REFUNDED it (spend_failed, not_spoken): the
+ *  composer mints a new spend id for the next try, as after a success. An unconfirmed spend or a
+ *  network error throws a plain Error and keeps the id, so its retry replays. */
+export function refundedSpend(message: string): Error {
+  return Object.assign(new Error(message), { spendRefunded: true });
+}
+
+/** Whether a thrown send was a spend the route refunded (refundedSpend). */
+export function spendWasRefunded(err: unknown): boolean {
+  return err instanceof Error && (err as { spendRefunded?: unknown }).spendRefunded === true;
+}
 
 const UNCONFIRMED_COPY =
   "Couldn't confirm that went through — if it never happened, ask a mod for a refund.";
@@ -35,7 +58,7 @@ export function storeSpendFailureCopy(status: number, d: SpendErrorBody): string
   if (d.error === "price_changed")
     return `Price just changed to ${typeof d.price === "number" ? d.price.toLocaleString() : "a new amount"} — nothing was charged.`;
   if (d.error === "bad_spend") return "That purchase wasn't understood — nothing was charged.";
-  if (d.error === "not_spoken") return "Nothing to read aloud — a link or emotes alone don't have words. You were refunded.";
+  if (d.error === "not_spoken") return notSpokenCopy(d.reason, "You were refunded.");
   // unconfirmed ≠ failed: the spend may have gone through and was NOT
   // refunded — "nothing was charged" would be a lie (see chatEventDelivery.ts).
   if (typeof d.error === "string" && d.error.endsWith("_unconfirmed")) return UNCONFIRMED_COPY;

@@ -5,6 +5,7 @@
 import { MAX_SLOTS, shapeBadgeUserState, type BadgeUserState } from "./badgeSlots.ts";
 import { publicBadgeImageUrl, badgeImageAspect } from "./badgeImage.ts";
 import type { BadgeSnapshot } from "./badgeCache.ts";
+import { badgeWear } from "./publicBadges.ts";
 
 export type BadgeCatalogEntry = {
   id: number; name: string; imageUrl: string; isSubscriber: boolean; isMod: boolean;
@@ -55,19 +56,22 @@ export function buildBadgesBody(snap: BadgeSnapshot, o: { me: string | null; sta
   const ids = new Set<string>([
     ...modSet, ...entitled, ...Object.keys(unlockedBy), ...Object.keys(slotRow),
   ]);
-  const subscriberBadgeIds = new Set(cat.filter((d) => d.is_subscriber).map((d) => Number(d.id)));
+  // The slot and the gated badges each person's tier allows (publicBadges.ts, the one place).
+  const wear = badgeWear(snap, o.staff);
 
   const perUser: Record<string, BadgeUserState> = {};
   for (const mid of ids) {
     const base = slotRow[mid]?.base ?? 0;
+    const w = wear(mid);
     const shaped = shapeBadgeUserState({
       isSelf: mid === o.me,
-      ownedSlotCount: Math.min(MAX_SLOTS, base + (entitled.has(mid) ? 1 : 0)),
+      ownedSlotCount: Math.min(MAX_SLOTS, base + (w.slot ? 1 : 0)),
       equipped: slotRow[mid]?.equipped ?? [],
       unlocked: unlockedBy[mid] ?? [],
       isMod: modSet.has(mid),
-      entitled: entitled.has(mid),
-      subscriberBadgeIds,
+      // The mask is the person's own: every badge in it is hidden.
+      entitled: false,
+      subscriberBadgeIds: w.masked,
     });
     if (shaped) perUser[mid] = shaped;
   }

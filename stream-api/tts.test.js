@@ -1,6 +1,6 @@
-// Unit tests for the dual-voice split logic in tts.js (ported from speakerbot.js), and
-// for the clip-around-speech ORDER the noises feature added. Pure text logic plus one
-// injected-deps play trace — no network, no secrets, no audio device.
+// Unit tests for tts.js: which model, voice and text each turn is synthesized with, and the
+// clip-around-speech ORDER the noises feature added. Injected deps and a stubbed fetch —
+// no network, no secrets, no audio device.
 // Run: node --test tts.test.js
 
 'use strict';
@@ -18,13 +18,18 @@ for (const name of ['clears_throat2.v0.mp3', 'breaths_out.v1.mp3', 'gadget_burp.
   fs.writeFileSync(path.join(CLIPS, name), Buffer.alloc(32, 1));
 }
 process.env.TTS_CLIPS_DIR = CLIPS;
-process.env.TTS_DUAL_VOICE = '1'; // speakTurn's run split is what several tests assert
+// The one voice, read per turn through the settings layer's env fallback. Made up. No key here:
+// speak() below must never reach the network; engineCalls sets one only while fetch is stubbed.
+process.env.ELEVENLABS_VOICE_CASUAL = 'voice-one-id';
+delete process.env.ELEVENLABS_API_KEY;
+delete process.env.ELEVENLABS_MODEL;
+delete process.env.ELEVENLABS_BOT_MODEL;
 // MAX_TURN_MS is read at module load too. A short one lets the max-turn guard fire
 // inside a test instead of 90 s from now; every other test here finishes in well under
 // a millisecond, so none of them reaches it.
 process.env.TTS_MAX_TURN_MS = '120';
 
-const { isLoud, splitRuns, noisePath, speakTurn } = require('./tts');
+const { noisePath, speakTurn } = require('./tts');
 
 // console.warn is the ONLY signal that a clip is missing, so the tests that trigger one
 // capture it — asserted, and out of the suite's output.
@@ -35,43 +40,75 @@ async function captureWarn(fn) {
   try { return { lines, value: await fn() }; } finally { console.warn = real; }
 }
 
-test('isLoud', () => {
-  assert.equal(isLoud('WHAT THE FUCK'), true);   // ALL-CAPS words
-  assert.equal(isLoud('OMG'), true);
-  assert.equal(isLoud('stop!!'), true);          // run of !
-  assert.equal(isLoud('hey !  ! there'), true);  // spaced !! still counts
-  assert.equal(isLoud('yeah whatever man'), false);
-  assert.equal(isLoud('hello!'), false);         // single ! is not loud
-  assert.equal(isLoud('I am right here'), false); // lone capital "I" doesn't count
+// ── The model and the voice ─────────────────────────────────────────────────
+// The bot's lines (`bot: true`, from /speak) go to tts.botModel with his [tags]; alerts and paid
+// read-aloud stay on ELEVENLABS_MODEL with their text as written. Driven through the real
+// synthRun with fetch stubbed, so what is asserted is the request ElevenLabs would get.
+async function engineCalls(turn, answer = () => ({ ok: true })) {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ voice: decodeURIComponent(new URL(url).pathname.split('/').pop()), text: body.text, model: body.model_id });
+    const a = answer(calls.length, body);
+    return a.ok
+      ? { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }
+      : { ok: false, status: a.status, text: async () => 'refused' };
+  };
+  process.env.ELEVENLABS_API_KEY = 'test-key';
+  const plays = [];
+  try {
+    const { lines, value } = await captureWarn(() => speakTurn(turn, {
+      play: () => { plays.push(1); return { done: Promise.resolve(), kill: () => {} }; },
+      obs: { setSpeaking: () => {} },
+      wait: async () => {},
+    }));
+    return { calls, lines, ok: value, plays: plays.length };
+  } finally { globalThis.fetch = realFetch; delete process.env.ELEVENLABS_API_KEY; }
+}
+
+test('a bot line is synthesized on the bot model with his tags intact', async () => {
+  const { calls, ok } = await engineCalls({ text: '[sighs] fine. [laughs] WHAT is this', bot: true });
+  assert.equal(ok, true);
+  assert.deepEqual(calls, [{ voice: 'voice-one-id', text: '[sighs] fine. [laughs] WHAT is this', model: 'eleven_v4_turbo' }]);
 });
 
-test('splitRuns: casual → loud transition', () => {
-  const runs = splitRuns('yeah whatever man... WHAT THE FUCK IS YOUR PROBLEM');
-  assert.equal(runs.length, 2);
-  assert.equal(runs[0].loud, false);
-  assert.equal(runs[1].loud, true);
-  assert.match(runs[0].text, /yeah whatever man/);
-  assert.match(runs[1].text, /WHAT THE FUCK/);
+test('a bot model that does not read tags gets the line without them', async () => {
+  process.env.ELEVENLABS_BOT_MODEL = 'eleven_flash_v2_5';
+  try {
+    const { calls } = await engineCalls({ text: '[sighs] fine.  [laughs] go on', bot: true });
+    assert.deepEqual(calls, [{ voice: 'voice-one-id', text: 'fine. go on', model: 'eleven_flash_v2_5' }]);
+  } finally { delete process.env.ELEVENLABS_BOT_MODEL; }
 });
 
-test('splitRuns: single sentence → one run', () => {
-  const runs = splitRuns('hello there friend');
-  assert.equal(runs.length, 1);
-  assert.equal(runs[0].loud, false);
-  assert.equal(runs[0].text, 'hello there friend');
+test('a bot-model failure is tried once more on the fast model without tags, and says so', async () => {
+  const { calls, lines, ok, plays } = await engineCalls({ text: '[whispers] listen', bot: true },
+    (n) => (n === 1 ? { ok: false, status: 422 } : { ok: true }));
+  assert.equal(ok, true);
+  assert.equal(plays, 1, 'his line still plays');
+  assert.deepEqual(calls, [
+    { voice: 'voice-one-id', text: '[whispers] listen', model: 'eleven_v4_turbo' },
+    { voice: 'voice-one-id', text: 'listen', model: 'eleven_flash_v2_5' },
+  ]);
+  assert.deepEqual(lines, ['[tts] eleven_v4_turbo failed (422), retried on eleven_flash_v2_5 without tags']);
 });
 
-test('splitRuns: merges adjacent same-kind sentences', () => {
-  const runs = splitRuns('one thing. another thing. a third thing.');
-  assert.equal(runs.length, 1); // all casual → merged
-  assert.equal(runs[0].loud, false);
+test('a bot line whose retry fails too plays nothing, after exactly two tries', async () => {
+  const { calls, ok, plays } = await engineCalls({ text: 'listen', bot: true }, () => ({ ok: false, status: 503 }));
+  assert.equal(ok, false);
+  assert.equal(plays, 0);
+  assert.equal(calls.length, 2);
 });
 
-test('splitRuns: loud then casual', () => {
-  const runs = splitRuns('STOP. okay now we can talk.');
-  assert.equal(runs.length, 2);
-  assert.equal(runs[0].loud, true);
-  assert.equal(runs[1].loud, false);
+test('an alert or paid line stays on the fast model with its text as written, brackets and capitals included', async () => {
+  const { calls } = await engineCalls({ text: 'casey gave 5 [cheer] THANK YOU!!' });
+  assert.deepEqual(calls, [{ voice: 'voice-one-id', text: 'casey gave 5 [cheer] THANK YOU!!', model: 'eleven_flash_v2_5' }]);
+});
+
+test('one voice speaks every turn, a shouted line in one piece', async () => {
+  const { calls } = await engineCalls({ text: 'yeah whatever man... WHAT IS YOUR PROBLEM!!', bot: true });
+  assert.equal(calls.length, 1, 'the line is not split');
+  assert.equal(calls[0].voice, 'voice-one-id');
 });
 
 // ── Clips around his speech ─────────────────────────────────────────────────

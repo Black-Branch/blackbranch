@@ -51,7 +51,7 @@ test("the full-screen toggle names the place it opens", () => {
 test("the player's other mode is Featured; its stored mode is still `community`", () => {
   assert.equal(MODE_LABEL.community, "Featured");
   assert.equal(parsePlayerMode("community"), "community", "a stored mode from before reads back");
-  const d = { liveSource: "twitch" as const, communityName: null, hasPlaylist: true, replay: false };
+  const d = { liveSource: "twitch" as const, communityName: null, hasPlaylist: true, replaySource: null };
   assert.equal(modeDetail("community", d), "Playlist", "nobody live: Featured · Playlist");
 });
 

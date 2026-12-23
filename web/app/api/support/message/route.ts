@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
   ]);
   const account = {
     username: identity.username,
-    supporter: tier === "supporter",
+    supporter: tier != null,
     linked: linksRes.rows.map((r) => r.provider),
     points: Number(walletRes.rows[0]?.balance ?? 0),
   };

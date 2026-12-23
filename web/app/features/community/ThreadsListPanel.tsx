@@ -33,7 +33,7 @@ function preview(room: Room, ev: MatrixEvent): { name: string; fromDiscord: bool
   const member = room.getMember(senderId);
   const { label: name, fromDiscord } = senderLabel(memberName(member, senderId), senderId);
   const c = ev.getContent() as Record<string, unknown>;
-  const text = mediaKindLabel(ev.getType(), c.msgtype) ?? stripReplyFallback((c.body as string) ?? "");
+  const text = mediaKindLabel(ev.getType(), c.msgtype, c) ?? stripReplyFallback((c.body as string) ?? "");
   return { name, fromDiscord, mxc: memberAvatar(member), text };
 }
 

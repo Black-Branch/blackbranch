@@ -113,7 +113,7 @@ export function checkSeam(pkg, files) {
 }
 
 /** Tracked + untracked-not-ignored files of a package, as check-owner-literals lists them. */
-function listFiles(pkg) {
+export function listFiles(pkg) {
   const out = execFileSync(
     "git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `${pkg}/`],
     { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },

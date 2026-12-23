@@ -248,6 +248,24 @@ test("retry: the synthetic onOpen for a late subscriber is not counted as a conn
   assert.equal(socketHealth.opens, o0, "but no new connection was made");
 });
 
+test("onConnect: a real open and a reconnect fire it; a subscriber joining an open socket gets onOpen only", (t) => {
+  let aConnects = 0;
+  let bConnects = 0;
+  let bOpens = 0;
+  const a = subscribe({ onEvent: () => {}, onConnect: () => { aConnects += 1; } });
+  t.after(() => a());
+  latest().open();
+  assert.equal(aConnects, 1, "the first real open");
+  const b = subscribe({ onEvent: () => {}, onOpen: () => { bOpens += 1; }, onConnect: () => { bConnects += 1; } });
+  t.after(() => b());
+  assert.equal(bOpens, 1, "the late subscriber hears the socket is up");
+  assert.equal(bConnects, 0, "but nothing connected: no connect-time frames follow");
+  latest().drop();
+  t.mock.timers.tick(1_000);
+  latest().open();
+  assert.deepEqual([aConnects, bConnects, bOpens], [2, 1, 2], "a reconnect is real for everyone");
+});
+
 test("STALE_MS outlasts the server's slowest guaranteed frame (timer heartbeat: 15 s ticks, every 4th always sent)", () => {
   const timer = readFileSync(new URL("../../../stream-api/timer.js", import.meta.url), "utf8");
   const tick = Number(/function startHeartbeat\(ms = (\d+)\)/.exec(timer)?.[1]);
@@ -255,5 +273,8 @@ test("STALE_MS outlasts the server's slowest guaranteed frame (timer heartbeat: 
   assert.ok(tick > 0 && every > 0, "the heartbeat's constants moved — this test read nothing");
   assert.ok(STALE_MS >= tick * every * 1.5, `STALE_MS ${STALE_MS} must clear the ${tick * every} ms worst gap with room`);
   const index = readFileSync(new URL("../../../stream-api/index.js", import.meta.url), "utf8");
-  assert.match(index, /\ntimer\.startHeartbeat\(\);/, "the heartbeat is started unconditionally");
+  // The heartbeat starts when the clock has loaded, and the service listens only after that same
+  // load: no viewer can be connected while it is not running.
+  assert.match(index, /\ntimerReady\.then\(\(\) => \{\n  if \(shuttingDown\) return;\n(?:  [^\n]*\n)*?  timer\.startHeartbeat\(\);/,
+    "the heartbeat is started as soon as the clock has loaded, behind nothing but the shutdown check");
 });

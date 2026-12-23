@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
     soundId,
     label: clip.label,
     spendId,
+    spendAttempt: debit.spendRowId, // this debit's ledger row (coinsServer.ts DebitResult)
   });
   if (delivery.outcome === "unconfirmed") {
     // NO refund — the clip may have played; refunding an unconfirmed spend is

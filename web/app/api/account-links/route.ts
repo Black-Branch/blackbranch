@@ -8,6 +8,7 @@ import { decToken } from "@/app/lib/tokenCrypto";
 import { createCooldown } from "@/app/lib/rateLimit";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { unlinkPlatformAccount, transactionOn } from "@/app/lib/platformUnlink";
+import { afterPlatformUnlink, releasePlatformRecords } from "@/app/lib/subscriptions/platformSubs";
 import { IDENTITY_ONLY_SQL } from "@/app/lib/platformAccountLink";
 import { OWN_PUPPET_KNOWN_SQL } from "@/app/lib/discordPuppets";
 import { discordGhostPattern } from "@/app/lib/discordSender";
@@ -129,10 +130,13 @@ export async function DELETE(req: Request) {
     })).status,
     revoke: revokePlatformGrant,
     decrypt: decToken,
+    // A subscription there that counted here goes with the link (subscriptions/platformSubs.ts).
+    releaseRecords: (q) => releasePlatformRecords(q, matrixId, platform),
   });
   if (!result.ok) {
     return Response.json({ error: result.error }, { status: result.status, headers: { "Retry-After": "5" } });
   }
+  await afterPlatformUnlink(matrixId);
   // Best-effort, like the switch above: the sponsor pool re-reads now, not at its next minute.
   await streamApiFetch("/sponsors/links-changed", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",

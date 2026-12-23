@@ -153,7 +153,7 @@ test("index.ts is the only door and exports every skin", () => {
 test("StoreContent renders Sections from the index and carries no tab skin of its own", () => {
   const rel = "features/store/StoreContent.tsx";
   const src = read(rel);
-  assert.match(src, /import \{ Sections \} from "@\/app\/components\/chrome"/, `${rel}: imports the index`);
+  assert.match(src, /import \{ [\w, ]*\bSections\b[\w, ]* \} from "@\/app\/components\/chrome"/, `${rel}: imports the index`);
   assert.match(src, /<Sections[^>]*label="Store sections"/, `${rel}: renders Sections`);
   assert.doesNotMatch(src, /role="tab/, `${rel}: no hand-rolled tab`);
   assert.doesNotMatch(src, /bg-surface-3 text-strong/, `${rel}: the pill skin is gone`);
@@ -167,27 +167,13 @@ test("the Mod and Admin panels are a Rail with a search above it, like the accou
     ["features/instance/AdminPanel.tsx", "Admin panel sections"],
   ] as const) {
     const src = read(rel);
-    assert.match(src, /import \{ Rail, RailLayout \} from "@\/app\/components\/chrome"/, `${rel}: imports the index`);
+    assert.match(src, /import \{[^}]*\bRail, RailLayout\b[^}]*\} from "@\/app\/components\/chrome"/, `${rel}: imports the index`);
     assert.match(src, new RegExp(`<Rail [\\s\\S]{0,200}?label="${label}"`), `${rel}: renders the Rail`);
     assert.match(src, /type="search"/, `${rel}: has the search`);
     assert.doesNotMatch(src, /<Sections\b/, `${rel}: no band strip`);
     assert.doesNotMatch(src, /role="tab/, `${rel}: no hand-rolled tab`);
   }
   assert.match(read("features/moderation/ModPanel.tsx"), /\{shown === "identity" && <IdentitySection note=\{note\} \/>\}\s*\{pluginPlace && <pluginPlace\.Panel note=\{note\} \/>\}\s*<\/div>\s*<\/RailLayout>[\s\S]*?<ModUndoToast \/>\s*<\/div>\s*\);\s*\}\s*$/, "ModPanel read to its end");
-});
-
-test("EmotePicker filters with Chips (keepFocus preserved); ReactionPicker switches with Segmented", () => {
-  const emote = read("components/EmotePicker.tsx");
-  assert.match(emote, /import \{ Chips \} from "@\/app\/components\/chrome"/);
-  assert.match(emote, /<Chips[^>]*label="Emote providers"[^>]*onItemMouseDown=\{keepFocus\}/);
-  assert.doesNotMatch(emote, /border-b-2/, "the underline-tab idiom is gone");
-  assert.match(emote, /<\/ComposerPopover>\s*\);\s*\}\s*$/, "vacuity anchor");
-
-  const react = read("components/ReactionPicker.tsx");
-  assert.match(react, /import \{ Segmented \} from "@\/app\/components\/chrome"/);
-  assert.match(react, /<Segmented[^>]*label="Reaction kind"/);
-  assert.doesNotMatch(react, /flex-1 py-1\.5 text-xs font-semibold/, "the filled-halves skin is gone");
-  assert.match(react, /document\.body,?\s*\);\s*\}\s*$/, "vacuity anchor: the portal call closes the file");
 });
 
 test("the chrome grid is two HEIGHT tokens, defined once and registered as <length>", () => {
@@ -349,15 +335,12 @@ test("the video top bar is a Bar (no seam, overlay + hidden from barVisibility) 
   const css = stripCssComments(readFileSync(path.join(here, "..", "globals.css"), "utf8"));
   assert.match(css, /\.bb-video-col\s*\{[^}]*--video-chrome:\s*calc\(var\(--chrome-top-h\) \+ var\(--chrome-bottom-h\) \+ 2 \* var\(--frame-width, 2px\)\)/);
   assert.doesNotMatch(css, /var\(--video-chrome, 88px\)/, "a fallback would hide a missing definition");
-  // One consumer: the attached video's available height (the radio's two left with it, ADR 0146).
-  assert.equal((css.match(/var\(--video-chrome\)/g) ?? []).length, 1, "the attached consumer reads the sum");
-  assert.match(css, /\.player-attached \.player-box \{[^}]*--video-avail: calc\(100cqh - var\(--video-chrome\)/, "…and it is the attached box");
 });
 
 test("the video bottom bar is a one-row Bar", () => {
   const src = read("components/StreamMetaBar.tsx");
-  assert.match(src, /import \{ Bar \} from "@\/app\/components\/chrome"/);
-  assert.doesNotMatch(src, /useState|CaretDown|meta-bar|min-h-|minHeight/);
+  assert.match(src, /import \{ Bar, BarButton \} from "@\/app\/components\/chrome"/);
+  assert.doesNotMatch(src, /useState|meta-bar|min-h-|minHeight/);
   assert.match(src, /\/>\s*\);\s*\}\s*$/, "vacuity anchor");
 });
 
@@ -430,8 +413,8 @@ test("Panes is a group of two pane headers — never a tab list — and the spli
   assert.match(bar, /<Panes[\s\S]{0,400}firstWidth="var\(--live-col-w, 50%\)"/, "the header mirrors the real live-column width");
   assert.doesNotMatch(bar, /ArrowsOutSimple/, "the expand glyph lives in Panes now");
 
-  const hook = read("lib/useChatSplitView.ts");
-  assert.match(hook, /setProperty\("--live-col-w", w \+ "px"\)/, "the divider drag feeds the header live, without a re-render");
+  // The divider drag feeding the variable live is asserted by dividers.render.test.ts (it reads the
+  // aside's variable mid-drag).
   assert.match(read("features/chat/ChatSidebar.tsx"), /"--live-col-w":/, "the committed width seeds the variable on the aside");
 
   const css = stripCssComments(readFileSync(path.join(here, "..", "components/chrome/chrome.css"), "utf8"));

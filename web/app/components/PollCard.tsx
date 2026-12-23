@@ -29,10 +29,13 @@ export default function PollCard({
   poll,
   canModerate,
   signedIn,
+  readOnly = false,
 }: {
   poll: PollState;
   canModerate: boolean;
   signedIn: boolean;
+  /** A poll read back (a past stream's chat): its results only, no vote or moderator control. */
+  readOnly?: boolean;
 }) {
   // Client-side memory of the viewer's own vote (optimistic highlight — the
   // server holds the authoritative upsert).
@@ -120,17 +123,8 @@ export default function PollCard({
             const pct = poll.total > 0 ? Math.round((t / poll.total) * 100) : 0;
             const won = poll.status === "ended" && poll.winner === o.n;
             const mine = myVote === o.n;
-            return (
-              <button
-                key={o.n}
-                type="button"
-                disabled={!active || busy}
-                onClick={() => vote(o.n)}
-                onMouseDown={keepFocus}
-                className={`relative w-full overflow-hidden rounded text-left transition-colors ${active ? "hover:bg-surface-2 cursor-pointer" : "cursor-default"}`}
-                style={{ background: "rgba(255,255,255,0.05)" }}
-                title={active ? `Vote ${o.n}` : undefined}
-              >
+            const bar = (
+              <>
                 <span
                   className="absolute inset-y-0 left-0 transition-[width] duration-(--anim-slower)"
                   style={{ width: `${pct}%`, background: won ? `${WIN}45` : `${ACCENT}33` }}
@@ -153,6 +147,27 @@ export default function PollCard({
                     ({t})
                   </span>
                 </span>
+              </>
+            );
+            if (readOnly) {
+              return (
+                <div key={o.n} className="relative w-full overflow-hidden rounded text-left" style={{ background: "rgba(255,255,255,0.05)" }}>
+                  {bar}
+                </div>
+              );
+            }
+            return (
+              <button
+                key={o.n}
+                type="button"
+                disabled={!active || busy}
+                onClick={() => vote(o.n)}
+                onMouseDown={keepFocus}
+                className={`relative w-full overflow-hidden rounded text-left transition-colors ${active ? "hover:bg-surface-2 cursor-pointer" : "cursor-default"}`}
+                style={{ background: "rgba(255,255,255,0.05)" }}
+                title={active ? `Vote ${o.n}` : undefined}
+              >
+                {bar}
               </button>
             );
           })}
@@ -160,9 +175,9 @@ export default function PollCard({
 
         <div className="mt-1 flex items-center justify-between gap-2">
           <span className="text-muted" style={{ fontSize: "var(--text-chat-xs)" }}>
-            {active ? "Tap an option — or type the number in your platform's chat" : `${poll.total} vote${poll.total === 1 ? "" : "s"}`}
+            {active && !readOnly ? "Tap an option — or type the number in your platform's chat" : `${poll.total} vote${poll.total === 1 ? "" : "s"}`}
           </span>
-          {canModerate && active && (
+          {canModerate && active && !readOnly && (
             <span className="flex items-center gap-1 shrink-0">
               <button type="button" onClick={() => modAction("extend")} onMouseDown={keepFocus} disabled={busy}
                 className="px-1.5 py-0.5 rounded text-secondary hover:text-strong hover:bg-surface-3 transition-colors"

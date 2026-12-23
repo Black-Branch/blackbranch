@@ -21,6 +21,7 @@ import { socketHealth } from "../socketHealth.ts";
 import { deviceClass } from "../deviceClass.ts";
 import { Q_NARROW } from "../deviceQueries.ts";
 import { readValues } from "../settingsRegistry.ts";
+import { sendWithOneRetry } from "../http.ts";
 
 /** @test-only the cadence test advances fake time by these instead of restating them */
 export const TICK_MS = 60_000;
@@ -147,7 +148,7 @@ export function startDeviceHealth(): () => void {
     };
   };
 
-  const send = () => {
+  const body = () => {
     const now = performance.now();
     if (visibleSince !== null) { visMs += now - visibleSince; visibleSince = document.visibilityState === "hidden" ? null : now; }
     notePeak();
@@ -165,15 +166,24 @@ export function startDeviceHealth(): () => void {
       loaf, inp, cls, req, bytes, sock: { reconnects: socketHealth.reconnects, opens: socketHealth.opens },
       player: { ...playerSnapshot(now), video: videoReport(video) }, decode, frames, anim, settings: settings(), heap,
     });
-    const body = JSON.stringify(report);
-    const ok = safe(() => typeof navigator.sendBeacon === "function" &&
-      navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" })), false);
-    if (!ok) {
-      safe(() => {
-        void fetch(ENDPOINT, { method: "POST", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {});
-      }, undefined);
-    }
+    return JSON.stringify(report);
   };
+  const post = (b: string) => fetch(ENDPOINT, { method: "POST", body: b, keepalive: true, headers: { "Content-Type": "application/json" } });
+  // The page going away: a beacon, which outlives it (and cannot say whether it arrived).
+  const send = () => {
+    const b = body();
+    const ok = safe(() => typeof navigator.sendBeacon === "function" &&
+      navigator.sendBeacon(ENDPOINT, new Blob([b], { type: "application/json" })), false);
+    if (!ok) safe(() => { void post(b).catch(() => {}); }, undefined);
+  };
+  // A visible page's report: a fetch, so a send an outage cut off is tried once more a little later,
+  // built afresh (the report adds up over the visit). One retry waits at a time (2026-12-16).
+  let cancelRetry: (() => void) | null = null;
+  const sendVisible = () => {
+    cancelRetry?.();
+    cancelRetry = safe(() => sendWithOneRetry(() => post(body())), null);
+  };
+  stops.push(() => cancelRetry?.());
 
   const sampleScene = async () => {
     anim = safe(countAnimations, null) ?? anim;
@@ -186,7 +196,7 @@ export function startDeviceHealth(): () => void {
     const v = await samplePlayer().catch(() => null);
     if (v) foldVideoSample(video, v);
     if (ticks === 1 || ticks % REPORT_EVERY_TICKS === 0) await sampleScene();
-    if (ticks % REPORT_EVERY_TICKS === 0 && document.visibilityState !== "hidden") send();
+    if (ticks % REPORT_EVERY_TICKS === 0 && document.visibilityState !== "hidden") sendVisible();
   };
   const startTimer = () => { if (!timer) timer = setInterval(() => { void tick(); }, TICK_MS); };
   const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };

@@ -159,38 +159,8 @@ test('unpricedNative is null for anything that priced, or carried no native amou
   assert.equal(E.unpricedNative('native', 'donation', { amount: '$5.00' }), null);
 });
 
-// ── YouTube membership levels (owner-configured map; made-up level names) ─────
-test('parseMembershipTiers: a JSON map of level → USD, case-insensitive; junk entries dropped', () => {
-  const { parseMembershipTiers } = require('./economics');
-  const quiet = console.error;
-  console.error = () => {};
-  try {
-    const m = parseMembershipTiers('{"Bronze Club": 2.5, "  Gold Club ": 10, "Broken": "x", "Zero": 0}');
-    assert.deepEqual([...m.entries()], [['bronze club', 2.5], ['gold club', 10]]);
-    assert.equal(parseMembershipTiers('not json').size, 0);
-    assert.equal(parseMembershipTiers('[1,2]').size, 0);
-    assert.equal(parseMembershipTiers('').size, 0);
-  } finally { console.error = quiet; }
-});
-
-test('youtubeMembershipUsd: a known level prices from the map; unknown or missing → base price with one log line', () => {
-  const { youtubeMembershipUsd, parseMembershipTiers } = require('./economics');
-  const tiers = parseMembershipTiers('{"Gold Club": 10}');
-  const warned = [];
-  const quiet = console.warn;
-  console.warn = (...a) => warned.push(a.join(' '));
-  try {
-    assert.equal(youtubeMembershipUsd('gold club', tiers), 10);
-    assert.equal(warned.length, 0, 'a known level must not log');
-    assert.equal(youtubeMembershipUsd('Mystery Club', tiers), 4.99);
-    assert.equal(warned.length, 1);
-    assert.equal(youtubeMembershipUsd(undefined, tiers), 4.99);
-    // Said once per level per process: "no level" may already have been said by an earlier test.
-    assert.ok(warned.length === 1 || warned.length === 2);
-  } finally { console.warn = quiet; }
-});
-
-test('takeHome for a membership with no level is unchanged (base × 70%) — historical behaviour kept', () => {
+// ── YouTube membership levels (the "Counts as" table; made-up level names) ─────
+test('takeHome for a membership with no level and no table is unchanged (4.99 × 70%) — historical behaviour kept', () => {
   const quiet = console.warn;
   console.warn = () => {};
   try {
@@ -200,26 +170,18 @@ test('takeHome for a membership with no level is unchanged (base × 70%) — his
   } finally { console.warn = quiet; }
 });
 
-test('YOUTUBE_MEMBERSHIP_TIERS from the environment prices a new member and a gift by level (real process)', () => {
-  const { execFileSync } = require('node:child_process');
-  const out = execFileSync(process.execPath, ['-e',
-    "const E=require('./economics');console.log(JSON.stringify([E.takeHome('youtube','membership-new',{level:'Gold Club'}),E.takeHome('youtube','membership-gift',{level:'gold club',count:2})]))"],
-  { cwd: __dirname, env: { ...process.env, YOUTUBE_MEMBERSHIP_TIERS: '{"Gold Club": 10}', YOUTUBE_MEMBERSHIP_USD: '' }, encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(out.trim()), [7, 14]);
-});
-
-// A gift of N memberships at an unmapped level runs the level map N times; the warning is said
+// A gift of N memberships at an unnamed level runs the level lookup N times; the warning is said
 // once per level name per process, not N times.
-test('an unmapped membership level is warned about once per level name, not per membership', () => {
+test('an unnamed membership level is warned about once per level name, not per membership', () => {
   const warned = [];
   const orig = console.warn;
   console.warn = (...a) => warned.push(a.join(' '));
   try {
-    const tiers = new Map([['gold', 9.99]]);
-    for (let i = 0; i < 5; i++) E.youtubeMembershipUsd('F4 Unmapped Level', tiers);
-    E.youtubeMembershipUsd('f4 unmapped level ', tiers);
-    E.youtubeMembershipUsd('F4 Other Level', tiers);
-    assert.equal(E.youtubeMembershipUsd('Gold', tiers), 9.99);
+    const rates = E.resolveCountsAs({ youtube: { levels: { Gold: { usd: 9.99, tier: null } } } });
+    for (let i = 0; i < 5; i++) E.youtubeMembershipUsd('F4 Unmapped Level', rates);
+    E.youtubeMembershipUsd('f4 unmapped level ', rates);
+    E.youtubeMembershipUsd('F4 Other Level', rates);
+    assert.equal(E.youtubeMembershipUsd('Gold', rates), 9.99);
   } finally { console.warn = orig; }
   assert.equal(warned.filter((w) => /f4 unmapped level/.test(w)).length, 1);
   assert.equal(warned.filter((w) => /f4 other level/.test(w)).length, 1);

@@ -182,8 +182,8 @@ test("every web path that saves a setting goes through the writer that refuses a
   // No other web file reaches stream-api's /config writer itself.
   const hits = childProcess.execFileSync("git", ["grep", "-l", "-E", "streamApiFetch\\([`\"]/config/", "--", "app", ":!*.test.ts"], { cwd: join(import.meta.dirname, "..", "..", ".."), encoding: "utf8" })
     .split("\n").filter(Boolean).sort();
-  assert.deepEqual(hits, ["app/lib/doctor/doctorFacts.ts", "app/lib/instanceAdminServer.ts", "app/lib/instanceConfigServer.ts"],
-    "only the writer forwards writes (the doctor runs a check, the others read)");
+  assert.deepEqual(hits, ["app/lib/doctor/doctorFacts.ts", "app/lib/instanceAdminServer.ts", "app/lib/instanceConfigServer.ts", "app/lib/twitchBot.ts"],
+    "only the writer forwards writes (the doctor runs a check, the bot's Twitch account only asks for a reload, the others read)");
   // The side-effect writers say a locked value plainly: the setup pages and the derived ids.
   // Re-pinned by the third review (item 2): the setup pages say every refusal through saveRefusalWords.
   assert.match(read("lib", "setup", "setupServer.ts"), /if \(r\.status !== 200\) throw new SaidError\(saveRefusalWords\(/);

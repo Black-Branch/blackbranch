@@ -15,3 +15,7 @@ as a database migration.
   it needs — naming the key.
 - **Every key** the release reads must be in `install/.env.example` and in the `.env` that
   `install/install.sh` writes; a new install starts at the newest `BB_ENV_VERSION`.
+- **What a box holds:** `published.keys` lists the keys (and `BB_ENV_VERSION`) of the last published
+  release's `.env`. `install/env-shape.test.mjs` runs this tree's migrations on such an `.env` and
+  requires the update's own check to pass, so a key added to `.env.example` without a migration is red
+  in CI. Renew the list from the release's `.env.example` when a release is published.

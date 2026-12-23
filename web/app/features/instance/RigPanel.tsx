@@ -6,15 +6,16 @@
 // scenes the page reported, each a button that switches OBS through it.
 //
 // ONE component, two mounts: Admin Panel → Utility → OBS (the whole page) and the Stream tab's OBS
-// card (`frame`: the stream view's card look, the status light, scene buttons and the tests — the
+// card (`streamTab`: a compact Card, the status light, scene buttons and the tests — the
 // address and its key stay on the admin page, out of a screen that is on stream). Both send the same
 // actions to the same route, so a scene switch drives OBS the same way from either.
 
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import type { RigView } from "@/app/lib/rig/rigAdmin";
-import { SettingRow, CardTitle, StateLabel } from "@/app/components/SettingRows";
-import { card, btn, chip, ago } from "./parts";
+import { SettingRow, StateLabel } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
+import { btn, chip, ago } from "./parts";
 
 const POLL_MS = 5_000;
 // obsstudio.getControlLevel() → the words OBS's "Page permissions" list uses.
@@ -44,14 +45,11 @@ function Light({ on, label, small = false }: { on: boolean; label: string; small
   );
 }
 
-/** The Stream tab's card classes, handed in so this feature does not reach into that one. */
-type Frame = { card: string; title: string };
-
-export default function RigPanel({ note: noteProp, frame, active = true }: {
+export default function RigPanel({ note: noteProp, streamTab = false, active = true }: {
   /** The Admin Panel's status line; without one (the Stream tab) the card shows its own. */
   note?: (m: string) => void;
-  /** Set = the Stream tab's compact card. */
-  frame?: Frame;
+  /** The Stream tab's compact OBS card. */
+  streamTab?: boolean;
   /** The Stream tab polls only while it is the open tab and the page is visible. */
   active?: boolean;
 }) {
@@ -72,9 +70,9 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
     if (!active) return;
     load();
     // The admin page polls as it always has; the stream card skips a hidden page.
-    const t = setInterval(() => { if (!frame || document.visibilityState === "visible") load(); }, POLL_MS);
+    const t = setInterval(() => { if (!streamTab || document.visibilityState === "visible") load(); }, POLL_MS);
     return () => clearInterval(t);
-  }, [load, active, frame]);
+  }, [load, active, streamTab]);
 
   const act = async (what: string, body: Record<string, unknown>, done: (b: Record<string, unknown>) => string) => {
     setBusy(what);
@@ -95,17 +93,16 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
     p.then(() => setCopied("copied"), () => setCopied("failed")).finally(() => setTimeout(() => setCopied(null), 1800));
   };
 
-  if (frame) return <StreamCard frame={frame} view={view} error={error} busy={busy} said={noteProp ? null : said} act={act} />;
-  if (error) return <section className={card}><p className="text-sm text-red-300">Could not read the rig page&apos;s state: {error}</p></section>;
-  if (!view) return <section className={card}><p role="status" className="text-sm text-muted">Loading the rig page…</p></section>;
+  if (streamTab) return <StreamCard view={view} error={error} busy={busy} said={noteProp ? null : said} act={act} />;
+  if (error) return <Card><p className="text-sm text-red-300">Could not read the rig page&apos;s state: {error}</p></Card>;
+  if (!view) return <Card><p role="status" className="text-sm text-muted">Loading the rig page…</p></Card>;
   if (!view.on) {
     // Its state as a word (the row rules' rule 5); what to do is one line, since the switch is right above.
+    // Off is the label: the switch and its restart state are the card right above (task 103).
     return (
-      <section className={card} data-rig-panel="off">
-        <div className="flex flex-wrap items-center gap-2"><CardTitle title="The rig page" /><StateLabel>{view.error ? "Not available" : "Off"}</StateLabel></div>
-        {/* Off is the label: the switch and its restart state are the card right above (task 103). */}
-        {view.error && <p className="mt-0.5 text-xs text-secondary">Not available: {view.error}.</p>}
-      </section>
+      <Card title="The rig page" state={<StateLabel>{view.error ? "Not available" : "Off"}</StateLabel>} data-rig-panel="off">
+        {view.error && <p className="text-xs text-secondary">Not available: {view.error}.</p>}
+      </Card>
     );
   }
 
@@ -115,12 +112,8 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
   // The row rules: one line per thing; the one warning a person must see (the key in the address,
   // which they would lose control of) left in the open as one line.
   return (
-    <section className={card} data-rig-panel="on">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <CardTitle title="The rig page" />
-        <Light on={view.connected > 0} label={connectedLabel(view)} />
-      </div>
-      <ul className="mt-2">
+    <Card title="The rig page" action={<Light on={view.connected > 0} label={connectedLabel(view)} />} data-rig-panel="on">
+      <ul>
         <li className="py-1.5">
           <SettingRow layout="stack" name="Browser source address"
             control={
@@ -158,7 +151,7 @@ export default function RigPanel({ note: noteProp, frame, active = true }: {
           <SettingRow layout="line" name="Test" control={<Tests view={view} busy={busy} act={act} />} />
         </li>
       </ul>
-    </section>
+    </Card>
   );
 }
 
@@ -198,29 +191,26 @@ function Tests({ view, busy, act }: { view: RigView; busy: string | null; act: A
 }
 
 /** The Stream tab's card: the light, the scenes, the tests, and what the last tap did. */
-function StreamCard({ frame, view, error, busy, said, act }: { frame: Frame; view: RigView | null; error: string | null; busy: string | null; said: string | null; act: Act }) {
+function StreamCard({ view, error, busy, said, act }: { view: RigView | null; error: string | null; busy: string | null; said: string | null; act: Act }) {
   const level = view ? maxLevel(view) : null;
   return (
-    <section className={frame.card} data-section="obs" data-rig-panel={view ? (view.on ? "on" : "off") : undefined}>
-      <div className={frame.title}>
-        <span>OBS</span>
-        {view?.on && <span className="normal-case tracking-normal font-normal"><Light on={view.connected > 0} label={connectedLabel(view)} small /></span>}
-        {view && !view.on && !view.error && <span className="normal-case tracking-normal font-normal"><StateLabel>Off</StateLabel></span>}
-      </div>
+    <Card size="compact" title="OBS" data-section="obs" data-rig-panel={view ? (view.on ? "on" : "off") : undefined}
+      action={view?.on ? <Light on={view.connected > 0} label={connectedLabel(view)} small />
+        : view && !view.error ? <StateLabel>Off</StateLabel> : undefined}>
       {error ? (
-        <p className="mt-2 text-xs text-red-300">Could not read the rig page&apos;s state: {error}</p>
+        <p className="text-xs text-red-300">Could not read the rig page&apos;s state: {error}</p>
       ) : !view ? (
-        <p role="status" className="mt-2 text-xs text-muted">Loading…</p>
+        <p role="status" className="text-xs text-muted">Loading…</p>
       ) : !view.on ? (
-        view.error ? <p className="mt-2 text-xs text-muted">Not available: {view.error}.</p> : null
+        view.error ? <p className="text-xs text-muted">Not available: {view.error}.</p> : null
       ) : (
-        <div className="mt-2 space-y-2">
+        <div className="space-y-2">
           {view.connected > 0 && level != null && level < ADVANCED && <StateLabel tone="warn">{SCENES_NEED}</StateLabel>}
           {view.scenes.length > 0 && <Scenes view={view} level={level} busy={busy} act={act} />}
           <Tests view={view} busy={busy} act={act} />
         </div>
       )}
       {said && <p role="status" className="mt-1.5 text-2xs text-body-dim break-words">{said}</p>}
-    </section>
+    </Card>
   );
 }

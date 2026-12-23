@@ -120,8 +120,9 @@ test("the edit OOYE sends when Discord's embed lands turns the page link into th
 test("a native user's identical markup is NOT a GIF: it stays a link (the site's own rules apply)", async () => {
   ogAsks.length = 0;
   const m = await mount(NATIVE, gifContent());
-  // The same link from anyone else IS a preview candidate — so the GIF test's "no ask" is not vacuous.
-  assert.ok(ogAsks.some((u) => u.includes("/api/og")), "the link is offered to the preview, as every link is");
+  // Inside a quote it is no preview candidate for anyone (linkPreviewSources.test.ts): a quote's
+  // links are someone else's.
+  assert.equal(ogAsks.filter((u) => u.includes("/api/og")).length, 0, "a quoted link gets no card");
   assert.equal(m.el.querySelector("video"), null, "no player for a native user");
   assert.equal(m.el.querySelector("img[data-bridged-gif]"), null);
   assert.ok(m.el.querySelector(`a[href="${GIF_URL}"]`), "the link is rendered as written");

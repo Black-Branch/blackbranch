@@ -374,8 +374,26 @@ function classifyWith(patterns, text) {
   return { action, term: worst.term, severity: worst.severity, tags: worst.tags || [] };
 }
 
+// What the filter reads — MIRRORS web/app/lib/blacklist.ts `filterForm` (blacklistParity.test.ts
+// runs both over every code point). Never stored, never shown. The characters that break a line or
+// a page (vertical tab, form feed, NEL, the line and paragraph separators) read as a space: they
+// separate words, so removing them would glue a blocked word to its neighbour. Out: the other
+// control characters (not tab, newline or return), every character Unicode calls ignorable in
+// display (Default_Ignorable_Code_Point: soft hyphen, zero-width space, the Hangul fillers,
+// variation selectors, tag characters…) and every format character (Cf), as classes, so one added
+// to Unicode later is covered; U+FFFC and U+2800 show as a box or a gap. Then the compatibility
+// form (NFKC): full-width and styled letters read as the plain ones they show as. So nothing
+// invisible inside a word, and no look-alike letters, get a blocked word through, on any path.
+// eslint-disable-next-line no-control-regex -- these control characters are the point
+const FILTER_SPACE = /[\u000B\u000C\u0085\u2028\u2029]/g;
+// eslint-disable-next-line no-control-regex -- removing control characters is the point
+const FILTER_IGNORED = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\uFFFC\u2800\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
+function filterForm(text) {
+  return String(text).replace(FILTER_SPACE, ' ').replace(FILTER_IGNORED, '').normalize('NFKC');
+}
+
 function classify(text) {
-  return classifyWith(ENTRY_PATTERNS, String(text));
+  return classifyWith(ENTRY_PATTERNS, filterForm(text));
 }
 
 // ── Loading overrides from the database ─────────────────────────────────────
@@ -459,7 +477,7 @@ function startOverrideRefresh({ pool, intervalMs = OVERRIDE_REFRESH_MS }) {
 
 module.exports = {
   BLACKLIST, BLOCKLIST, termRegex, maskBlacklist, actionFor, compileTerms, classifyWith, classify,
-  normalizeTerm, applyOverrides, setOverrides,
+  filterForm, normalizeTerm, applyOverrides, setOverrides,
   // `refreshOverrides` is deliberately NOT exported. `startOverrideRefresh`
   // is the entry point: it does the first load AND installs the interval, and
   // it serialises refreshes so a mod's write cannot be reverted by a timer read

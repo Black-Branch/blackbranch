@@ -9,7 +9,8 @@
 import { useState } from "react";
 import type { BanGroup, OutsideRoom, OutsideView } from "@/app/lib/community/outsideChanges";
 import { StateLabel } from "@/app/components/SettingRows";
-import { btn, card, Fold, h2, h3 } from "./parts";
+import { Card, Tile } from "@/app/components/chrome";
+import { btn, Fold, h3 } from "./parts";
 
 export type Decide = (body: { kind: "ban"; userId: string; decision: "keep" | "unban" | "undo" } | { kind: "room"; roomId: string; decision: "adopt" | "leave_out" | "undo" }) => Promise<boolean>;
 
@@ -22,7 +23,7 @@ function BanRow({ g, decide, busy }: { g: BanGroup; decide: Decide; busy: boolea
   // Unban asks once: it lets the account back into every room listed.
   const [armed, setArmed] = useState(false);
   return (
-    <li className="rounded-lg border border-edge px-3 py-2" data-outside-ban={g.userId}>
+    <Tile as="li" data-outside-ban={g.userId}>
       <p className="text-xs text-body font-medium break-all">{g.userId}</p>
       <p className="mt-0.5 text-2xs text-muted break-words">Banned in {n(g.rooms.length, "room", "rooms")}: {roomsWords(g)}</p>
       <div className="mt-1.5 flex flex-wrap gap-2">
@@ -37,19 +38,19 @@ function BanRow({ g, decide, busy }: { g: BanGroup; decide: Decide; busy: boolea
           <span data-no-unban><StateLabel>Needs an update</StateLabel></span>
         )}
       </div>
-    </li>
+    </Tile>
   );
 }
 
 function RoomRow({ r, decide, busy }: { r: OutsideRoom; decide: Decide; busy: boolean }) {
   return (
-    <li className="rounded-lg border border-edge px-3 py-2" data-outside-room={r.roomId}>
+    <Tile as="li" data-outside-room={r.roomId}>
       <p className="text-xs text-body break-all">{roomWords(r)}</p>
       <div className="mt-1.5 flex flex-wrap gap-2">
         <button type="button" className={btn} disabled={busy} onClick={() => void decide({ kind: "room", roomId: r.roomId, decision: "adopt" })} data-decide="adopt">Adopt</button>
         <button type="button" className={btn} disabled={busy} onClick={() => void decide({ kind: "room", roomId: r.roomId, decision: "leave_out" })} data-decide="leave_out">Leave out</button>
       </div>
-    </li>
+    </Tile>
   );
 }
 
@@ -58,10 +59,9 @@ export default function OutsideCard({ outside, decide }: { outside: OutsideView 
   const run: Decide = async (b) => { setBusy(true); try { return await decide(b); } finally { setBusy(false); } };
   if (!outside) {
     return (
-      <section className={card} aria-label="Made outside the site">
-        <h2 className={h2}>Made outside the site</h2>
-        <p className="mt-1 text-xs text-red-300">The list could not be read just now. Reload the page to try again.</p>
-      </section>
+      <Card title="Made outside the site" aria-label="Made outside the site">
+        <p className="text-xs text-red-300">The list could not be read just now. Reload the page to try again.</p>
+      </Card>
     );
   }
   const { open, decided } = outside;
@@ -69,10 +69,9 @@ export default function OutsideCard({ outside, decide }: { outside: OutsideView 
   const anyDecided = decided.kept.length + decided.unbanning.length + decided.adopting.length + decided.leftOut.length > 0;
   if (!waiting && !anyDecided) return null;
   return (
-    <section className={card} aria-label="Made outside the site" data-outside>
-      <h2 className={h2}>Made outside the site</h2>
+    <Card title="Made outside the site" aria-label="Made outside the site" data-outside>
       {/* One box that scrolls: the page never grows with the list. */}
-      <div className="mt-2 max-h-[min(24rem,60dvh)] overflow-y-auto overscroll-contain pr-1" data-outside-scroll>
+      <div className="max-h-[min(24rem,60dvh)] overflow-y-auto overscroll-contain pr-1" data-outside-scroll>
         {open.bans.length > 0 && (
           <div data-outside-group="bans">
             <h3 className={h3}>Bans made outside the site · {n(open.bans.length, "account", "accounts")}</h3>
@@ -110,6 +109,6 @@ export default function OutsideCard({ outside, decide }: { outside: OutsideView 
           </Fold>
         )}
       </div>
-    </section>
+    </Card>
   );
 }

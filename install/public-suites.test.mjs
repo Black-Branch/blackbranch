@@ -119,6 +119,75 @@ test("public-suites: a failing web suite inside the scope still fails the run", 
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+// ── the install suite's shards (install:<n>/<of>): CI runs them side by side ─────────────────────
+// A scratch tree with the real shard script, three empty test files and a stand-in tools/tmp-guard.mjs
+// that writes down the command it was handed instead of running it.
+function shardTree() {
+  const d = mkdtempSync(path.join(tmpdir(), "bb-suites-shard-"));
+  const tree = path.join(d, "tree"), log = path.join(d, "calls");
+  mkdirSync(path.join(tree, "install"), { recursive: true });
+  mkdirSync(path.join(tree, "tools"));
+  for (const f of ["a.test.mjs", "b.test.mjs", "c.test.mjs", "helper.mjs"]) writeFileSync(path.join(tree, "install", f), "");
+  writeFileSync(path.join(tree, "tools", "install-shards.mjs"), readFileSync(path.join(here, "..", "tools", "install-shards.mjs")));
+  writeFileSync(path.join(tree, "tools", "tmp-guard.mjs"),
+    `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`);
+  return { d, tree, log };
+}
+function runSuites(s, ...suites) {
+  const r = spawnSync("/usr/bin/bash", [script, s.tree, ...suites], {
+    encoding: "utf8",
+    env: { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: s.d },
+    timeout: 30_000,
+  });
+  const calls = existsSync(s.log) ? readFileSync(s.log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  return { ...r, calls, out: `${r.stdout}${r.stderr}` };
+}
+
+test("public-suites: install:<n>/<of> runs that shard's files only, and the shards together run every test file once", () => {
+  const s = shardTree();
+  try {
+    const ran = [];
+    for (const shard of ["install:1/2", "install:2/2"]) {
+      const before = existsSync(s.log) ? readFileSync(s.log, "utf8") : "";
+      const r = runSuites(s, shard);
+      assert.equal(r.status, 0, r.out);
+      const mine = r.calls.slice(before ? before.trim().split("\n").length : 0);
+      assert.equal(mine.length, 1, `one node --test for ${shard}: ${JSON.stringify(mine)}`);
+      const [node, flag, ...files] = mine[0];
+      assert.deepEqual([node, flag], ["node", "--test"]);
+      assert.ok(files.length > 0, `${shard} named files`);
+      ran.push(...files);
+    }
+    assert.deepEqual(ran.sort(), ["install/a.test.mjs", "install/b.test.mjs", "install/c.test.mjs"]);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test("public-suites: plain install still runs the whole folder, as at a desk", () => {
+  const s = shardTree();
+  try {
+    const r = runSuites(s, "install");
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, [["node", "--test", "install/"]]);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test("public-suites: a malformed, out-of-range or empty shard fails loudly and runs nothing", () => {
+  const s = shardTree();
+  try {
+    for (const bad of ["install:", "install:1", "install:0/3", "install:4/3", "install:1/0", "install:x/3", "install:1-3", "install:1/3/", "install: 1/3", "install:01/3"]) {
+      const r = runSuites(s, bad);
+      assert.notEqual(r.status, 0, `${JSON.stringify(bad)} was accepted: ${r.out}`);
+      assert.match(r.out, /public-suites: |install-shards: |usage: /, `${JSON.stringify(bad)} said why: ${r.out}`);
+      assert.deepEqual(r.calls, [], `${JSON.stringify(bad)} ran something`);
+    }
+    // More shards than test files: the last one is empty, and an empty list would run the whole tree.
+    const empty = runSuites(s, "install:4/4");
+    assert.notEqual(empty.status, 0, empty.out);
+    assert.match(empty.out, /shard 4 of 4 is empty/);
+    assert.deepEqual(empty.calls, []);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 // Vacuity: the script still runs the web suite through the one cap function.
 test("public-suites: the web case is the one that goes through the cap", () => {
   const src = readFileSync(script, "utf8");

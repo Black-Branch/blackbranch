@@ -89,14 +89,14 @@ function memStore(init: Record<string, string>): KeyStore & { data: Record<strin
 test("migrateStore converts one keyspace in place and stamps it", () => {
   const s = memStore({ theme_chatStart: "#2a1d4a", theme_chatBarsOn: "1", chatStyle_fontWeight: "500" });
   assert.equal(migrateStore(s), true);
-  assert.deepEqual(s.data, { theme_panelTint: "#2a1d4a", chatStyle_fontWeight: "500", settingsVersion: "2" });
+  assert.deepEqual(s.data, { theme_panelTint: "#2a1d4a", chatStyle_fontWeight: "500", settingsVersion: CURRENT_SETTINGS_VERSION });
   assert.equal(migrateStore(s), false, "second run must be a no-op");
 });
 
 test("the ov: keyspace converts separately and never touches site keys", () => {
   const s = memStore({ "ov:theme_chatOpacity": "0.4", theme_chatOpacity: "0.9" });
   migrateStore(s, "ov:");
-  assert.deepEqual(s.data, { "ov:theme_bodyStrength": "0.4", "ov:settingsVersion": "2", theme_chatOpacity: "0.9" });
+  assert.deepEqual(s.data, { "ov:theme_bodyStrength": "0.4", "ov:settingsVersion": CURRENT_SETTINGS_VERSION, theme_chatOpacity: "0.9" });
 });
 
 test("site converts before ov: a lazy ov: seed after conversion copies v2 values", () => {

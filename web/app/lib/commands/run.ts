@@ -56,9 +56,12 @@ export type RunDeps = {
    * than a crash.
    */
   support?: { open: (firstMessage?: string) => void; close: () => void };
+  /** Opens the poll dialog, the same one the composer's "Start a poll" button opens. Optional like
+   *  `support`: a composer without the dialog must say so rather than do nothing. */
+  openPoll?: () => void;
 };
 
-export function createCommandRunner({ setSendError, showNotice, support }: RunDeps) {
+export function createCommandRunner({ setSendError, showNotice, support, openPoll }: RunDeps) {
   async function modFetch(
     url: string, body: unknown, failMsg: string, method: "POST" | "DELETE" = "POST",
   ): Promise<boolean> {
@@ -511,6 +514,13 @@ export function createCommandRunner({ setSendError, showNotice, support }: RunDe
       if (raw.toLowerCase() === "off") { support.close(); return; }
       if (raw === "" || raw.toLowerCase() === "on") { support.open(); return; }
       support.open(raw);
+    },
+
+    // /poll — the typed way to the composer's "Start a poll" button. It only opens the dialog: who
+    // may start a poll is decided where the button's is, by the dialog and /api/poll/start.
+    openPoll: async () => {
+      if (!openPoll) { setSendError("No polls in this window"); return; }
+      openPoll();
     },
 
     // /bug — the fast lane past the front desk: one line straight into

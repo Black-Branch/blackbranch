@@ -25,7 +25,7 @@ function bar(site: string, props: { streamerName: string; followerCount: number 
     overlay: false, hidden: false, live: props.live ?? false, community: null, communities: [], onPickCommunity: () => {},
     tab: "live", streamerAvatar: null, streamerName: props.streamerName, pfpFailed: false, setPfpFailed: () => {},
     streamTitle: "", selectedVod: null, followerCount: props.followerCount, liveViewers: props.liveViewers ?? null,
-    subscribeLabel: "subscribe", openSupport: () => {}, donateUrl: null, subscribeUrl: null,
+    onSupport: () => {},
   })));
   // Each piece is its own box spaced by margin, so a tag boundary reads as a space.
   const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();

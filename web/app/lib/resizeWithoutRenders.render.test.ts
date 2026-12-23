@@ -85,7 +85,7 @@ test("the chat panel's split check re-renders only when the split starts or stop
   let renders = 0;
   let fits: boolean | null = null;
   function Aside() {
-    const v = useChatSplitView(["live", "matrix"], null);
+    const v = useChatSplitView(["live", "matrix"], null, () => {});
     renders++; fits = v.splitAvailable;
     return React.createElement("aside", { ref: v.asideRef });
   }
@@ -104,37 +104,42 @@ test("the chat panel's split check re-renders only when the split starts or stop
   await m.unmount();
 });
 
-test("the left half still never squeezes the right one below its minimum (the clamp renders)", async () => {
+// The left half's DRAWN width is the stylesheet's clamp (LIVE_COL_W against the aside, the size
+// container); jsdom draws nothing, so what is pinned here is the JavaScript's part: narrowing the
+// panel neither renders nor rewrites the stored width, and a drag on a narrowed panel stops where
+// the right half keeps its minimum.
+test("a wide left half on a narrowing panel: no render, the stored width kept, and a drag stops at the right half's minimum", async () => {
   resetStorage();
+  dom.window.localStorage.setItem("liveColWidth", "500");
   let col = 0;
+  let renders = 0;
+  let handlers: ReturnType<typeof useChatSplitView>["dividerHandlers"] | null = null;
   function Aside() {
-    const v = useChatSplitView(["live", "matrix"], null);
-    col = v.liveColW;
+    const v = useChatSplitView(["live", "matrix"], null, () => {});
+    renders++; col = v.liveColW; handlers = v.dividerHandlers;
     return React.createElement("aside", { ref: v.asideRef });
   }
   firstWidth = 1100;
   const m = await mount(React.createElement(Aside));
   const aside = m.host.querySelector("aside")!;
-  assert.equal(col, 320, "vacuity: the default left half");
-  await resizeTo(aside, 700); // 700 - 300 = 400: the left half still fits
-  assert.equal(col, 320);
-  await resizeTo(aside, 650); // 350 left for it: still 320
-  assert.equal(col, 320);
-  await resizeTo(aside, 641); // 341: still fits
-  await resizeTo(aside, 640);
-  assert.equal(col, 320);
-  // Make the left half wide, then narrow the panel: the clamp must follow.
-  dom.window.localStorage.setItem("liveColWidth", "500");
+  assert.equal(col, 500, "vacuity: the stored left half");
+  const base = renders;
+  for (const w of [900, 760, 700, 641, 640]) await resizeTo(aside, w);
+  assert.equal(renders, base, "narrowing while the pair fits renders nothing: the clamp is CSS's");
+  assert.equal(col, 500, "the stored width is not rewritten by a narrow moment");
+  firstWidth = 760; // the panel's box, as the browser reports it at the press
+  const target = aside as unknown as HTMLElement;
+  target.setPointerCapture = () => {};
+  const pe = (clientX: number) => ({ clientX, pointerId: 1, currentTarget: target } as unknown as React.PointerEvent);
+  await act(async () => { handlers!.onPointerDown(pe(500)); });
+  await act(async () => { handlers!.onPointerMove(pe(490)); }); // from the DRAWN 460, not the stored 500
+  await act(async () => { handlers!.onPointerUp(); });
+  assert.equal(col, 450, "the drag starts at the width drawn at the press (760 - 300)");
+  await act(async () => { handlers!.onPointerDown(pe(500)); });
+  await act(async () => { handlers!.onPointerMove(pe(900)); });
+  await act(async () => { handlers!.onPointerUp(); });
+  assert.equal(col, 460, "and stops where the right half keeps its 300");
   await m.unmount();
-  firstWidth = 1100;
-  const m2 = await mount(React.createElement(Aside));
-  const a2 = m2.host.querySelector("aside")!;
-  assert.equal(col, 500);
-  await resizeTo(a2, 760);
-  assert.equal(col, 460, "760 - 300: clamped");
-  await resizeTo(a2, 700);
-  assert.equal(col, 400);
-  await m2.unmount();
 });
 
 test("the page/chat splitter: each move sets the chat column's own width, <html>'s --chat-width once on release", async () => {
@@ -335,7 +340,7 @@ test("panel rendered at 700, widened to 1100 with no render, inner divider dragg
   let bump: () => void = () => {};
   let handlers: ReturnType<typeof useChatSplitView>["dividerHandlers"] | null = null;
   function Aside() {
-    const v = useChatSplitView(["live", "matrix"], null);
+    const v = useChatSplitView(["live", "matrix"], null, () => {});
     const [, setN] = React.useState(0);
     bump = () => setN((n) => n + 1);
     col = v.liveColW; handlers = v.dividerHandlers;
@@ -345,7 +350,7 @@ test("panel rendered at 700, widened to 1100 with no render, inner divider dragg
   const m = await mount(React.createElement(Aside));
   const aside = m.host.querySelector("aside")!;
   assert.equal(col, 320, "vacuity: rendered at 700 with the default left half");
-  await resizeTo(aside, 1100); // the page splitter widens the panel: no render
+  firstWidth = 1100; await resizeTo(aside, 1100); // the page splitter widens the panel: no render
   const target = aside as unknown as HTMLElement;
   target.setPointerCapture = () => {};
   const pe = (clientX: number) => ({ clientX, pointerId: 1, currentTarget: target } as unknown as React.PointerEvent);

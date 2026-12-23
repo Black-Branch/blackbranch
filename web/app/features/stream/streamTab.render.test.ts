@@ -30,10 +30,10 @@ const liveReply = (income: boolean) => ({
 });
 const past = { streamId: "s-old", segments: 2, startedMs: now - 86_400_000, endedMs: now - 80_000_000, durationMs: 6_400_000, peakViewers: 40, avgViewers: 20, messages: 900, earnedCents: null as number | null };
 const platforms = { platforms: [
-  { key: "twitch", label: "Twitch", setUp: true, embed: { source: "twitch", on: true }, title: "A stream title", category: "Just Chatting", titleNote: "From Twitch", manageUrl: "https://dashboard.twitch.tv/", setupHref: "/admin/platforms?sub=twitch" },
-  { key: "youtube", label: "YouTube", setUp: true, embed: { source: "youtube", on: false }, title: null, category: null, titleNote: "Read while live on YouTube", manageUrl: null, setupHref: "/admin/platforms?sub=youtube" },
-  { key: "native", label: "Site player", setUp: true, embed: { source: "native", on: true }, title: null, category: null, titleNote: "Plays the Streamplace stream", manageUrl: null, setupHref: "/admin/platforms?sub=streamplace" },
-  { key: "kick", label: "Kick", setUp: false, embed: { source: "kick", on: false }, title: null, category: null, titleNote: "Not set up", manageUrl: null, setupHref: "/admin/platforms?sub=kick" },
+  { key: "twitch", label: "Twitch", setUp: true, embed: { source: "twitch", on: true }, title: "A stream title", category: "Just Chatting", titleNote: "From Twitch", manageUrl: "https://dashboard.twitch.tv/", setupHref: "/admin?at=twitch" },
+  { key: "youtube", label: "YouTube", setUp: true, embed: { source: "youtube", on: false }, title: null, category: null, titleNote: "Read while live on YouTube", manageUrl: null, setupHref: "/admin?at=youtube" },
+  { key: "native", label: "Site player", setUp: true, embed: { source: "native", on: true }, title: null, category: null, titleNote: "Plays the Streamplace stream", manageUrl: null, setupHref: "/admin?at=streamplace" },
+  { key: "kick", label: "Kick", setUp: false, embed: { source: "kick", on: false }, title: null, category: null, titleNote: "Not set up", manageUrl: null, setupHref: "/admin?at=kick" },
 ] };
 const rigOn = { on: true, error: null, connected: 1, pages: [{ since: new Date(now - 7_200_000).toISOString(), level: 5, scene: "Main" }], scenes: ["Intro", "Main", "BRB"], scene: "Main", speaking: false, sink: "satellite", url: "http://site.test/overlay/rig?key=SECRETKEY" };
 const doctor = { rows: [{ id: "a", title: "Database", status: "ok" }, { id: "b", title: "Backups", status: "fail" }] };
@@ -157,7 +157,7 @@ test("offline: the last stream card; an empty install says how to start", async 
   m = await mount();
   try {
     assert.match(m.el.innerHTML, /No streams yet\./);
-    assert.match(m.el.innerHTML, /href="\/admin\/platforms"/);
+    assert.match(m.el.innerHTML, /href="\/admin\?at=youtube"/);
   } finally { await m.done(); }
 });
 
@@ -278,7 +278,7 @@ test("one card, one row per platform: no separate chat readers card; site rows i
 });
 
 test("the merged row in each state: reading, failed with its one line, off, starting, no reader, not set up", async () => {
-  const withSp = { platforms: [...platforms.platforms, { key: "streamplace", label: "Streamplace", setUp: true, embed: { source: "streamplace", on: false }, title: null, category: null, titleNote: "Not read", manageUrl: null, setupHref: "/admin/platforms?sub=streamplace" }] };
+  const withSp = { platforms: [...platforms.platforms, { key: "streamplace", label: "Streamplace", setUp: true, embed: { source: "streamplace", on: false }, title: null, category: null, titleNote: "Not read", manageUrl: null, setupHref: "/admin?at=streamplace" }] };
   serve({ readers: allStates, platforms: withSp });
   const m = await mount();
   try {
@@ -304,7 +304,7 @@ test("the merged row in each state: reading, failed with its one line, off, star
     // Off: no "since"; not set up: the setup jump, the switch, the offline chip.
     const kick = rowOf(m.el, "kick")!;
     assert.equal(kick.querySelector("[data-reader]")?.textContent, "Chat reader: Off");
-    assert.equal(kick.querySelector("[data-admin-jump]")?.getAttribute("data-admin-jump"), "platforms/kick");
+    assert.equal(kick.querySelector("[data-admin-jump]")?.getAttribute("data-admin-jump"), "kick");
     assert.match(kick.textContent ?? "", /Not set up — set it up/);
     assert.equal(kick.querySelector("[data-live]")?.textContent, "Offline");
     assert.ok(kick.querySelector('[aria-label="Kick on the watch page"]'));
@@ -400,7 +400,7 @@ test("the OBS card and Utility › OBS are ONE component: both mount RigPanel, a
   const admin = read("../instance/AdminPanel.tsx");
   const index = read("../instance/index.ts");
   assert.match(tab, /import \{ RigPanel \} from "@\/app\/features\/instance";/);
-  assert.match(tab, /<RigPanel frame=\{OBS_FRAME\} active=\{active\} \/>/);
+  assert.match(tab, /<RigPanel streamTab active=\{active\} \/>/);
   assert.match(admin, /import RigPanel from "\.\/RigPanel";/);
   assert.match(admin, /<RigPanel note=\{note\} \/>/);
   assert.match(index, /export \{ default as RigPanel \} from "\.\/RigPanel";/);
@@ -415,8 +415,8 @@ test("the OBS card and Utility › OBS are ONE component: both mount RigPanel, a
 });
 
 // ── #247: settings reach — jumps into the Admin window ─────────────────────────────────────────────
-test("the settings jumps name Timer, Support bar, Effects and OBS — each a real Admin Panel place", () => {
-  assert.deepEqual(SETTINGS_JUMPS.map((j) => j.place), ["utility/timer", "utility/bar", "utility/effects", "utility/obs"]);
+test("the settings jumps name Timer, Support bar and effects, and OBS — each a real Admin Panel place", () => {
+  assert.deepEqual(SETTINGS_JUMPS.map((j) => j.place), ["timer", "support-bar", "obs"]);
   const ids = new Set(adminRail().map((x) => x.id));
   for (const j of SETTINGS_JUMPS) assert.ok(ids.has(j.place), `${j.place} is not in the Admin Panel's rail`);
 });
@@ -429,13 +429,12 @@ test("a settings jump opens the Admin window at its place (claimed: the stream s
   try {
     const links = [...m.el.querySelectorAll('[data-section="settings"] a')] as HTMLAnchorElement[];
     assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute("href")]), [
-      ["Timer", "/admin?at=timer"], ["Support bar", "/admin?at=support-bar"],
-      ["Effects", "/admin?at=effects"], ["OBS", "/admin?at=obs"],
+      ["Timer", "/admin?at=timer"], ["Support bar and effects", "/admin?at=support-bar"], ["OBS", "/admin?at=obs"],
     ]);
     dom.window.addEventListener("bb:open-adminpanel", host);
     const click = new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     await act(async () => { links[1]!.dispatchEvent(click); });
-    assert.deepEqual(asked, [{ place: "utility/bar" }]);
+    assert.deepEqual(asked, [{ place: "support-bar" }]);
     assert.equal(click.defaultPrevented, true, "a host took it: the page does not navigate away from the stream");
     dom.window.removeEventListener("bb:open-adminpanel", host);
   } finally { dom.window.removeEventListener("bb:open-adminpanel", host); await m.done(); }

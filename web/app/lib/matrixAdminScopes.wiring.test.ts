@@ -98,6 +98,7 @@ test("a request to an `oauth2/token` path is built only by the throwaway's helpe
     "app/lib/platformOAuth.ts",
     "app/lib/testMasOAuth.ts",
     "app/lib/twitch.ts",
+    "app/lib/twitchBot.ts", // the bot's own Twitch account: its connect and its renewal
     "scripts/paypal-live-plan.mjs",
     "scripts/paypal-sandbox-facts.mjs",
   ]);

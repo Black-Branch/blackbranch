@@ -7,6 +7,7 @@ import { useChatDirectory } from "@/app/lib/useChatDirectory";
 import { useOutsideClick } from "@/app/lib/useOutsideClick";
 import { useChatSocket, type ChatSocketEvent } from "@/app/lib/useChatSocket";
 import { useSetting } from "@/app/lib/useSetting";
+import { getJson } from "@/app/lib/http";
 import { spotlightKeyOf, type SpotlightPick } from "@/app/lib/chatSpotlight";
 import { mergeOverlayHistory, seedOverlayRows } from "@/app/lib/chatOverlaySeed";
 import { withStickerTotal } from "@/app/lib/useChatMessages";
@@ -18,7 +19,7 @@ import UserCard from "@/app/components/UserCard";
 import { USER_CARD_H, clampCardLeft } from "@/app/lib/userCardLayout";
 import { useChatBgContrastRef } from "@/app/lib/useChatBgContrastRef";
 import { OverlaySettingsPanel } from "./OverlaySettingsPanel";
-import { setChatBoxHeight } from "@/app/lib/stickerFit";
+import { watchChatBox } from "@/app/lib/stickerFit";
 
 const MAX_MESSAGES = CHAT_OVERLAY_CAP;
 
@@ -73,7 +74,7 @@ export default function ChatOverlay({ scaleFactor = 1.5, initialMessages, initia
   }, [scaleFactor]);
 
   useEffect(() => {
-    fetch("/api/me").then(r => r.json()).then(d => { if (d?.isMod) setIsMod(true); }).catch(() => {});
+    getJson<{ isMod?: boolean }>("/api/me").then(d => { if (d?.isMod) setIsMod(true); }).catch(() => {});
   }, []);
 
   useOutsideClick(cardRef, () => setCard(null), { enabled: !!card, touch: false });
@@ -175,15 +176,12 @@ export default function ChatOverlay({ scaleFactor = 1.5, initialMessages, initia
   // every history row's emotes load at once; also fires on sticker boosts.
   // Same technique as useAnchoredChat: re-assert the bottom whenever the
   // scroller or its content resizes. RO callbacks run after layout and
-  // before paint, so the correction never flickers.
+  // before paint, so the correction never flickers. The stickers' height is
+  // measured after the pin (stickerFit.ts watchChatBox).
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const assertBottom = () => { setChatBoxHeight(el); el.scrollTop = el.scrollHeight; };
-    const ro = new ResizeObserver(assertBottom);
-    ro.observe(el);
-    if (contentRef.current) ro.observe(contentRef.current);
-    return () => ro.disconnect();
+    return watchChatBox(el, contentRef.current, () => { el.scrollTop = el.scrollHeight; });
   }, []);
 
   // The OBS overlay has no viewer identity, so there is no "you were tagged"

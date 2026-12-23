@@ -102,8 +102,9 @@ test("ONE ordered key list feeds both the bar's items and the row's children —
   // to make impossible: a fractional `progress` is an index into the BAR's
   // items and is read as an index into the ROW's panes, so a single element of
   // drift points the indicator at the wrong tab for the whole gesture.
-  // The list is the tab layout's row (the person's order), and the panes ARE it.
-  assert.match(SIDEBAR, /const rowKeys: ChatTabKey\[\] = shownIn\(layout, group, ready\);/,
+  // The list is the tab layout's row (the person's order) with the Replay tab while a replay plays,
+  // and the panes ARE it.
+  assert.match(SIDEBAR, /const layoutKeys = shownIn\(layout, group, ready\);\s*const rowKeys: ChatTabKey\[\] = withReplay\(layoutKeys, !!replayStream\);/,
     "the bar's row is no longer the layout's shown row");
   assert.match(SIDEBAR, /const paneKeys = rowKeys;/, "the pager's panes are no longer the bar's tabs");
   // The bar derives its own items from the SAME list, in the SAME order.

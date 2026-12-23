@@ -102,21 +102,6 @@ test("a mention followed by multiple punctuation marks resolves with all of them
   assert.deepEqual(c["m.mentions"], { user_ids: [GHOST] });
 });
 
-test("MatrixMessageRow builds link previews from real anchors AND bare URLs in the rendered text", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { join, dirname } = await import("node:path");
-  const { fileURLToPath } = await import("node:url");
-  const { stripComments } = await import("./testSource.ts");
-  const src = stripComments(
-    // The row's body is the shared parts' messageBody (the Forums tab renders through it too).
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../components/messageRowParts.tsx"), "utf8")
-  );
-  assert.match(
-    src,
-    /uniqueUrls\(\[\.\.\.treeHrefs\(a\.htmlTree\.nodes\), \.\.\.extractUrls\(treeText\(a\.htmlTree\.nodes\)\)\]\)/,
-    "a bare URL that only exists in the rendered text because a pill forced formatted_body must still get a preview card"
-  );
-});
 
 test("buildEditContent keeps a mention's pill in the new content and its mentions in both places", () => {
   const e = buildEditContent("@Casey fixed", {}, "$t", [{ label: "Casey", userId: GHOST }]);

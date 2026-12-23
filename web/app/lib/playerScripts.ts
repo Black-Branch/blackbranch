@@ -12,9 +12,13 @@
 // bookkeeping, not the DOM call.
 import type { AdapterSource } from "./playerAdapter";
 
+/** The sources whose API is a script of theirs. PeerTube's embed API is postMessage only
+ *  (features/player/adapters/peertube.ts): nothing to load. */
+export type ScriptSource = Exclude<AdapterSource, "peertube">;
+
 // @test-only playerScripts.test.ts pins the two script URLs directly; product
 // code never reads this map — it only calls load()/ready().
-export const SCRIPT_URL: Record<AdapterSource, string> = {
+export const SCRIPT_URL: Record<ScriptSource, string> = {
   youtube: "https://www.youtube.com/iframe_api",
   twitch: "https://embed.twitch.tv/embed/v1.js",
 };
@@ -28,7 +32,7 @@ export const SCRIPT_URL: Record<AdapterSource, string> = {
  * loader, but is checked the same way rather than by a bare namespace test,
  * so a future API that grows one does not silently regress this file.
  */
-const isUsable: Record<AdapterSource, (win: Record<string, unknown>) => boolean> = {
+const isUsable: Record<ScriptSource, (win: Record<string, unknown>) => boolean> = {
   youtube: (win) => typeof (win.YT as { Player?: unknown } | undefined)?.Player === "function",
   twitch: (win) => typeof (win.Twitch as { Player?: unknown } | undefined)?.Player === "function",
 };
@@ -52,18 +56,20 @@ export type ScriptEnv = {
 
 export type ScriptLoader = {
   /** Fetch if needed. Resolves true when the API is usable, false when it is not. */
-  load(source: AdapterSource): Promise<boolean>;
+  load(source: ScriptSource): Promise<boolean>;
   /** Is the API usable RIGHT NOW? Never blocks. */
-  ready(source: AdapterSource): boolean;
+  ready(source: ScriptSource): boolean;
 };
 
+/** @test-only playerScripts.test.ts drives the loader over a fake environment; product code takes
+ *  the one shared loader (playerScriptLoader below), built on this same function. */
 export function createScriptLoader(env: ScriptEnv): ScriptLoader {
-  const pending = new Map<AdapterSource, Promise<boolean>>();
-  const settled = new Map<AdapterSource, boolean>();
+  const pending = new Map<ScriptSource, Promise<boolean>>();
+  const settled = new Map<ScriptSource, boolean>();
 
-  const hasGlobal = (source: AdapterSource) => isUsable[source](env.win);
+  const hasGlobal = (source: ScriptSource) => isUsable[source](env.win);
 
-  function load(source: AdapterSource): Promise<boolean> {
+  function load(source: ScriptSource): Promise<boolean> {
     const already = settled.get(source);
     if (already !== undefined) return Promise.resolve(already);
     const inFlight = pending.get(source);
@@ -109,8 +115,18 @@ export function createScriptLoader(env: ScriptEnv): ScriptLoader {
   return { load, ready: (source) => settled.get(source) === true && hasGlobal(source) };
 }
 
+// One loader for the whole app, not one per mount: a player that unmounts and mounts again (a
+// folded frame, a past stream's next piece) must not re-append a <script> it already fetched.
+// Constructed lazily — never at module load — because browserScriptEnv() reads `window`/`document`,
+// and the players' modules are first imported during their SERVER render.
+let shared: ScriptLoader | null = null;
+export function playerScriptLoader(): ScriptLoader {
+  if (!shared) shared = createScriptLoader(browserScriptEnv());
+  return shared;
+}
+
 /** The real browser environment. Not exercised by tests — the policy above is. */
-export function browserScriptEnv(): ScriptEnv {
+function browserScriptEnv(): ScriptEnv {
   return {
     win: window as unknown as Record<string, unknown>,
     appendScript(src, onload, onerror) {

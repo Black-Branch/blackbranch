@@ -4,7 +4,7 @@
 
 Links your Discord server's channels with your community rooms through the Discord bridge (Out Of Your Element), so a message in one shows in the other, and imports the server's categories, channels and roles into your community once.
 
-The Discord bridge is part of the install and off on a new one. Do the steps below, the first step of Admin Panel → Site → Discord, then switch the bridge on on the server with `sudo blackbranch discord on` (it refuses until the bot token is saved). The same page then adds the bot to your Discord server, imports the server into your community and links its channels with your rooms.
+The Discord bridge is part of the install and off on a new one. Do the steps below, the first step of Admin Panel → Community → Discord, then switch the bridge on on the server with `sudo blackbranch discord on` (it refuses until the bot token is saved). The same page then adds the bot to your Discord server, imports the server into your community and links its channels with your rooms.
 
 ## 1. A Discord application for this server only
 

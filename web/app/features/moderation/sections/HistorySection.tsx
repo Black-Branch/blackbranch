@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
-import { card, h2, btn, input, timeAgo, shortName } from "../shared";
+import { Card, Inset } from "@/app/components/chrome";
+import { btn, input, timeAgo, shortName } from "../shared";
 import EmptyState from "@/app/components/EmptyState";
 import PlatformIcon from "@/app/components/PlatformIcon";
 import { platformLabel } from "@/app/lib/platforms";
@@ -130,8 +131,7 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2} data-repeats-place="">Mod history</h2>
+    <Card title="Mod history" data-repeats-place="">
       <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); setPage(0); setQuery(q.trim()); }}>
         <input className={input} type="search" value={q} onChange={(e) => setQ(e.target.value)}
           placeholder="Search" aria-label="Search the mod history" />
@@ -174,40 +174,44 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
                 </span>
               </button>
               {expanded === e.id && (
-                <div className="ml-4 mt-1 mb-2 rounded-lg bg-surface-1 px-3 py-2 space-y-1">
-                  {expansion === null ? (
-                    <p className="text-xs text-muted">Loading propagation…</p>
-                  ) : expansion.length === 0 ? (
-                    <p className="text-xs text-muted">No platform fan-out recorded for this action.</p>
-                  ) : (
-                    expansion.map((a) => (
-                      <div key={a.id} className="flex items-center gap-2 text-xs" title={a.detail ?? undefined}>
-                        <span className={a.detail === "unsupported" ? "text-muted" : a.ok ? "text-emerald-400" : "text-red-400"}>
-                          {a.detail === "unsupported" ? "—" : a.ok ? "✓" : "✗"}
-                        </span>
-                        <span className="text-secondary flex items-center gap-1">
-                          <PlatformIcon platform={a.platform} size="0.9em" /> {a.platform} {a.action}
-                        </span>
-                        {a.actedVia === "broadcaster" && <span className="text-muted">(as broadcaster)</span>}
-                        {!a.ok && a.status != null && <span className="text-muted">({a.status})</span>}
-                        {!a.ok && a.detail && a.detail !== "unsupported" && (
-                          <span className="text-muted truncate max-w-48">{a.detail}</span>
-                        )}
-                        <span className="text-muted ml-auto shrink-0">{timeAgo(a.at)}</span>
-                        {!a.ok && a.detail !== "unsupported" && ["ban", "timeout", "unban", "slowmode"].includes(a.action) && (a.supersededBy ? (
-                          <span className="text-muted shrink-0">{supersededLabel(a.supersededBy)}</span>
-                        ) : (
-                          <button
-                            className="text-sky-400/90 hover:text-sky-300 shrink-0 disabled:opacity-40"
-                            disabled={retrying === a.id}
-                            onClick={(ev) => { ev.stopPropagation(); retry(a.id, e); }}
-                          >
-                            Retry
-                          </button>
-                        ))}
-                      </div>
-                    ))
-                  )}
+                <div className="ml-4 mt-1 mb-2">
+                  <Inset fill>
+                    <div className="space-y-1">
+                      {expansion === null ? (
+                        <p className="text-xs text-muted">Loading propagation…</p>
+                      ) : expansion.length === 0 ? (
+                        <p className="text-xs text-muted">No platform fan-out recorded for this action.</p>
+                      ) : (
+                        expansion.map((a) => (
+                          <div key={a.id} className="flex items-center gap-2 text-xs" title={a.detail ?? undefined}>
+                            <span className={a.detail === "unsupported" ? "text-muted" : a.ok ? "text-emerald-400" : "text-red-400"}>
+                              {a.detail === "unsupported" ? "—" : a.ok ? "✓" : "✗"}
+                            </span>
+                            <span className="text-secondary flex items-center gap-1">
+                              <PlatformIcon platform={a.platform} size="0.9em" /> {a.platform} {a.action}
+                            </span>
+                            {a.actedVia === "broadcaster" && <span className="text-muted">(as broadcaster)</span>}
+                            {!a.ok && a.status != null && <span className="text-muted">({a.status})</span>}
+                            {!a.ok && a.detail && a.detail !== "unsupported" && (
+                              <span className="text-muted truncate max-w-48">{a.detail}</span>
+                            )}
+                            <span className="text-muted ml-auto shrink-0">{timeAgo(a.at)}</span>
+                            {!a.ok && a.detail !== "unsupported" && ["ban", "timeout", "unban", "slowmode"].includes(a.action) && (a.supersededBy ? (
+                              <span className="text-muted shrink-0">{supersededLabel(a.supersededBy)}</span>
+                            ) : (
+                              <button
+                                className="text-sky-400/90 hover:text-sky-300 shrink-0 disabled:opacity-40"
+                                disabled={retrying === a.id}
+                                onClick={(ev) => { ev.stopPropagation(); retry(a.id, e); }}
+                              >
+                                Retry
+                              </button>
+                            ))}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </Inset>
                 </div>
               )}
             </li>
@@ -224,6 +228,6 @@ export default function HistorySection({ note }: { note: (m: string) => void }) 
           </>
         )}
       </div>
-    </section>
+    </Card>
   );
 }

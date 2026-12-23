@@ -24,14 +24,9 @@ function screen(text) {
   const raw = String(text ?? '');
   if (!raw.trim() || raw.length > MAX_TEXT) return { ok: false, reason: 'length' };
   if (HIDING.test(raw)) return { ok: false, reason: 'hidden_characters' };
-  // `||hidden||` marks are a site feature for people; a bot line is judged without them, and
-  // judged on its compatibility form too (full-width or styled letters fold to plain ones).
+  // `||hidden||` marks are a site feature for people; a bot line is judged without them (the
+  // filter itself reads full-width or styled letters as the plain ones).
   const t = raw.replace(/\|\|/g, '');
-  const folded = t.normalize('NFKC');
-  for (const candidate of folded === t ? [t] : [t, folded]) {
-    const w = classify(candidate);
-    if (w.action !== 'allow') return { ok: false, reason: `words:${w.action}` };
-  }
   const words = classify(t);
   if (words.action !== 'allow') return { ok: false, reason: `words:${words.action}` };
   const links = linkGate.gate(t);

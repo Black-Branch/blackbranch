@@ -48,8 +48,9 @@ const topicUrl = (key) => String(instanceConfig.get(key) || '').trim().replace(/
 // One topic set: it takes both tiers.
 const wakeUrl = () => topicUrl('ntfy.wakeUrl') || topicUrl('ntfy.quietUrl');
 const quietUrl = () => topicUrl('ntfy.quietUrl') || topicUrl('ntfy.wakeUrl');
-// Escape hatch that does not require unsetting the topic URLs.
-const ENABLED = process.env.OPS_NOTIFY_ENABLED !== '0';
+// Instance key ops.notifyEnabled (env OPS_NOTIFY_ENABLED): off without unsetting the topic URLs.
+// Off only when it is exactly false: a value that cannot be read must not silence alerts.
+const switchedOn = () => instanceConfig.get('ops.notifyEnabled') !== false;
 const TIMEOUT_MS = Number(process.env.OPS_NOTIFY_TIMEOUT_MS || 4000);
 
 // THE COOLDOWN IS LOAD-BEARING, not politeness.
@@ -72,7 +73,7 @@ const MAX_KEYS = 200;
 const seen = new Map();
 
 function enabled() {
-  return ENABLED && !!wakeUrl();
+  return switchedOn() && !!wakeUrl();
 }
 
 // undici refuses a non-ASCII header value, and a refused header is a LOST alert.
@@ -115,6 +116,14 @@ function gate(key, now) {
     send: true,
     suffix: suppressed > 0 ? ` (+${suppressed} more since ${hhmm(since)})` : '',
   };
+}
+
+/** Is this key inside its cooldown, so a notify() now would be held? Asks without counting: a
+ *  caller that tries again each minute (deliveries.js) asks this first, so its own tries are not
+ *  added to the "(+N more)" of the push that finally goes. */
+function coolingDown(key, now = Date.now()) {
+  const rec = seen.get(String(key));
+  return !!rec && now - rec.last < COOLDOWN_MS;
 }
 
 /**
@@ -222,6 +231,6 @@ function registerNotifyRoutes(app, { requireInternal, wrap }) {
 }
 
 module.exports = {
-  notify, enabled, _resetNotifyState, gate,
+  notify, enabled, coolingDown, _resetNotifyState, gate,
   registerNotifyRoutes, __test: { KEY_RE, MAX_TITLE, MAX_MESSAGE },
 };

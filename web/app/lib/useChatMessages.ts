@@ -9,6 +9,7 @@ import { getJson, postJsonOrThrow, HttpError } from "@/app/lib/http";
 import { pokeCoinHeartbeat } from "@/app/lib/useCoinHeartbeat";
 import { useLocalStorageString } from "@/app/lib/useClientState";
 import { useSetting } from "@/app/lib/useSetting";
+import { isGifMode, isGifRating, type GifMode, type GifRating } from "@/app/lib/chatGifSettings";
 import {
   cursorOf,
   cursorQuery,
@@ -401,15 +402,18 @@ export function useChatMessages({
         );
       }
     } else if (data.type === "chat_settings") {
-      // Native chat settings changed (slow mode). ChatInput lives in a different
-      // subtree, so forward via the same window-event pattern the accounts panel
+      // Native chat settings changed (slow mode, the room's GIF settings). ChatInput lives in a
+      // different subtree, so forward via the same window-event pattern the accounts panel
       // uses — it keeps the setting out of this hook's render state entirely.
+      // A frame carries only what changed; each listener takes the field it reads.
+      const detail: { slowModeSeconds?: number; gifMode?: GifMode; gifGapSeconds?: number; gifRating?: GifRating } = {};
       const s = Number(data.slowModeSeconds);
-      if (Number.isFinite(s) && s >= 0) {
-        window.dispatchEvent(
-          new CustomEvent("bb:chat-settings", { detail: { slowModeSeconds: Math.round(s) } })
-        );
-      }
+      if (data.slowModeSeconds !== undefined && Number.isFinite(s) && s >= 0) detail.slowModeSeconds = Math.round(s);
+      if (isGifMode(data.gifMode)) detail.gifMode = data.gifMode;
+      const g = data.gifGapSeconds;
+      if (typeof g === "number" && Number.isInteger(g) && g >= 0) detail.gifGapSeconds = g;
+      if (isGifRating(data.gifRating)) detail.gifRating = data.gifRating;
+      if (Object.keys(detail).length) window.dispatchEvent(new CustomEvent("bb:chat-settings", { detail }));
     } else if (data.type === "badges_changed") {
       // Instant badge refresh (admin re-pointed the Supporter badge, or an
       // entitlement changed) — refetch the badge map now instead of polling.

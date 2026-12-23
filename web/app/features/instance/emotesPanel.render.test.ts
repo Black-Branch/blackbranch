@@ -9,13 +9,21 @@ import assert from "node:assert/strict";
 import { dom, React, act } from "../../lib/testDom.ts";
 import "../../lib/testTsx.ts";
 const { default: EmotesPanel } = await import("./EmotesPanel.tsx");
+const { default: GifSettingsCard } = await import("./GifSettingsCard.tsx");
 const { buildInstanceView } = await import("../../lib/instanceAdminView.ts");
 const { createRoot } = await import("react-dom/client");
 
 let sent: unknown[] = [];
-globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+let gifSent: unknown[] = [];
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  // The GIFs card (its own route) reads its settings on open and saves through POST.
+  if (String(url) === "/api/admin/chat/gifs") {
+    if (init?.method === "POST") gifSent.push(JSON.parse(String(init.body)));
+    const saved = { gifMode: "subscribers", gifGapSeconds: 30, gifRating: "pg", ...(gifSent.at(-1) as object | undefined) };
+    return new Response(JSON.stringify(saved), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   sent.push(JSON.parse(String(init?.body ?? "{}")));
-  const body = { ok: true, wouldLoad: 120, count: 120, slices: [{ id: "7tv:global", fresh: 50, prev: 50, kept: "fresh" }, { id: "7tv:channel", fresh: 9, prev: 12, kept: "last-good" }] };
+  const body ={ ok: true, wouldLoad: 120, count: 120, slices: [{ id: "7tv:global", fresh: 50, prev: 50, kept: "fresh" }, { id: "7tv:channel", fresh: 9, prev: 12, kept: "last-good" }] };
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }) as typeof fetch;
 
@@ -47,7 +55,7 @@ test("every set is listed, grouped by where it comes from; Kick's without a Kick
   assert.deepEqual([...el.querySelectorAll("[data-emote-group]")].map((g) => g.getAttribute("data-emote-group")), ["global", "twitch", "kick"]);
   assert.deepEqual([...el.querySelectorAll("[data-missing]")].map((x) => x.getAttribute("data-emote-group")), ["kick"], "the missing channel is the platform's, said once");
   await act(async () => { (el.querySelector('[data-emote-group="kick"] button') as HTMLButtonElement).click(); });
-  assert.deepEqual(opened, ["platforms/kick"]);
+  assert.deepEqual(opened, ["kick"]);
   await done();
 });
 
@@ -92,6 +100,33 @@ test("a platform with only some of its ids still says No channel and links where
   assert.deepEqual([...twitch.querySelectorAll("[data-set-missing]")].map((x) => x.getAttribute("data-set")), ["twitch:channel", "7tv:channel", "bttv:channel"], "vacuity: three sets lack the broadcaster id, FFZ has its channel");
   assert.equal([...twitch.querySelectorAll("[data-state-label]")].filter((x) => x.textContent === "No channel").length, 1, "said once for the platform");
   await act(async () => { (twitch.querySelector("button") as HTMLButtonElement).click(); });
-  assert.deepEqual(opened, ["platforms/twitch"]);
+  assert.deepEqual(opened, ["twitch"]);
+  await done();
+});
+
+// The GIFs card sits on Site → Chat since the regroup; it is mounted on its own here.
+test("the GIFs card shows the stored settings and saves only what changed", async () => {
+  gifSent = [];
+  const el = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(el);
+  const root = createRoot(el);
+  await act(async () => { root.render(React.createElement(GifSettingsCard as never, { note: () => {} })); });
+  const done = async () => { await act(async () => { root.unmount(); el.remove(); }); };
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const mode = el.querySelector("#gif-mode") as HTMLSelectElement;
+  const gap = el.querySelector("#gif-gap") as HTMLInputElement;
+  assert.ok(mode && gap, "the card's controls");
+  assert.equal(mode.value, "subscribers");
+  assert.equal(gap.value, "30");
+  const save = el.querySelector('[data-gif-settings] button[type="submit"]') as HTMLButtonElement;
+  assert.equal(save.disabled, true, "nothing to save before a change");
+  await act(async () => {
+    mode.value = "off";
+    mode.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  });
+  await act(async () => { save.click(); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  assert.deepEqual(gifSent, [{ gifMode: "off" }]);
+  assert.equal((el.querySelector("#gif-mode") as HTMLSelectElement).value, "off");
   await done();
 });

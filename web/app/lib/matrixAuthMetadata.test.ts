@@ -86,6 +86,56 @@ test("required endpoints, and every endpoint on the issuer's origin", () => {
   assert.deepEqual([md.revocationEndpoint, md.accountManagementUri, md.registrationEndpoint], [null, null, null]);
 });
 
+// A Matrix server whose issuer is its bare domain while every sign-in page lives on its matrix
+// host — allowed by the spec, a common way to run the Matrix sign-in service. It was refused as
+// `endpoint_off_issuer_origin` and the visitor saw a gateway error.
+test("an outside server's document: the sign-in endpoints on ONE origin with each other, not necessarily the issuer's", () => {
+  for (const field of ["authorization_endpoint", "token_endpoint", "revocation_endpoint", "registration_endpoint"]) {
+    assert.equal(code(() => parseAuthMetadata({ ...DOC, [field]: "https://elsewhere.example/x" }, null)),
+      "endpoints_split_origin", `${field} apart from the others must be refused — one document cannot spread a sign-in over two hosts`);
+  }
+  // The account page is a link the browser follows, never sent a code or a token: scheme rules only.
+  assert.equal(parseAuthMetadata({ ...DOC, account_management_uri: "https://account.example.tv/" }, null).accountManagementUri, "https://account.example.tv/");
+  assert.equal(code(() => parseAuthMetadata({ ...DOC, account_management_uri: "javascript:alert(1)" }, null)), "bad_endpoint");
+  for (const bad of ["javascript:alert(1)", "data:text/html,x"]) {
+    assert.equal(code(() => parseAuthMetadata({ ...DOC, authorization_endpoint: bad }, null)), "bad_endpoint", `${bad} as the authorize URL`);
+  }
+});
+
+// Our own issuer's token endpoint receives the site's client secret: the old rule stays for it.
+test("our own issuer's document with every endpoint on another host is refused; the same document from an outside server is accepted", () => {
+  const moved = {
+    ...DOC,
+    authorization_endpoint: "https://login.example.tv/authorize",
+    token_endpoint: "https://login.example.tv/oauth2/token",
+    revocation_endpoint: "https://login.example.tv/oauth2/revoke",
+    registration_endpoint: "https://login.example.tv/oauth2/registration",
+  };
+  assert.equal(code(() => parseAuthMetadata(moved, ISSUER)), "endpoint_off_issuer_origin");
+  assert.equal(parseAuthMetadata(moved, null).tokenEndpoint, "https://login.example.tv/oauth2/token");
+  assert.equal(code(() => parseAuthMetadata({ ...DOC, registration_endpoint: "https://login.example.tv/r" }, ISSUER)), "endpoint_off_issuer_origin");
+});
+
+test("an issuer named on its domain with every sign-in page on another host is accepted from an outside server", () => {
+  const split = {
+    issuer: "https://example.org/",
+    authorization_endpoint: "https://matrix.example.org/authorize",
+    token_endpoint: "https://matrix.example.org/oauth2/token",
+    revocation_endpoint: "https://matrix.example.org/oauth2/revoke",
+    registration_endpoint: "https://matrix.example.org/oauth2/registration",
+    account_management_uri: "https://matrix.example.org/account/",
+  };
+  const md = parseAuthMetadata(split, null);
+  assert.equal(md.issuer, "https://example.org/");
+  assert.equal(md.tokenEndpoint, "https://matrix.example.org/oauth2/token");
+  assert.equal(md.registrationEndpoint, "https://matrix.example.org/oauth2/registration");
+  // As our own issuer's document it is refused: our endpoints stay on the issuer's origin, and the pin stays byte for byte.
+  assert.equal(code(() => parseAuthMetadata(split, "https://example.org/")), "endpoint_off_issuer_origin");
+  assert.equal(code(() => parseAuthMetadata(split, "https://matrix.example.org/")), "issuer_mismatch");
+  // http endpoints under an https issuer stay refused, wherever they live.
+  assert.equal(code(() => parseAuthMetadata({ ...split, authorization_endpoint: "http://matrix.example.org/authorize" }, null)), "bad_endpoint");
+});
+
 test("capabilities this site uses must be listed when the server lists any", () => {
   assert.equal(code(() => parseAuthMetadata({ ...DOC, code_challenge_methods_supported: ["plain"] }, ISSUER)), "no_s256");
   assert.equal(code(() => parseAuthMetadata({ ...DOC, grant_types_supported: ["authorization_code"] }, ISSUER)), "grant_unsupported");

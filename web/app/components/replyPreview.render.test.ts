@@ -58,6 +58,17 @@ test("the quote shows the original's text when it is in the room", async () => {
   await unmount();
 });
 
+test("a reply to a GIF from the site's picker quotes its title, not its address", async () => {
+  const { matrixGifContent } = await import("../lib/matrixGif.ts");
+  const gif = matrixGifContent({ id: "abc123", title: "Wave GIF by Made Up Studio", url: "https://media2.giphy.com/media/abc123/giphy.gif" })!;
+  const orig = { ...msg({ id: "$gif", body: "" }), getContent: () => gif, getOriginalContent: () => gif };
+  const room = roomWith({ $gif: orig }, () => Promise.reject(new Error("no fetch expected")));
+  const { el, unmount } = await mount(room, {}, "$gif");
+  assert.match(el.textContent ?? "", /\[Wave GIF by Made Up Studio\]/);
+  assert.doesNotMatch(el.textContent ?? "", /giphy\.com/);
+  await unmount();
+});
+
 test("an original not loaded yet reads \"Loading reply…\", never \"deleted\"", async () => {
   const room = roomWith({}, () => new Promise(() => {}));
   const { el, unmount } = await mount(room, {}, "$pending");

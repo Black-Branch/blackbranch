@@ -52,7 +52,7 @@ test("Discord's page is made from its setup list: switched on on the server, nev
   assert.match(page, /\| Description \(somewhere in it\) \| `Powered by OOYE` \|/);
   for (const intent of ["Presence Intent", "Server Members Intent", "Message Content Intent"]) assert.match(page, new RegExp(intent));
   assert.match(page, /\[Discord: Developer Portal\]\(https:\/\/discord\.com\/developers\/applications\)/);
-  assert.match(page, /Admin Panel → Site → Discord/);
+  assert.match(page, /Admin Panel → Community → Discord/);
   // Nothing to paste carries an address, so the page does not speak of one.
   assert.doesNotMatch(page, /The addresses below/);
   assert.match(files["stripe.md"], /The addresses below are for a site at `example\.com`/);

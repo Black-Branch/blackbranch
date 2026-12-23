@@ -33,7 +33,7 @@ test("the page and the command evaluate the same list: same ids, same verdicts, 
   assert.match(readFileSync(join(REPO, "install/doctor.mjs"), "utf8"), /DOCTOR\.evaluate\(/);
 });
 
-test("the page renders the server's rows and keeps no list of its own", () => {
+test("the page renders the server's rows and keeps no list of its own", async () => {
   const panel = stripComments(read("app/features/instance/DoctorPanel.tsx"));
   assert.match(panel, /view\.rows\.filter\(\(r\) => r\.area === a\)\.map\(\(r\) => <DoctorRowItem key=\{r\.id\} r=\{r\} opener=\{opener\} \/>\)/);
   assert.match(panel, /data-check=\{r\.id\}/);
@@ -42,9 +42,8 @@ test("the page renders the server's rows and keeps no list of its own", () => {
   assert.match(server, /import \{ DOCTOR \} from "\.\.\/doctor\.generated\.mjs";/);
   assert.match(server, /DOCTOR\.evaluate\(\{ host, hostState: !bundle \? "none" : host \? "ok" : "missing", site, siteError: null \}\)/);
   // The panel is the Admin Panel's Doctor section (/admin/doctor), admin-only like the rest.
-  assert.match(read("app/features/instance/adminLayout.ts"), /\{ key: "doctor", label: "Doctor" \}/);
-  assert.match(read("app/features/instance/AdminPanel.tsx"), /if \(section === "doctor"\) return <DoctorPanel opener=\{open\} \/>;/);
-});
+  const { adminRail } = await import("../../features/instance/adminLayout.ts");
+  assert.ok(adminRail().some((x) => x.id === "doctor" && x.label === "Doctor" && x.section === "system"));});
 
 test("the routes: the page's is admin-only, the command's needs the secret, and both only read", () => {
   const admin = stripComments(read("app/api/admin/doctor/route.ts"));

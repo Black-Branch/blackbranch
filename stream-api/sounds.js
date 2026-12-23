@@ -32,36 +32,52 @@ function sanitizeManifest(raw) {
     }));
 }
 
-function loadManifest() {
+function loadManifest(dir) {
   try {
-    return sanitizeManifest(JSON.parse(fs.readFileSync(path.join(SOUNDS_DIR, 'sounds.json'), 'utf8')));
+    return sanitizeManifest(JSON.parse(fs.readFileSync(path.join(dir, 'sounds.json'), 'utf8')));
   } catch {
     return [];
   }
 }
 
-function createSounds() {
-  let manifest = loadManifest();
+/** @param {{ refund?: (spendId: string) => Promise<boolean>, which?: () => string|null, dir?: string,
+ *            overrunMs?: number }} [o]  refund: gives a paid clip's coins back (refund-unplayed.js);
+ *  the others (rig-sink.js's which(), the clips' folder, how long past its length a clip may run) are
+ *  injected by tests only */
+function createSounds({ refund = () => Promise.resolve(false), which = rigSink.which, dir = SOUNDS_DIR, overrunMs = 15_000 } = {}) {
+  let manifest = loadManifest(dir);
   let chain = Promise.resolve();
 
   return {
     manifest: () => ({ enabled: ENABLED && manifest.length > 0, sounds: manifest }),
-    /** Queue a clip; resolves true if it was accepted for playback. */
-    play(id) {
+    /** Queue a clip; resolves true if it was accepted for playback. False, with nothing queued,
+     *  when nothing can play it now (no satellite, no rig page, no local player): web refunds.
+     *  An accepted clip that then fails, or that the output does not confirm, is refunded here by
+     *  its spend. */
+    play(id, { spendId = '' } = {}) {
       if (!ENABLED) return Promise.resolve(false);
+      if (!which()) return Promise.resolve(false);
       const clip = manifest.find((s) => s.id === id);
       if (!clip) return Promise.resolve(false);
-      const file = path.join(SOUNDS_DIR, clip.file);
+      const file = path.join(dir, clip.file);
       if (!fs.existsSync(file)) return Promise.resolve(false);
-      chain = chain.then(
-        () =>
-          new Promise((resolve) => {
-            // The satellite, the rig page or pw-play here (rig-sink.js) — never the speech sink.
-            const p = rigSink.play(file, { kind: 'sound' });
-            const t = setTimeout(() => { p.kill(); resolve(); }, Math.max(clip.durationMs, 1000) + 15_000);
-            p.done.then(() => { clearTimeout(t); resolve(); });
-          })
-      );
+      chain = chain.then(async () => {
+        let why;
+        let overrun;
+        try {
+          // The satellite, the rig page or pw-play here (rig-sink.js) — never the speech sink.
+          const p = rigSink.play(file, { kind: 'sound' });
+          overrun = setTimeout(() => p.kill(), Math.max(clip.durationMs, 1000) + overrunMs); // a kill ends `done`
+          if ((await p.done) !== false) return;
+          why = 'the output did not confirm it';
+        } catch (e) {
+          why = e.message;
+        } finally {
+          clearTimeout(overrun);
+        }
+        console.warn(`[sounds] paid sound clip not played: ${why} (spend ${spendId || '-'})`);
+        void refund(spendId);
+      });
       return Promise.resolve(true);
     },
   };

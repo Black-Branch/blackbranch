@@ -5,7 +5,8 @@
 
 import { useState } from "react";
 import { LoadingState } from "@/app/components/Spinner";
-import { card, h2, btn, timeAgo } from "../shared";
+import { Card, Notice } from "@/app/components/chrome";
+import { btn, timeAgo } from "../shared";
 import { useAutomodQueue, useLeavingHeld, heldRowMotion, swallowClick, isDismissOnly, degradedLine, resolveNote, type HeldMessage } from "@/app/lib/useAutomodQueue";
 import { isNativePlatform } from "@/app/lib/nativePlatform";
 
@@ -36,11 +37,10 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
   }
 
   return (
-    <section className={card}>
-      {/* Not "(Twitch)" — since v84 this queue also carries our own blocklist /
-          account_age / link_gate rows, which have no 5-minute deadline. */}
-      <h2 className={h2}>Automod queue</h2>
-      {degraded && <p role="status" className="mb-2 rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs text-amber-300">{degraded}</p>}
+    // Not "(Twitch)": since v84 this queue also carries our own blocklist / account_age /
+    // link_gate rows, which have no 5-minute deadline.
+    <Card title="Automod queue">
+      {degraded && <div className="mb-2 text-xs text-amber-300"><Notice tone="warn">{degraded}</Notice></div>}
       {held === null ? (
         <LoadingState />
       ) : rows.length === 0 ? (
@@ -108,6 +108,6 @@ export default function AutomodSection({ note }: { note: (m: string) => void }) 
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }

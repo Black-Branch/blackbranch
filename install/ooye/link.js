@@ -7,14 +7,17 @@
 // or Origin and Node's fetch does not call itself Mozilla. Run by the host
 // (`blackbranch` discord_call), cwd /data beside registration.yaml:
 //
-//   node link.js link-space   <mxid> <guild> <space room>
+//   node link.js link-space   <mxid> <guild> <space room>   (then Discord's own link previews off)
 //   node link.js privacy      <mxid> <guild>                 (privacy level "link": the space stays open)
 //   node link.js link         <mxid> <guild> <room> <channel>
 //   node link.js unlink       <mxid> <guild> <channel>
 //   node link.js unlink-space <mxid> <guild>
 //
 // Prints ONE JSON line, {"ok":bool,"status":number|null,"data":string}: the bridge's own answer (its
-// refusal text in data), or status null when it did not answer. Exit 0 whenever that line is printed;
+// refusal text in data), or status null when it did not answer. link-space adds "previews":"off" or
+// "unchanged": once the space is linked, a second call switches off the bridge's per-server "Show
+// Discord's URL previews" (default on), which sent each Discord unfurl as a notice of its own beside
+// the site's own link card. The owner can switch it back on in the bridge's own page. Exit 0 whenever that line is printed;
 // 1 for a bad call, which never reaches the bridge.
 //
 // The session names the community's service account as the Matrix side and the one Discord server as
@@ -33,7 +36,9 @@ const TTL_MS = 5 * 60_000
 const TIMEOUT_MS = 30_000
 
 const CALLS = {
-  "link-space": { args: [GUILD, ROOM], path: "/api/link-space", body: ([guild, space]) => ({ guild_id: guild, space_id: space }) },
+  "link-space": { args: [GUILD, ROOM], path: "/api/link-space", body: ([guild, space]) => ({ guild_id: guild, space_id: space }),
+    // OOYE's toggle: a missing value is off (src/web/routes/guild-settings.js defineToggle, +!!x).
+    then: { key: "previews", path: "/api/url-preview", body: ([guild]) => ({ guild_id: guild }) } },
   privacy: { args: [GUILD], path: "/api/privacy-level", body: ([guild]) => ({ guild_id: guild, privacy_level: "link" }) },
   link: { args: [GUILD, ROOM, GUILD], path: "/api/link", body: ([guild, room, channel]) => ({ guild_id: guild, matrix: room, discord: channel }) },
   unlink: { args: [GUILD, GUILD], path: "/api/unlink", body: ([guild, channel]) => ({ guild_id: guild, channel_id: channel }) },
@@ -60,26 +65,30 @@ async function main() {
   const session = { id: randomUUID(), createdAt: Date.now(), data: { mxid, managedGuilds: [guild], userID: "0" } }
   const sealed = await iron.seal(webcrypto, session, `${reg.as_token}2`, { ...iron.defaults, ttl: TTL_MS })
   const port = Number(reg.socket) || 6693
-  let res
-  try {
-    res = await fetch(`http://127.0.0.1:${port}${call.path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: `h3=${sealed}` },
-      body: JSON.stringify(call.body(args)),
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
-  } catch {
-    return out({ ok: false, status: null, data: "" })
+  const post = async (p, body) => {
+    try {
+      return await fetch(`http://127.0.0.1:${port}${p}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: `h3=${sealed}` },
+        body: JSON.stringify(body),
+        redirect: "manual",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+    } catch { return null }
   }
+  const answered = (r) => r && (r.ok || (r.status >= 300 && r.status < 400))
+  const res = await post(call.path, call.body(args))
+  if (!res) return out({ ok: false, status: null, data: "" })
   const text = await res.text().catch(() => "")
   let data = text
   try {
     const j = JSON.parse(text)
     data = typeof j.data === "string" ? j.data : typeof j.message === "string" ? j.message : text
   } catch { /* not JSON: the text as it came */ }
-  const ok = res.ok || (res.status >= 300 && res.status < 400)
-  out({ ok, status: res.status, data: ok ? "" : String(data).replace(/\s+/g, " ").slice(0, 400) })
+  const ok = answered(res)
+  const line = { ok, status: res.status, data: ok ? "" : String(data).replace(/\s+/g, " ").slice(0, 400) }
+  if (ok && call.then) line[call.then.key] = answered(await post(call.then.path, call.then.body(args))) ? "off" : "unchanged"
+  out(line)
 }
 
 function out(o) {

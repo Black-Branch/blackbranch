@@ -181,11 +181,13 @@ test("compact: the own card follows the saved layout — folded stays folded, cl
   assert.match(out.slice(out.indexOf('data-widget="me"')).split("</section>")[0]!, /Sign in or create an account/);
 });
 
-test("grid panels keep overflow-hidden and no fixed width — the grid's cells size them", () => {
+test("grid panels clip to their cell (the Card inside fills and clips) and have no fixed width — the grid's cells size them", () => {
   const out = html({ signedIn: true });
   for (const w of HOME_WIDGETS) {
-    const cls = out.match(new RegExp(`<section data-widget="${w.id}"[^>]* class="([^"]*)"`))![1]!.split(/\s+/);
-    assert.ok(cls.includes("overflow-hidden") && !cls.some((c) => /^(w-\d|basis-|grow)/.test(c)), `${w.id} grid classes`);
+    const m = out.match(new RegExp(`<section data-widget="${w.id}"[^>]* class="([^"]*)"[^>]*><section class="chrome-card bb-card"[^>]* data-fill=""`));
+    assert.ok(m, `${w.id}: a filling Card inside`);
+    const cls = m[1]!.split(/\s+/);
+    assert.ok(!cls.some((c) => /^(w-\d|basis-|grow)/.test(c)), `${w.id} grid classes`);
   }
 });
 

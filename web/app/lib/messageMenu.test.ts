@@ -78,7 +78,8 @@ const toolbar = (p: readonly string[]) => elementAround(read(...p), 'className="
 
 test("the hover reveal is gated to pointers that HAVE hover", () => {
   // The whole of ticket 13 in one rule. Ungated, a tap opens the toolbar.
-  const gate = CSS.match(/@media \(hover: hover\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
+  // The gate that holds the toolbar (globals.css has other hover gates, e.g. the choice chips').
+  const gate = [...CSS.matchAll(/@media \(hover: hover\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]!).find((g) => g.includes(".row-actions")) ?? "";
   assert.ok(gate, "no @media (hover: hover) block — the hover reveal is ungated again");
   assert.match(gate, /\.group:hover > \.row-actions \{[\s\S]*?display: flex/,
     "the hover reveal moved out of the (hover: hover) gate — a tap opens it again");

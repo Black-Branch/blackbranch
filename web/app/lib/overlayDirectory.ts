@@ -41,7 +41,7 @@ export const OVERLAY_SOURCES: OverlaySource[] = [
     served: "site",
     path: "/overlay/rig?key=…",
     size: "1920×1080. Tick “Control audio via OBS”; Page permissions “Advanced access to OBS”.",
-    notes: "Its address carries this site's key: copy it from Admin Panel → Utility → OBS, which also shows whether it is connected.",
+    notes: "Its address carries this site's key: copy it from Admin Panel → Stream → Alerts and TTS control, which also shows whether it is connected.",
     status: "live",
   },
   {

@@ -2,7 +2,7 @@
 
 # Ko-fi, Patreon and Streamlabs
 
-Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets Supporter perks only for a Patreon tier you map to them (none by default).
+Tips and memberships through outside services, shown as alerts and counted on the support bar. Ko-fi and Streamlabs make nobody a supporter here. A patron who links their Patreon account is credited with their payments, and gets the perks of a site tier only for a Patreon tier you map to one in Payments › Tiers (none by default).
 
 Choose it during setup on the **Modules** page; its setup page then appears with the steps below. The same steps are in the Admin Panel later.
 
@@ -50,7 +50,7 @@ You can skip this step and come back to it from the Admin Panel.
 
 ## 3. Patreon: let patrons link their account (optional)
 
-Patreon → the developer portal → My Clients → Create Client. Give it this site's name, and paste the redirect URI below into its Redirect URIs. Then copy the client's Client ID, Client Secret and Creator's Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is the Patreon perks card under Payments; nothing until you pick it.
+Patreon → the developer portal → My Clients → Create Client. Give it this site's name, and paste the redirect URI below into its Redirect URIs. Then copy the client's Client ID, Client Secret and Creator's Refresh Token into this page. Patrons then see "Link Patreon" in Linked accounts: linking asks Patreon only who they are, and their Patreon payments are credited to them. What a tier gives here is its Counts as row under Payments › Tiers; nothing until you pick it.
 
 Links:
 

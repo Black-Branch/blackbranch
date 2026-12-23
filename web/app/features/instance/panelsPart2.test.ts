@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { adminRail, adminItemFor, adminHref, adminSearch, adminPlacesFor, adminPlaceParts, SUBS } from "./adminLayout.ts";
+import { adminRail, adminAtHref, adminSearch, adminPlacesFor, legacyAddress } from "./adminLayout.ts";
 import { modPlaces, MOD_TARGET_PLACE, modSearch, searchModPlaces } from "../moderation/modLayout.ts";
 import { adminPanels } from "../../lib/plugins/absent/admin.ts";
 import { stripComments } from "../../lib/testSource.ts";
@@ -32,21 +32,12 @@ test("nothing that moved to the Admin Panel is still in the Mod Panel", () => {
 
 test("the moved places are in the Admin Panel, once each", () => {
   const ids = adminRail([]).map((x) => x.id);
-  for (const id of ["utility/timer", "utility/bar", "utility/effects", "site/badges", "site/tickets", "payments/history"]) {
+  for (const id of ["timer", "support-bar", "badges", "support-tickets", "payment-history"]) {
     assert.equal(ids.filter((x) => x === id).length, 1, `${id} placed once`);
   }
-  // Timer, Support bar and Effects are OBS's own places (nested under it).
-  const util = adminRail([]).filter((x) => x.section === "utility");
-  assert.deepEqual(util.map((x) => [x.sub, x.depth]), [["obs", 0], ["timer", 1], ["bar", 1], ["effects", 1], ["tts", 0], ["webhooks", 0], ["announce", 0], ["push", 0]]);
-  const panel = stripComments(read("app/features/instance/AdminPanel.tsx"));
-  for (const [cond, el] of [
-    ['section === "payments" && sub === "history"', '<PaymentHistory onSetup={() => go("payments/connections")} />'],
-    ['section === "utility" && sub === "timer"', "<TimerControls note={note} />"],
-    ['section === "utility" && sub === "bar"', '<><SupportBarControls note={note} /><OverlayAddresses ids={["support-bar"]} /></>'],
-    ['section === "utility" && sub === "effects"', '<><EffectsControls note={note} /><OverlayAddresses ids={["alert"]} /></>'],
-    ['section === "site" && sub === "badges"', "<BadgesAdmin />"],
-    ['section === "site" && sub === "tickets"', "<SupportTickets note={note} />"],
-  ]) assert.ok(panel.includes(`if (${cond}) return ${el};`), `${cond} renders ${el}`);
+  // The stream's own places sit side by side in the Stream group, none nested.
+  const stream = adminRail([]).filter((x) => x.section === "stream");
+  assert.deepEqual(stream.map((x) => x.id), ["player", "past-streams", "obs", "timer", "support-bar", "voice", "webhooks"]);
 });
 
 test("no label is in both panels", () => {
@@ -60,36 +51,35 @@ test("no label is in both panels", () => {
   }
 });
 
-test("a plugin's place nests after the place it names; without a plugin there is none", () => {
+test("a plugin's place follows the place it names, at the same depth; without a plugin there is none", () => {
   assert.deepEqual(adminPanels, []);
   const rail = adminRail([{ section: "ai", key: "behavior", label: "Bot behavior", after: "bot" }]);
-  const ai = rail.filter((x) => x.section === "ai").map((x) => `${x.sub}:${x.depth}${x.plugin ? "*" : ""}`);
-  assert.deepEqual(ai, ["models:0", "bot:0", "behavior:1*", "automod:0", "helpdesk:0", "embeddings:0"]);
-  // One naming a place that does not exist goes to the section's end, not nested.
+  const ai = rail.filter((x) => x.section === "ai").map((x) => `${x.id}${x.plugin ? "*" : ""}`);
+  assert.deepEqual(ai, ["models", "bot", "behavior*", "helpdesk", "embeddings"]);
+  // One naming a place that does not exist goes to its group's end.
   const end = adminRail([{ section: "site", key: "x", label: "X", after: "nope" }]).filter((x) => x.section === "site").at(-1)!;
-  assert.deepEqual([end.sub, end.depth, end.plugin], ["x", 0, true]);
+  assert.deepEqual([end.id, end.plugin], ["x", true]);
   // A plugin may not shadow a product place.
-  assert.equal(adminRail([{ section: "ai", key: "bot", label: "Mine" }]).filter((x) => x.id === "ai/bot").length, 1);
+  assert.equal(adminRail([{ section: "ai", key: "bot", label: "Mine" }]).filter((x) => x.id === "bot").length, 1);
 });
 
-test("the owner plugin registers its bot controls through the seam, as AI → Chat Bot → Bot behavior", () => {
+test("the owner plugin registers its bot controls through the seam, as AI → Chat bot → Bot behavior", () => {
   const seam = stripComments(read("app/lib/plugins/admin.ts"));
   assert.match(seam, /import \{ adminPanels \} from "@owner\/admin";/);
   assert.match(stripComments(read("app/features/instance/AdminPanel.tsx")), /import \{ ADMIN_PLUGIN_PANELS \} from "@\/app\/lib\/plugins\/admin";/);
 });
 
-test("URLs: a place is /admin?at=<its id> (the old /admin/<section>?sub=<sub> still opens it); Doctor and Updates have no sub", () => {
+test("URLs: a place is /admin?at=<its id> (the old /admin/<section>?sub=<sub> still opens it)", () => {
   const rail = adminRail([]);
-  assert.equal(adminHref(adminItemFor(rail, "utility", "timer")), "/admin?at=timer");
-  assert.equal(adminHref(adminItemFor(rail, "doctor", null)), "/admin?at=doctor");
-  assert.equal(adminItemFor(rail, "site", "nope").id, "site/general", "an unknown sub opens the section's first place");
-  assert.deepEqual(SUBS.doctor, []);
+  assert.equal(adminAtHref(legacyAddress(rail, "utility", "timer")), "/admin?at=timer");
+  assert.equal(adminAtHref(legacyAddress(rail, "doctor", null)), "/admin?at=doctor");
+  assert.equal(legacyAddress(rail, "site", "nope"), "name-and-look", "an unknown sub opens the old section's first place");
 });
 
 test("search finds a place by a key on it, and the mod search by its words", () => {
   const rail = adminRail([]);
-  assert.ok(adminSearch(rail, "stripe").some((x) => x.id === "payments/connections"));
-  assert.ok(adminSearch(rail, "subathon").some((x) => x.id === "utility/timer"));
+  assert.ok(adminSearch(rail, "stripe").some((x) => x.id === "payments-stripe"));
+  assert.ok(adminSearch(rail, "subathon").some((x) => x.id === "timer"));
   assert.equal(adminSearch(rail, "").length, rail.length);
   assert.deepEqual(adminSearch(rail, "zzzz-nothing"), []);
   assert.deepEqual(modSearch("raid"), ["lockdown"]);
@@ -98,24 +88,21 @@ test("search finds a place by a key on it, and the mod search by its words", () 
 });
 
 test("one search for both panels: each lists the other's places, and a key's hint matches", () => {
-  assert.ok(adminSearch(adminRail([]), "install prompt").some((x) => x.id === "site/general"), "the site name's description");
+  assert.ok(adminSearch(adminRail([]), "install prompt").some((x) => x.id === "name-and-look"), "the site name's description");
   assert.deepEqual(adminPlacesFor("", []), [], "an empty query lists nothing from the other panel");
-  assert.ok(adminPlacesFor("stripe", []).some((x) => x.panel === "admin" && x.id === "payments/connections"));
+  assert.ok(adminPlacesFor("stripe", []).some((x) => x.panel === "admin" && x.id === "payments-stripe"));
   assert.deepEqual(searchModPlaces("purge"), [{ panel: "mod", id: "controls", label: "Chat controls" }]);
   assert.deepEqual(searchModPlaces("   "), []);
-  assert.deepEqual(adminPlaceParts("ai/bot"), { section: "ai", sub: "bot" });
-  assert.deepEqual(adminPlaceParts("doctor"), { section: "doctor", sub: null });
-  assert.equal(adminPlaceParts("nope/x"), null);
 });
 
 test("a place switch is client state + pushState, never a router navigation", () => {
   const raw = read("app/features/instance/AdminPanel.tsx");
   const panel = stripComments(raw);
   assert.doesNotMatch(panel, /router\.push|useRouter/);
-  assert.match(panel, /if \(syncUrl\) window\.history\.pushState\(null, "", adminHref\(it\)\);/);
+  assert.match(panel, /if \(syncUrl\) window\.history\.pushState\(null, "", adminAtHref\(it\.id\)\);/);
   assert.match(panel, /window\.addEventListener\("popstate", onPop\);/);
-  // Re-pinned by task 88: the last cards carry the setup guides that sit inside them (rule 6).
-  assert.match(raw, /<KeyCards view=\{inst\} groups=\{cards\} onChanged=\{loadInst\} note=\{note\} guides=\{guides\.filter\(\(g\) => home\.get\(g\.list\)\)\} guideHome=\{\(list\) => home\.get\(list\) \?\? null\} \/>\s*<\/>\s*\);\s*\}\s*$/, "read to its end");
+  // The scan above asserts an absence: the file was read to its end.
+  assert.match(raw, /<TwitchBotConnect note=\{note\} reload=\{inst\} \/>\}\s*<\/>\s*\);\s*\}\s*$/, "read to its end");
 });
 
 test("the pages render the same windows, never a bare page of links", () => {
@@ -127,7 +114,7 @@ test("the pages render the same windows, never a bare page of links", () => {
   assert.match(pop, /<AdminWindow popout section=\{section\} sub=\{sub\}/);
   const win = stripComments(read("app/features/instance/AdminWindow.tsx"));
   // `ask` (#247): asking again for the same place — the Stream tab's settings jumps — moves the panel there.
-  assert.match(win, /<AdminPanel section=\{section\} initialSub=\{sub\} at=\{at\} ask=\{ask\} syncUrl=\{popout\} onPlace=\{setHref\} onOpenMod=\{onOpenMod\} onLeave=\{popout \? undefined : onClose\} \/>/);
+  assert.match(win, /<AdminPanel section=\{place \? undefined : section\} initialSub=\{place \? undefined : sub\} at=\{place \?\? at\} ask=\{ask\} syncUrl=\{popout\} onPlace=\{setHref\} onOpenMod=\{onOpenMod\} onLeave=\{popout \? undefined : onClose\} \/>/);
   assert.match(win, /title="Admin panel"/);
 });
 

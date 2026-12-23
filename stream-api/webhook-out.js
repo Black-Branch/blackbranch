@@ -213,7 +213,7 @@ function alertData(a) {
  */
 function createWebhookOut({ pool, masterKey = readMasterKey(process.env).key, subnet = process.env.BB_SUBNET || '',
   lookup = defaultLookup, transport = httpsTransport, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  log = console, uuid = () => crypto.randomUUID() } = {}) {
+  log = console, uuid = () => crypto.randomUUID(), recordDelivery = () => Promise.resolve() } = {}) {
   let running = false;
   /** id → { row, pending, dropped, inserts: Promise, busy, woken, timer, warnedAt } */
   const endpoints = new Map();
@@ -330,6 +330,9 @@ function createWebhookOut({ pool, masterKey = readMasterKey(process.env).key, su
         const r = await attempt(s.row, d);
         const tries = Number(d.tries) + 1;
         const at = new Date(now());
+        // Every attempt is one result of the path webhook/<id> (deliveries.js): two failed in a row alarm.
+        void recordDelivery(`webhook/${s.row.id}`, r.ok ? 'ok' : 'unexplained',
+          r.ok ? {} : { code: r.code != null ? `http_${r.code}` : 'no_answer', error: r.error || null });
         if (r.ok) {
           await track(pool.query(`UPDATE stream.webhook_deliveries SET status = 'delivered', tries = $2, last_code = $3, last_error = NULL, next_at = NULL, done_at = $4 WHERE id = $1`,
             [d.id, tries, r.code, at]));

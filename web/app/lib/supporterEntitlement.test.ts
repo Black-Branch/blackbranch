@@ -53,18 +53,7 @@ test("the entitlement is computed by the SAME function the server gates on", () 
   assert.match(meRoute, /^\s*supporter,\s*$/m, "and must actually return it");
 });
 
-test("getActiveTier counts an unexpired GIFT, not just an own subscription", () => {
-  // This is the property the bug turned on. Losing it re-breaks gifted subs
-  // everywhere at once, including on the server side.
-  assert.match(entitlements, /site\.gift_subscriptions/,
-    "gift subscriptions must be consulted");
-  assert.match(entitlements, /expires_at > now\(\)/,
-    "and only while unexpired");
-  const giftIdx = entitlements.indexOf("gift_active");
-  const returnIdx = entitlements.indexOf('tier = "supporter"');
-  assert.ok(giftIdx !== -1 && returnIdx !== -1 && giftIdx < returnIdx,
-    "an active gift must resolve to a supporter tier");
-});
+// That getActiveTier counts an unexpired gift is RUN on the real schema: tierSystem.db.test.ts.
 
 test("BILLING keeps its own, narrower answer — a gift has nothing to manage", () => {
   // `tier` must NOT be widened to include gifts. SupportContent keys "Manage

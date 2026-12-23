@@ -6,16 +6,27 @@ import { streamApiFetch } from "@/app/lib/streamApi";
 import { setSlowModeOnTwitch } from "@/app/lib/platformMod/twitch";
 import { twitchBroadcasterId } from "@/app/lib/twitch";
 import { slowModeMirrors } from "@/app/lib/slowModeCopy";
+import { instanceString } from "@/app/lib/instanceConfigServer";
 import { NextRequest } from "next/server";
 
 // GET — public read of the current slow-mode setting, plus whether the CALLER
 // is exempt (mods/admins bypass enforcement; ChatInput uses this to skip the
 // countdown UI for them). Anonymous callers get exempt: false.
+// The room's GIFs ride along (v199), read once per page by chatGifs.tsx: `gifMode` for the chat lists
+// and the composers' Gif tab, `gifRating`, `gifProvider` (the install's one GIF service) and that
+// service's key, `giphyKey` or `klipyKey` (public by design; the other one and an unset one are null),
+// for the search, `gifGapSeconds` for the Community composer's own wait between GIFs.
 export async function GET() {
-  const { rows } = await pool.query<{ slow_mode_seconds: number }>(
-    `SELECT slow_mode_seconds FROM site.chat_settings WHERE id = 1`
+  const { rows } = await pool.query<{ slow_mode_seconds: number; gif_mode: string; gif_rating: string; gif_gap_seconds: number }>(
+    `SELECT slow_mode_seconds, gif_mode, gif_rating, gif_gap_seconds FROM site.chat_settings WHERE id = 1`
   );
   const slowModeSeconds = rows[0]?.slow_mode_seconds ?? 0;
+  const gifMode = rows[0]?.gif_mode ?? "subscribers";
+  const gifRating = rows[0]?.gif_rating ?? "pg";
+  const gifGapSeconds = rows[0]?.gif_gap_seconds ?? 30;
+  const gifProvider = instanceString("gifs.provider") === "klipy" ? "klipy" : "giphy";
+  const giphyKey = gifProvider === "giphy" ? instanceString("giphy.apiKey") || null : null;
+  const klipyKey = gifProvider === "klipy" ? instanceString("klipy.apiKey") || null : null;
 
   // The mod gate: a timed-out mod is neither exempt nor shown the per-user limits.
   const session = await auth().catch(() => null);
@@ -38,7 +49,7 @@ export async function GET() {
   }
 
   return Response.json({
-    slowModeSeconds, exempt, ...(userLimits ? { userLimits } : {}),
+    slowModeSeconds, gifMode, gifRating, gifGapSeconds, gifProvider, giphyKey, klipyKey, exempt, ...(userLimits ? { userLimits } : {}),
     // Where the setting is copied, so the controls never promise a platform this install lacks.
     mirrorsTo: slowModeMirrors({ twitchBroadcasterId: twitchBroadcasterId() }),
   });

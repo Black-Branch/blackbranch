@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { getJson, postJsonOrThrow } from "@/app/lib/http";
 import PlatformIcon from "@/app/components/PlatformIcon";
-import { Fold } from "@/app/components/chrome";
+import { Card, Fold, Inset } from "@/app/components/chrome";
 import {
   parseTags, youtubeCost, youtubeCostWords,
   type InfoField, type InfoRead, type PlatformPlan, type StreamInfoForm,
@@ -16,7 +16,6 @@ import {
 import type { SendResult } from "@/app/lib/streamInfoPlatforms";
 import { StateLabel } from "@/app/components/SettingRows";
 import { AdminJump } from "./AdminJump";
-import { card, cardTitle } from "./StreamCharts";
 
 type View = { reads: InfoRead[]; youtubeUnits: number; streamerSet: boolean; youtubeSpentUntil: number | null; canReconnect: boolean };
 type PlanReply = { plans: PlatformPlan[]; results: SendResult[] | null; youtubeSpentUntil: number | null };
@@ -133,25 +132,20 @@ export function StreamInfoCard({ onTitle }: { onTitle?: (title: string) => void 
   const sendable = plans?.list.filter((p) => p.request && ticked.includes(p.key)) ?? [];
 
   return (
-    <section className={card} data-section="stream-info">
-      <div className={cardTitle}>
-        <span>Stream info</span>
-        {open && (
-          <button type="button" onClick={() => load(true)} disabled={busy !== null} className="normal-case tracking-normal font-normal text-2xs text-muted underline hover:text-strong">Refresh</button>
-        )}
-      </div>
-      <div className="mt-1">
+    <Card size="compact" title="Stream info"
+      action={open ? <button type="button" onClick={() => load(true)} disabled={busy !== null} className="text-2xs text-muted underline hover:text-strong">Refresh</button> : undefined}
+      data-section="stream-info">
       <Fold open={open} onOpenChange={openCard} lazy size="xs"
         summary="Title, category and tags">
       {!view && <p className="mt-2 text-xs text-muted">{loadFailed ? "Couldn't read the platforms." : "Reading the platforms…"}</p>}
       {view && !view.streamerSet && (
         <p className="mt-2 text-xs text-muted" data-no-streamer>
           No streamer account set ·{" "}
-          <AdminJump place="site/general">Set it (Admin → Site → Streamer)</AdminJump>
+          <AdminJump place="name-and-look">Set it (Admin → Site → Name and look)</AdminJump>
         </p>
       )}
       {view?.streamerSet && view.reads.length === 0 && (
-        <p className="mt-2 text-xs text-muted">No platform is set up. <AdminJump place="platforms">Admin → Platforms</AdminJump></p>
+        <p className="mt-2 text-xs text-muted">No platform is set up. <AdminJump place="youtube">Admin → Platforms</AdminJump></p>
       )}
       {view && view.reads.length > 0 && draft && (
         <div className="mt-2 flex flex-col gap-2">
@@ -167,21 +161,23 @@ export function StreamInfoCard({ onTitle }: { onTitle?: (title: string) => void 
             </label>
           </div>
           {hasYoutube && (
-            <fieldset className="flex flex-col gap-2 rounded-md border border-edge px-2 pb-2 pt-1" data-youtube-fields>
+            <Inset as="fieldset" data-youtube-fields>
               <legend className="px-1 text-2xs text-muted">YouTube only</legend>
-              <label className="flex flex-col gap-0.5 text-2xs text-muted">Description
-                <textarea className={`${input} h-16 py-1`} value={draft.description} onChange={(e) => edit({ description: e.target.value })} data-field="description" />
-              </label>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="flex flex-col gap-0.5 text-2xs text-muted">Start time
-                  <input type="datetime-local" className={input} value={draft.start} onChange={(e) => edit({ start: e.target.value })} data-field="start" />
+              <div className="flex flex-col gap-2">
+                <label className="flex flex-col gap-0.5 text-2xs text-muted">Description
+                  <textarea className={`${input} h-16 py-1`} value={draft.description} onChange={(e) => edit({ description: e.target.value })} data-field="description" />
                 </label>
-                <label className="flex flex-col gap-0.5 text-2xs text-muted">Thumbnail
-                  <input type="file" accept="image/png,image/jpeg" className="text-2xs text-body" data-field="thumbnail"
-                    onChange={(e) => { setThumb(e.target.files?.[0] ?? null); setPlans(null); setResults(null); }} />
-                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex flex-col gap-0.5 text-2xs text-muted">Start time
+                    <input type="datetime-local" className={input} value={draft.start} onChange={(e) => edit({ start: e.target.value })} data-field="start" />
+                  </label>
+                  <label className="flex flex-col gap-0.5 text-2xs text-muted">Thumbnail
+                    <input type="file" accept="image/png,image/jpeg" className="text-2xs text-body" data-field="thumbnail"
+                      onChange={(e) => { setThumb(e.target.files?.[0] ?? null); setPlans(null); setResults(null); }} />
+                  </label>
+                </div>
               </div>
-            </fieldset>
+            </Inset>
           )}
 
           {!plans && stale && <div data-stale><StateLabel tone="warn">From before the send</StateLabel></div>}
@@ -229,9 +225,8 @@ export function StreamInfoCard({ onTitle }: { onTitle?: (title: string) => void 
       )}
       {hasYoutube && view && view.youtubeUnits > 0 && !plans && <p className="mt-1 text-2xs text-muted" data-read-units>Reading: {view.youtubeUnits} YouTube units</p>}
       </Fold>
-      </div>
       {error && <p className="mt-2 text-2xs text-red-400" role="alert">{error}</p>}
-    </section>
+    </Card>
   );
 }
 

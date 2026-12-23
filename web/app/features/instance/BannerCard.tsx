@@ -6,7 +6,8 @@
 
 import { useRef, useState } from "react";
 import { mxcToScaled, onScaledError } from "@/app/lib/matrixMedia";
-import { btn, card, h2 } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { btn } from "./parts";
 
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -52,25 +53,23 @@ export default function BannerCard({ bannerMxc, saved, note }: {
   };
 
   return (
-    <section className={card} aria-label="Banner">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className={`${h2} mr-auto`}>Banner</h2>
-        <label className={`${btn} inline-flex cursor-pointer items-center ${busy ? "pointer-events-none opacity-40" : ""}`}>
-          {bannerMxc ? "Change" : "Upload"}
-          <input ref={input} type="file" accept={TYPES.join(",")} className="sr-only" disabled={busy}
-            onChange={(e) => pick(e.target.files?.[0])} />
-        </label>
-        {bannerMxc && (
-          <button type="button" className={btn} disabled={busy} onClick={() => void send({ method: "DELETE" }, "Banner removed.")}>Remove</button>
-        )}
-      </div>
+    <Card title="Banner" aria-label="Banner" action={<>
+      <label className={`${btn} inline-flex cursor-pointer items-center ${busy ? "pointer-events-none opacity-40" : ""}`}>
+        {bannerMxc ? "Change" : "Upload"}
+        <input ref={input} type="file" accept={TYPES.join(",")} className="sr-only" disabled={busy}
+          onChange={(e) => pick(e.target.files?.[0])} />
+      </label>
+      {bannerMxc && (
+        <button type="button" className={btn} disabled={busy} onClick={() => void send({ method: "DELETE" }, "Banner removed.")}>Remove</button>
+      )}
+    </>}>
       {src ? (
-        <div className="mt-2 w-full max-w-sm overflow-hidden rounded-lg border border-edge bg-surface-2" style={{ aspectRatio: "16 / 9" }}>
+        <div className="w-full max-w-sm overflow-hidden rounded-lg border border-edge bg-surface-2" style={{ aspectRatio: "16 / 9" }}>
           <img key={src} src={src} alt="The community's banner" className="h-full w-full object-cover" onError={(e) => onScaledError(e.currentTarget, bannerMxc)} />
         </div>
       ) : (
-        <p className="mt-2 text-xs text-body-dim">No banner</p>
+        <p className="text-xs text-body-dim">No banner</p>
       )}
-    </section>
+    </Card>
   );
 }

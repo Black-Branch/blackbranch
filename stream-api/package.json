@@ -17,20 +17,20 @@
     "check:orphans": "node ../tools/check-orphans.mjs stream-api",
     "check:owner-literals": "node ../tools/check-owner-literals.mjs stream-api",
     "check:all": "npm run lint && npm run check:orphans && npm run check:owner-literals && npm run check:owner-seam && npm run check:instance-schema",
-    "check:instance-schema": "node ../tools/gen-instance-schema.mjs --check stream-api",
+    "check:instance-schema": "node ../tools/gen-instance-schema.mjs --check stream-api && node ../tools/check-env-names.mjs stream-api",
     "check:owner-seam": "node ../tools/check-owner-seam.mjs stream-api"
   },
   "dependencies": {
-    "express": "^4.18.2",
+    "express": "^5.3.0",
     "obs-websocket-js": "^5.0.8",
-    "pg": "^8.11.3",
-    "socket.io-client": "^4.8.3",
-    "ws": "^8.23.1"
+    "pg": "^8.23.1",
+    "socket.io-client": "^4.8.4",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
-    "eslint": "^9.39.5",
-    "globals": "^17.10.0"
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
   },
   "overrides": {
     "engine.io-client": {

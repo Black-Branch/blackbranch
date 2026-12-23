@@ -30,7 +30,7 @@ test("the ring animates only in ring mode, with the marker's durations", () => {
     assert.match(css, new RegExp(`\\.chat-pfp-ring-on \\.chat-pfp-ring-el\\.chat-pi-cycle-${n} \\{ animation: chat-ring-cycle-${n} ${d} linear infinite; \\}`));
     assert.match(css, new RegExp(`@keyframes chat-ring-cycle-${n} \\{`));
   }
-  assert.match(css, /\.chat-pfp-ring-el\.chat-pi-cycle-2,[\s\S]{0,200}\{ animation: none; \}/, "outside ring mode the marker's keyframes never paint the avatar");
+  assert.doesNotMatch(css, /(^|\n)\.chat-pi-cycle-\d \{[^}]*animation/, "the cycle class itself animates nothing, so outside ring mode the avatar stays still");
 });
 
 test("every off-switch stops the ring too", () => {

@@ -10,7 +10,8 @@ import { getJson } from "@/app/lib/http";
 let fetched: Promise<string | null> | null = null;
 function fetchChannelName(): Promise<string | null> {
   if (!fetched) {
-    fetched = getJson<{ twitchChannel?: string | null }>("/api/emotes/meta")
+    // The route caches on purpose.
+    fetched = getJson<{ twitchChannel?: string | null }>("/api/emotes/meta", { cache: "default" })
       .then((d) => d?.twitchChannel ?? null)
       .catch(() => null);
   }

@@ -1,15 +1,15 @@
 // The timer heartbeat only pays for CHANGE.
 //
-// An unconditional heartbeat is a broadcast + a DB UPDATE every 15s, 24/7 —
-// thousands a day, nearly all re-stating a paused timer nobody mutated.
+// An unconditional heartbeat is a broadcast every 15s, 24/7, nearly all
+// re-stating a paused timer nobody mutated.
 //
 // The contract:
-//   • changed state (running clock, fresh mutation) → broadcast + persist;
+//   • changed state (a running clock) → broadcast, never a save: time passing is
+//     not an event, the row is already true (timer.js header);
 //   • unchanged state → skip — EXCEPT every 4th tick still broadcasts (no
 //     persist) as a resync frame, because the heartbeat's original purpose is
 //     a (re)connecting overlay whose timerState aged out of the WS replay
 //     buffer. Skipping forever would strand it; 60s bounds its wait.
-//   • unchanged state never persists: the row already says exactly this.
 //
 // Run: node --test timer-heartbeat.test.js
 
@@ -21,9 +21,7 @@ const { createTimer } = require('./timer');
 
 // A loaded timer, as production builds it: init() over a fresh table (the stand-in's SELECT finds no
 // row, so the coded defaults stand, as a fresh database's would), and the boot's own save landed.
-// Since task 117 one save is in flight at a time and a save asked for meanwhile goes after it, so
-// every count below is taken after `saved()`: the save chain has gone quiet, and a tick that asked
-// for a save has been counted.
+// Every count below is taken after `saved()`, once the save chain has gone quiet.
 async function harness() {
   const frames = [];
   let persists = 0;
@@ -59,15 +57,17 @@ test('a paused, untouched timer skips — with a broadcast-only resync every 4th
   assert.equal(h.persists(), 1);
 });
 
-test('a running clock still emits and persists on every tick', async () => {
+test('a running clock broadcasts on every tick and writes nothing: time passing is not an event', async () => {
   const h = await harness();
   h.timer.control('play');
   await h.timer.__test.saved(); // the play's own save has landed
   const after = { frames: h.frames.length, persists: h.persists() };
-  h.timer.__test.st.updatedAt -= 16_000;    // 16s pass on the wall clock
-  await h.tick();
-  assert.equal(h.frames.length, after.frames + 1, 'a running clock must heartbeat — remaining changed');
-  assert.equal(h.persists(), after.persists + 1, 'a running clock must stay fresh in the DB against a crash');
+  for (let i = 1; i <= 5; i++) {
+    h.timer.__test.st.updatedAt -= 16_000; // 16 s pass on the wall clock
+    await h.tick();
+    assert.equal(h.frames.length, after.frames + i, 'a running clock must heartbeat: remaining changed');
+  }
+  assert.equal(h.persists(), after.persists, 'an UPDATE from time passing alone: the row was already true');
 });
 
 test('a mutation resets the cadence — the next tick does not re-persist the same state', async () => {

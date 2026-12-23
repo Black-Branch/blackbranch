@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useBadges } from "@/app/lib/BadgesContext";
 import { postJson } from "@/app/lib/http";
 import { currencyName } from "@/app/lib/currency";
-import { card, h2 } from "../shared";
+import { Card } from "@/app/components/chrome";
 
 // Admin-only badge authoring — here, not in the viewer-facing chat settings
 // (it does not belong next to a viewer's own theme controls). Still
@@ -98,8 +98,7 @@ export default function BadgesSection() {
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2}>Badges</h2>
+    <Card title="Badges">
       <div className="space-y-2">
         {badges.catalog.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -201,6 +200,6 @@ export default function BadgesSection() {
         </div>
         {err && <p className="text-3xs text-red-300">{err}</p>}
       </div>
-    </section>
+    </Card>
   );
 }

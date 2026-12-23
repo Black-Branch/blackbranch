@@ -17,6 +17,9 @@ import type { EquippedStyle } from "./usernameStyles";
 import { isNativePlatform } from "./nativePlatform.ts";
 import { noOptOutSql } from "./linkConsent.ts";
 import { persistedTipWearsAccount } from "./tipCardIdentity.ts";
+import { chatNameColor } from "./chatNameColor.ts";
+import { parseNameColorPolicy, type NameColorPolicy } from "./nameColorPolicy.ts";
+import { nameColorPolicyAttribute } from "./nameColorPolicyServer.ts";
 
 type PinAuthor = {
   /** The badge lookup key (BadgesContext); null for an unlinked chatter. */
@@ -30,7 +33,7 @@ type PinAuthor = {
 export type PinAuthorQuery = (
   sql: string, params: unknown[]
 ) => Promise<{ rows: {
-  matrix_id: string | null; username_color: string | null; username_style: unknown; platform_color?: string | null;
+  matrix_id: string | null; username_color: string | null; username_style: unknown; platform_color?: string | null; is_member?: boolean | null;
   event_kind?: string | null; event_json?: unknown; display_name?: string | null;
 }[] }>;
 
@@ -49,7 +52,12 @@ const NOBODY: PinAuthor = { matrixId: null, usernameColor: null, usernameStyle: 
  * Never throws: a pin whose author cannot be resolved is still a pin, and the
  * banner falls back to the plain name it always drew.
  */
-export async function pinAuthor(platform: string, messageId: number, query: PinAuthorQuery): Promise<PinAuthor> {
+export async function pinAuthor(
+  platform: string, messageId: number, query: PinAuthorQuery,
+  // The admin's own-name-color choices (chatNameColor.ts): read from the settings here, where the
+  // pin is resolved, so the banner shows a platform name's own color exactly when a chat row would.
+  policy: NameColorPolicy = parseNameColorPolicy(nameColorPolicyAttribute()),
+): Promise<PinAuthor> {
   let rows: Awaited<ReturnType<PinAuthorQuery>>["rows"];
   // A try/catch around the CALL, not a .catch on its promise: "never throws"
   // has to hold for a query that throws synchronously too.
@@ -74,7 +82,7 @@ export async function pinAuthor(platform: string, messageId: number, query: PinA
           // shows its links (site.users.show_links) is resolved, and only when every
           // account linked to that line's canonical does — another account's
           // choice is never this person's consent.
-          `SELECT u.matrix_id, u.username_color, u.username_style, cl.username_color AS platform_color
+          `SELECT u.matrix_id, u.username_color, u.username_style, cl.username_color AS platform_color, cl.is_member
              FROM stream.chat_log cl
              LEFT JOIN site.platform_links pl ON pl.canonical_id = cl.user_id
              LEFT JOIN site.users u ON u.matrix_id = pl.matrix_id AND u.show_links
@@ -94,7 +102,9 @@ export async function pinAuthor(platform: string, messageId: number, query: PinA
   }
   return {
     matrixId: r.matrix_id ?? null,
-    usernameColor: r.username_color ?? r.platform_color ?? null,
+    // The site account's own color is its own choice; the platform's per-user color shows only as
+    // far as the admin's choice for that platform allows (chatNameColor, the one place).
+    usernameColor: r.username_color ?? (r.platform_color && chatNameColor({ platform, usernameColor: r.platform_color, isMember: r.is_member === true }, policy) !== null ? r.platform_color : null),
     usernameStyle: (r.username_style as EquippedStyle | null) ?? null,
   };
 }

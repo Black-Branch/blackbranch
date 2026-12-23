@@ -53,7 +53,7 @@ test("the Dockerfile: the services' images run FROM runtime, the only stage that
     assert.match(by[img].body, new RegExp(`\\nCOPY --from=${deps} `), `${img} takes what ${deps} built`);
   }
   // The backup image is the database's own image: it takes node's binary from base, nothing of npm.
-  assert.equal(by.backup?.from, "pgvector/pgvector:pg18");
+  assert.equal(by.backup?.from, "pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782");
   const fromBase = by.backup.body.split("\n").filter((l) => /^COPY --from=base /.test(l));
   assert.deepEqual(fromBase.map((l) => l.split(/\s+/)[2]), ["/usr/local/bin/node", "/usr/local/LICENSE"]);
   // Vacuity: the last stage is web's, whole.

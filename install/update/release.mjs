@@ -11,7 +11,7 @@
 // The box trusts ONE key: `.env`'s BB_RELEASE_KEY ("ed25519:<base64 of the raw 32 bytes>"), written
 // by install.sh from install/release-key.pub (or --release-key) and never changed by an update.
 
-import { createHash, createPrivateKey, createPublicKey, sign as edSign, verify as edVerify } from "node:crypto";
+import { KeyObject, createHash, createPrivateKey, createPublicKey, sign as edSign, verify as edVerify } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,7 @@ export const PAYLOAD_TYPE = "application/vnd.blackbranch.release+json; version=1
 export const CHANNELS = ["stable", "beta"];
 /** The images a release pins by digest: the third-party ones, `dockerfile` (BuildKit's Dockerfile
  *  frontend, which runs during the build), and `web` — the site, ONE prebuilt image for every
- *  install (stream-api, stream-ingest and the Discord bridge are built on the box from the source).
+ *  install; stream-api, stream-ingest and the Discord bridge are pinned by digest too, below (APP_IMAGE_NAMES).
  *  A later release may pin more names: an older box accepts them (each must still be a digest, and
  *  used by compose.yaml or install/Dockerfile) and pulls them all. A name this list drops is one an
  *  older box still requires: tools/release.mjs keeps writing it (LEGACY_IMAGE_NAMES). */
@@ -63,15 +63,25 @@ export function parsePublicKey(s) {
 }
 export const keyIdOf = (raw) => createHash("sha256").update(raw).digest("hex").slice(0, 16);
 
+/** A private key as a KeyObject: a plain PEM is opened here; an already-opened private KeyObject (the
+ *  publisher's tool opens a key that has a passphrase itself) is used as it is. */
+export function privateKeyOf(privatePem) {
+  if (privatePem instanceof KeyObject) {
+    if (privatePem.type !== "private") throw new Error("not a private key");
+    return privatePem;
+  }
+  return createPrivateKey(privatePem);
+}
+
 /** The "ed25519:<base64>" form of a private key's public half (PEM or KeyObject in). */
 export function publicKeyString(privatePem) {
-  const jwk = createPublicKey(createPrivateKey(privatePem)).export({ format: "jwk" });
+  const jwk = createPublicKey(privateKeyOf(privatePem)).export({ format: "jwk" });
   return `ed25519:${Buffer.from(jwk.x, "base64url").toString("base64")}`;
 }
 
-/** Sign a manifest object into a feed envelope (the publisher's side). */
+/** Sign a manifest object into a feed envelope (the publisher's side; PEM or KeyObject in). */
 export function signFeed(manifest, privatePem) {
-  const priv = createPrivateKey(privatePem);
+  const priv = privateKeyOf(privatePem);
   if (priv.asymmetricKeyType !== "ed25519") throw new Error("the signing key is not ed25519");
   const body = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   const pub = parsePublicKey(publicKeyString(privatePem));

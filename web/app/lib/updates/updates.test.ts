@@ -119,7 +119,7 @@ test("the request name: only a release version rides in it", async () => {
   for (const v of ["1.2.0", "1.2.0-beta.1", "0.0.0", "1.2", "1.2.0+x", "01.2.0", "1.2.0-Beta"]) assert.equal(hostRe.test(v), RELEASE_VERSION.test(v), v);
 });
 
-test("the routes check the admin first; the panel draws the server's rows and keeps no list of its own", () => {
+test("the routes check the admin first; the panel draws the server's rows and keeps no list of its own", async () => {
   const route = stripComments(read("app/api/admin/updates/route.ts"));
   const get = route.slice(route.indexOf("export async function GET"), route.indexOf("export async function POST"));
   const post = route.slice(route.indexOf("export async function POST"));
@@ -131,6 +131,5 @@ test("the routes check the admin first; the panel draws the server's rows and ke
   const server = stripComments(read("app/lib/updates/updatesServer.ts"));
   assert.match(server, /DOCTOR\.evaluate\(\{ host: bundle \? \{ at, updates \} : null, hostState: bundle \? "ok" : "none", site: \{\}, siteError: null \}\)/);
   assert.deepEqual([...server.matchAll(/requestHost\(([^)]*)\)/g)].map((m) => m[1]), ['"update-check"', "`update-v${version}`"]);
-  assert.match(read("app/features/instance/adminLayout.ts"), /\{ key: "updates", label: "Updates" \}/);
-  assert.match(read("app/features/instance/AdminPanel.tsx"), /if \(section === "updates"\) return <UpdatesPanel \/>;/);
-});
+  const { adminRail } = await import("../../features/instance/adminLayout.ts");
+  assert.ok(adminRail().some((x) => x.id === "updates" && x.label === "Updates" && x.section === "system"));});

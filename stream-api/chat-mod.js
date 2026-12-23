@@ -10,6 +10,13 @@ const { STICKER_TOTAL } = require('./stickerTotal.generated');
 
 /** The longest announcement — web's /api/mod/announce holds the same limit. */
 const ANNOUNCE_MAX = 300;
+// site.chat_settings.gif_mode's values (migrate-v199).
+const GIF_MODES = new Set(['off', 'subscribers', 'everyone']);
+// site.chat_settings.gif_rating's values and gif_gap_seconds' ceiling (web chatGifSettings.ts).
+const GIF_RATINGS = new Set(['g', 'pg', 'pg-13', 'r']);
+/** How long a highlight made by a message read aloud stays, when nothing replaces it. */
+const SPOTLIGHT_AUTO_MS = 30_000;
+const GIF_GAP_MAX = 3600;
 
 // ── A ban, timeout or unban made ON a platform (task 112) ──────────────────────
 // The kinds stream-ingest names (platforms/moderation.test.js has what each platform's chat sends):
@@ -107,7 +114,8 @@ function timeoutSeconds(platform, v) {
 const shortText = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 
 function registerChatMod(app, { pool, msgBuffer, broadcast, redactBuffered, touchBuffered, requireInternal, wrap,
-  platformEventSettleMs = PLATFORM_EVENT_SETTLE_MS, log = console }) {
+  platformEventSettleMs = PLATFORM_EVENT_SETTLE_MS, log = console, config = null, spotlightAutoMs = SPOTLIGHT_AUTO_MS }) {
+  const cfg = () => config || require('./instance-config').instanceConfig;
   // The records waiting for their settle (platformEventsSettled: a test waits for them), each with the
   // way to end its wait early (flushPlatformEvents: the drain writes them before the pool ends).
   const pendingEvents = new Set();
@@ -145,8 +153,17 @@ function registerChatMod(app, { pool, msgBuffer, broadcast, redactBuffered, touc
   // first because the delete/purge routes below clear it when its row goes:
   // a highlight on a deleted message would otherwise sit on stream with
   // nothing under it, and come back on every reconnect.
+  // `auto`: the pick was made by recognising a message the streamer read aloud (autoSpotlight below),
+  // not by his click; it ends by itself after spotlightAutoMs.
   let spotlight = null;
-  const setSpotlight = (s) => { spotlight = s; broadcast({ type: 'spotlight', spotlight }); };
+  let auto = false;
+  let autoTimer = null;
+  const setSpotlight = (s, isAuto = false) => {
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+    spotlight = s;
+    auto = !!s && isAuto;
+    broadcast({ type: 'spotlight', spotlight });
+  };
   const dropSpotlightIf = (hit) => {
     if (spotlight && hit(spotlight.platform, String(spotlight.messageId))) setSpotlight(null);
   };
@@ -411,11 +428,32 @@ function registerChatMod(app, { pool, msgBuffer, broadcast, redactBuffered, touc
   // POST /chat/settings — broadcast a native chat-settings change (slow mode) so
   // every open client updates live. The setting itself lives in site.chat_settings
   // (written + enforced by the web app); stream-api only fans the change out.
+  // A frame carries what changed: slowModeSeconds, and the room's GIF settings — gifMode (who may send
+  // GIFs; `off` = chat draws none), gifGapSeconds (one person's wait between GIFs), gifRating (the
+  // highest rating a GIF search returns) — any of them.
   app.post('/chat/settings', requireInternal, wrap(async (req, res) => {
-    const slowModeSeconds = Number(req.body?.slowModeSeconds);
-    if (!Number.isFinite(slowModeSeconds) || slowModeSeconds < 0)
-      return res.status(400).json({ error: 'slowModeSeconds required' });
-    broadcast({ type: 'chat_settings', slowModeSeconds: Math.round(slowModeSeconds) });
+    const frame = { type: 'chat_settings' };
+    if (req.body?.slowModeSeconds !== undefined) {
+      const slowModeSeconds = Number(req.body.slowModeSeconds);
+      if (!Number.isFinite(slowModeSeconds) || slowModeSeconds < 0)
+        return res.status(400).json({ error: 'slowModeSeconds must be a number of seconds' });
+      frame.slowModeSeconds = Math.round(slowModeSeconds);
+    }
+    if (req.body?.gifMode !== undefined) {
+      if (!GIF_MODES.has(req.body.gifMode)) return res.status(400).json({ error: 'gifMode must be off, subscribers or everyone' });
+      frame.gifMode = req.body.gifMode;
+    }
+    if (req.body?.gifGapSeconds !== undefined) {
+      const g = req.body.gifGapSeconds;
+      if (!Number.isInteger(g) || g < 0 || g > GIF_GAP_MAX) return res.status(400).json({ error: `gifGapSeconds must be 0–${GIF_GAP_MAX} seconds` });
+      frame.gifGapSeconds = g;
+    }
+    if (req.body?.gifRating !== undefined) {
+      if (!GIF_RATINGS.has(req.body.gifRating)) return res.status(400).json({ error: 'gifRating must be g, pg, pg-13 or r' });
+      frame.gifRating = req.body.gifRating;
+    }
+    if (Object.keys(frame).length === 1) return res.status(400).json({ error: 'slowModeSeconds or a GIF setting required' });
+    broadcast(frame);
     res.json({ ok: true });
   }));
 
@@ -470,6 +508,20 @@ function registerChatMod(app, { pool, msgBuffer, broadcast, redactBuffered, touc
      *  was cleared (or after a restart, which forgets it) must be told, or it
      *  keeps painting the old highlight — on stream — until the next pick. */
     spotlightFrame: () => ({ type: 'spotlight', spotlight }),
+    /** A message the streamer read aloud (captions.js): the highlight exactly as his click makes it,
+     *  unless a pick he clicked stands or the highlight is switched off (`chat.spotlight.off`, the
+     *  same switch as the click's). It ends by itself after 30 s if nothing replaced it. */
+    autoSpotlight: ({ platform, messageId }) => {
+      if (spotlight && !auto) return false;
+      let off = false;
+      try { off = cfg().get('chat.spotlight.off') === true; } catch { /* unread settings: the default, on */ }
+      if (off) return false;
+      setSpotlight({ platform, messageId }, true);
+      const pick = spotlight;
+      autoTimer = setTimeout(() => { autoTimer = null; if (spotlight === pick) setSpotlight(null); }, spotlightAutoMs);
+      autoTimer.unref?.();
+      return true;
+    },
     /** Resolves once every platform event received so far is recorded (or matched as an echo). */
     platformEventsSettled: async () => { while (pendingEvents.size) await Promise.all([...pendingEvents]); },
     /** The drain (index.js shutdown): write every waiting record NOW, matched against the site's own

@@ -3,8 +3,8 @@ import { requireUser } from "@/app/lib/authGuard";
 import { supportBranding, SAVED_PM_OPTIONS, CUSTOMER_UPDATE } from "@/app/lib/billingServer";
 import { ensureStripeCustomerOrBusy } from "@/app/lib/stripeCustomer";
 import { openSubscriptionCheckout } from "@/app/lib/subscriptionCheckout";
-import { TIERS, type TierSlug } from "@/app/lib/tiers";
-import { supporterPrice } from "@/app/lib/supporterPrice";
+import { tierById } from "@/app/lib/tiers";
+import { tierPrice } from "@/app/lib/supporterPrice";
 import { NextRequest } from "next/server";
 import { createSlidingWindowLimiter } from "@/app/lib/rateLimit";
 import pool from "@/lib/db";
@@ -29,13 +29,12 @@ export async function POST(req: NextRequest) {
   if (typeof matrixId !== "string") return matrixId;
 
   const body = await req.json().catch(() => null);
-  const slug = body?.tier as TierSlug | undefined;
-  // Own properties only: `tier: "toString"` must not find Object.prototype's.
-  const tier = slug && Object.hasOwn(TIERS, slug) ? TIERS[slug] : undefined;
-  if (!tier) return new Response("Bad tier", { status: 400 });
-  // No usable price (unset, archived, not monthly) = this site does not offer subscriptions: the
-  // panel hides the button, and a stale tab that still posts gets words, not a 503 (R1.10).
-  const price = await supporterPrice();
+  // A tier of the list (an inherited name is not one), and not hidden from new sign-ups.
+  const tier = tierById(body?.tier);
+  if (!tier || tier.hidden) return new Response("Bad tier", { status: 400 });
+  // No usable price (unset, archived, not monthly) = this tier is not offered: the panel hides
+  // its button, and a stale tab that still posts gets words, not a 503 (R1.10).
+  const price = await tierPrice(tier.slug);
   if (!price) return new Response("Subscriptions aren’t offered on this site.", { status: 404 });
 
   // Throttle AFTER every input refusal above (a typo is not a hit) and BEFORE

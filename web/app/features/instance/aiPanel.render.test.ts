@@ -28,8 +28,13 @@ function aiView(over: Partial<View> = {}): View {
         running: true, lockedBy: null, routes: [{ package: "stream-api", route, health: null }], envPinned: null, task: { enabled: true }, usage: null },
       { id: "embeddings", kind: "embed", group: "product", owner: "product", label: "Memory (embeddings)", description: "Embeds messages.", needs: [],
         running: true, lockedBy: null, routes: [{ package: "stream-ingest", route, health: null }], envPinned: null, task: null, usage: null },
+      { id: "helpdesk.answer", kind: "chat", group: "product", owner: "product", label: "Help desk answers", description: "Answers questions.", needs: [],
+        running: true, lockedBy: null, routes: [{ package: "stream-ingest", route, health: null }], envPinned: null, task: { enabled: true }, usage: null },
     ],
-    prompts: [{ slot: "automod.classify", label: "Automod policy", defaultPrompt: "Be careful.", own: null, group: "product", help: null }],
+    prompts: [
+      { slot: "automod.classify", task: "automod.classify", label: "Automod policy", defaultPrompt: "Be careful.", own: null, group: "product", help: null },
+      { slot: "helpdesk.answer", task: "helpdesk.answer", label: "Help desk answers", defaultPrompt: "Be helpful.", own: null, group: "product", help: null },
+    ],
     memory: { state: { model: "embed-1", connection: "openai", dim: 1536, since: "2026-10-01T00:00:00Z", status: "on" }, enabled: true, retentionDays: 90, rows: 1200, oldest: "2026-10-01T00:00:00Z", columnDim: 1536, nextPurge: 0 },
     bot: { speakOn: { site: true, twitch: "casey_bot" }, replies: 0, skippedUnlinked: 0, screened: 0, failed: 0, cooldown: 0 },
     ...over,
@@ -37,7 +42,17 @@ function aiView(over: Partial<View> = {}): View {
 }
 
 let served: View = aiView();
-globalThis.fetch = (async () => new Response(JSON.stringify(served), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+// Every write the page sends, as it left: the address, the method, the body.
+const sent: { url: string; method: string; body: string | null; type: string | null }[] = [];
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const method = init?.method ?? "GET";
+  if (method !== "GET") {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    sent.push({ url: String(input), method, body: typeof init?.body === "string" ? init.body : null, type: headers["Content-Type"] ?? null });
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  return new Response(JSON.stringify(served), { status: 200, headers: { "Content-Type": "application/json" } });
+}) as typeof fetch;
 
 async function mount(sub: string, v: View) {
   served = v;
@@ -119,8 +134,11 @@ test("Automod: the switch and skip supporters up top, one line each, no explanat
   assert.equal(card.querySelectorAll("input").length, 5, "nothing else to type outside the fold");
   // Re-pinned by task 101: the prompt editor's help line under its name is gone.
   assert.ok(!el.textContent?.includes("What counts as risky, in your words."));
+  // Re-pinned by the 2026-12-09 redesign: the policy prompt is in its task's fold, and the
+  // categories (added to that policy) come straight after the Tasks card; no Prompts card.
   const order = [...el.querySelectorAll("section[aria-label]")].map((s) => s.getAttribute("aria-label"));
-  assert.ok(order.indexOf("Prompts") >= 0 && order.indexOf("Categories") === order.indexOf("Prompts") + 1, order.join(", "));
+  assert.ok(!order.includes("Prompts"), order.join(", "));
+  assert.ok(order.indexOf("Tasks") >= 0 && order.indexOf("Categories") === order.indexOf("Tasks") + 1, order.join(", "));
   await done();
 });
 
@@ -131,7 +149,7 @@ test("Embeddings: memory's state is a label in the title row; the embedder is a 
   const card = el.querySelector('section[aria-label="Memory"]')!;
   const status = card.querySelector("[data-memory-status]")!;
   assert.equal(status.textContent, "On");
-  assert.ok(status.closest("[data-card-title]") !== null, "the label sits in the card's title row");
+  assert.ok(status.closest(".chrome-card-name")?.querySelector("h2")?.textContent === "Memory", "the label sits beside the card's title");
   const row = (name: string) => [...card.querySelectorAll("[data-row-line]")].find((r) => r.querySelector("[data-row-label]")?.textContent === name);
   assert.equal(row("Embedder")?.querySelector("[data-row-control]")?.textContent, "openai · embed-1");
   assert.match(row("Kept")?.querySelector("[data-row-control]")?.textContent ?? "", /^1,200 messages since .+$/);
@@ -157,6 +175,148 @@ test("Embeddings: memory's state is a label in the title row; the embedder is a 
   assert.ok(buttons(emb, "Turn on memory").length === 1, "Turn on sits where the row's action sits");
   assert.equal(offCard.querySelectorAll(".rounded-lg.border").length, 0, "no box inside the card");
   await off.done();
+});
+
+test("Start fresh: while its request runs the button is disabled and says it is working; a second press sends nothing", async () => {
+  const realFetch = globalThis.fetch;
+  const posts: string[] = [];
+  let answer: (r: Response) => void = () => {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") return realFetch(input, init);
+    posts.push(String(input));
+    return new Promise<Response>((r) => { answer = r; });
+  }) as typeof fetch;
+  const { el, done } = await mount("embeddings", simple());
+  try {
+    await click(buttons(el, "Change embedder…")[0]!);
+    const go = () => el.querySelector<HTMLButtonElement>('form[aria-label="Start fresh"] button[type="submit"]')!;
+    assert.equal(go().textContent, "Start fresh…");
+    await click(go());
+    assert.deepEqual(posts, ["/api/admin/ai/memory/start-fresh"]);
+    assert.equal(go().textContent, "Starting fresh…");
+    assert.equal(go().disabled, true);
+    await click(go());
+    assert.equal(posts.length, 1, "the second press sends nothing");
+    await act(async () => { answer(new Response(JSON.stringify({ error: "refused" }), { status: 500 })); await new Promise((r) => setTimeout(r, 0)); });
+    assert.equal(go().textContent, "Start fresh…");
+    assert.equal(go().disabled, false);
+  } finally {
+    globalThis.fetch = realFetch;
+    await done();
+  }
+});
+
+// The 2026-12-09 redesign: one row per task, its switch on the row and its prompt in the row's own
+// "Edit prompt" fold (closed by default); no separate Prompts card.
+const taskRow = (el: Element, id: string) => el.querySelector(`[data-slot="${id}"]`)!;
+const typeInto = async (box: Element, text: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+};
+const click = async (b: Element) => { await act(async () => { (b as HTMLElement).click(); await new Promise((r) => setTimeout(r, 0)); }); };
+
+test("a task's switch and its prompt are both reached from the task's row; the fold is closed by default and opens", async () => {
+  const { el, done } = await mount("automod", simple());
+  assert.ok(el.querySelector('section[aria-label="Prompts"]') === null, "no Prompts card");
+  const row = taskRow(el, "automod.classify");
+  assert.ok(row.querySelector('[data-row-line] [role="switch"]'), "the switch on the task's line");
+  const fold = row.querySelector("details") as HTMLDetailsElement;
+  assert.ok(fold, "the task's fold");
+  assert.equal(fold.querySelector("summary")?.textContent, "Edit prompt");
+  assert.equal(fold.open, false, "closed by default");
+  const box = fold.querySelector("textarea")!;
+  assert.equal(box.getAttribute("aria-label"), "Automod policy");
+  assert.equal(box.value, "Be careful.", "the default prompt in the box");
+  assert.equal(el.querySelectorAll("textarea").length, 1, "the prompt box is in the fold and nowhere else");
+  await click(fold.querySelector("summary")!);
+  assert.equal(fold.open, true, "opens");
+  dom.window.localStorage.clear();
+  await done();
+});
+
+// The route and body are saveContent's, unchanged since the base commit (1d96991e): the same test,
+// run against the base commit's AiPanel (Prompts card), sent the same call.
+test("a saved prompt goes to the same route with the same body as before", async () => {
+  sent.length = 0;
+  const { el, done } = await mount("automod", simple());
+  const box = el.querySelector('textarea[aria-label="Automod policy"]')!;
+  await typeInto(box, "Hold threats for review.");
+  const save = [...box.closest("form")!.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+  assert.equal((save as HTMLButtonElement).disabled, false);
+  await click(save);
+  assert.deepEqual(sent, [{ url: "/api/admin/ai/content/prompt.automod.classify", method: "PUT", body: JSON.stringify({ body: "Hold threats for review." }), type: "application/json" }]);
+  await done();
+});
+
+test("the row's Edited mark shows only when the saved prompt differs from the default", async () => {
+  const p = (body: string | null) => simple({ prompts: [{ slot: "automod.classify", task: "automod.classify", label: "Automod policy", defaultPrompt: "Be careful.",
+    own: body === null ? null : { body, updatedBy: "@casey:site.test", updatedAt: "2026-12-01T00:00:00Z" }, group: "product", help: null }] });
+  for (const [body, shown] of [[null, false], ["Be careful.", false], ["Be strict.", true]] as const) {
+    const { el, done } = await mount("automod", p(body));
+    const row = taskRow(el, "automod.classify");
+    assert.equal(!!row.querySelector("[data-row-line] [data-prompt-edited]"), shown, `own=${body}`);
+    assert.equal(row.querySelector("[data-prompt-edited]")?.textContent ?? null, shown ? "Edited" : null);
+    if (body !== null) assert.equal(buttons(row, "Revert to default").length, 1, "Reset is in the fold, as before");
+    await done();
+  }
+});
+
+test("Advanced puts the per-service list, Detect and the token cap inside the task's fold; Simple has none of them", async () => {
+  const a = await mount("automod", advanced());
+  const row = taskRow(a.el, "automod.classify");
+  const fold = row.querySelector("details")!;
+  assert.ok(fold.querySelector('[aria-label="Per service"]'), "per service in the fold");
+  assert.ok(fold.querySelector('[aria-label="Max tokens for Automod check"]'), "token cap in the fold");
+  assert.ok(fold.querySelector('select[aria-label="Connection for automod.classify"]'), "the route picker in the fold");
+  for (const sel of ['[aria-label="Per service"]', '[aria-label="Max tokens for Automod check"]', 'select[aria-label="Connection for automod.classify"]']) {
+    assert.equal(row.querySelectorAll(sel).length, 1, `${sel}: once, only in the fold`);
+  }
+  // Detect shows once a connection is picked: pick one, and it sits in the fold.
+  const pick = fold.querySelector('select[aria-label="Connection for automod.classify"]') as HTMLSelectElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!.call(pick, "anthropic");
+    pick.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  });
+  assert.equal(buttons(fold, "Detect").length, 1, "Detect in the fold");
+  assert.equal(buttons(row, "Detect").length, 1, "and not on the row");
+  await a.done();
+  const s = await mount("automod", simple());
+  const srow = taskRow(s.el, "automod.classify");
+  assert.ok(srow.querySelector("details textarea"), "vacuity: Simple still has the prompt in the fold");
+  assert.ok(srow.querySelector('[aria-label="Per service"]') === null);
+  assert.ok(srow.querySelector('[aria-label^="Max tokens"]') === null);
+  assert.ok(srow.querySelector('select[aria-label^="Connection for"]') === null);
+  assert.equal(buttons(srow, "Detect").length, 0);
+  await s.done();
+});
+
+test("a task with a prompt: its fold says \"Prompt and advanced\" in Advanced (it holds the route controls too), \"Edit prompt\" in Simple", async () => {
+  const a = await mount("automod", advanced());
+  const fold = taskRow(a.el, "automod.classify").querySelector("details")!;
+  assert.ok(fold.querySelector('select[aria-label="Connection for automod.classify"]'), "vacuity: the route controls are in this fold");
+  assert.equal(fold.querySelector("summary")?.textContent, "Prompt and advanced");
+  await a.done();
+  const s = await mount("automod", simple());
+  assert.equal(taskRow(s.el, "automod.classify").querySelector("details summary")?.textContent, "Edit prompt");
+  await s.done();
+});
+
+test("Help desk is one card: its switch saves helpdesk.enabled as before, and its picture is the card's second row", async () => {
+  sent.length = 0;
+  const { el, done } = await mount("helpdesk", simple());
+  const card = el.querySelector('section[aria-label="Help desk"]')!;
+  assert.ok(el.querySelector('section[aria-label="Help desk picture"]') === null, "no second card");
+  const rows = [...card.querySelectorAll("[data-row-line]")].map((r) => r.querySelector("[data-row-label]")?.textContent);
+  assert.deepEqual(rows, ["Answer with the AI", "Picture"]);
+  assert.ok(card.querySelector("[data-helpdesk-picture] img"), "the picture in the card");
+  await click(card.querySelector('[role="switch"]')!);
+  assert.deepEqual(sent, [{ url: "/api/admin/instance/helpdesk.enabled", method: "PUT", body: JSON.stringify({ value: true }), type: "application/json" }]);
+  // The help desk task carries its prompt and the reference text in its one fold, each named.
+  const fold = taskRow(el, "helpdesk.answer").querySelector("details")!;
+  assert.deepEqual([...fold.querySelectorAll("textarea")].map((t) => t.getAttribute("aria-label")), ["Help desk answers", "Help desk reference"]);
+  await done();
 });
 
 test("Automod Test: slow means over half the time budget, and the note says that (task 103 review)", () => {

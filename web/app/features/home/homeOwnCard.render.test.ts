@@ -178,7 +178,7 @@ test("placement: the own card grown into the whole line (two columns) is placed 
 test("second fix round A: the own card's panel IS its cell — the slot, the panel and the card's body fill it, and the banner grows to take what is left; one fixed height per part (the bio and the read line one clamped line each, the status choices two by two)", () => {
   const html = renderToStaticMarkup(React.createElement(SearchParamsContext.Provider, { value: new URLSearchParams() as never }, React.createElement(HomeView, props(productLayout()))));
   assert.match(html, /<div data-home-left="card" class="min-w-0 flex-1 flex flex-col">/, "the slot fills the cell");
-  assert.match(html, /class="rounded-lg bg-surface-1 overflow-hidden flex-1 flex flex-col"/, "the panel fills the slot");
+  assert.match(html, /<div data-home-left="card" class="min-w-0 flex-1 flex flex-col"><div class="flex-1 flex flex-col">/, "the panel fills the slot");
   assert.match(html, /class="relative min-h-18 flex-1 bg-surface-3 overflow-hidden"/, "the banner takes what is left");
   assert.match(html, /class="grid grid-cols-2 gap-1 px-3"/, "the status choices two by two");
   const src = readFileSync(join(process.cwd(), "app/components/ProfileCardBody.tsx"), "utf8");

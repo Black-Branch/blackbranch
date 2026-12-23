@@ -411,7 +411,39 @@ test("subscription state in any delivery order", { skip }, async (t) => {
     const r = await paidInvoiceCard(invoice(subId, "subscription_cycle", 500, `in_${subId}_c2`));
     assert.equal(r?.spendId, `renewal:in_${subId}_c2`);
     assert.equal(r?.months, 3);
-    assert.equal(await paidInvoiceCard(invoice(subId, "subscription_update", 120)), null, "a proration is not a month");
+    assert.equal(await paidInvoiceCard(invoice(subId, "subscription_update", 0)), null, "an invoice that charged nothing is no card");
+  });
+
+  await t.test("a renewal after a move up counts months, not the move up's invoice", async () => {
+    const { who, subId } = await fresh();
+    const current = new Map([[subId, snapshot(subId, who, "active")]]);
+    const stripe = fakeStripe(current).stripe;
+    (stripe as unknown as { invoices: unknown }).invoices = {
+      list: async () => ({ object: "list", has_more: false, data: [
+        { billing_reason: "subscription_create", amount_paid: 500 }, { billing_reason: "subscription_update", amount_paid: 516 }, { billing_reason: "subscription_cycle", amount_paid: 1500 },
+      ] }),
+    };
+    const r = await createSubscriptionSync({ pool, stripe: () => stripe }).paidInvoiceCard(invoice(subId, "subscription_cycle", 1500, `in_${subId}_c2`));
+    assert.equal(r?.months, 2);
+  });
+
+  await t.test("a move up's prorated invoice is credited once, by its own invoice id, labelled with the new tier's price", async () => {
+    const { who, subId } = await fresh();
+    const current = new Map([[subId, snapshot(subId, who, "active")]]);
+    const make = () => {
+      const stripe = fakeStripe(current).stripe;
+      (stripe as unknown as { invoices: unknown }).invoices = {
+        list: async () => ({ object: "list", has_more: false, data: [{ billing_reason: "subscription_create" }, { billing_reason: "subscription_update" }] }),
+        listLineItems: async () => ({ object: "list", has_more: false, data: [
+          { amount: -250, pricing: { price_details: { price: PRICE } } }, { amount: 766, pricing: { price_details: { price: "price_test_gold" } } },
+        ] }),
+      };
+      return createSubscriptionSync({ pool, stripe: () => stripe });
+    };
+    const inv = invoice(subId, "subscription_update", 516, `in_${subId}_up`);
+    const card = await make().paidInvoiceCard(inv);
+    assert.deepEqual(card, { matrixId: who, spendId: `change:in_${subId}_up`, months: 1, amount: 516, currency: "usd", priceId: "price_test_gold" });
+    assert.deepEqual(await make().paidInvoiceCard(inv), card, "redelivered, or after a restart: the same spendId, so stream-api credits it once");
   });
 
   // ── Stripe's final retry (area-1 round 2, A1-08 / P07; k 2026-10-25) ──
@@ -479,6 +511,6 @@ test("subscription state in any delivery order", { skip }, async (t) => {
 // and Stripe at load, so this is a scan; the decision itself runs above.
 test("wiring: invoice.payment_failed re-syncs the invoice's subscription", () => {
   const src = readFileSync(new URL("./stripeWebhookApply.ts", import.meta.url), "utf8");
-  assert.match(src.trimEnd().slice(-120), /invalidateTier\(matrixId\);\s*\}$/, "vacuity anchor: the route was read to its end");
+  assert.match(src.trimEnd().slice(-120), /void notifyBadgesChanged\(\);\s*\}$/, "vacuity anchor: the route was read to its end");
   assert.match(src, /case "invoice\.payment_failed": \{\s*await handleInvoicePaymentFailed\(event\);[\s\S]{0,600}if \(subId\) await syncSubscription\(\{ id: subId \}, event\.created\);/);
 });

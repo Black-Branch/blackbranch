@@ -39,7 +39,7 @@ export function preparePicker(emotes: EmoteMap, personal: EmoteMap): void {
   if (last && last.emotes === emotes && last.personal === personal && last.key === key) return;
   last = { emotes, personal, key };
   const recent = getRecentEmotes(mergeForInput(emotes, personal));
-  const { sections } = buildPickerData({ emotes, personal, recent, tab: "all", search: "", channelLabel: null });
+  const sections = buildPickerData({ emotes, personal, recent, search: "", channelLabel: null });
   let n = 0;
   for (const sec of sections) {
     for (const [name, url] of sec.items) {

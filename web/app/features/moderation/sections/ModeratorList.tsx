@@ -10,7 +10,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/app/lib/http";
 import { LoadingState } from "@/app/components/Spinner";
 import { matrixServerName } from "@/app/lib/matrixConfig";
-import { card, h2, btn, input, timeAgo, shortName, resolveTarget } from "../shared";
+import { Card, Tile } from "@/app/components/chrome";
+import { btn, input, timeAgo, shortName, resolveTarget } from "../shared";
 
 type Holder = { matrixId: string; displayName: string | null; since: string | null };
 
@@ -68,8 +69,7 @@ function RoleList({ copy, note }: { copy: RoleCopy; note: (m: string) => void })
   }
 
   return (
-    <section className={card}>
-      <h2 className={h2}>{copy.title}</h2>
+    <Card title={copy.title}>
       <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void setRole(resolveTarget(name), true); }}>
         <input className={input} value={name} onChange={(e) => setName(e.target.value)}
           placeholder={`username or @user:${matrixServerName()}`} aria-label={copy.addLabel} />
@@ -81,47 +81,45 @@ function RoleList({ copy, note }: { copy: RoleCopy; note: (m: string) => void })
         <p className="text-sm text-muted">{copy.empty}</p>
       ) : (
         <ul className="space-y-1.5">
-          {holders.map((m) => (
-            <li key={m.matrixId} className="flex items-center gap-3 rounded-lg bg-surface-1 px-3 py-2 text-sm">
-              {/* The name on its line; the id under it, cut with an ellipsis where it does not fit
-                  (the whole id stays in the row's text); "since" after it (task 104 fix 1). */}
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-body" data-role-name="">{shortName(m.matrixId, m.displayName)}</div>
+          {holders.map((m) => {
+            const isArmed = armed === m.matrixId;
+            const who = shortName(m.matrixId, m.displayName);
+            // Removing a role acts at once, so it asks once, in place (Purge's pattern); leaving
+            // the confirm disarms it. ONE button whose face changes, so focus stays on it; the
+            // press that arms it cannot also confirm it: a double-click or a double tap lands on
+            // the same spot within moments (the time guard), and a held Enter keeps clicking for as
+            // long as it is held (key repeat is refused). The guide's touch size on a phone.
+            const remove = (
+              <button type="button" disabled={busy} data-role-remove="" data-armed={isArmed ? "" : undefined}
+                className={isArmed
+                  ? `${btn} min-h-11 shrink-0 !border-red-500/40 !bg-red-900/60 !text-red-100 sm:min-h-0`
+                  : "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-strong disabled:opacity-40 sm:h-6 sm:w-6"}
+                onBlur={() => { if (isArmed) setArmed(null); }}
+                onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
+                onClick={() => {
+                  if (!isArmed) { armedAt.current = performance.now(); setArmed(m.matrixId); return; }
+                  if (performance.now() - armedAt.current < CONFIRM_AFTER_MS) return;
+                  setArmed(null);
+                  void setRole(m.matrixId, false, m.displayName);
+                }}
+                aria-label={isArmed ? `Confirm remove? ${copy.remove}: ${who}` : `${copy.remove}: ${who}`}
+                title={isArmed ? undefined : copy.remove}>{isArmed ? "Confirm remove?" : "✕"}</button>
+            );
+            return (
+              <Tile as="li" key={m.matrixId} trailing={remove}>
+                {/* The name on its line; the id under it, cut with an ellipsis where it does not fit
+                    (the whole id stays in the row's text); "since" after it (task 104 fix 1). */}
+                <div className="truncate text-sm font-medium text-body" data-role-name="">{who}</div>
                 <div className="flex min-w-0 items-center gap-2 text-xs text-muted">
                   <span className="min-w-0 truncate" data-role-id="">{m.matrixId}</span>
                   {m.since && <span className="shrink-0">since {timeAgo(m.since)}</span>}
                 </div>
-              </div>
-              {/* Removing a role acts at once, so it asks once, in place (Purge's pattern); leaving
-                  the confirm disarms it. ONE button whose face changes, so focus stays on it; the
-                  press that arms it cannot also confirm it: a double-click or a double tap lands on
-                  the same spot within moments (the time guard), and a held Enter keeps clicking for as
-                  long as it is held (key repeat is refused). The guide's touch size on a phone. */}
-              {(() => {
-                const isArmed = armed === m.matrixId;
-                const who = shortName(m.matrixId, m.displayName);
-                return (
-                  <button type="button" disabled={busy} data-role-remove="" data-armed={isArmed ? "" : undefined}
-                    className={isArmed
-                      ? `${btn} min-h-11 shrink-0 !border-red-500/40 !bg-red-900/60 !text-red-100 sm:min-h-0`
-                      : "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-strong disabled:opacity-40 sm:h-6 sm:w-6"}
-                    onBlur={() => { if (isArmed) setArmed(null); }}
-                    onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
-                    onClick={() => {
-                      if (!isArmed) { armedAt.current = performance.now(); setArmed(m.matrixId); return; }
-                      if (performance.now() - armedAt.current < CONFIRM_AFTER_MS) return;
-                      setArmed(null);
-                      void setRole(m.matrixId, false, m.displayName);
-                    }}
-                    aria-label={isArmed ? `Confirm remove? ${copy.remove}: ${who}` : `${copy.remove}: ${who}`}
-                    title={isArmed ? undefined : copy.remove}>{isArmed ? "Confirm remove?" : "✕"}</button>
-                );
-              })()}
-            </li>
-          ))}
+              </Tile>
+            );
+          })}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 

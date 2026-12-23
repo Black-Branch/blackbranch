@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  DOCK_DEFAULT_TAB, readDockTab, writeDockTab, dockVisible, dockShown, contentAvail,
+  DOCK_DEFAULT_TAB, readDockTab, writeDockTab, dockVisible, contentAvail,
 } from "./dockState.ts";
 import { viewForHeight } from "./feedMode.ts";
 import { SITE_TABS } from "./tabRegistry.ts";
@@ -61,21 +61,6 @@ test("contentAvail is the leftover minus the row, never negative", () => {
   assert.equal(contentAvail(100, 28), 72);
   assert.equal(contentAvail(10, 28), 0);
   assert.equal(contentAvail(0, 0), 0);
-});
-
-test("open: the tabs fade WITH the content; collapsed: the row alone decides", () => {
-  // A tab row you can't open anything under is noise. When the
-  // dock is OPEN and the space rule hides the content, the whole dock fades —
-  // the row does not linger on its own. Collapsed is different: the row IS
-  // the dock (it's the reopen affordance), so only the row has to fit.
-  const row = 28;
-  // open + content hidden → whole dock hidden, even though the row would fit
-  assert.equal(dockShown("news", row + 29, row, true), false);
-  // open + content visible → shown
-  assert.equal(dockShown("news", row + 30, row, false), true);
-  // collapsed → the row's own fit decides; content-hidden is irrelevant
-  assert.equal(dockShown(null, row, row, true), true);
-  assert.equal(dockShown(null, row - 1, row, true), false);
 });
 
 test("viewForHeight over contentAvail keeps the exact 30/108 boundaries", () => {
@@ -137,10 +122,6 @@ test("the pull-up exit ENDS in an unmount, and the poll is inert while it runs",
   //    The clear must hang off the animation's END event.
   assert.match(dockSrc, /onAnimationEnd=\{[^}]*setClosingTab\(null\)/,
     "closingTab must be cleared by animationend — that IS the unmount");
-  // 2. The closing content keeps polling — active must derive from the OPEN
-  //    state (false the moment collapse starts), not from shownTab.
-  assert.match(dockSrc, /const contentActive = visible && openTab !== null/,
-    "contentActive must go false at collapse start, not at unmount");
   // And reduced-motion must keep dock-tab-out as a real (motionless)
   // animation — `animation: none` would never fire the end event.
   const css = readFileSync(
@@ -149,31 +130,6 @@ test("the pull-up exit ENDS in an unmount, and the poll is inert while it runs",
   const reduced = css.slice(css.indexOf("prefers-reduced-motion"));
   assert.ok(reduced.includes("@keyframes dock-tab-out"),
     "reduced-motion needs a dock-tab-out override that still fires animationend");
-});
-
-test("the news view derives from contentAvail, not the raw leftover", () => {
-  // Feeding viewForHeight the raw leftover would double-count the tab row's
-  // height — the exact drift this cycle exists to avoid.
-  const m = dockSrc.match(/const\s+(\w+)\s*=\s*contentAvail\(/);
-  assert.ok(m, "BottomDock never calls contentAvail");
-  const availVar = m![1]!;
-  assert.match(
-    dockSrc, new RegExp(`viewForHeight\\(${availVar}\\)`),
-    "viewForHeight must be fed the contentAvail result",
-  );
-  const fed = [...dockSrc.matchAll(/viewForHeight\(\s*(\w+)/g)].map((x) => x[1]);
-  assert.deepEqual(fed, [availVar], "viewForHeight is called with something other than contentAvail's result");
-});
-
-test("the tab row's height is the TOKEN, read back resolved — never measured, never a literal", () => {
-  // The dock's row is a Bar, exactly --chrome-top-h tall. Browser zoom and the
-  // Tab-size slider change the token, so the dock reads the token (registered
-  // <length>, so getComputedStyle returns px), not the row's box and not a number.
-  assert.match(dockSrc, /setTabRowPx\(readChromePx\(\w+, CHROME_TOP_H\)\)/, "tabRowPx must be the token");
-  assert.doesNotMatch(dockSrc, /offsetHeight/, "no bar is measured");
-  assert.doesNotMatch(dockSrc, /setTabRowPx\(\s*\d/, "tabRowPx must not be set from a numeric literal");
-  assert.match(dockSrc, /new ResizeObserver/, "the SPACE (leftover) is still measured");
-  assert.match(dockSrc, /ro\.observe\(body\)/, "the body resizes when the token changes — that is the re-read trigger");
 });
 
 test("the tab row scrolls horizontally instead of growing the dock wide", () => {

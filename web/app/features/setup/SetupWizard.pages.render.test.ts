@@ -180,12 +180,37 @@ test("the read-aloud switch is a switch, sent as the setting's own words", async
   m.unmount();
 });
 
-test("a setup page links its guide on blackbranch.app, opened in a new tab", () => {
+test("a setup page links its guide on blackbranch.app once, opened in a new tab", () => {
   const m = mount("module:stripe", stripeData());
-  const a = m.host.querySelector("a[data-docs]") as HTMLAnchorElement;
-  assert.ok(a, "the guide link is on the page");
+  const links = [...m.host.querySelectorAll("a[data-guide-docs]")] as HTMLAnchorElement[];
+  assert.equal(links.length, 1, "one guide link for the page, not one per step");
+  const a = links[0]!;
   assert.equal(a.getAttribute("href"), "https://blackbranch.app/docs/platforms/stripe/");
   assert.equal(a.getAttribute("target"), "_blank");
-  assert.match(a.textContent ?? "", /guide/);
+  assert.equal(a.textContent, "Card payments (Stripe) setup guide ↗");
+  m.unmount();
+});
+
+test("a setup page's steps show their title, need, the provider's links and the values to paste, and no how-to", async () => {
+  const { wizardListPage } = await import("../../lib/setup/setupPages.ts");
+  const twitch = wizardListPage("twitch", ADDRESSES)!;
+  const m = mount("core:twitch", { page: twitch, values: {}, isSet: {}, skipped: [] });
+  const text = m.host.textContent ?? "";
+  for (const s of twitch.steps) {
+    assert.ok([...m.host.querySelectorAll("h3")].some((h) => h.textContent === s.title), `the title "${s.title}"`);
+    for (const l of s.links) assert.ok(m.host.querySelector(`a[href="${l.url}"]`), `the link ${l.url}`);
+    for (const p of s.paste) assert.ok(text.includes(p.value), `the value to paste for ${p.label}`);
+  }
+  assert.match(text, /https:\/\/site\.test\//, "a paste value is this install's own address");
+  assert.ok(m.host.querySelector('button[aria-label^="Copy "]'), "a paste value has its Copy button");
+  // The steps' explanations are the wiki's now: none of them is on the page, and nothing folds.
+  const { SETUP_CORE } = await import("../../lib/instanceSchema.generated.mjs");
+  const raw = (SETUP_CORE as unknown as { id: string; steps: { explain: string }[] }[]).find((c) => c.id === "twitch")!;
+  assert.ok(raw.steps.length >= 2, "vacuity: the Twitch list has steps");
+  for (const s of raw.steps) assert.ok(!text.includes(s.explain.slice(0, 40)), `an explanation is still shown: ${s.explain.slice(0, 40)}`);
+  assert.equal(m.host.querySelectorAll(".chrome-fold-summary").length, 0, "no fold on a step");
+  assert.equal(m.host.querySelectorAll("a[data-guide-docs]").length, 1);
+  assert.equal(m.host.querySelector("a[data-guide-docs]")!.getAttribute("href"), "https://blackbranch.app/docs/platforms/twitch/");
+  assert.equal(m.host.querySelector("a[data-guide-docs]")!.textContent, "Twitch setup guide ↗");
   m.unmount();
 });

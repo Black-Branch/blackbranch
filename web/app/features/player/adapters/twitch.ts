@@ -25,6 +25,9 @@ type TwitchPlayerInstance = {
   removeEventListener(event: string, cb: () => void): void;
   getPlaybackStats(): { hlsLatencyBroadcaster?: number } | null;
   setChannel(channel: string): void;
+  /** A recorded video only (`video` given): the playhead, in seconds. */
+  getCurrentTime?(): number;
+  seek?(seconds: number): void;
   getVolume(): number;
   setVolume(v: number): void;
   getMuted(): boolean;
@@ -34,7 +37,7 @@ type TwitchPlayerInstance = {
 
 type TwitchApi = {
   Player: (new (containerId: string, options: Record<string, unknown>) => TwitchPlayerInstance) & {
-    ONLINE: string; OFFLINE: string; PLAYBACK_BLOCKED: string; READY: string; PLAYING: string;
+    ONLINE: string; OFFLINE: string; PLAYBACK_BLOCKED: string; READY: string; PLAYING: string; ENDED?: string;
   };
 };
 
@@ -44,12 +47,18 @@ export function createTwitchAdapter(deps: {
   channel: string;
   parent: string;
   muted: boolean;
+  /** A recorded video (a past stream) instead of the channel, from `time` seconds into it:
+   *  then the adapter reads and moves the playhead, and says when the video ends. */
+  video?: { id: string; time: number };
 }): PlayerAdapter {
   const listeners = new Set<(e: PlayerEvent) => void>();
   const emit = (e: PlayerEvent) => { for (const l of listeners) l(e); };
 
+  const t = Math.max(0, Math.floor(deps.video?.time ?? 0));
   const player = new deps.Twitch.Player(deps.containerId, {
-    channel: deps.channel,
+    ...(deps.video
+      ? { video: deps.video.id, time: `${Math.floor(t / 3600)}h${Math.floor((t % 3600) / 60)}m${t % 60}s` }
+      : { channel: deps.channel }),
     parent: [deps.parent],
     autoplay: true,
     muted: deps.muted,
@@ -67,6 +76,7 @@ export function createTwitchAdapter(deps: {
     [deps.Twitch.Player.ONLINE, () => emit({ kind: "online" })],
     [deps.Twitch.Player.OFFLINE, () => emit({ kind: "offline" })],
     [deps.Twitch.Player.PLAYBACK_BLOCKED, () => emit({ kind: "blocked" })],
+    ...(deps.video && deps.Twitch.Player.ENDED ? [[deps.Twitch.Player.ENDED, () => emit({ kind: "ended" })] as [string, () => void]] : []),
   ];
   for (const [evt, cb] of wired) safe(() => player.addEventListener(evt, cb), undefined);
 
@@ -88,8 +98,18 @@ export function createTwitchAdapter(deps: {
       }, null);
     },
 
-    goLive() { safe(() => player.setChannel(deps.channel), undefined); },
+    goLive() { if (!deps.video) safe(() => player.setChannel(deps.channel), undefined); },
     play() { safe(() => player.play(), undefined); },
+
+    ...(deps.video ? {
+      seek(seconds: number) { safe(() => player.seek?.(seconds), undefined); },
+      currentTime() {
+        return safe(() => {
+          const s = player.getCurrentTime?.();
+          return typeof s === "number" && Number.isFinite(s) ? s : null;
+        }, null);
+      },
+    } : {}),
 
     on(listener) {
       listeners.add(listener);

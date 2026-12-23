@@ -44,7 +44,7 @@ test("each counted part, from its classes (cardRows.ts ME_PARTS)", () => {
   assert.match(picker, /twoByTwo \? "grid grid-cols-2 gap-1 px-3"/);
   assert.match(picker, /rounded-full px-2\.5 py-1 text-xs transition-colors\$\{twoByTwo \? " min-w-0 whitespace-nowrap" : ""\}/);
   assert.match(picker, /\{twoByTwo \? <span className="min-w-0 truncate">\{o\.label\}<\/span> : o\.label\}/);
-  assert.match(picker, /className="mt-2 mx-3 w-\[calc\(100%-1\.5rem\)\] rounded-lg border border-control bg-canvas px-3 py-1\.5 text-xs/);
+  assert.match(picker, /className="mt-2 mx-3 w-\[calc\(100%-1\.5rem\)\] rounded-lg border border-edge-strong form-field px-3 py-1\.5 text-xs/);
   assert.match(rows, /export const FIELD_PHONE_LINE = 64 \/ 3;/);
   assert.match(read("app/globals.css"), /@media \(pointer: coarse\) and \(max-width: 1024px\) \{\s*:root \{ --field-text-min: 16px; \}/, "the phone's field floor the status field's line counts");
   assert.match(picker, /\{error && !twoByTwo && <p role="alert"/, "no error line of its own two by two");
@@ -68,7 +68,7 @@ test("the sign-in card's parts, from their classes (cardRows.ts SIGN_IN_PARTS)",
   assert.match(signIn, /<li className="line-clamp-2">End-to-end encrypted DMs and private channels<\/li>/);
   assert.match(signIn, /<span className="block truncate">Full cross-platform integration<\/span>\s*<span className="mt-1 flex flex-wrap items-center gap-2 text-strong">/);
   assert.match(signIn, /<li className="truncate">Fully customizable<\/li>/);
-  assert.match(signIn, /<p className="mt-auto text-xs text-muted">/);
+  assert.match(signIn, /<p className="text-xs text-muted">/);
   assert.match(signIn, /\}\s*$/, "end anchor");
 });
 

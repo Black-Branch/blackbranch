@@ -19,7 +19,7 @@ const page = read("app/(main)/page.tsx");
 test("the page reads the request, so Next renders it per request with no-store", () => {
   assert.match(page, /const sessionP = auth\(\);/);
   assert.match(page, /Promise\.all\(\[cookies\(\), headers\(\)\]\)/);
-  assert.match(page, /export default async function StreamPage\(\)/);
+  assert.match(page, /export default async function StreamPage\(\{ searchParams \}: PageProps\)/);
 });
 
 test("nothing makes / static or cached: no segment config, no cache directive, in the page or its layouts", () => {

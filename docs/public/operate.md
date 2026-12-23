@@ -23,11 +23,24 @@ Where things are: `/opt/blackbranch/.env` holds the install's values and **every
 
 ## The doctor
 
-`sudo blackbranch doctor` on the server and **Admin Panel → Doctor** in the site show the same checks with
+`sudo blackbranch doctor` on the server and **Admin Panel → System → Doctor** in the site show the same checks with
 the same verdicts: the box (memory, free disk, clock, security updates), the front door (the three
 addresses resolve and answer; the tunnel or the certificates), the database, the chat server and its
 sign-in service, the secrets, each module you switched on (its Test, run again), payments and
-platforms, backups and updates. Every check only reads. A red row has a one-line fix under it; amber
+platforms, deliveries, the last stream, backups and updates. Every check only reads.
+
+**Deliveries** shows the last 24 hours of everything the site sends out: chat copies to each platform,
+moderation, platform sign-ins renewing, Stream info and subtitles. Each line counts what was delivered,
+what the platform refused (the person was told: a revoked link, banned there, "already done") and what
+failed for no reason given. A line is red while its path is failing, gray when it was not used.
+
+**Last stream** shows the after-stream checks for the newest stream. They run by themselves every 15
+minutes while you are live and once after the stream ends: payments the ledger could not price,
+refunds held for a payment that has not arrived, payments taken back, new sign-ins that never
+finished, site chat lines that never reached a platform with no failure recorded, chat copies that
+failed for no reason given, and stretches a chat reader went without its connection. Each must be
+zero. A failing check sends one quiet alert per stream (its name and a count), and the row is red
+until the next stream; it is also red when a stream ended and was never checked. A red row has a one-line fix under it; amber
 means "look at this", gray means "not checked here".
 
 **The doctor shows; it does not send.** A failing check (a Stripe or PayPal webhook that is
@@ -59,7 +72,7 @@ the **backup passphrase** from your recovery sheet.
 
 **When:** every night at the quiet hour, and before every update. Every Sunday, half an hour after the
 backup, the server checks that the newest backup really restores. Both results are on the doctor.
-Kept: 7 daily and 4 weekly snapshots (Admin Panel → Site → Site, card Backups).
+Kept: 7 daily and 4 weekly snapshots (Admin Panel → System → Server settings, card Backups).
 
 **Where:** set on setup's last page, changed in the Admin Panel: this server
 (`/opt/blackbranch/backups/`), an S3-compatible bucket, or an SFTP server (put the key
@@ -138,7 +151,7 @@ index, `REINDEX INDEX stream.idx_chat_log_name_fold`, whose keys follow the data
 **When:** every night, 45 minutes after the quiet hour, the server reads the feed.
 - A **security release** applies itself then, **never while you are live**: it waits, checking every
   minute, until the stream ends (up to six hours; after that, the next night).
-- A **feature release** waits for you: **Admin Panel → Updates** shows it with an **Apply** button, or
+- A **feature release** waits for you: **Admin Panel → System → Updates** shows it with an **Apply** button, or
   run `sudo blackbranch update`.
 - `sudo blackbranch update --check` only looks; `--dry-run` also downloads and checks the release and
   changes nothing.
@@ -170,7 +183,7 @@ none yet; a server installed with the one-line form already follows `beta`.
 
 Mail is optional. Without a mail server (a new install) the sign-in service sends nothing: a forgotten
 password is reset on the server (below), and sign-up asks for no address. Set a mail server in **Admin
-Panel → Site → Site, card Mail** (or `MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_MODE`, `MAIL_SMTP_USERNAME`,
+Panel → System → Server settings, card Mail** (or `MAIL_SMTP_HOST`, `MAIL_SMTP_PORT`, `MAIL_SMTP_MODE`, `MAIL_SMTP_USERNAME`,
 `MAIL_SMTP_PASSWORD` and `MAIL_FROM` in `/opt/blackbranch/.env`, then `sudo blackbranch render`) and
 the sign-in page offers "Forgot password?", and a new account confirms its address by mail. Your mail
 provider gives you the server, port and user name; most use STARTTLS on port 587. Try it with
@@ -182,16 +195,18 @@ Without mail, or for an account with no address, a forgotten password is reset o
 the chat server's sign-in service:
 
 ```bash
-read -rs NEWPW && sudo docker compose --project-directory /opt/blackbranch exec mas mas-cli manage set-password <username> "$NEWPW"; unset NEWPW
+sudo blackbranch user reset-password <username>
 ```
 
-(`read -rs` keeps the password out of your shell history.) A `sudo blackbranch user reset-password`
-command comes in a later release.
+It asks for the new password twice and does not show it as you type. The password is read from
+standard input and handed to the sign-in service in a request body, so it is in no command line, no
+log and not in your shell history. The answer is one line: set, no such account, or why the sign-in
+service refused the password (too weak: choose a longer one).
 
 ## Sign in with Google, Discord, Twitch or your own server
 
 Optional. Each provider you switch on adds a "Continue with …" button to the sign-in page, beside the
-username and password. Switch them on in **Admin Panel → Site → Site, card Sign-in providers** (or the
+username and password. Switch them on in **Admin Panel → Site → Sign-in and accounts, card Sign-in providers** (or the
 `SIGNIN_*` lines in `/opt/blackbranch/.env`, then `sudo blackbranch render`):
 
 1. Make an app at the provider: Google Cloud console (APIs & Services → Credentials → OAuth client ID,
@@ -247,7 +262,7 @@ folder is yours: it is not in the backups, so keep your own copy of what you put
 ## Who can do what: viewers, moderators and the admin
 
 The first admin is the account made on setup's first page. Any admin can make another account an
-admin, or remove one, in **Admin Panel → Site → Moderators, card Admins**; the site always keeps at least one
+admin, or remove one, in **Admin Panel → Moderation → Moderators, card Admins**; the site always keeps at least one
 (removing the last admin is refused, and so is the last admin's "Delete my account"). On the server,
 `sudo blackbranch user admin <name> on|off` does the same, which is how you get an admin back when
 nobody can sign in as one. Every change is in the moderation log. A second admin is the simplest
@@ -288,7 +303,7 @@ rooms their role or support allows. It does this as the install's own community 
 yours.
 
 A name or setting changed somewhere else (in Element, say) follows the panel's setting
-**Keep changes made in Element** (Admin Panel → Site → Site, card Channels). Off (the default): the server puts it back the way the panel has it. On: the
+**Keep changes made in Element** (Admin Panel → Community → Channels and roles, card Channels). Off (the default): the server puts it back the way the panel has it. On: the
 change stays, and the server only reports it. While it is on, changes made in the panel to a channel that
 already exists are not applied either (they are listed as differences); new channels, who is in which
 channel and who is a moderator still are.
@@ -303,7 +318,7 @@ run is going waits for the next run, at most 10 minutes later.
 
 The Doctor shows how it went. **The community's rooms are as the Community page sets them** is green
 when the last run had nothing to put back, amber when it put something back, left a difference as it
-is, or could not look after a room (the row says which, and Admin Panel → Site → Community lists
+is, or could not look after a room (the row says which, and Admin Panel → Community → Channels and roles lists
 them under **Last applied**), and red when the last run failed: one change the chat server refused
 fails only its own room, and the other rooms are still kept. **The community's rooms were checked in
 the last 30 minutes** turns amber when runs stop. When a run fails after one that worked, the server
@@ -337,7 +352,7 @@ or an admin of the main space linked it into the main space, or into a category 
 there, at any depth, and invited the account.
 
 If a chat bridge you run yourself already serves some of the rooms, list its bot's account in
-Admin Panel → Site → Community, card Bridge accounts, before you switch this on. The server leaves
+Admin Panel → Community → Channels and roles, card Bridge accounts, before you switch this on. The server leaves
 a listed account's power alone and never removes it; a room that only says it is bridged, by an
 account that is not listed, gets no such exception: the Doctor turns amber, and the Community page
 names the room and the account.
@@ -353,7 +368,7 @@ names the room and the account.
 | How it reaches the site | the site's own checkout | the site's own button | Ko-fi's webhook | Patreon's webhook | Streamlabs' live feed |
 
 - **The Supporter subscription is sold through Stripe, PayPal, or both.** Stripe needs the price
-  (Admin Panel → Payments → Connections, card Stripe, **Supporter subscription price**, a `price_…` id);
+  (Admin Panel → Payments → Stripe, card Stripe, **Supporter subscription price**, a `price_…` id);
   PayPal needs a billing plan (card PayPal, **Subscription plans**, `{"supporter":"P-…"}`). The price and currency shown on the site are
   read from Stripe or PayPal. A PayPal plan must bill monthly at a fixed price and have a payment
   failure threshold set. Without either, no subscribe button is offered.
@@ -362,14 +377,16 @@ names the room and the account.
   US buyer paying in dollars.
 - **A signed-in tipper also gets points for the tip**, with either Stripe or PayPal; a refund or a
   lost dispute takes them back. Buying points needs an account; a tip does not.
-- **Ko-fi, Patreon and Streamlabs bring events in; they grant nothing on the site.** Each event
-  becomes an alert on stream, moves the support bar and is listed in Payment history. Ko-fi sends
-  each tip and each membership payment; Patreon sends a new pledge only (not renewals or
-  cancellations); Streamlabs sends tips. A Ko-fi or Patreon member is not a supporter on the site.
-- No subscription on the site? **Admin Panel → Payments → Connections, card Links, Outside subscribe link** sends the
-  Subscribe button to a page of your choice (your Patreon, say). It is only a link: nothing comes back
-  from it. **Donate link** does the same for the Donate button and `!dono` when no payment provider is
-  on.
+- **Ko-fi, Patreon and Streamlabs bring events in.** Each event becomes an alert on stream, moves
+  the support bar and is listed in Payment history. Ko-fi sends each tip and each membership
+  payment; Patreon sends a new pledge only (not renewals or cancellations); Streamlabs sends tips.
+  A Ko-fi member is not a supporter on the site. A Patreon, Twitch, Kick or YouTube subscriber who
+  links that account here gets the tier **Admin Panel → Payments → Tiers**, table **Counts as**,
+  names for their level; nothing is given until you choose one.
+- No subscription on the site? **Admin Panel → Payments → Ko-fi, Patreon, Streamlabs, card Links, Outside subscribe link** puts a
+  Subscribe link to a page of your choice (your Patreon, say) in the Support window. It is only a link:
+  nothing comes back from it. **Donate link** does the same for donations and `!dono` when no payment
+  provider is on.
 
 ## Moving to a bigger server
 
@@ -414,7 +431,7 @@ it. Everything comes back on its own.
 
 <!-- restart-settings: generated by install/restart-settings.mjs; edit the schema, then run it with --write -->
 
-These 30 settings are read once, when the service that uses them starts. Changing one does
+These 32 settings are read once, when the service that uses them starts. Changing one does
 nothing until that service restarts. The Admin Panel says "applies at restart" beside each of its own;
 this is the whole list in one place. `sudo blackbranch help` prints it too, and `sudo blackbranch status`
 names any that were changed in the Admin Panel after their service last started.
@@ -424,7 +441,9 @@ names any that were changed in the Admin Panel after their service last started.
 
 | Setting | Restart | What it is |
 |---|---|---|
+| `modules.captions` | `stream-api` | Live subtitles |
 | `modules.obs` | `stream-api` | OBS control |
+| `modules.peertube` | `stream-api` | PeerTube |
 | `modules.webhooks` | `stream-api` | Webhooks |
 | `obs.password` | `stream-api` | OBS WebSocket password |
 | `streamlabs.socketToken` | `stream-api` | Streamlabs socket token |
@@ -479,6 +498,8 @@ find them. It sends an alert when:
 - the weekly check that the newest backup restores fails;
 - an update fails and goes back to the release before it;
 - going back after a failed update does not finish, or an update stops before it finishes;
+- an update is refused before it changes anything, for lack of disk space or another reason: once for
+  each release and reason;
 - the morning check finds less than 15 % free disk;
 - the morning check finds a certificate that runs out within 14 days (direct mode only);
 - the morning check finds no good backup in the last 36 hours.
@@ -486,7 +507,7 @@ find them. It sends an alert when:
 Each alert says what happened and which command shows why. It never holds a password, a key or a
 program's own error text.
 
-**Choose where alerts go.** The alerts topic you set in **Admin Panel → Site → Site, card Alerts to
+**Choose where alerts go.** The alerts topic you set in **Admin Panel → System → Server settings, card Alerts to
 your phone** carries these alerts too: every problem to the urgent topic, the test alert and "working
 again" notes to the quiet one (one topic takes both). If the database is down when an alert goes out, the server uses the
 topic it read last. To send them somewhere else, set one or both of these in `/opt/blackbranch/.env`
@@ -507,4 +528,8 @@ blackbranch-backup` or `journalctl -u blackbranch-check`. If the server cannot r
 run your command, it says so in the log. A failed alert never stops a backup or an update.
 
 The site's own alerts (what the site itself notices while it runs) go to the same Admin Panel topic.
+Among them: one quiet alert when something the site sends out starts failing (chat copies to a
+platform: at least 5 failures and more failures than deliveries in half an hour; anything rarer: two
+failures in a row, or one where nothing tries again), and one when it works again. Nothing in between.
+The same for a platform's chat reader that has had no connection for 3 minutes while you are live.
 

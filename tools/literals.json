@@ -79,7 +79,8 @@
     "install/": "the installer and bundle: runs on every install's box",
     "config/": "the shared definitions every package generates its copies from",
     "docs/public/": "the public documentation",
-    "public-root/": "the files the public cut places at the root of the public repo (README, SECURITY, CONTRIBUTING, .github)"
+    "public-root/": "the files the public cut places at the root of the public repo (README, SECURITY, CONTRIBUTING, .github)",
+    "transcriber/": "the reference transcriber: a streamer downloads it from the public repo and runs it beside the stream"
   },
 
   "notScanned": {

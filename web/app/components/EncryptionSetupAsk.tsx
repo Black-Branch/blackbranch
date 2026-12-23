@@ -6,6 +6,7 @@ import { lsGet, lsSet } from "@/app/lib/safeLocalStorage";
 import { useClientValue } from "@/app/lib/useClientState";
 import { markNudgeAnswered, useNudgeSlotInline } from "@/app/lib/nudgeSlot";
 import { SETUP_ENCRYPTION } from "@/app/lib/encryptionWords";
+import { Notice } from "@/app/components/chrome";
 
 // The encryption ask (task 62). It appears where it is needed — at the top of an encrypted
 // conversation, when THIS device is not set up — never as a card over the page: the old one sat over
@@ -68,9 +69,8 @@ export function EncryptionSetupAsk({ compact = false }: {
   }
 
   return (
-    <div data-encryption-banner="" data-encryption-ask="full"
-      className="mx-2 mt-1 px-3 py-2.5 rounded-lg border bg-yellow-900/15"
-      style={{ borderColor: "rgb(251 191 36 / 0.25)" }}>
+    <div className="mx-2 mt-1">
+    <Notice tone="warn" data-encryption-banner="" data-encryption-ask="full">
       <div className="flex items-start gap-2.5">
         <span aria-hidden className="text-amber-300 text-base leading-none mt-0.5">🔒</span>
         <div className="min-w-0 flex-1">
@@ -90,6 +90,7 @@ export function EncryptionSetupAsk({ compact = false }: {
         </button>
         {button}
       </div>
+    </Notice>
     </div>
   );
 }

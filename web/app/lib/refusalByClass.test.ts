@@ -99,9 +99,13 @@ test("Kick's 2xx `is_sent: false` reads its words from the same fields", () => {
 
 test("wiring: every sender asks the class rule before the status, and the old sentence list is gone", () => {
   const chat = stripComments(readFileSync(new URL("./platformChat.ts", import.meta.url), "utf8"));
-  const twitchRefusal = chat.indexOf("const refusal = refusalByClass(res.status, parseJson(text));");
-  const twitchDown = chat.indexOf('const down = httpUnavailable("twitch", res.status);');
-  assert.ok(twitchRefusal > 0 && twitchDown > twitchRefusal, "Twitch: the class rule first, then the status");
+  // Twitch's answer is judged by sendDelivery.ts twitchAnswer (the server's send and the browser's alike).
+  const delivered = stripComments(readFileSync(new URL("./sendDelivery.ts", import.meta.url), "utf8"));
+  const twitchAt = delivered.indexOf("export function twitchAnswer(");
+  const twitchRefusal = delivered.indexOf("const refusal = refusalByClass(status, body);", twitchAt);
+  const twitchDown = delivered.indexOf('const down = httpUnavailable("twitch", status);', twitchAt);
+  assert.ok(twitchAt > 0 && twitchRefusal > twitchAt && twitchDown > twitchRefusal, "Twitch: the class rule first, then the status");
+  assert.match(chat, /const out = twitchAnswer\(res\.status, text\);/, "the server's Twitch send is judged by that rule");
   const kickRefusal = chat.indexOf("const refusal = refusalByClass(res.status, body);");
   const kickDown = chat.indexOf('const down = httpUnavailable("kick", res.status);');
   const kickForbidden = chat.indexOf("kickForbiddenOutcome(modes, standing)");

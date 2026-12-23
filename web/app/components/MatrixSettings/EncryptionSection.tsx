@@ -52,8 +52,10 @@ type Props = Pick<
   | "rotateRecoveryKey"
   | "finishSetup"
   | "copyKey"
+  | "resetStep"
   | "resetApprovalUrl"
-  | "dismissResetApproval"
+  | "beginStartFresh"
+  | "cancelStartFresh"
 >;
 
 function KeyDisplay({
@@ -130,6 +132,8 @@ export function EncryptionSection(p: Props) {
     );
   }
 
+  const noKeyToRestore = p.flowState === "restore" && p.fourSExists === false;
+
   return (
     <div className="px-3 py-2.5 border-b border-edge">
       <p className="text-3xs uppercase tracking-wide text-muted mb-2">Encryption</p>
@@ -201,38 +205,53 @@ export function EncryptionSection(p: Props) {
         )
       ) : (
         // ── Unverified branch ──────────────────────────────────────────────
-        p.resetApprovalUrl ? (
-          // MSC4312 consent: the server holds the reset until the user
-          // approves it on their account page. Nothing has changed yet —
-          // "Try again" re-runs the reset, which succeeds once approved.
+        p.resetStep ? (
+          // MSC4312 consent. "approve": nothing has been touched yet, so
+          // Cancel is true. "refused": the reset ran and the server refused
+          // it — the library had already deleted the old backup and 4S — so
+          // there is no Cancel, only the retry once approved.
           <div className="space-y-2">
-            <p className="text-xs text-yellow-300 font-medium">One more step</p>
+            <p className="text-xs text-yellow-300 font-medium">
+              {p.resetStep === "refused" ? "Reset not finished" : "Approve the reset"}
+            </p>
+            {p.resetStep === "refused" && (
+              <p className="text-3xs text-yellow-400/80 leading-relaxed" data-reset-refused="">
+                Your old recovery key and backup are removed.
+              </p>
+            )}
             <p className="text-3xs text-secondary leading-relaxed">
-              Approve the reset on your account page, then try again.
+              {p.resetStep === "refused"
+                ? "Approve the reset on your account page, then try again."
+                : "Approve the reset on your account page, then continue."}
             </p>
             <div className="flex gap-1.5">
-              <a
-                href={p.resetApprovalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex-1 text-center text-xs py-1.5 rounded-lg bg-yellow-400/20 hover:bg-yellow-400/30 border border-yellow-400/30 text-yellow-200 transition-colors"
-              >
-                Open account page
-              </a>
+              {p.resetApprovalUrl && (
+                <a
+                  href={p.resetApprovalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 text-center text-xs py-1.5 rounded-lg bg-yellow-400/20 hover:bg-yellow-400/30 border border-yellow-400/30 text-yellow-200 transition-colors"
+                >
+                  Open account page
+                </a>
+              )}
               <button
-                onClick={() => { p.dismissResetApproval(); p.generateAndSetupEncryption(true); }}
+                onClick={() => p.generateAndSetupEncryption(true)}
                 disabled={p.setupStep === "generating"}
                 className="flex-1 text-xs py-1.5 rounded-lg bg-red-900/30 hover:bg-red-900/50 border border-red-500/20 text-red-300 transition-colors disabled:opacity-40"
               >
-                {p.setupStep === "generating" ? "Resetting…" : "I've approved — try again"}
+                {p.setupStep === "generating" ? "Resetting…" : p.resetStep === "refused" ? "Try again" : "Continue"}
               </button>
             </div>
-            <button
-              onClick={() => p.dismissResetApproval()}
-              className="w-full text-3xs text-muted hover:text-secondary transition-colors"
-            >
-              Cancel
-            </button>
+            {p.resetStep === "approve" && (
+              <button
+                onClick={() => p.cancelStartFresh()}
+                disabled={p.setupStep === "generating"}
+                className="w-full text-3xs text-muted hover:text-secondary transition-colors disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            )}
           </div>
         ) : p.setupStep === "show_key" ? (
           <KeyDisplay
@@ -273,12 +292,13 @@ export function EncryptionSection(p: Props) {
                 <>
                   <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
                   <div className="flex gap-1.5">
+                    {/* Opens the approval step; no crypto call until Continue. */}
                     <button
-                      onClick={() => { p.setSetupError(null); p.generateAndSetupEncryption(true); }}
+                      onClick={() => { void p.beginStartFresh(); }}
                       disabled={p.setupStep === "generating"}
                       className="flex-1 text-xs py-1.5 rounded-lg bg-red-900/30 hover:bg-red-900/50 border border-red-500/20 text-red-300 transition-colors disabled:opacity-40"
                     >
-                      {p.setupStep === "generating" ? "Resetting…" : "Start fresh"}
+                      Start fresh
                     </button>
                     <button
                       onClick={() => { p.setShowSetupFlow(false); p.setSetupError(null); }}
@@ -294,22 +314,24 @@ export function EncryptionSection(p: Props) {
                 <p className="text-3xs text-yellow-400/80">{p.setupError}</p>
                 <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
                 <div className="flex gap-1.5">
+                  {p.fourSExists !== false && (
+                    <button
+                      onClick={() => {
+                        p.setShowSetupFlow(false);
+                        p.setSetupError(null);
+                        p.setShowRecoveryKey(true);
+                      }}
+                      className="flex-1 text-xs py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-edge text-body transition-colors"
+                    >
+                      Enter recovery key
+                    </button>
+                  )}
                   <button
-                    onClick={() => {
-                      p.setShowSetupFlow(false);
-                      p.setSetupError(null);
-                      p.setShowRecoveryKey(true);
-                    }}
-                    className="flex-1 text-xs py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-edge text-body transition-colors"
-                  >
-                    Enter recovery key
-                  </button>
-                  <button
-                    onClick={() => { p.setSetupError(null); p.generateAndSetupEncryption(true); }}
+                    onClick={() => { void p.beginStartFresh(); }}
                     disabled={p.setupStep === "generating"}
                     className="flex-1 text-xs py-1.5 rounded-lg bg-red-900/30 hover:bg-red-900/50 border border-red-500/20 text-red-300 transition-colors disabled:opacity-40"
                   >
-                    {p.setupStep === "generating" ? "Resetting…" : "Start fresh"}
+                    Start fresh
                   </button>
                 </div>
                 <button
@@ -333,11 +355,14 @@ export function EncryptionSection(p: Props) {
             <p className="text-3xs text-secondary leading-relaxed">{RESET_COST}</p>
             {p.setupError && <p className="text-3xs text-yellow-400/80">{p.setupError}</p>}
             <button
-              onClick={() => { p.setSetupError(null); p.generateAndSetupEncryption(true); }}
+              // Approval first, as every other Start fresh: "orphaned" can be read from a device that has
+              // not fetched the account's identity yet, and the reset deletes the backup before the
+              // server's refusal.
+              onClick={() => { p.setSetupError(null); void p.beginStartFresh(); }}
               disabled={p.setupStep === "generating"}
               className="w-full text-xs py-1.5 rounded-lg bg-red-900/30 hover:bg-red-900/50 border border-red-500/20 text-red-300 transition-colors disabled:opacity-40"
             >
-              {p.setupStep === "generating" ? "Resetting…" : "Start fresh"}
+              Start fresh
             </button>
           </div>
         ) : (
@@ -374,7 +399,21 @@ export function EncryptionSection(p: Props) {
 
                 {!p.showRecoveryKey ? (
                   <div className="space-y-1.5">
-                    {p.flowState !== "setup" && (
+                    {noKeyToRestore && (
+                      // An identity on the server but no secret storage: no
+                      // recovery key can open anything (what an unfinished
+                      // Start fresh leaves behind). Lead to finishing the reset.
+                      <>
+                        <span className="inline-flex" data-no-recovery-key=""><StateLabel tone="warn">No recovery key</StateLabel></span>
+                        <button
+                          onClick={() => { p.setRestoreError(null); p.setShowSetupFlow(true); }}
+                          className="w-full text-xs px-2.5 py-1.5 rounded-lg bg-red-900/30 hover:bg-red-900/50 border border-red-500/20 text-red-300 transition-colors"
+                        >
+                          Start fresh →
+                        </button>
+                      </>
+                    )}
+                    {p.flowState !== "setup" && !noKeyToRestore && (
                       <>
                         <button
                           onClick={() => p.setShowRecoveryKey(true)}

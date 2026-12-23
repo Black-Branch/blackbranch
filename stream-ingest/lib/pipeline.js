@@ -86,7 +86,8 @@ function isBotUser(msg) {
 /**
  * @param {object} msg normalized message:
  *   { platform, userId, username, message, isMod, isVip, isMember, tier,
- *     isBot?, emotes?:{name:url}, replyToUsername?, replyToText? }
+ *     isBot?, emotes?:{name:url}, gifs?:{placeholder:{id,url}}, replyToUsername?, replyToText?,
+ *     caughtUp?: true, at?: ISO time — a line read back after a reader's gap (stored, nothing reacts) }
  * @param {object} [opts]
  * @param {(text:string)=>Promise<void>} [opts.reply] platform reply fn for commands
  */
@@ -149,12 +150,14 @@ async function deliver({ msg, raw, clean, words, isBot, isCommand, opts }) {
       tier: msg.tier || '',
       cleanWordCount: words,
       emotes: msg.emotes && Object.keys(msg.emotes).length ? msg.emotes : undefined,
+      gifs: msg.gifs && Object.keys(msg.gifs).length ? msg.gifs : undefined,
       replyToUsername: msg.replyToUsername || undefined,
       replyToText: msg.replyToText || undefined,
       platformMsgId: msg.platformMsgId || undefined,
       usernameColor: msg.usernameColor || undefined,
       avatarUrl: msg.avatarUrl || undefined,
       login: msg.login || undefined,
+      ...(msg.caughtUp ? { caughtUp: true, at: msg.at } : {}),
     });
   } catch (err) {
     // The platform and user id come from the platform: they ride as an argument, never in the
@@ -170,6 +173,9 @@ async function deliver({ msg, raw, clean, words, isBot, isCommand, opts }) {
     return;
   }
   chatDeliveryAlarm.ok();
+  // A line read back after a reader's gap is a record only: no command, no AutoMod check, no
+  // scoring, no memory — nothing reacts to what was said minutes ago.
+  if (msg.caughtUp) return;
 
   // Commands: reply, never score. NEVER dispatch a command from a bot/self message —
   // The bot's own LLM output can begin with '!' and must never execute a command against

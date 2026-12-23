@@ -15,7 +15,7 @@ export type SubscriptionRecordView = {
 type Fmt = (d: Date) => string;
 const defaultFmt: Fmt = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-const SERVICE: Record<string, string> = { stripe: "Card", paypal: "PayPal", patreon: "Patreon", kofi: "Ko-fi", twitch: "Twitch", kick: "Kick" };
+const SERVICE: Record<string, string> = { stripe: "Card", paypal: "PayPal", patreon: "Patreon", kofi: "Ko-fi", twitch: "Twitch", kick: "Kick", youtube: "YouTube" };
 /** How "Supporter through …" names a service. */
 const THROUGH: Record<string, string> = { stripe: "a card subscription", paypal: "PayPal" };
 
@@ -41,6 +41,8 @@ export function recordLine(r: SubscriptionRecordView, now: Date = new Date(), fm
   if (r.status === "pending") return { service, text: paypal ? "Waiting for PayPal to confirm the first payment" : "Waiting for the first payment", ending: false };
   if (r.status === "paused") return { service, text: paypal ? "Paused by PayPal" : "Paused", ending: true };
   if (r.status === "past_due") return { service, text: paypal ? "PayPal is retrying a payment" : "Payment due", ending: true };
+  // Kick and YouTube never say whether a subscription renews: until when it counts is all there is to say.
+  if (r.provider === "kick" || r.provider === "youtube") return { service, text: on ? `Active · until ${on}` : "Active", ending: false };
   if (!r.renews) return { service, text: on ? `Ends ${on}` : "Renewal is off", ending: true };
   return { service, text: on ? `Active · renews ${on}` : "Active", ending: false };
 }

@@ -15,7 +15,8 @@
      --chrome-top-h  the top-bar height, and --chrome-bottom-h the bottom-bar
                      one — both defined globally in globals.css :root; the
                      literal in .chrome-sections is a fallback
-     --tab-size      the viewer's Tab-size setting (settingsRegistry "tabSize") */
+     --tab-size      the viewer's Tab-size setting (settingsRegistry "tabSize")
+     --chrome-segmented-h  a Segmented segment's height (a form's pick on a phone: 44px); auto = its text's */
 @layer components {
   /* ── shared tab ─────────────────────────────────────────────────────── */
   .chrome-tab {
@@ -290,7 +291,7 @@
     background: var(--color-surface-1);
     border: 1px solid var(--color-edge);
   }
-  .chrome-segmented .chrome-tab { justify-content: center; padding: .3rem .75rem; border-radius: .375rem; }
+  .chrome-segmented .chrome-tab { justify-content: center; padding: .3rem .75rem; border-radius: .375rem; height: var(--chrome-segmented-h, auto); }
   .chrome-segmented .chrome-thumb {
     position: absolute;
     z-index: 1;
@@ -338,8 +339,10 @@
   /* Select and hover MOVE: the fill fades between items on a
      select (the one leaving and the one arriving cross-fade), and an inactive
      item shows the shared hover fill. Both are background-color only — the
-     tab's colour still transitions nothing, see the no-pulse rule below. */
-  .chrome-iconrail-item { display: flex; align-items: center; border-radius: .4375rem; flex: none; transition: background-color var(--anim-fast) var(--anim-ease); }
+     tab's colour still transitions nothing, see the no-pulse rule below. The
+     fade and the item's press are the site's one press (`.press`, globals.css,
+     on the item, so pressing its tab or its caret dips the whole pill). */
+  .chrome-iconrail-item { display: flex; align-items: center; border-radius: .4375rem; flex: none; }
   .chrome-iconrail-item:not([data-active]):hover { background: var(--color-surface-2); }
   .chrome-iconrail-item[data-active] { background: var(--color-surface-3); flex: 0 1 auto; min-width: 0; }
   /* The shared .chrome-tab rule (above) puts an unconditional `transition:
@@ -358,11 +361,10 @@
   .chrome-iconrail .chrome-tab[data-tone="live"]      { color: #ef4444; }
   .chrome-iconrail .chrome-tab[aria-selected="true"] { min-width: 0; }
   .chrome-iconrail .chrome-tab[aria-selected="true"] .chrome-tab-label { color: var(--color-strong); }
-  /* The icon lifts on hover and dips on press — a transform on the icon
-     alone, so the tab's box (and the band beside it) never reflows. */
+  /* The icon lifts on hover — a transform on the icon alone, so the tab's box
+     (and the band beside it) never reflows. The press is the item's (above). */
   .chrome-iconrail-icon { display: inline-grid; place-items: center; width: 1rem; height: 1rem; line-height: 1; flex: none; transition: transform var(--anim-fast) var(--anim-ease); }
   .chrome-iconrail .chrome-tab:hover .chrome-iconrail-icon { transform: scale(1.12); }
-  .chrome-iconrail .chrome-tab:active .chrome-iconrail-icon { transform: scale(.9); }
   /* The one part of the rail that may lose characters. It is a flex item, so it
      is blockified and `text-overflow` applies; `overflow: hidden` also makes its
      automatic minimum size 0, which is what lets it shrink at all. The 10rem cap
@@ -378,15 +380,15 @@
      keeping the drop-down arrow. The rail's host — the
      StreamEmbedBar wrapper, `@container flex-1` — is the size container, so
      these tiers measure the room the bar actually has, not the rail's own
-     width (a container query cannot match its own container). The detail is
-     the least important thing and goes first; the word goes next, VISUALLY
-     only — it is the active tab's accessible name (IconRail labels only the
-     inactive tabs), so it is clipped away rather than display:none'd. The
-     caret is never touched: a mode with options keeps its arrow at any width. */
-  @container (max-width: 300px) {
-    .chrome-iconrail-detail { display: none; }
-  }
+     width (a container query cannot match its own container). The detail
+     (the source: "Replay · PeerTube") stays on a phone as on the desktop and
+     ellipsises when tight; at the icons-only tier it goes with the word, the
+     word VISUALLY only — it is the active tab's accessible name (IconRail
+     labels only the inactive tabs), so it is clipped away rather than
+     display:none'd. The caret is never touched: a mode with options keeps its
+     arrow at any width. */
   @container (max-width: 200px) {
+    .chrome-iconrail-detail { display: none; }
     .chrome-iconrail .chrome-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
 
@@ -474,7 +476,9 @@
     .chrome-rail-layout[data-compact="picker"] .chrome-rail-icon { display: none; }
     .chrome-rail-layout[data-compact="picker"] .chrome-rail-group { font-size: var(--text-2xs, .6875rem); padding: .6rem .75rem .2rem; margin: 0; border-top: 0; }
     .chrome-rail-layout[data-compact="picker"] .chrome-rail-group[data-first] { display: flex; padding-top: .2rem; }
-    .chrome-rail-layout[data-compact="picker"] [data-repeats-place] { display: none; }
+    /* A Card carrying the mark hides its title line (the title repeats the place), not itself. */
+    .chrome-rail-layout[data-compact="picker"] [data-repeats-place]:not(.chrome-card),
+    .chrome-rail-layout[data-compact="picker"] .chrome-card[data-repeats-place] > .chrome-card-head { display: none; }
   }
 
   /* ── Bar: a panel's top or bottom strip, exactly one token tall ─────── */
@@ -665,8 +669,9 @@
      started. Its geometry is the mode rail item's (1.625rem tall, .4375rem
      radius), its hover fill the rail's hover fill, its on-state
      (`data-active`, set by BarButton's `active`) the rail's selected fill, and
-     its press the same dip — one universal button style, so a phone sees the
-     same buttons as the player top bar. */
+     its press the site's one press (`.press`, globals.css, which also carries
+     its colour and fill transitions) — one universal button style, so a phone
+     sees the same buttons as the player top bar. */
   .chrome-bar-btn {
     display: inline-flex;
     align-items: center;
@@ -676,11 +681,9 @@
     padding: 0 .3rem;
     border-radius: .4375rem;
     color: var(--color-muted);
-    transition: color var(--anim-fast) var(--anim-ease), background-color var(--anim-fast) var(--anim-ease), transform var(--anim-fast) var(--anim-ease);
   }
   .chrome-bar-btn:hover { color: var(--color-strong); background: var(--color-surface-2); }
   .chrome-bar-btn[data-active] { color: var(--color-strong); background: var(--color-surface-3); }
-  .chrome-bar-btn:active { transform: scale(.92); }
   .chrome-bar-btn:focus-visible { outline: 2px solid var(--color-edge-bright); outline-offset: -2px; }
   /* Touch size: the BUTTON is 40px wide and the bar's full height (Discord's
      thumb-sized header icons); the look stays the 26px pill — the fill moves
@@ -1093,12 +1096,12 @@
 
   @media (prefers-reduced-motion: reduce) {
     .chrome-tab, .chrome-cap, .chrome-thumb, .chrome-shade, .chrome-bar, .chrome-pane-expand,
-    .chrome-iconrail-item, .chrome-iconrail-icon, .chrome-iconrail-caret, .chrome-bar-btn, .chrome-bar-btn--touch::before,
+    .chrome-iconrail-icon, .chrome-iconrail-caret, .chrome-bar-btn--touch::before,
     .chrome-window-panel { transition: none; }
     .chrome-window-layer::before { transition: none; }
-    /* The lift/dip rules are (0,4,0); a bare .chrome-iconrail-icon reset
-       would lose to them on specificity and the icon would still jump. */
-    .chrome-iconrail .chrome-tab:hover .chrome-iconrail-icon, .chrome-iconrail .chrome-tab:active .chrome-iconrail-icon, .chrome-bar-btn:active { transform: none; }
+    /* The lift rule is (0,3,0); a bare .chrome-iconrail-icon reset would lose
+       to it on specificity and the icon would still jump. */
+    .chrome-iconrail .chrome-tab:hover .chrome-iconrail-icon { transform: none; }
     .chrome-boot-mark { animation: none; transition: none; }
   }
 
@@ -1163,13 +1166,92 @@
   .chrome-fold-inner { overflow: hidden; }
   .chrome-fold-region[data-fold-open][data-settled] > .chrome-fold-inner { overflow: visible; }
   .chrome-fold > .chrome-fold-region > .chrome-fold-inner > .chrome-fold-body { padding-top: .375rem; }
-  .chrome-fold[data-framed] { border: 1px solid var(--color-edge); border-radius: .375rem; padding: .25rem .5rem; }
-  .chrome-fold[data-framed] > .chrome-fold-region[data-fold-open] > .chrome-fold-inner > .chrome-fold-body { padding-bottom: .25rem; }
+  /* A framed Fold is the outlined Inset's box: see "Card, Tile, Inset, Notice" below. */
   /* Never a layout transition while the phone keyboard moves the page. */
   html.kb-open .chrome-fold-region { transition: none; }
   @media (prefers-reduced-motion: reduce) {
     .chrome-fold-region, .chrome-fold-caret, .chrome-fold-summary { transition: none; }
   }
+
+  /* ── Card, Tile, Inset, Notice (Card.tsx, Tile.tsx, Inset.tsx, Notice.tsx) ──
+     The boxes of the site, one rule each. Corners step down as boxes nest: a Card 12 px, a Tile
+     and a Notice 8 px, an Inset 6 px. They are fixed: the Rounded corners setting acts on the
+     video and chat panels only. Fills and edges are the surface and edge tokens only, which every
+     ink scope re-points (the page, a bar, glass, a picked Card colour), so a box is right on a
+     light page, inside a glass window and on a coloured card; an opaque fill with an alpha
+     (bg-panel/60) is in no scope and is not used. The Card colour (html.card-custom .bb-card,
+     globals.css) is unlayered and wins over the card's fill here.
+     Clickable Card and Tile carry .press (globals.css: the one press, its transition list and its
+     reduced-motion rule) and set the wide dip; nothing here sets a transition on them. Focus is
+     the site's :focus-visible outline. */
+  .chrome-card {
+    display: block; box-sizing: border-box;
+    border: 1px solid var(--color-edge); border-radius: .75rem;
+    background-color: var(--color-surface-1); padding: 1rem;
+  }
+  .chrome-card[data-size="compact"] { padding: .75rem; }
+  .chrome-card[data-size="flush"] { padding: 0; }
+  /* fill: the card is its container's height, a flex column whose children share it, clipped to
+     its corners (a Home card in its cell; a replay box in a column sized by its own content). Its
+     own overflow: hidden is also what lets it shrink below its content (a flex item's automatic
+     minimum is 0 once its overflow is not visible; rule 3 keeps min-height out of this file). */
+  .chrome-card[data-fill] { display: flex; flex-direction: column; flex: 1 1 auto; overflow: hidden; }
+  .chrome-card[data-tone="attention"] { border-color: color-mix(in oklab, var(--color-amber-400) 60%, transparent); }
+  /* The title line wraps. Its items are the name (the title and its state, which wrap together)
+     and the action; an action that does not fit beside the name drops to its own line, at the
+     start (a lone item on a space-between line sits at the start). A closed details card's title
+     line is its whole height: no margin under it. */
+  .chrome-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
+  .chrome-card-head:not(:last-child) { margin-bottom: .75rem; }
+  .chrome-card[data-size="compact"] > .chrome-card-head:not(:last-child) { margin-bottom: .5rem; }
+  details.chrome-card:not([open]) > summary.chrome-card-head:not(:last-child) { margin-bottom: 0; }
+  summary.chrome-card-head { display: list-item; cursor: pointer; user-select: none; }
+  .chrome-card-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+  .chrome-card-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .chrome-card-title {
+    min-width: 0; margin: 0; overflow-wrap: anywhere;
+    font-size: var(--text-sm, .875rem); line-height: var(--text-sm--line-height, 1.4286); font-weight: 600; color: var(--color-body);
+  }
+  /* The action's items are centred on one line, and an empty text strut at its start gives that
+     line its baseline: the head sets it on the title's, so a switch, a label, a bordered button and
+     plain text all sit on the title's line (a switch has no text, so with baseline alignment its
+     bottom edge sat on the title's baseline, 5px high). */
+  .chrome-card-action {
+    flex: none; max-width: 100%; display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+    font-size: var(--text-xs, .75rem); line-height: var(--text-xs--line-height, 1.3333); color: var(--color-secondary);
+  }
+  .chrome-card-action::before { content: "\200b"; margin-inline-end: -.5rem; }
+
+  /* A row wraps: its content keeps at least 8rem beside the trailing part, and where the row is
+     too narrow for both the trailing part goes under the content, at the start. */
+  .chrome-tile {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; box-sizing: border-box;
+    border-radius: .5rem; background-color: var(--color-surface-1); padding: .5rem .75rem;
+  }
+  .chrome-tile[data-size="compact"] { gap: .5rem; padding: .125rem 0 .125rem .5rem; }
+  .chrome-tile-main { flex: 1 1 8rem; min-width: 0; }
+  .chrome-tile-trailing { flex: none; display: flex; align-items: center; gap: .25rem; }
+
+  :is(a, button).chrome-card, :is(a, button).chrome-tile {
+    width: 100%; text-align: start; font: inherit; color: inherit; text-decoration: none; cursor: pointer;
+    --press-scale: var(--press-scale-wide);
+  }
+  .chrome-card[data-click]:hover { border-color: var(--color-edge-bright); }
+  .chrome-tile[data-click]:hover { background-color: var(--color-surface-2); }
+
+  .chrome-inset, .chrome-fold[data-framed] { border: 1px solid var(--color-edge); border-radius: .375rem; padding: .5rem; }
+  .chrome-inset { display: block; box-sizing: border-box; min-width: 0; margin: 0; }
+  .chrome-inset[data-fill] { border-width: 0; background-color: var(--color-surface-2); }
+  ul.chrome-inset { list-style: none; }
+
+  .chrome-notice {
+    --tone: var(--color-amber-500);
+    box-sizing: border-box; border: 1px solid color-mix(in oklab, var(--tone) 30%, transparent); border-radius: .5rem;
+    background-color: color-mix(in oklab, var(--tone) 5%, transparent); padding: .5rem .75rem;
+  }
+  .chrome-notice[data-tone="plain"] { border-color: var(--color-edge); background-color: var(--color-surface-1); }
+  .chrome-notice[data-tone="bad"] { --tone: var(--color-red-500); }
+  .chrome-notice[data-tone="good"] { --tone: var(--color-emerald-500); }
 
   /* The community panel's arrival. The regions are at their resting
      appearance already — this only slides them the last few pixels, staggered,

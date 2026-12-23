@@ -104,10 +104,6 @@ export function SettingRow({ layout, name, labelFor, control, state, children, t
   );
 }
 
-/** A card's title. */
-export function CardTitle({ title, className = "text-sm font-semibold text-body" }: { title: string; className?: string }) {
-  return <h2 className={className}>{title}</h2>;
-}
 
 /** A card's one Save (rule 3): always there, disabled until a change, saying how many are unsaved.
  *  It submits the card's form, so Enter in any of its boxes saves the same way. */
@@ -120,10 +116,11 @@ export function CardSave({ changes, busy, what }: { changes: number; busy: boole
   );
 }
 
-/** A small state label with a word (rule 5): never colour alone. */
-export function StateLabel({ tone = "plain", children }: { tone?: "plain" | "good" | "warn" | "bad"; children: ReactNode }) {
+/** A small state label with a word (rule 5): never colour alone. `title`, when given, is also its
+ *  accessible description (what the label stands for, in the words of whatever set it). */
+export function StateLabel({ tone = "plain", title, children }: { tone?: "plain" | "good" | "warn" | "bad"; title?: string; children: ReactNode }) {
   const color = tone === "good" ? "text-emerald-400 border-emerald-500/40" : tone === "warn" ? "text-amber-300 border-amber-500/40" : tone === "bad" ? "text-red-300 border-red-500/40" : "text-secondary border-edge";
-  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 text-2xs font-medium leading-5 ${color}`} data-state-label="">{children}</span>;
+  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 text-2xs font-medium leading-5 ${color}`} data-state-label="" title={title} aria-description={title}>{children}</span>;
 }
 
 /** Locked settings (rule 4): each one's name, its value and the lock mark — the same for an install

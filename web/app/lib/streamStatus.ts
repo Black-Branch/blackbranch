@@ -13,8 +13,9 @@ import type { PublicSnapshot } from "./platformLiveness.generated.mjs";
 import { livenessOf } from "./streamLiveness.ts";
 import { communityAnswer, communitySnapshot } from "./communityLive.ts";
 import { instanceBool } from "./instanceConfigServer.ts";
-import { lastStreamVodId, withLastVod } from "./lastStreamVod.ts";
+import { lastStream, withLastVod } from "./lastStreamVod.ts";
 import { cachedVods } from "./vods.ts";
+import { canOpenStream } from "./pastStreamsServer.ts";
 
 export type CommunityStatus = {
   /** The entry's identity in `communities` and in a send's `community`: its YouTube channel id, else
@@ -57,6 +58,9 @@ export type StreamStatus = {
       live — that is the single state in which it is used, and loading it on the
       live paths would put a query on the hot path for nothing. */
   loopVideos?: LoopVideo[];
+  /** With the playlist, while nobody is live and "Replay the last stream" is on: the last stream,
+      when it is one of the site's own past streams — the offline player plays it as a Replay. */
+  lastStream?: string;
   /** Combined viewer total (all platforms) from the latest 60s snapshot while
       the streamer is live — lets the status poll keep the on-page count fresh. */
   viewers?: number | null;
@@ -114,11 +118,17 @@ async function loadStreamStatus(): Promise<{ data: StreamStatus; cacheable: bool
 
     // Nobody else's page is read here: the refresher keeps the community slot in memory. The loop
     // playlist plays only while nobody is live, so only that answer pays for its query (v77).
-    // With "Replay the last stream" on (community.replayLastVod), that stream's recording plays first.
+    // With "Replay the last stream" on (community.replayLastVod), that stream plays first: as a
+    // Replay when it is one of the site's own past streams (`lastStream`), else its recording leads
+    // the playlist (lastStreamVod.ts).
     // An empty title is the "YouTube gave none" marker (loopVideoTitles.ts): read as no title.
     const loadLoop = async () => {
-      const rows = (await pool.query<LoopVideo>(`SELECT video_id, NULLIF(title, '') AS title FROM site.community_loop_videos ORDER BY priority ASC`)).rows;
-      return instanceBool("community.replayLastVod") ? withLastVod(rows, await lastStreamVodId(pool, cachedVods)) : rows;
+      const loopVideos = (await pool.query<LoopVideo>(`SELECT video_id, NULLIF(title, '') AS title FROM site.community_loop_videos ORDER BY priority ASC`)).rows;
+      if (!instanceBool("community.replayLastVod")) return { loopVideos };
+      const last = await lastStream(pool, cachedVods, canOpenStream);
+      return last && "streamId" in last
+        ? { loopVideos, lastStream: last.streamId }
+        : { loopVideos: withLastVod(loopVideos, last?.videoId ?? null) };
     };
     return { data: { live: false, ...liveness, ...(await communityAnswer(communitySnapshot(), loadLoop)) }, cacheable: true };
   } catch {

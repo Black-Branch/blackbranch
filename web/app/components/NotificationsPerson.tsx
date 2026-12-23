@@ -1,6 +1,6 @@
 "use client";
 
-import { Fold } from "@/app/components/chrome";
+import { Fold, Tile } from "@/app/components/chrome";
 import { useState } from "react";
 import { Toggle } from "./SettingsControls";
 import { SettingRow, StateLabel } from "./SettingRows";
@@ -90,7 +90,8 @@ function OwnAddress({ a, view, post, reload, busy }: { a: AddressView; view: Pus
   };
   const off = busy || working;
   return (
-    <li className="space-y-2 rounded-lg border border-edge p-2">
+    <Tile as="li">
+    <div className="space-y-2">
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
@@ -130,7 +131,8 @@ function OwnAddress({ a, view, post, reload, busy }: { a: AddressView; view: Pus
         {a.state === "on" ? "Send a test" : "Send a new test"}
       </button>
       {note && <p role="status" className="text-xs text-secondary">{note}</p>}
-    </li>
+    </div>
+    </Tile>
   );
 }
 

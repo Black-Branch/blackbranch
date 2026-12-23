@@ -4,8 +4,8 @@
 // paste is computed from the install's own addresses, every field is the schema's own entry.
 // The shape is checked where the lists are written (check:instance-schema), so a list that reaches
 // here is well-formed; a placeholder this file cannot fill is still refused loudly.
-// What the pages add on top — folding help, hidden steps, the setup pages' own steps and choices —
-// is setupExtras.ts.
+// What the pages add on top — reference values, the setup pages' own steps and choices, the wiki
+// page each guide links — is setupExtras.ts.
 
 import { INSTANCE_KEYS, MODULES, SETUP_CORE } from "../instanceSchema.generated.mjs";
 import { STEP_HELP, WIZARD_STEPS, WIZARD_LISTS, OWN_CHECKS, CHECK_VIA, PAGE_DOCS, SETUP_DOCS, docsUrl, type RawStep, type StepHelp } from "./setupExtras.ts";
@@ -15,7 +15,7 @@ export type SetupAddresses = { origin: string; apiOrigin: string; matrixOrigin: 
 type Manifest = { id: string; label: string; kind: string; description: string; defaultOn: boolean; setup?: RawStep[] };
 
 export type SetupField = { key: string; label: string; description: string; secret: boolean; kind: string; values?: string[] };
-export type SetupStepView = Omit<RawStep, "fields" | "paste" | "ownerOnly"> & {
+export type SetupStepView = Omit<RawStep, "fields" | "paste" | "ownerOnly" | "explain"> & {
   paste: { label: string; value: string }[]; fields: SetupField[];
   /** The setup pages' own help for this step (setupExtras.ts STEP_HELP), its paste lines filled. */
   help: StepHelp | null;
@@ -53,12 +53,14 @@ function field(key: string): SetupField {
   return { key, label: e.label, description: e.description, secret: e.secret, kind: e.kind, ...(e.values ? { values: [...e.values] } : {}) };
 }
 
-function stepView(list: string, raw: RawStep, values: Record<string, string>, wizard: boolean): SetupStepView {
-  const s = { ...raw };
-  delete s.ownerOnly; // which installs see a step is decided before this; the page does not carry it
+function stepView(list: string, raw: RawStep, values: Record<string, string>): SetupStepView {
+  // Which installs see a step is decided before this, and how to do it is the wiki's (the
+  // explanation stays in the list for the public docs): the page carries neither.
+  const s: Partial<Pick<RawStep, "ownerOnly" | "explain">> & Omit<RawStep, "ownerOnly" | "explain"> = { ...raw };
+  delete s.ownerOnly;
+  delete s.explain;
   const h = STEP_HELP[`${list}/${raw.id}`];
   const help: StepHelp | null = h ? { ...h, ...(h.extraPaste ? { extraPaste: h.extraPaste.map((p) => ({ label: p.label, value: fillTemplate(p.value, values) })) } : {}) } : null;
-  if (help && !wizard) delete help.later; // "add it later in the Admin Panel" read IN the Admin Panel says nothing
   return {
     ...s,
     test: s.test ?? s.fields.find((f) => OWN_CHECKS.includes(f)) ?? s.fields.map((f) => CHECK_VIA[f]).find(Boolean) ?? null,
@@ -100,7 +102,7 @@ export function moduleSetupPage(id: string, addresses: SetupAddresses, audience:
   const steps = m ? stepsFor(m, audience) : [];
   if (!m || !steps.length) return null;
   const values = placeholderValues(addresses);
-  return { id: m.id, label: m.label, description: m.description, steps: steps.map((s) => stepView(`module:${m.id}`, s, values, audience.wizard === true)), docs: docsFor(m.id) };
+  return { id: m.id, label: m.label, description: m.description, steps: steps.map((s) => stepView(`module:${m.id}`, s, values)), docs: docsFor(m.id) };
 }
 
 type CoreList = { id: string; label: string; description: string; release: string; steps: RawStep[] };
@@ -118,7 +120,7 @@ export function coreSetupPage(id: string, addresses: SetupAddresses): SetupPage 
   const c = released(id);
   if (!c?.steps.length) return null;
   const values = placeholderValues(addresses);
-  return { id: c.id, label: c.label, description: c.description, steps: withExtras(`core:${c.id}`, c.steps, false).map((s) => stepView(`core:${c.id}`, s, values, false)), docs: docsFor(c.id) };
+  return { id: c.id, label: c.label, description: c.description, steps: withExtras(`core:${c.id}`, c.steps, false).map((s) => stepView(`core:${c.id}`, s, values)), docs: docsFor(c.id) };
 }
 
 // ── the setup pages' own choices (setupExtras.ts WIZARD_LISTS) ──────────────────────────────
@@ -149,7 +151,7 @@ export function wizardListPage(id: string, addresses: SetupAddresses): SetupPage
   const meta = wizardLists().find((x) => x.id === id);
   if (!s?.steps.length || !meta) return null;
   const values = placeholderValues(addresses);
-  return { ...meta, steps: s.steps.map((x) => stepView(s.list, x, values, true)), docs: docsFor(id) };
+  return { ...meta, steps: s.steps.map((x) => stepView(s.list, x, values)), docs: docsFor(id) };
 }
 
 /** Every key one of those pages may write. */

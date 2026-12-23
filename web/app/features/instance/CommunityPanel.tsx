@@ -16,7 +16,7 @@ import { keyGroupsFor } from "./adminLayout";
 import KeyCards from "./KeyCards";
 import ChannelsPage, { type Save } from "./ChannelsPage";
 import RolesPage from "./RolesPage";
-import RunsCard from "./RunsCard";
+import RunsCard, { refusedRooms } from "./RunsCard";
 import BannerCard from "./BannerCard";
 import OutsideCard, { type Decide } from "./OutsideCard";
 
@@ -116,7 +116,7 @@ export default function CommunityPanel({ inst, reloadInst, note }: {
     }
   }, [afterAsk, load, note]);
 
-  const cards = inst ? keyGroupsFor("site", "community", inst.ownerPlugin !== false) : [];
+  const cards = inst ? keyGroupsFor("community", inst.ownerPlugin !== false) : [];
   return (
     <>
       {err && <p className="text-sm text-red-300">Could not load the community: {err}</p>}
@@ -125,7 +125,8 @@ export default function CommunityPanel({ inst, reloadInst, note }: {
         <>
           <BannerCard bannerMxc={view.spaces.find((s) => s.kind === "hub")?.bannerMxc ?? null} note={note}
             saved={(at, words) => { afterAsk(at, words); load(); }} />
-          <ChannelsPage spaces={view.spaces} rooms={view.rooms} cap={view.retentionCapDays} save={save} note={note} />
+          <ChannelsPage spaces={view.spaces} rooms={view.rooms} cap={view.retentionCapDays} tiers={view.tiers} save={save} note={note}
+            refused={refusedRooms(view.lastApply, view.rooms)} />
           <RunsCard lastApply={view.lastApply} lastReport={view.lastReport} reconciler={view.reconciler} canAsk={view.canAsk}
             waiting={pending && waiting ? waiting.mode : null} notice={notice} onRun={(m) => void run(m)} />
           <OutsideCard outside={view.outside} decide={decide} />

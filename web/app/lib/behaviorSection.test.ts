@@ -15,7 +15,7 @@ const read = (...p: string[]) => stripComments(readFileSync(join(root, ...p), "u
 const reg = read("app", "lib", "settingsRegistry.ts");
 const menu = read("app", "lib", "settingsMenu.ts");
 
-const BEHAVIOR_KEYS = ["mentionSound", "mentionHl", "upvoteHl", "eventHl", "spotlightOn", "ownTint", "firstMark", "profanityFilter", "hideBots", "unreadDots", "histLength", "winDock", "winFrom", "termButton",
+const BEHAVIOR_KEYS = ["mentionSound", "mentionHl", "upvoteHl", "eventHl", "spotlightOn", "ownTint", "firstMark", "profanityFilter", "gifsOn", "hideBots", "unreadDots", "histLength", "winDock", "winFrom", "termButton",
   // ⑥ Community: what shows + privacy (its four LOOK keys are not Behavior).
   "mxDeleted", "mxEditedTag", "mxUnread", "mxHideMuted", "mxReceipts", "mxTyping",
   // Task 17: the community Return key is behaviour (listed under Community › Composer since #242).
@@ -40,7 +40,7 @@ test("its groups hold exactly the Behavior settings, in order (half B added Peop
     ["Sound", ["mentionSound"]],
     ["Notifications", []],
     ["Highlights", ["mentionHl", "upvoteHl", "eventHl", "spotlightOn"]],
-    ["Messages", ["ownTint", "firstMark", "profanityFilter"]],
+    ["Messages", ["ownTint", "firstMark", "profanityFilter", "gifsOn"]],
     ["People", ["hideBots"]],
     ["Words", []],
     ["Tabs", ["unreadDots"]],
@@ -70,14 +70,15 @@ test("each Behavior setting is listed once in the whole menu (spotlight left Cha
 test("every Behavior entry — and only those — carries behavior: true", () => {
   const flagged = [...reg.matchAll(/^\s{2}(\w+): E\(\{[^\n]*\bbehavior: true\b/gm)].map((m) => m[1]).sort();
   // Home's layout is Behavior too (Reset, presets and looks leave it) but no menu row: Home's own
-  // Edit layout writes it (task 63).
-  assert.deepEqual(flagged, [...BEHAVIOR_KEYS, "homeGrid", "homeLayout"].sort());
+  // Edit layout writes it (task 63). The subtitles' two are set by the player's CC control; a past
+  // stream's panel and source by the bar's fold button and the panel's Watch on.
+  assert.deepEqual(flagged, [...BEHAVIOR_KEYS, "homeGrid", "homeLayout", "captionsOn", "captionsDelay", "captionsLang", "captionsFont", "captionsWeight", "captionsAlign", "captionsColor", "captionsShadow", "captionsBox", "captionsRows", "captionsTintBrowser", "captionsTintDiscord", "captionsTintVm", "captionsBg", "replayBand", "replaySource"].sort());
 });
 
 test("defaults: sound off, highlights on except the streamer spotlight (opt-in), own tint off, filter off, dots on, history Default", () => {
   for (const [k, v] of [
     ["mentionSound", '"off" as MentionSound'], ["mentionHl", "true"], ["upvoteHl", "true"], ["eventHl", "true"], ["spotlightOn", "false"],
-    ["ownTint", "false"], ["profanityFilter", "false"], ["unreadDots", "true"], ["histLength", '"default" as HistoryLength'],
+    ["ownTint", "false"], ["profanityFilter", "false"], ["gifsOn", "true"], ["unreadDots", "true"], ["histLength", '"default" as HistoryLength'],
     ["hideBots", "false"], ["firstMark", "true"],
     // #235: tabs, request tabs and dots on; six tabs before "+N".
     ["dmTabsOn", "true"], ["dmTabRequests", "true"], ["dmTabDots", "true"], ["dmTabMax", "6"],

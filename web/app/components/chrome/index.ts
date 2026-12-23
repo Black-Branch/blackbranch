@@ -17,4 +17,8 @@ export { Rail, type RailProps } from "./Rail";
 export { IconRail, type IconRailProps, type IconRailItem } from "./IconRail";
 export { RailLayout } from "./RailLayout";
 export { Fold, FoldRegion, type FoldProps, type FoldRegionProps } from "./Fold";
+export { Card, type CardProps } from "./Card";
+export { Tile, type TileProps } from "./Tile";
+export { Inset, type InsetProps } from "./Inset";
+export { Notice, type NoticeProps } from "./Notice";
 export type { TabItem } from "@/app/lib/chrome/useTabList";

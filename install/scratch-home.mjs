@@ -270,6 +270,9 @@ case "$*" in
   "compose ps -a -q "*) echo "id-\${@: -1}" ;;
   # A sign-in for one account: fake/mas-token-<account> when there is one, else fake/mas-token.
   "compose exec -T mas mas-cli manage issue-compatibility-token"*) cat "$FAKE/mas-token-$8" 2>/dev/null || cat "$FAKE/mas-token" 2>/dev/null; exit 0 ;;
+  # A password reset through the site's container (user reset-password): what arrived on stdin to
+  # fake/reset-stdin, the answer fake/reset-out (else "set").
+  "compose exec -T web node -e "*"/set-password"*) cat > "$FAKE/reset-stdin"; cat "$FAKE/reset-out" 2>/dev/null || echo set; exit 0 ;;
   # The community service account's whoami (doctor, token-check): the body is fake/community-whoami,
   # the curl status FAKE_COMMUNITY_WHOAMI_STATUS; what arrived on stdin goes to fake/community-whoami-stdin.
   "compose exec -T synapse curl -sS -m 10 "*"/account/whoami"*) cat > "$FAKE/community-whoami-stdin"

@@ -102,6 +102,9 @@ const ALLOWED_ID_TWITCH_TV: readonly string[] = [
   "lib/platformOAuth.ts",
   // Revokes a user's own OAuth grant on unlink — never mints anything.
   "lib/platformRevoke.ts",
+  // The bot's own account, connected in the Admin Panel: its authorization_code and refresh_token
+  // grants, validate and revoke. Never an app-level token.
+  "lib/twitchBot.ts",
   // Names the Twitch sign-in slot's ISSUER, to check MAS's provider is Twitch before a sign-in's
   // link counts as a Twitch identity — reads MAS's admin API, never calls Twitch.
   "lib/signinPrelink.ts",

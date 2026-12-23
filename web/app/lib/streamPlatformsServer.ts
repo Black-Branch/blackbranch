@@ -125,7 +125,7 @@ export async function platformRows(ytVideoId: string | null): Promise<PlatformRo
   const none = (note: string): Title => ({ title: null, category: null, note });
   const sp = spSetUp ? none("Not read") : NOT_SET;
   const row = (key: PlatformKey, label: string, setUp: boolean, e: PlatformRow["embed"], t: Title, manageUrl: string | null, sub: string): PlatformRow =>
-    ({ key, label, setUp, embed: e, title: t.title, category: t.category, titleNote: t.note, manageUrl, setupHref: `/admin/platforms?sub=${sub}` });
+    ({ key, label, setUp, embed: e, title: t.title, category: t.category, titleNote: t.note, manageUrl, setupHref: `/admin?at=${sub}` });
   return [
     row("twitch", "Twitch", setUp.twitch, embed("twitch"), titleCache.twitch,
       twitchChannel ? `https://dashboard.twitch.tv/u/${encodeURIComponent(twitchChannel)}/stream-manager` : null, "twitch"),

@@ -667,6 +667,78 @@ test("supporters_are_invited_to_the_gate_and_gated_rooms", () => {
   assert.ok(!planMembership(desired, actual).some((o) => o.op === "invite" && o.userId === u("sue")));
 });
 
+// A supporters channel set to a tier (the feed's seeTier / postTier + tierSupporters): alice is a
+// Supporter in the lounge, gina holds Gold.
+function tiered() {
+  const { desired, actual } = fresh();
+  desired.supporters = [u("alice"), u("gina")];
+  desired.tierSupporters = { t_gold: [u("gina")] };
+  for (const r of ["gate", "lounge"]) actual.rooms[id(r)].members[u("gina")] = "join";
+  actual.rooms[id("lounge")].powerLevels.users[u("gina")] = 10;
+  assert.deepEqual(apply(desired, actual), { mode: "apply", ops: [], drift: [] }, "no tier set: as before");
+  Object.assign(roomRow(desired, "lounge"), { seeTier: "t_gold", postTier: "t_gold" });
+  return { desired, actual };
+}
+/** What the homeserver holds after the lounge's own ops ran. */
+function settle(actual, ops) {
+  const r = actual.rooms[id("lounge")];
+  for (const o of opsFor(ops, id("lounge"))) {
+    if (o.op === "setJoinRule") { r.joinRule = o.content.join_rule; r.allow = o.content.allow ?? []; }
+    if (o.op === "setPowerLevels") r.powerLevels = o.content;
+    if (o.op === "invite") r.members[o.userId] = "join";
+    if (o.op === "kick") r.members[o.userId] = "leave";
+  }
+}
+
+test("a channel set to a tier: only that tier and the ladder stay, it is invite-only, and the next run finds nothing to do", () => {
+  for (const putBack of [true, false]) {
+    const { desired, actual } = tiered();
+    desired.putBack = putBack;
+    const { ops, drift } = apply(desired, actual);
+    assert.deepEqual(drift, []);
+    assert.deepEqual(ops.map((o) => [o.op, o.roomId, o.userId]), [
+      ["setJoinRule", id("lounge"), undefined], ["setPowerLevels", id("lounge"), undefined], ["kick", id("lounge"), u("alice")],
+    ], "the gate, and every other room, is left alone");
+    assert.deepEqual(ops[0].content, { join_rule: "invite" });
+    assert.deepEqual([ops[1].content.users[u("gina")], ops[1].content.users[u("alice")], ops[1].content.users[u("moddy")]], [10, undefined, 50]);
+    settle(actual, ops);
+    assert.deepEqual(apply(desired, actual), { mode: "apply", ops: [], drift: [] });
+    // Back to every supporter: alice is invited again, and the gate opens it as before.
+    Object.assign(roomRow(desired, "lounge"), { seeTier: null, postTier: null });
+    desired.putBack = true;
+    const back = apply(desired, actual).ops;
+    assert.ok(back.some((o) => o.op === "invite" && o.userId === u("alice") && o.roomId === id("lounge")));
+    assert.equal(back.find((o) => o.op === "setJoinRule").content.join_rule, "restricted");
+  }
+});
+
+test("a tier's posting power is that channel's alone, and a channel raised to a higher tier drops the lower", () => {
+  const { desired, actual } = tiered();
+  settle(actual, apply(desired, actual).ops);
+  forgetPower(actual, "general", "news", "mods", "vip", "staff");
+  // general: everyone sees, only Platinum posts. pia holds Platinum, so she is in Gold's list too.
+  Object.assign(roomRow(desired, "general"), { post: "supporters", postTier: "t_plat" });
+  desired.tierSupporters = { t_gold: [u("gina"), u("pia")], t_plat: [u("pia")] };
+  const power = planPower(desired, actual);
+  const at = (room) => [u("alice"), u("gina"), u("pia")].map((x) => powerFor(power, id(room)).users[x]);
+  assert.deepEqual(at("general"), [undefined, undefined, 10]);
+  assert.deepEqual(at("lounge"), [undefined, 10, 10]);
+  for (const r of ["news", "mods", "vip", "staff"]) assert.deepEqual(at(r), [undefined, undefined, undefined], r);
+  // The lounge raised to Platinum: gina is removed, pia is invited.
+  roomRow(desired, "lounge").seeTier = "t_plat";
+  assert.deepEqual(opsFor(planMembership(desired, actual), id("lounge")).map((o) => [o.op, o.userId]), [["invite", u("pia")], ["kick", u("gina")]]);
+});
+
+test("a tier the feed does not list admits the ladder only, never every supporter", () => {
+  const { desired, actual } = tiered();
+  for (const lists of [undefined, {}, { t_other: [u("alice")] }]) {
+    desired.tierSupporters = lists;
+    assert.deepEqual(opsFor(planMembership(desired, actual), id("lounge")).map((o) => [o.op, o.userId]), [["kick", u("alice")], ["kick", u("gina")]]);
+    const users = powerFor(planPower(desired, actual), id("lounge")).users;
+    assert.deepEqual([users[u("alice")], users[u("gina")], users[u("moddy")]], [undefined, undefined, 50]);
+  }
+});
+
 test("banned_are_banned_in_every_hub_room_and_unbanned_when_lifted", () => {
   const { desired, actual } = fresh();
   desired.banned.push(u("eve"));

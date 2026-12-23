@@ -22,7 +22,7 @@ This step fills:
 
 ## 2. Your Kick app (optional)
 
-Makes live status reliable, lets viewers link their Kick account and lets moderators act on Kick from the site. Turn on two-factor sign-in on the Kick account first. Then Kick → Settings → Developer → Create app: any name and the redirect URL below. Paste the client id and secret. Check fetches an app token and finds the channel. The channel's numeric id is found and saved for you.
+Makes live status reliable, lets viewers link their Kick account and lets moderators act on Kick from the site. Turn on two-factor sign-in on the Kick account first. Then Kick → Settings → Developer → Create app: any name and the redirect URL below. Paste the client id and secret. Check fetches an app token and finds the channel. The channel's numeric id is found and saved for you. For a Kick subscription to count as a tier here (Admin Panel → Payments → Tiers), turn webhooks on in the app and give it the webhook URL below; the site asks Kick for the events itself.
 
 Links:
 
@@ -33,6 +33,7 @@ Copy into the provider's page:
 | What | Value |
 |---|---|
 | Redirect URL | `https://example.com/api/auth/link/kick/callback` |
+| Webhook URL | `https://example.com/api/billing/kick/webhook` |
 
 This step fills:
 

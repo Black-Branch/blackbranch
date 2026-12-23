@@ -29,8 +29,9 @@ export function OwnCard({ matrixId, onEdit, shape }: { matrixId: string; onEdit:
   };
   return (
     // On Home its panel IS its cell, as every card's is: its rows are counted exactly from its parts
-    // (cardRows.ts), and what is left (under one row) is taken by its banner, which grows.
-    <div className={`rounded-lg bg-surface-1 overflow-hidden${shape ? " flex-1 flex flex-col" : ""}`}>
+    // (cardRows.ts), and what is left (under one row) is taken by its banner, which grows. The frame
+    // is the Home card's own (Widget's Card, flush while open).
+    <div className={shape ? "flex-1 flex flex-col" : undefined}>
       <ProfileCardBody
         matrixId={matrixId}
         onNavigate={navigate}

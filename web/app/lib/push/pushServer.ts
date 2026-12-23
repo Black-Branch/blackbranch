@@ -18,6 +18,7 @@ import { getMatrixSession, RevokedSessionError, SignedOutSessionError, type Matr
 import { createPushSender, PUSH_KINDS, MATRIX_KINDS, SKIPPED, type PushKind, type PushSettings, type Query } from "./pushSender.ts";
 import { createPushDevices, type Device } from "./pushDevices.ts";
 import { createHttpsTransport } from "./pushTarget.ts";
+import { recordDelivery } from "../deliveries.ts";
 import { createNtfyTransport } from "./ntfyTarget.ts";
 import { createPushAddresses, getQuiet, setQuiet, setViewingPerson, ADDRESS_LABEL, type AddressView } from "./pushAddresses.ts";
 import { quietInput, type Quiet } from "./quietHours.ts";
@@ -63,6 +64,7 @@ function sender() {
     query, settings: pushSettings, facts: goLiveFacts, streamLive: streamLiveNow, transport: createHttpsTransport({ extraHosts }),
     addressTransport: ntfy, openToken: (t) => decToken(t),
     linked: (canonical) => linkedMatrixIds(canonical, (sql, p) => pool.query(sql, p) as never),
+    record: recordDelivery,
   });
   return g[HOLDER];
 }

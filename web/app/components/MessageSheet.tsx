@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import { Plus } from "@phosphor-icons/react/dist/ssr";
 import { Window } from "@/app/components/chrome";
 import { keepFocus } from "@/app/lib/keepFocus";
@@ -43,13 +43,15 @@ export function MessageSheet({
 
 /** A press outside the sheet closes it, like any sheet. The ref is the Window's own dialog, found
  *  from inside, so its band (grabber, ✕) counts as inside. Mouse only: a scroll that starts on the
- *  chat behind is not a dismissal, and a tap synthesises the mousedown. */
-function useSheetDismiss(onClose: () => void) {
+ *  chat behind is not a dismissal, and a tap synthesises the mousedown. The subtitles' phone sheet
+ *  (features/player/Captions.tsx) closes the same way; `opener` is the control that opens and closes
+ *  it, which counts as inside, so a press on it is its own toggle and never a dismissal too. */
+export function useSheetDismiss(onClose: () => void, opener?: RefObject<HTMLElement | null>) {
   const dialog = useRef<HTMLElement | null>(null);
   const bodyRef = useCallback((el: HTMLDivElement | null) => {
     dialog.current = el?.closest<HTMLElement>('[role="dialog"]') ?? el;
   }, []);
-  useOutsideClick(dialog, onClose, { touch: false });
+  useOutsideClick(opener ? [dialog, opener] : dialog, onClose, { touch: false });
   return bodyRef;
 }
 

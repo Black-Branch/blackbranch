@@ -1,25 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSponsorClock } from "@/app/lib/SponsorClockContext";
+import { useSponsorState } from "@/app/lib/useSponsorState";
 import { useBadges, badgesForMatrixId } from "@/app/lib/BadgesContext";
 import { usernameStyleCSS, usernameStyleAnimClass, type EquippedStyle } from "@/app/lib/usernameStyles";
 import { useNameInk } from "@/app/lib/nameInk";
 import { useAnimFenceRef } from "@/app/lib/animFence";
 import { deriveCreditList, namesNeedingStyle, FADE_MS, type CreditEntry } from "@/app/lib/creditRotation";
-import { SponsorClockBadge } from "@/app/components/SponsorClockBadge";
 import type { BadgeUserState } from "@/app/lib/badgeSlots";
 
 // "THIS STREAM IS MADE POSSIBLE BY ___" — the web-served credit line.
 //
 // Names render EXACTLY as native chat renders them: the same
 // usernameStyleCSS (font / glow / gradient / animation), the same badge images
-// from BadgesContext, the same sweep clock badge component — because this page
+// from BadgesContext — because this page
 // is the web app, not a copy of it. The rotation is credit.html's (see
 // creditRotation.ts): biggest share first, dwell ∝ share, 0.7s fade between.
 //
-// Data: the sponsor pool comes from the root layout's SponsorClockProvider
-// (one shared socket — never a subscription of this component's own);
+// Data: the sponsor pool comes from useSponsorState (the shared socket; this page
+// mounts the overlay once);
 // per-name style/colour/public badge state from /api/overlay/credit-styles (never
 // the account's Matrix id — the badges come drawn through the chat's own order), fetched
 // once per unseen name and cached for the page's life (a style change mid-
@@ -38,7 +37,7 @@ const DESIGN_W = 700;
 type NameStyle = { usernameColor: string | null; usernameStyle: EquippedStyle | null; badges: BadgeUserState | null };
 
 export function CreditOverlay() {
-  const sponsors = useSponsorClock();
+  const sponsors = useSponsorState();
   const badgeState = useBadges();
   const list = useMemo(() => deriveCreditList(sponsors), [sponsors]);
 
@@ -168,7 +167,6 @@ export function CreditOverlay() {
           >
             {current.name}
           </span>
-          <SponsorClockBadge username={current.name} />
         </span>
       </div>
     </div>

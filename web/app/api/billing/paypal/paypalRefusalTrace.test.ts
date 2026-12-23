@@ -73,6 +73,7 @@ test("order: an opened order names our row and PayPal's order id — the handle 
 test("both routes are whole — vacuity anchor", () => {
   for (const f of [capture, order]) {
     assert.ok(f.raw.trimEnd().endsWith("}"), "a route file is truncated");
-    assert.match(f.src, /import \{ logPaypalRefusal \} from "@\/app\/lib\/paypalTrace";/);
+    // The capture route also imports logPaypalCapture (task 124: a 2xx capture's own line).
+    assert.match(f.src, /import \{ logPaypalRefusal(, logPaypalCapture)? \} from "@\/app\/lib\/paypalTrace";/);
   }
 });

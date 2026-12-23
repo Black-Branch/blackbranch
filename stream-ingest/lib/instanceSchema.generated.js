@@ -399,6 +399,26 @@ const INSTANCE_KEYS = [
     "description": "The hour of the day (0–23, in the site's time zone) when backups and security updates run, outside streams. Unset = 4."
   },
   {
+    "key": "ops.notifyEnabled",
+    "kind": "bool",
+    "default": true,
+    "productDefault": true,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "OPS_NOTIFY_ENABLED"
+    ],
+    "packages": [
+      "stream-api",
+      "stream-ingest"
+    ],
+    "label": "Send alerts to your phone",
+    "description": "Off = nothing is pushed to the alert topics below, the server's own alerts included; the topics are kept."
+  },
+  {
     "key": "bugReports.enabled",
     "kind": "bool",
     "default": false,
@@ -1306,6 +1326,24 @@ const INSTANCE_KEYS = [
     "description": "The streamer's name as shown above the player and in the stream title fallback."
   },
   {
+    "key": "streamer.picture",
+    "kind": "string",
+    "default": null,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "STREAMER_AVATAR_URL"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Streamer picture",
+    "description": "The picture beside the title on the watch page: a path on this site (/site-files/me.png) or an https address. Unset = the YouTube channel's picture, else the streamer account's own."
+  },
+  {
     "key": "streamer.matrixId",
     "kind": "matrixId",
     "default": null,
@@ -1496,6 +1534,64 @@ const INSTANCE_KEYS = [
     "description": "The channel's numeric Kick id. Kick moderation refuses without it."
   },
   {
+    "key": "platform.peertube.url",
+    "kind": "origin",
+    "default": null,
+    "scope": "public",
+    "module": "peertube",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PEERTUBE_URL"
+    ],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "label": "PeerTube address",
+    "description": "Your PeerTube's address (https://…). Past streams are read from it and played from it."
+  },
+  {
+    "key": "platform.peertube.channel",
+    "kind": "string",
+    "maxLength": 255,
+    "default": null,
+    "scope": "public",
+    "module": "peertube",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PEERTUBE_CHANNEL"
+    ],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "label": "PeerTube channel",
+    "description": "The channel your streams are recorded in, by its handle (the name in its address, …/c/<name>)."
+  },
+  {
+    "key": "platform.peertube.restrictEmbeds",
+    "kind": "bool",
+    "default": true,
+    "productDefault": true,
+    "scope": "server",
+    "module": "peertube",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PEERTUBE_RESTRICT_EMBEDS"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Recordings play only on this site",
+    "description": "Off: recordings are left as embeddable as PeerTube has them."
+  },
+  {
     "key": "platform.streamplace.did",
     "kind": "string",
     "default": null,
@@ -1559,6 +1655,85 @@ const INSTANCE_KEYS = [
     "description": "The live sources the watch page does not offer: native (the site's own player), streamplace, youtube, twitch, kick. Empty = all of them. Switched in the Stream tab; switching every one off is ignored."
   },
   {
+    "key": "player.fallbackTitle",
+    "kind": "string",
+    "maxLength": 200,
+    "default": null,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "STREAM_TITLE"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Title when no platform gives one",
+    "description": "The watch page's title while live, when no platform reports a title. Unset = no title."
+  },
+  {
+    "key": "gifs.provider",
+    "kind": "enum",
+    "values": [
+      "giphy",
+      "klipy"
+    ],
+    "default": "giphy",
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "GIF_PROVIDER"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "GIF search service",
+    "description": "Which service the emote picker's Gif tab searches: giphy or klipy. Only that service's key opens the tab."
+  },
+  {
+    "key": "klipy.apiKey",
+    "kind": "string",
+    "maxLength": 200,
+    "default": null,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "KLIPY_API_KEY"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "KLIPY app key",
+    "description": "The key the emote picker's Gif tab searches KLIPY with, from each viewer's browser, when KLIPY is the GIF search service. Public by design. Unset = no Gif tab."
+  },
+  {
+    "key": "giphy.apiKey",
+    "kind": "string",
+    "maxLength": 200,
+    "default": null,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "GIPHY_API_KEY"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "GIPHY API key",
+    "description": "The key the emote picker's Gif tab searches GIPHY with, from each viewer's browser, when GIPHY is the GIF search service. Public by design. Unset = no Gif tab."
+  },
+  {
     "key": "stripe.publishableKey",
     "kind": "string",
     "maxLength": 200,
@@ -1616,7 +1791,26 @@ const INSTANCE_KEYS = [
       "web"
     ],
     "label": "Outside subscribe link",
-    "description": "Where the Subscribe button goes, used only when neither Stripe nor PayPal sells the Supporter subscription (no Stripe Supporter price and no PayPal plan). For example a Patreon page. Unset then = no Subscribe button."
+    "description": "Where the Support window's Subscribe link goes, used only when neither Stripe nor PayPal sells the Supporter subscription (no Stripe Supporter price and no PayPal plan). For example a Patreon page. Unset then = no Subscribe link."
+  },
+  {
+    "key": "money.countsAs",
+    "kind": "string",
+    "json": true,
+    "maxLength": 8000,
+    "default": null,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [],
+    "packages": [
+      "web",
+      "stream-api"
+    ],
+    "label": "Counts as",
+    "description": "Each outside subscription level's price and your share, as JSON: Twitch Tier 1, 2, 3 and Prime, a Kick sub, each YouTube membership level by name, and Patreon's share. The support bar, the timer and the money records use them. Unset = the platforms' own prices and shares; a YouTube level not named is credited at the lowest named price, else $4.99."
   },
   {
     "key": "money.supportLine",
@@ -1906,6 +2100,101 @@ const INSTANCE_KEYS = [
     "description": "How long a message the upvotes pinned stays at the top of chat. A moderator's pin stays until it is taken down."
   },
   {
+    "key": "chat.ownNameColor.twitch",
+    "kind": "enum",
+    "values": [
+      "everyone",
+      "subs",
+      "nobody"
+    ],
+    "default": "everyone",
+    "productDefault": true,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CHAT_OWN_NAME_COLOR_TWITCH"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Twitch",
+    "description": "Whose own name color a Twitch chat line shows: everyone's, a subscriber's only, or nobody's."
+  },
+  {
+    "key": "chat.ownNameColor.kick",
+    "kind": "enum",
+    "values": [
+      "everyone",
+      "subs",
+      "nobody"
+    ],
+    "default": "everyone",
+    "productDefault": true,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CHAT_OWN_NAME_COLOR_KICK"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Kick",
+    "description": "Whose own name color a Kick chat line shows: everyone's, a subscriber's only, or nobody's."
+  },
+  {
+    "key": "chat.ownNameColor.youtube",
+    "kind": "enum",
+    "values": [
+      "everyone",
+      "subs",
+      "nobody"
+    ],
+    "default": "everyone",
+    "productDefault": true,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CHAT_OWN_NAME_COLOR_YOUTUBE"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "YouTube",
+    "description": "Whose own name color a YouTube chat line shows: everyone's, a member's only, or nobody's."
+  },
+  {
+    "key": "chat.ownNameColor.streamplace",
+    "kind": "enum",
+    "values": [
+      "everyone",
+      "nobody"
+    ],
+    "default": "everyone",
+    "productDefault": true,
+    "scope": "public",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CHAT_OWN_NAME_COLOR_STREAMPLACE"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Streamplace",
+    "description": "Whose own name color a Streamplace chat line shows: everyone's or nobody's."
+  },
+  {
     "key": "chat.spotlight.off",
     "kind": "bool",
     "default": false,
@@ -1918,7 +2207,8 @@ const INSTANCE_KEYS = [
       "CHAT_SPOTLIGHT_OFF"
     ],
     "packages": [
-      "web"
+      "web",
+      "stream-api"
     ],
     "label": "Turn off the streamer highlight",
     "description": "On = clicking a chat message no longer highlights it for everyone, and a highlight showing now is taken down."
@@ -2608,6 +2898,43 @@ const INSTANCE_KEYS = [
     "description": "Sends your alerts (subs, gifts, tips, cheers, stream start and end, the timer running low) to addresses you choose, as signed HTTP POSTs: lights in Home Assistant, an alert box, any tool that takes a webhook. Off: nothing is sent, and the endpoints you added are kept."
   },
   {
+    "key": "modules.captions",
+    "kind": "bool",
+    "default": false,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "restart",
+    "tier": "instance",
+    "env": [
+      "MODULE_CAPTIONS"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Live subtitles",
+    "description": "Subtitles from your transcriber over the site's player, for viewers who switch them on, and after each stream a subtitle track on its recordings. Off: nothing is received or shown."
+  },
+  {
+    "key": "modules.peertube",
+    "kind": "bool",
+    "default": false,
+    "scope": "server",
+    "module": "peertube",
+    "secret": false,
+    "reload": "restart",
+    "tier": "instance",
+    "env": [
+      "MODULE_PEERTUBE"
+    ],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "label": "PeerTube",
+    "description": "Your past streams from your own PeerTube: after each stream the site finds the recordings of your channel's lives and places them on the stream's timeline, and lets them be embedded on this site only. Viewers play them from your PeerTube; no video passes through this site. Off: nothing is read from PeerTube, and the sign-in and the recordings found are kept."
+  },
+  {
     "key": "modules.announce",
     "kind": "bool",
     "default": false,
@@ -2702,6 +3029,282 @@ const INSTANCE_KEYS = [
     "description": "Tips and points purchases through your own PayPal Business account, with Venmo when PayPal offers it. Tips, points and, with a billing plan set, the Supporter subscription; gifts are card payments (Stripe). Off: no PayPal button, and PayPal's webhook address answers \"not found\", so PayPal keeps its events and retries them for about three days. PayPal subscribers (a billing plan set) lose their Supporter perks at once while PayPal keeps charging them. Cancel their subscriptions in PayPal first, or switch back on."
   },
   {
+    "key": "captions.readAloud",
+    "kind": "bool",
+    "default": true,
+    "productDefault": true,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_READ_ALOUD"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Recognize chat messages read aloud",
+    "description": "Off: nothing is recognized."
+  },
+  {
+    "key": "captions.spokenLanguage",
+    "kind": "enum",
+    "values": [
+      "en",
+      "es",
+      "pt",
+      "fr",
+      "de",
+      "it",
+      "nl",
+      "pl",
+      "sv",
+      "tr",
+      "id",
+      "ru",
+      "uk"
+    ],
+    "default": "en",
+    "productDefault": true,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_SPOKEN_LANGUAGE"
+    ],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "label": "Spoken language",
+    "description": "The language the streamer speaks: the subtitles as spoken, and the language translations are made from."
+  },
+  {
+    "key": "captions.translateLanguages",
+    "kind": "list",
+    "values": [
+      "en",
+      "es",
+      "pt",
+      "fr",
+      "de",
+      "it",
+      "nl",
+      "pl",
+      "sv",
+      "tr",
+      "id",
+      "ru",
+      "uk"
+    ],
+    "default": [
+      "es",
+      "pt",
+      "fr",
+      "de"
+    ],
+    "productDefault": true,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_TRANSLATE_LANGUAGES"
+    ],
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "label": "Translation languages",
+    "description": "The languages the subtitles are translated into, live and after the stream. The spoken language is never one of them."
+  },
+  {
+    "key": "captions.translateCapUsd",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": 1,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_TRANSLATE_CAP_USD"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Translation cap per stream ($)",
+    "description": "Subtitle translation stops for the rest of the stream once its cost reaches this. The original subtitles go on."
+  },
+  {
+    "key": "captions.translatePriceInPerM",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": null,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_TRANSLATE_PRICE_IN"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Translation input price ($ per million tokens)",
+    "description": "What the translation model charges per million tokens sent to it. Unset = no translation."
+  },
+  {
+    "key": "captions.translatePriceOutPerM",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": null,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_TRANSLATE_PRICE_OUT"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Translation output price ($ per million tokens)",
+    "description": "What the translation model charges per million tokens it writes. Unset = no translation."
+  },
+  {
+    "key": "captions.afterCapUsd",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": 2,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_AFTER_CAP_USD"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "After-stream text cap per stream ($)",
+    "description": "The reading text and translations of a stream's transcript stop once their cost reaches this, keeping what is done."
+  },
+  {
+    "key": "captions.readingPriceInPerM",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": null,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_READING_PRICE_IN"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Reading text input price ($ per million tokens)",
+    "description": "What the reading text model charges per million tokens sent to it. Unset = no reading text and no after-stream translations."
+  },
+  {
+    "key": "captions.readingPriceOutPerM",
+    "kind": "number",
+    "min": 0,
+    "max": 1000,
+    "default": null,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_READING_PRICE_OUT"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Reading text output price ($ per million tokens)",
+    "description": "What the reading text model charges per million tokens it writes. Unset = no reading text and no after-stream translations."
+  },
+  {
+    "key": "captions.youtubeTrack",
+    "kind": "bool",
+    "default": true,
+    "productDefault": true,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_YOUTUBE_TRACK"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Subtitles on YouTube recordings",
+    "description": "Off: the after-stream subtitles go to PeerTube only, and spend no YouTube units."
+  },
+  {
+    "key": "captions.youtubeTrackName",
+    "kind": "string",
+    "maxLength": 150,
+    "default": "Every speaker",
+    "productDefault": true,
+    "scope": "server",
+    "module": "captions",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "CAPTIONS_YOUTUBE_TRACK_NAME"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "YouTube subtitle track name",
+    "description": "The name of the subtitle track the site writes on each YouTube recording; a track of another name is never touched."
+  },
+  {
+    "key": "pastStreams.playOrder",
+    "kind": "list",
+    "default": [
+      "peertube",
+      "youtube",
+      "twitch"
+    ],
+    "productDefault": true,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "PAST_STREAMS_PLAY_ORDER"
+    ],
+    "packages": [
+      "web"
+    ],
+    "label": "Plays first",
+    "description": "peertube, youtube and twitch, in the order a past stream plays them when their recordings cover it alike."
+  },
+  {
     "key": "obs.url",
     "kind": "wsOrigin",
     "default": null,
@@ -2720,9 +3323,27 @@ const INSTANCE_KEYS = [
     "description": "Where OBS listens (ws://host:4455), for a server on the same network as OBS. Unset = no OBS WebSocket: the rig page browser source is the only path to OBS."
   },
   {
-    "key": "obs.soundSource",
+    "key": "obs.audioScene",
     "kind": "string",
     "default": null,
+    "scope": "server",
+    "module": "obs",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "OBS_AUDIO_SCENE"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Alert sound scene",
+    "description": "The scene that holds the alert sound sources. Unset = Audio."
+  },
+  {
+    "key": "obs.soundSource",
+    "kind": "list",
+    "default": [],
     "scope": "server",
     "module": "obs",
     "secret": false,
@@ -2734,8 +3355,8 @@ const INSTANCE_KEYS = [
     "packages": [
       "stream-api"
     ],
-    "label": "Alert sound source",
-    "description": "The media source (in the OBS_AUDIO_SCENE scene, \"Audio\" unless set) replayed for an alert. Unset = alerts play no OBS sound."
+    "label": "Alert sound sources",
+    "description": "One or more media sources (in the alert sound scene), separated by commas. Each alert replays one of them, picked at random and never the one that played last. Empty = alerts play no OBS sound."
   },
   {
     "key": "obs.botScene",
@@ -2810,6 +3431,28 @@ const INSTANCE_KEYS = [
     "description": "With no night running, the stream timer pauses while OBS shows this scene and plays on any other. A night ignores scenes: it ends at the time it was given. Unset = scene changes never pause or play the timer."
   },
   {
+    "key": "support.reminderMinutes",
+    "kind": "number",
+    "integer": true,
+    "min": 1,
+    "max": 1440,
+    "default": 25,
+    "productDefault": true,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "SUPPORT_REMINDER_MIN"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Support reminder every (minutes)",
+    "description": "How often the support reminder bubble is shown on stream while live."
+  },
+  {
     "key": "obs.rigKeyVersion",
     "kind": "number",
     "integer": true,
@@ -2833,6 +3476,24 @@ const INSTANCE_KEYS = [
     "description": "Raised by \"Regenerate\" on the OBS page; the rig page key is made from it and the chat service's secret."
   },
   {
+    "key": "audio.satelliteUrl",
+    "kind": "url",
+    "default": null,
+    "scope": "server",
+    "module": "tts",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "AUDIO_SATELLITE_URL"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Audio satellite address",
+    "description": "The address (http://host:port) of the audio satellite, the program that plays sounds and speech on another computer. Unset = the rig page, else this machine, plays them."
+  },
+  {
     "key": "tts.sink",
     "kind": "string",
     "default": null,
@@ -2849,24 +3510,6 @@ const INSTANCE_KEYS = [
     ],
     "label": "Speech output",
     "description": "The PipeWire sink spoken audio is played into (its monitor can feed OBS and a lip-sync avatar). Unset = the default audio output."
-  },
-  {
-    "key": "tts.dualVoice",
-    "kind": "bool",
-    "default": false,
-    "scope": "server",
-    "module": "tts",
-    "secret": false,
-    "reload": "live",
-    "tier": "instance",
-    "env": [
-      "TTS_DUAL_VOICE"
-    ],
-    "packages": [
-      "stream-api"
-    ],
-    "label": "Loud voice for shouting",
-    "description": "Speak ALL-CAPS and \"!!\" sentences with the loud voice (ELEVENLABS_VOICE_LOUD) and the rest with the casual one. Off = one voice for everything."
   },
   {
     "key": "tts.clipsDir",
@@ -2902,7 +3545,7 @@ const INSTANCE_KEYS = [
       "stream-api"
     ],
     "label": "Speak alerts and paid messages",
-    "description": "Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voices below."
+    "description": "Off = nothing is ever spoken, whatever else is set (a safe default for a new install). On = alerts, paid read-aloud and the bot speak through ElevenLabs with the voice below."
   },
   {
     "key": "tts.voiceCasual",
@@ -2924,7 +3567,7 @@ const INSTANCE_KEYS = [
     "description": "The ElevenLabs voice id everything is spoken with (from the Voices page of your ElevenLabs account)."
   },
   {
-    "key": "tts.voiceLoud",
+    "key": "tts.alertModel",
     "kind": "string",
     "maxLength": 64,
     "default": null,
@@ -2934,13 +3577,51 @@ const INSTANCE_KEYS = [
     "reload": "live",
     "tier": "instance",
     "env": [
-      "ELEVENLABS_VOICE_LOUD"
+      "ELEVENLABS_MODEL"
     ],
     "packages": [
       "stream-api"
     ],
-    "label": "Loud voice",
-    "description": "The ElevenLabs voice id for shouted lines when \"Loud voice for shouting\" is on. Unset = the main voice."
+    "label": "Alert voice model",
+    "description": "The ElevenLabs model id alerts and paid messages are spoken with. Unset = eleven_flash_v2_5."
+  },
+  {
+    "key": "tts.botModel",
+    "kind": "string",
+    "maxLength": 64,
+    "default": null,
+    "scope": "server",
+    "module": "tts",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ELEVENLABS_BOT_MODEL"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Bot voice model",
+    "description": "The ElevenLabs model id the bot's own lines are spoken with; alerts and paid messages use the alert voice model. Unset = eleven_v4_turbo."
+  },
+  {
+    "key": "tts.fallbackModel",
+    "kind": "string",
+    "maxLength": 64,
+    "default": null,
+    "scope": "server",
+    "module": "tts",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [
+      "ELEVENLABS_FALLBACK_MODEL"
+    ],
+    "packages": [
+      "stream-api"
+    ],
+    "label": "Fallback voice model",
+    "description": "The ElevenLabs model id a line is tried on once more when its own model refuses it. Unset = eleven_flash_v2_5."
   },
   {
     "key": "backup.s3.accessKeyId",
@@ -3126,6 +3807,7 @@ const INSTANCE_KEYS = [
       "OPENAI_API_KEY"
     ],
     "packages": [
+      "stream-api",
       "stream-ingest"
     ],
     "test": "openai",
@@ -3207,6 +3889,24 @@ const INSTANCE_KEYS = [
     ],
     "label": "Supporter subscription price",
     "description": "The Stripe Price id (price_…) of the monthly Supporter subscription. Its amount and currency are read from Stripe and shown on the site; gifts charge the same. Unset = card subscriptions and gift subscriptions are not offered (a PayPal plan can still sell the subscription)."
+  },
+  {
+    "key": "billing.tiers",
+    "kind": "string",
+    "json": true,
+    "maxLength": 8000,
+    "default": null,
+    "scope": "server",
+    "module": "core",
+    "secret": false,
+    "reload": "live",
+    "tier": "instance",
+    "env": [],
+    "packages": [
+      "web"
+    ],
+    "label": "Tiers",
+    "description": "The subscription tiers, lowest first, as JSON: [{\"id\":\"supporter\",\"name\":\"Supporter\",\"priceId\":null,\"badgeId\":null,\"perks\":[\"badge\",\"chat\",\"polls\",\"rooms\",\"automodSkip\"],\"hidden\":false}]. A tier's id never changes. Set it in Admin Panel → Payments → Tiers. Unset = one tier, Supporter, at the Supporter subscription price with every perk."
   },
   {
     "key": "paypal.clientId",
@@ -3571,7 +4271,7 @@ const INSTANCE_KEYS = [
       "web"
     ],
     "label": "Patreon perks",
-    "description": "What each Patreon tier gives a linked patron here, as JSON {\"<Patreon tier id>\":\"supporter\"}; a tier not named gives nothing. Set it with the tier list above. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them)."
+    "description": "What each Patreon tier gives a linked patron here, as JSON {\"<Patreon tier id>\":\"<site tier id>\"}; a tier not named gives nothing. Set it in Payments › Tiers, Counts as. Unset = Patreon gives no perks here (patrons can still link, and their payments are still credited to them)."
   },
   {
     "key": "streamlabs.socketToken",
@@ -3953,12 +4653,13 @@ const MODULES = [
     "doneTest": [
       "boot:off"
     ],
+    "adminOnly": "OBS is not part of setup. Once setup is finished, switch it on and add the rig page and the overlays in Admin Panel → Stream → Alerts and TTS control.",
     "setup": [
       {
         "id": "rig",
         "title": "Add the rig page to OBS",
         "need": "required",
-        "explain": "In OBS: Sources → + → Browser. Paste the rig page address from Admin Panel → Utility → OBS (it carries this site's key, so keep it private), width 1920, height 1080. Tick \"Control audio via OBS\" so the voice reaches your stream. For scene switching, set \"Page permissions\" to \"Advanced access to OBS\". Put the source in every scene you stream from (or in a scene you nest into each). Nothing is installed on your computer.",
+        "explain": "In OBS: Sources → + → Browser. Paste the rig page address from Admin Panel → Stream → Alerts and TTS control (it carries this site's key, so keep it private), width 1920, height 1080. Tick \"Control audio via OBS\" so the voice reaches your stream. For scene switching, set \"Page permissions\" to \"Advanced access to OBS\". Put the source in every scene you stream from (or in a scene you nest into each). Nothing is installed on your computer.",
         "links": [
           {
             "label": "OBS: browser sources",
@@ -4000,21 +4701,93 @@ const MODULES = [
     "settings": [],
     "doneTest": [
       "boot:off"
+    ]
+  },
+  {
+    "id": "captions",
+    "label": "Live subtitles",
+    "kind": "module",
+    "defaultOn": false,
+    "packages": [
+      "stream-api"
+    ],
+    "description": "Subtitles from your transcriber over the site's player, for viewers who switch them on, and after each stream a subtitle track on its recordings. Off: nothing is received or shown.",
+    "api": {
+      "files": [
+        "captions.js",
+        "recording-subtitles.js",
+        "after-stream-text.js",
+        "recording-print.js",
+        "recording-hearing.js"
+      ]
+    },
+    "settings": [
+      "captions.readAloud",
+      "captions.translateCapUsd",
+      "captions.translatePriceInPerM",
+      "captions.translatePriceOutPerM",
+      "captions.afterCapUsd",
+      "captions.readingPriceInPerM",
+      "captions.readingPriceOutPerM"
+    ],
+    "doneTest": [
+      "boot:off"
     ],
     "setup": [
       {
-        "id": "endpoint",
-        "title": "Add an endpoint",
-        "need": "optional",
-        "explain": "Admin Panel → Utility → Webhooks: add the address your tool gives you (https only; never this server itself, loopback or link-local — a server on your home network is fine), tick the events it should get and copy the signing secret, which is shown once. \"Send a test\" sends one signed test event, and the page lists the last 50 deliveries. Each request carries X-BlackBranch-Signature (t=<time>,v1=<HMAC-SHA256 of \"<time>.<body>\" with the secret), X-BlackBranch-Event and X-BlackBranch-Delivery. A failed delivery is tried 4 more times over about an hour. The Webhooks page of the docs has the payload and a Home Assistant example.",
-        "links": [
+        "id": "token",
+        "title": "The transcriber's token",
+        "need": "required",
+        "explain": "Make a long random value (for example: openssl rand -hex 32), put it in /opt/blackbranch/.env as CAPTIONS_INGEST_TOKEN=<value> and run sudo blackbranch up, which starts the chat service again with it (a restart alone does not read .env). Give your transcriber the same value, sent as Authorization: Bearer <value>, and the address below. What it sends is on the Live subtitles page of the docs.",
+        "links": [],
+        "paste": [
           {
-            "label": "Docs: webhooks",
-            "url": "https://blackbranch.app/docs/webhooks/"
+            "label": "Events address",
+            "value": "{apiOrigin}/captions/events"
           }
         ],
-        "paste": [],
         "fields": [],
+        "test": null
+      }
+    ]
+  },
+  {
+    "id": "peertube",
+    "label": "PeerTube",
+    "kind": "module",
+    "defaultOn": false,
+    "packages": [
+      "stream-api",
+      "web"
+    ],
+    "description": "Your past streams from your own PeerTube: after each stream the site finds the recordings of your channel's lives and places them on the stream's timeline, and lets them be embedded on this site only. Viewers play them from your PeerTube; no video passes through this site. Off: nothing is read from PeerTube, and the sign-in and the recordings found are kept.",
+    "api": {
+      "files": [
+        "peertube.js"
+      ]
+    },
+    "settings": [
+      "platform.peertube.url",
+      "platform.peertube.channel"
+    ],
+    "doneTest": [
+      "boot:off"
+    ],
+    "helpdesk": {
+      "on": "Past streams: the recordings of past streams come from the streamer's own PeerTube video server."
+    },
+    "setup": [
+      {
+        "id": "connect",
+        "title": "Your PeerTube and its channel",
+        "need": "required",
+        "explain": "The address of your PeerTube and the handle of the channel your live recordings are kept in. Then, on Admin Panel → Platforms → PeerTube, sign in once with the username and password of the account that owns the channel: the site keeps a sign-in token, never the password. Recordings it finds are set to play embedded on this site only.",
+        "links": [],
+        "paste": [],
+        "fields": [
+          "platform.peertube.url",
+          "platform.peertube.channel"
+        ],
         "test": null
       }
     ]
@@ -4041,13 +4814,15 @@ const MODULES = [
       "announce.accountId",
       "announce.matrixToken"
     ],
-    "doneTest": [],
+    "doneTest": [
+      "web:moduleOff"
+    ],
     "setup": [
       {
         "id": "account",
         "title": "Who it posts as",
         "need": "optional",
-        "explain": "By default the posts carry your own name and picture: on Admin Panel → Utility → Announcements, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as \"Announcements (…)\" in your devices, until Stop using my account). Only for A separate account: make one on your community's server, make a lasting sign-in for it there with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied out of a chat app stops working after five minutes), type its id and paste that token below; the community's runs give it only the power to post (by hand: 40, not a mod's 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab's Announcement card.",
+        "explain": "By default posts carry your name and picture: on Admin Panel → Announcements → Going live and devices, Post as Me, press Use my account (nothing to copy; the site keeps a sign-in of your account, listed as \"Announcements (…)\" in your devices, until Stop using my account). Only for A separate account: make one on your community's server, make a lasting sign-in for it with mas-cli manage issue-compatibility-token and its user name (the Announcements page of the docs has the whole command; a token copied from a chat app stops working after five minutes), type its id and paste that token below; the community's runs give it only the power to post (by hand: 40, not a mod's 50). Then pick the room, Check and Test, and switch the go-live post and the ping on in the Stream tab's Announcement card.",
         "links": [],
         "paste": [],
         "fields": [
@@ -4075,7 +4850,9 @@ const MODULES = [
       "push.extraHosts",
       "push.ownAddress"
     ],
-    "doneTest": []
+    "doneTest": [
+      "web:moduleOff"
+    ]
   },
   {
     "id": "youtube",
@@ -4096,7 +4873,9 @@ const MODULES = [
       "platform.youtube.channelId",
       "youtube.apiKey"
     ],
-    "doneTest": [],
+    "doneTest": [
+      "web:moduleOff"
+    ],
     "helpdesk": {
       "on": "YouTube: messages from the live chat of the streamer's YouTube streams appear in the site chat.",
       "off": "YouTube chat is not read on this site: messages typed on YouTube do not appear here."
@@ -4148,7 +4927,9 @@ const MODULES = [
       "stripe.publishableKey",
       "stripe.webhookSecret"
     ],
-    "doneTest": [],
+    "doneTest": [
+      "web:moduleOff"
+    ],
     "helpdesk": {
       "on": "Card payments: tips and points can be paid by card. When the site has set a subscription price, the Supporter subscription and gift subscriptions can be paid by card too.",
       "off": "Card payments are not offered on this site, so gift subscriptions cannot be bought here."
@@ -4158,7 +4939,7 @@ const MODULES = [
         "id": "keys",
         "title": "A restricted key and the publishable key",
         "need": "required",
-        "explain": "In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record or the billing portal will work. The last step below proves them.",
+        "explain": "In the Stripe Dashboard → Developers → API keys, make a RESTRICTED key (rk_…) for this site and set exactly the permissions listed below, everything else None. Paste it here with the publishable key (pk_…). Live keys take live money; test keys (rk_test_, pk_test_) take test cards only. Check only reads: your account, then each kind of object the site reads, so a missing Read permission is named. It cannot check the Write permissions without making something, so it never tries: a passing Check does not prove that checkout, the customer record, a change of tier or the billing portal will work. The last step below proves them.",
         "links": [
           {
             "label": "Stripe: API keys",
@@ -4172,11 +4953,11 @@ const MODULES = [
         "paste": [
           {
             "label": "Permissions: Write",
-            "value": "Checkout Sessions · Customers · Customer portal"
+            "value": "Checkout Sessions · Customers · Customer portal · Subscriptions"
           },
           {
             "label": "Permissions: Read",
-            "value": "Subscriptions · Invoices · PaymentIntents · Webhook Endpoints · Account · Prices"
+            "value": "Invoices · PaymentIntents · Charges and Refunds · Payment Disputes · Webhook Endpoints · Account · Prices"
           }
         ],
         "fields": [
@@ -4199,7 +4980,7 @@ const MODULES = [
         "paste": [
           {
             "label": "API version",
-            "value": "2026-07-29.dahlia"
+            "value": "2026-11-18.endive"
           },
           {
             "label": "Endpoint URL",
@@ -4275,7 +5056,7 @@ const MODULES = [
         "id": "trial",
         "title": "Before you take real money: one test purchase of each kind",
         "need": "optional",
-        "explain": "The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe's test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account. If one of them fails, Stripe's Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.",
+        "explain": "The Checks above only read; nothing here writes to Stripe until a viewer starts a payment. So prove the Write permissions once, with test keys (rk_test_, pk_test_) and a webhook destination made in test mode: with Stripe's test card, subscribe, tip, buy points and gift a subscription to a second account, then open the billing portal from your account; if you sell more than one tier, also change tier once up and once down. If one of them fails, Stripe's Dashboard → Developers → Logs shows the refused request and the permission it lacked: add that one permission to the key, never switch to the full secret key. Then make the live key and a live webhook destination the same way and paste those instead.",
         "links": [
           {
             "label": "Stripe: test cards",
@@ -4308,9 +5089,11 @@ const MODULES = [
       "paypal.webhookId",
       "paypal.plans"
     ],
-    "doneTest": [],
+    "doneTest": [
+      "web:moduleOff"
+    ],
     "helpdesk": {
-      "on": "PayPal: tips and points can be paid with PayPal, and with Venmo when PayPal offers it (mostly US buyers). When the site has set up a PayPal plan, the Supporter subscription can be paid with PayPal too, also on a site without card payments: press Subscribe under the player (or open Support from the account menu) and choose PayPal. Gift subscriptions are card payments only.",
+      "on": "PayPal: tips and points can be paid with PayPal, and with Venmo when PayPal offers it (mostly US buyers). When the site has set up a PayPal plan, the Supporter subscription can be paid with PayPal too, also on a site without card payments: press Support under the player (or open Support from the account menu) and choose PayPal. Gift subscriptions are card payments only.",
       "off": "PayPal and Venmo are not offered on this site."
     },
     "setup": [
@@ -4780,7 +5563,8 @@ async function runProviderCheck(test, get, fetchImpl) {
       const key = String(get('stripe.secretKey'));
       const mode = /^(sk|rk)_live_/.test(key) ? 'live' : 'test';
       const reads = [['account', '/v1/account'], ['customers', '/v1/customers?limit=1'], ['subscriptions', '/v1/subscriptions?limit=1'],
-        ['invoices', '/v1/invoices?limit=1'], ['payment_intents', '/v1/payment_intents?limit=1'], ['checkout_sessions', '/v1/checkout/sessions?limit=1']];
+        ['invoices', '/v1/invoices?limit=1'], ['payment_intents', '/v1/payment_intents?limit=1'], ['checkout_sessions', '/v1/checkout/sessions?limit=1'],
+        ['refunds', '/v1/refunds?limit=1'], ['disputes', '/v1/disputes?limit=1']];
       const denied = [];
       for (const [name, path] of reads) {
         const res = await fetchImpl(`https://api.stripe.com${path}`, { headers: { authorization: `Bearer ${key}` }, signal: timeout() });

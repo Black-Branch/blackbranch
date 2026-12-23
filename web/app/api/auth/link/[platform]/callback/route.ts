@@ -10,11 +10,13 @@ import { refreshPersonalEmotes } from "@/app/lib/userEmotesServer";
 import pool from "@/lib/db";
 import { authOrigin } from "@/app/lib/authOrigin";
 import { claimPlatformAccount } from "@/app/lib/platformAccountLink";
+import { onPlatformLinked } from "@/app/lib/subscriptions/platformSubs";
 import { linkIdentityOnly, type IdentityLinkDeps } from "@/app/lib/identityLink";
 import { discordIdentity } from "@/app/lib/discordIdentity";
 import { recordPuppetFor } from "@/app/lib/discordPuppetsServer";
 import { hostCookie, stateSecrets } from "@/app/lib/signedStateCookie";
 import { LINK_STATE_COOKIE, readLinkState, type LinkState } from "@/app/lib/linkState";
+import { twitchBotReturn } from "@/app/lib/twitchBotCallback";
 
 // Derived, not hardcoded — see authOrigin.ts.
 const BASE_URL = authOrigin();
@@ -54,6 +56,12 @@ export async function GET(
   const stateParam = searchParams.get("state");
   const error = searchParams.get("error");
 
+  // The bot's own account, connected from the Admin Panel, comes back here too (one redirect address
+  // at Twitch). Only a return that carries that flow's own sealed state is taken.
+  const cookieStore = await cookies();
+  const bot = await twitchBotReturn(platform, searchParams, cookieStore);
+  if (bot) return bot;
+
   if (error) return NextResponse.redirect(new URL(`${SUCCESS_URL}?error=cancelled&platform=${platform}`, BASE_URL));
   if (!code || !stateParam) return errRedirect(platform, "invalid_callback");
 
@@ -61,7 +69,6 @@ export async function GET(
   if (!config) return errRedirect(platform, "unsupported_platform");
 
   // Read and clear the sealed state cookie (linkState.ts): a planted or forged one is never read.
-  const cookieStore = await cookies();
   const linkCookie = hostCookie(LINK_STATE_COOKIE, 0);
   const rawCookie = cookieStore.get(linkCookie.name)?.value;
   if (!rawCookie) return errRedirect(platform, "session_expired");
@@ -202,6 +209,9 @@ export async function GET(
     return errRedirect(platform, "already_linked");
   }
   const canonicalId = claim.canonicalId;
+
+  // A subscription there may count here: read now, not at the next daily read. Never fails the link.
+  after(() => onPlatformLinked(platform, platformUserId));
 
   // Personal Twitch emotes: warm the per-user set on link/re-link so the
   // picker has it on the next load. Best-effort — the 24h TTL read-through in

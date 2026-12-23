@@ -5,8 +5,7 @@ import { Columns } from "@phosphor-icons/react/dist/ssr";
 import { BarButton, Sections, type TabItem } from "@/app/components/chrome";
 import { fullToggleLabel } from "@/app/components/fullToggleLabel";
 import { splitToggleLabel } from "@/app/components/splitToggleLabel";
-import { isChatPaneKey, tabLabel, type TabKey } from "@/app/lib/tabLayout";
-import type { SiteTabKey } from "@/app/lib/tabRegistry";
+import { isChatPaneKey, tabLabel, type BarKey, type ContentKey } from "@/app/lib/tabLayout";
 import type { SplitPair } from "@/app/lib/splitPair";
 
 type FoldedTabControlProps = {
@@ -32,9 +31,9 @@ type FoldedTabControlProps = {
   /** Closes any mobile content tab (News/VODs) covering the live/matrix pair. */
   onLeaveContentTab?: () => void;
   /** A computer's side panel holding page tabs too: the pill offers them, in the bar's order. */
-  rowKeys?: readonly TabKey[];
-  contentTab?: SiteTabKey | null;
-  onOpenContentTab?: (k: SiteTabKey) => void;
+  rowKeys?: readonly BarKey[];
+  contentTab?: ContentKey | null;
+  onOpenContentTab?: (k: ContentKey) => void;
   /** Compact view (video bars hidden) — mirrors the tab bar's far-left toggle. */
   compact?: boolean;
   onToggleCompact?: () => void;
@@ -82,11 +81,11 @@ export function FoldedTabControl({
 
   if (!tabsFolded) return null;
 
-  const items: TabItem<TabKey>[] = (rowKeys ?? ["live", "matrix"]).map((k) => ({
+  const items: TabItem<BarKey>[] = (rowKeys ?? ["live", "matrix"]).map((k) => ({
     key: k, label: tabLabel(k), dot: k === "live" ? liveUnseen : k === "matrix" ? matrixUnseen : undefined,
   }));
-  const current: TabKey = contentTab ?? tab;
-  const inPair = (k: TabKey) => !!splitPair && (k === splitPair.left || k === splitPair.right);
+  const current: BarKey = contentTab ?? tab;
+  const inPair = (k: BarKey) => !!splitPair && (k === splitPair.left || k === splitPair.right);
 
   return (
     // The pill is the player top bar's mode-rail tray — same radius, padding

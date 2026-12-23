@@ -182,8 +182,6 @@ test("wiring: the page seeds the snapshot; StreamView reads it once and filters 
   const hook = read("app/lib/usePlatformStates.ts");
   assert.match(hook, /useState\(\(\) => newest\(initial, null\)\)/, "seeded from the SSR snapshot");
   assert.match(hook, /data\.type !== "platformStates"/, "narrows the frame on its type");
-  const poll = read("app/lib/useStreamStatusPoll.ts");
-  assert.match(poll, /return \{ live, community, communities, liveViewers, loopVideos, ytVideoId, liveness \};/);
   const area = read("app/features/player/StreamPlayerArea.tsx");
   assert.match(area, /The stream has ended\./);
   assert.match(area, /Live on \{platformLabel\(liveCard\.platform\)\}\./);

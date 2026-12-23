@@ -169,9 +169,12 @@ test("merge: a failed YouTube read (null) keeps the previous answer the same way
 
 test("row 9: nobody listed → the loop playlist, as today (and only then is it loaded)", async () => {
   let loads = 0;
-  const loop = async () => { loads++; return [{ video_id: "loopvid0001", title: "Loop" }]; };
+  const loop = async () => { loads++; return { loopVideos: [{ video_id: "loopvid0001", title: "Loop" }] }; };
   const empty = await communityAnswer({ featured: null, live: [] }, loop);
   assert.deepEqual(empty, { community: null, communities: [], loopVideos: [{ video_id: "loopvid0001", title: "Loop" }] });
+  // The last stream, when it is one of the site's own: it rides the same answer.
+  const withLast = await communityAnswer({ featured: null, live: [] }, async () => ({ loopVideos: [], lastStream: "s-made-up" }));
+  assert.deepEqual(withLast, { community: null, communities: [], loopVideos: [], lastStream: "s-made-up" });
   assert.equal(loads, 1);
   const p = pickCommunity({ rows: [row("A", A, 1)], checks: new Map([[A, check(yt("live", "vidA0000001", T0))]]),
     prevFeaturedKey: null, ownChannelId: OWN, now: T0 });

@@ -68,6 +68,8 @@ function isDbUnavailable(err) {
 /** The API's last error handler (four parameters: that is how express knows it). Full detail goes to the journal; the caller gets a generic body
  *  so internal error strings (SQL text, stack frames, file paths) never leak (SA-SEC-003). */
 function apiErrorHandler(err, req, res, next) {
+  // A body past the JSON reader's limit is the sender's, not a fault here.
+  if (err && err.type === 'entity.too.large' && !res.headersSent) return res.status(413).json({ error: 'too large' });
   const down = isDbUnavailable(err);
   console.error(down ? '[API] database unavailable:' : '[API] Unhandled error:', (err && (err.stack || err.message)) || err);
   if (res.headersSent) return next(err);

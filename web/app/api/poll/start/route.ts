@@ -3,13 +3,14 @@ import { requireUser } from "@/app/lib/authGuard";
 import { isModerator } from "@/app/lib/admin";
 import { streamApiFetch } from "@/app/lib/streamApi";
 import { getActiveTier } from "@/app/lib/entitlements";
+import { hasPerk } from "@/app/lib/tiers";
 import { classify, type Verdict } from "@/app/lib/blacklist";
 import { recordBlocklistHit } from "@/app/lib/blocklistReview";
-import { sanitizeChatMessage, wordFilterForm } from "@/app/lib/sanitize";
+import { sanitizeChatLine } from "@/app/lib/sanitize";
 import { NATIVE_PLATFORM } from "@/app/lib/nativePlatform";
 import { NextRequest } from "next/server";
 
-// Start a cross-platform poll. Subscribers (any active tier, incl. gift subs)
+// Start a cross-platform poll. A tier carrying the `polls` perk (incl. gift subs: Supporter)
 // and mods/admins can start one; stream-api owns the poll itself (one active
 // at a time — a 409 from it means a poll is already running).
 // A poll's words reach everyone's chat and the stream overlay, so they pass what a chat line
@@ -31,17 +32,17 @@ export async function POST(req: NextRequest) {
     pool.query<{ display_name: string | null }>(`SELECT display_name FROM site.users WHERE matrix_id = $1`, [matrixId])
       .catch(() => ({ rows: [] as { display_name: string | null }[] })),
   ]);
-  if (!privileged && (await getActiveTier(matrixId)) == null) {
+  if (!privileged && !hasPerk(matrixId, await getActiveTier(matrixId), "polls")) {
     return Response.json({ error: "subscribers_only" }, { status: 403 });
   }
 
   const body = await req.json().catch(() => null);
   if (!body) return new Response("Bad Request", { status: 400 });
-  // Cleaned exactly as a chat line is (invisible characters out) BEFORE the filter reads it, and
-  // the cleaned text is what is posted: a zero-width space inside a word must not walk it past.
-  const question = typeof body.question === "string" ? sanitizeChatMessage(body.question, 200) : "";
+  // Cleaned exactly as a chat line is, and the filter reads its filter form (every invisible
+  // character out): a zero-width character inside a word must not walk it past.
+  const question = typeof body.question === "string" ? sanitizeChatLine(body.question, 200) : "";
   const options: string[] = Array.isArray(body.options)
-    ? body.options.map((o: unknown) => sanitizeChatMessage(String(o ?? ""), 100)).filter(Boolean).slice(0, 6)
+    ? body.options.map((o: unknown) => sanitizeChatLine(String(o ?? ""), 100)).filter(Boolean).slice(0, 6)
     : [];
   const durationSec = Math.min(3600, Math.max(30, parseInt(String(body.durationSec), 10) || 120));
   if (!question || options.length < 2) {
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
   // Each piece is judged on its own, as the line it shows as; the worst verdict decides.
   let worst: { verdict: Extract<Verdict, { action: "hold" | "block" }>; text: string } | null = null;
   for (const text of [question, ...options]) {
-    const verdict = classify(wordFilterForm(text));
+    const verdict = classify(text);
     if (verdict.action !== "allow" && (!worst || verdict.severity > worst.verdict.severity)) worst = { verdict, text };
   }
   if (worst) {

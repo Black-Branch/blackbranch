@@ -5,25 +5,35 @@ import { siteName } from "@/app/lib/siteName";
 import { useOutsideClick } from "@/app/lib/useOutsideClick";
 import {
   escalationFor, escalationAfterGrace, playbackIsAdvancing, reconnectDelayMs, retryBudgetSpent, offerChoicesWhileReconnecting,
+  shortLivedRun, shortLivedVerdict,
   watchdogVerdict, busyRetryMs, CONNECT_TIMEOUT_MS, ICE_GATHER_CAP_MS, type NegotiationPhase,
 } from "@/app/lib/whepEscalation";
 import { derivePlayerStats, type PlayerStats, type StatsSample } from "@/app/lib/playerStats";
 import { reportClientError } from "@/app/lib/clientError";
-import { readInboundVideoCounters, buildPlayerEvent, type PlayerEventKind } from "@/app/lib/playerTelemetry";
+import {
+  readInboundVideoCounters, readCandidateCounts, attemptTooOldToReport, buildPlayerEvent, type PlayerEventKind,
+} from "@/app/lib/playerTelemetry";
 import { hlsConfigFor, SMOOTH_JITTER_BUFFER_MS } from "@/app/lib/hlsConfig";
 import { useSetting } from "@/app/lib/useSetting";
 import { registerVideoProbe, setPlayerAudio } from "@/app/lib/playerHealth";
 import { readInboundVideo, readVideoElement } from "@/app/lib/deviceHealth/videoQuality";
 import { chooseHlsImpl, hlsFailureKind, hlsPlaylistUrl } from "@/app/lib/hlsPath";
+import {
+  delayFromHls, delayFromNativeHls, delayFromStats, useDelaySampler, type DelayMethod,
+} from "@/app/lib/playerDelay";
 import { lsGet, lsRemove, lsSet } from "@/app/lib/safeLocalStorage";
-import { parseTransport, TRANSPORT_KEY, type Transport } from "@/app/lib/playerTransport";
+import {
+  parseTransport, readAutoTransport, rememberAutoTransport, forgetAutoTransport, TRANSPORT_KEY, type Transport,
+} from "@/app/lib/playerTransport";
 import { siteIcon } from "@/app/lib/siteIcons";
 import { defaultFor } from "@/app/lib/settingsRegistry";
 import { attemptWasHidden, autoPipOn, mediaMetadataFor, resumeOnReturn } from "@/app/lib/playerBackground";
 import { toggleFullscreen } from "./fullscreen";
+import { CaptionsButton, CaptionsMenuItems, CaptionsOverlay } from "./Captions";
 import {
-  clampVolume, restorableVolume, isSilent, sliderPercent, unmuteVolume, volumeKeyFor, migrateLegacyVolume,
+  clampVolume, restorableVolume, isSilent, sliderPercent, unmuteVolume, VOLUME_KEY, migrateVolume,
 } from "@/app/lib/playerVolume";
+import { leaveMuted, visitMuted } from "@/app/lib/visitMute";
 import {
   SpeakerHigh,
   SpeakerSlash,
@@ -38,9 +48,6 @@ import {
   Pulse,
   GearSix,
 } from "@phosphor-icons/react/dist/ssr";
-
-// The in-house player's own volume key (playerVolume.ts rule 3).
-const OWN_VOLUME_KEY = volumeKeyFor("native");
 
 // In-house stream.place player — a native WebRTC (WHEP) client that plays the streamer's
 // stream.place stream directly, offered as a toggle beside the stream.place/embed
@@ -67,14 +74,22 @@ const OWN_VOLUME_KEY = volumeKeyFor("native");
 // across reloads, and viewers would accumulate at the bottom one blip at a time.
 //
 // So: we RETRY (a transport we know works), or STOP and show the viewer the
-// choice. We never switch transports or rewrite their preference for them. Every
-// escape is one click — compatibility mode, retry low-latency, or the
-// embed — they are just all manual. whepEscalation.ts decides WHEN to stop.
+// choice. We never rewrite their preference for them. Every escape is one
+// click — compatibility mode, retry low-latency, or the embed.
+// whepEscalation.ts decides WHEN to stop.
 //
-// The known cost, accepted deliberately: on a WebRTC-hostile network (GrapheneOS
-// Vanadium's "disable non-proxied UDP", some corporate/VPN egress) nothing
-// auto-rescues the viewer — after CONNECT_TIMEOUT_MS they get the
-// "can't connect" panel and must pick compatibility mode themselves.
+// ONE EXCEPTION, NARROW (2026-12-09): a mount that has never played, whose
+// viewer has never chosen a transport, and whose connect fails where it would
+// have shown "can't connect" (a WebRTC-hostile network: GrapheneOS Vanadium's
+// "disable non-proxied UDP", some corporate/VPN egress) goes to Compatibility
+// mode by itself, once. That choice is kept for this tab only
+// (playerTransport.ts readAutoTransport), never in the viewer's stored
+// preference; the menu's Low-latency is the way back and counts as their choice.
+// A viewer who chose low latency gets the panel, and a session that has played
+// keeps retrying low latency — until its connections keep failing soon after
+// they connect (2026-12-16, whepEscalation.ts SHORT_LIVED_LIMIT): then the same
+// move, on the same terms (for this tab only, never for a viewer who chose a
+// transport, never over a moving picture), its row naming that rule.
 
 type RenditionOpt = { name: string; label: string; audioOnly?: boolean };
 const RENDITIONS: RenditionOpt[] = [
@@ -130,15 +145,21 @@ export default function StreamplaceThinPlayer({
   onFallback,
   channel,
   media = NO_MEDIA,
+  captions = false,
 }: {
   startMuted: boolean;
   onFallback: () => void;
   channel: string;
   media?: PlayerMedia;
+  /** The live subtitles module runs: the CC control in the bar, the lines over the picture. */
+  captions?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  // The compatibility mode's hls.js instance while it lives (null on Safari's own HLS), read only to
+  // measure the delay behind live.
+  const hlsRef = useRef<{ playingDate: Date | null; latency: number } | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Consecutive failed-connect count — a ref so it survives the nonce-driven
@@ -190,6 +211,8 @@ export default function StreamplaceThinPlayer({
   const [paused, setPaused] = useState(false);
   const [needsTap, setNeedsTap] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** The room above the bar when the options menu opened (px): its height cap. */
+  const [menuRoom, setMenuRoom] = useState(416);
   // Wraps the Quality toggle AND its popup — one "inside" for useOutsideClick.
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -205,8 +228,8 @@ export default function StreamplaceThinPlayer({
   const [stats, setStats] = useState<PlayerStats | null>(null);
   // "webrtc" = low-latency primary; "hls" = compatibility fallback (plain HTTPS,
   // works where WebRTC is blocked — hardened browsers, UDP-hostile networks).
-  // Mode changes are ALWAYS a viewer's click (control-bar toggle or the failed
-  // overlay's options) — never automatic; see NO AUTOMATIC DEMOTION above.
+  // Mode changes are a viewer's click (control-bar toggle or the failed
+  // overlay's options), save the one exception in NO AUTOMATIC DEMOTION above.
   const [mode, setMode] = useState<Transport>("webrtc");
   // Both transport effects wait for this. What the gate actually buys, read off
   // the negotiate effect below rather than assumed: without it, a viewer whose
@@ -227,6 +250,13 @@ export default function StreamplaceThinPlayer({
   // mute toggle and needlessly renegotiate. Synced in an effect (not at render).
   const mutedRef = useRef(muted);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
+  // Muted or not is the visit's (visitMute.ts): the first player of a visit starts as the setting
+  // and the phone rule say; a later one as the viewer left the last. Read after mount, when the
+  // player before this one has gone and said how; the stream's first frame is far later.
+  useEffect(() => {
+    Promise.resolve().then(() => { const m = visitMuted(); if (m !== null) setMuted(m); });
+    return () => leaveMuted(mutedRef.current);
+  }, []);
 
   // The smoother-playback switch, live: retarget the receivers this connection
   // already has (a new connection's tracks read the ref as they arrive).
@@ -246,10 +276,10 @@ export default function StreamplaceThinPlayer({
   // defer keeps the setState out of the synchronous effect pass.
   useEffect(() => {
     Promise.resolve().then(() => {
-      // Off the shared key first (idempotent), then this player's own level. Below the
+      // Onto the device's one level first (idempotent), then that level. Below the
       // floor counts as absent — the default (full) stands, never a near-silent 3%.
-      migrateLegacyVolume(lsGet, lsSet, lsRemove);
-      const saved = restorableVolume(lsGet(OWN_VOLUME_KEY));
+      migrateVolume(lsGet, lsSet, lsRemove);
+      const saved = restorableVolume(lsGet(VOLUME_KEY));
       if (saved === null) return;   // absent, corrupt or below the floor — keep the default
       setVolume(saved);
       if (saved > 0) lastVolRef.current = saved;
@@ -271,7 +301,8 @@ export default function StreamplaceThinPlayer({
   useEffect(() => {
     Promise.resolve().then(() => {
       try {
-        const saved = parseTransport(lsGet(TRANSPORT_KEY));
+        // The viewer's own choice first; else what the player chose by itself in this tab.
+        const saved = parseTransport(lsGet(TRANSPORT_KEY)) ?? readAutoTransport();
         if (saved) setMode(saved);
       } finally {
         setTransportRestored(true);
@@ -350,11 +381,43 @@ export default function StreamplaceThinPlayer({
     hideRef.current = setTimeout(() => setControlsVisible(false), CONTROLS_HIDE_MS);
   }, []);
 
+  // The one automatic move (NO AUTOMATIC DEMOTION above): at most once per
+  // mount, kept for this tab only — never written to the viewer's TRANSPORT_KEY.
+  const autoCompatTriedRef = useRef(false);
+  // Connections in a row that played and ended within SHORT_LIVED_MS (whepEscalation.ts).
+  const shortLivedRunRef = useRef(0);
+  // The last ending's verdict was "offer": the reconnect screen shows the escapes until a later
+  // ending is judged otherwise (a connection that held, a hidden page).
+  const shortLivedOfferRef = useRef(false);
+  // The player gave up while the page was hidden (a background tab burns the never-played budget):
+  // coming back starts it again, as the panel's Try again would.
+  const failedWhileHiddenRef = useRef(false);
+  const switchToCompatByItself = useCallback(() => {
+    autoCompatTriedRef.current = true;
+    rememberAutoTransport("hls");
+    setShowStats(false);
+    retryCountRef.current = 0;
+    setOfferEscapes(false);
+    setStatus("connecting");
+    setMode("hls");
+    setNonce((n) => n + 1);
+  }, []);
+
   // Negotiate a WebRTC session (the low-latency primary). Re-runs on rendition
   // change and on `nonce` bumps; cleanup tears the peer connection down. Skipped
   // entirely in hls mode.
   useEffect(() => {
     if (mode !== "webrtc" || !transportRestored) return;
+    // A browser with WebRTC switched off has no RTCPeerConnection at all: nothing to connect. The same
+    // rule as a failed first connect (NO AUTOMATIC DEMOTION above): Compatibility mode by itself once
+    // when the viewer chose no transport, else the panel.
+    if (typeof RTCPeerConnection === "undefined") {
+      void Promise.resolve().then(() => {
+        if (!autoCompatTriedRef.current && parseTransport(lsGet(TRANSPORT_KEY)) === null) switchToCompatByItself();
+        else if (!playbackHealthy()) { setStatus("failed"); }
+      });
+      return;
+    }
     let aborted = false;
     const ctrl = new AbortController();
     const pc = new RTCPeerConnection({ bundlePolicy: "max-bundle", iceServers: ICE_SERVERS });
@@ -364,6 +427,8 @@ export default function StreamplaceThinPlayer({
     const startedAt = Date.now();
     let phase: NegotiationPhase = "ice";
     let answeredAt: number | null = null;
+    // When this connection reached "connected" (for the short-lived run), until its end is judged.
+    let connectedAt: number | null = null;
     const wasHidden = () => attemptWasHidden({
       hiddenNow: document.visibilityState === "hidden", lastHiddenEdgeAt: hiddenEdgeAtRef.current, startedAt,
     });
@@ -391,16 +456,35 @@ export default function StreamplaceThinPlayer({
     // teardown the decision causes, while `pc` can still answer getStats;
     // a pc that cannot (closing) gives null counters, which is still a row.
     // Declared first: every caller below is a `const` arrow in this scope.
+    // An attempt still negotiating after a minute ran on a frozen page
+    // (attemptTooOldToReport): no row; the next attempt reports its own outcome.
+    // "failed" and "auto-compat" rows also carry the candidate kinds gathered
+    // so far — what tells a blocked UDP path from no usable address pair.
     const reportPlayerEvent = (kind: PlayerEventKind, reason: string) => {
       const attempt = retryCountRef.current;
       const states = { connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState };
       const at = { phase, elapsedMs: Date.now() - startedAt };
-      const hidden = wasHidden();
+      if (attemptTooOldToReport(at)) return;
+      const hiddenNow = document.visibilityState === "hidden";
+      // Visible now, but a visibility edge fell inside the attempt: it was hidden for part of it.
+      const hiddenEarlier = !hiddenNow && hiddenEdgeAtRef.current !== null && hiddenEdgeAtRef.current > startedAt;
+      const withCandidates = kind === "failed" || kind === "auto-compat";
+      // The short-lived run as it stands after this decision, and the viewer's stored transport.
+      const withRun = kind === "reconnect" || kind === "auto-compat";
+      const run = shortLivedRunRef.current;
+      const chosen = parseTransport(lsGet(TRANSPORT_KEY));
       void pc.getStats()
-        .then((reports) => readInboundVideoCounters(reports.values()))
-        .catch(() => null)
-        .then((counters) => {
-          const ev = buildPlayerEvent({ kind, reason, ...states, ...at, attempt, node: nodeRef.current, mode: "webrtc", counters, hidden });
+        .then((reports) => {
+          const all = [...reports.values()];
+          return { counters: readInboundVideoCounters(all), candidates: withCandidates ? readCandidateCounts(all) : null };
+        })
+        .catch(() => ({ counters: null, candidates: null }))
+        .then(({ counters, candidates }) => {
+          const ev = buildPlayerEvent({
+            kind, reason, ...states, ...at, attempt, node: nodeRef.current, mode: "webrtc", counters,
+            ...(withCandidates ? { candidates } : {}), hiddenNow, hiddenEarlier,
+            ...(withRun ? { run, chosen } : {}),
+          });
           const err = new Error(ev.message);
           err.stack = ev.stack; // describe() forwards .stack verbatim — the JSON payload rides there
           reportClientError("player", err);
@@ -414,9 +498,34 @@ export default function StreamplaceThinPlayer({
 
     // reason: why this attempt is being judged as failed — surfaced only in
     // the player-telemetry row (playerTelemetry.ts), never shown to the viewer.
+    //
+    // Only a connection still in charge may declare: not one whose failure is
+    // already declared (its own late "failed" 3-5 s after a watchdog verdict),
+    // and not one with a retry pending (the old connection's "failed" landing
+    // after the watchdog scheduled a reconnect — it painted "Can't connect"
+    // and wrote a row while the player was still trying).
+    //
+    // The one automatic move happens here, in place of the panel: a mount that
+    // never played, whose attempt failed at ice or connect (not a budget run
+    // out on our own site's silence), whose viewer has chosen no transport.
+    let failureDeclared = false;
+    const mayChooseCompat = (reason: string) =>
+      reason !== "max-reconnects" && (phase === "connect" || phase === "ice")
+      && !everConnectedRef.current && !autoCompatTriedRef.current && parseTransport(lsGet(TRANSPORT_KEY)) === null;
+    const chooseCompat = (reason: string) => { reportPlayerEvent("auto-compat", reason); switchToCompatByItself(); };
     const failIfStalled = (reason: string) => {
-      if (aborted) return;
-      if (!playbackHealthy()) { clearStall(); reportPlayerEvent("failed", reason); setStatus("failed"); return; }
+      if (aborted || failureDeclared || retryRef.current) return;
+      if (!playbackHealthy()) {
+        clearStall();
+        failureDeclared = true;
+        if (mayChooseCompat(reason)) chooseCompat(reason);
+        else {
+          reportPlayerEvent("failed", reason);
+          failedWhileHiddenRef.current = document.visibilityState === "hidden";
+          setStatus("failed");
+        }
+        return;
+      }
       if (stallTimer) return;
       stallTimer = setTimeout(() => { stallTimer = null; failIfStalled(reason); }, 3000);
     };
@@ -426,8 +535,30 @@ export default function StreamplaceThinPlayer({
     // spent no reconnect is scheduled — failIfStalled("max-reconnects") is —
     // so the report sits past that check: one decision must not emit both a
     // "reconnect" row (false — there is no reconnect) and the "failed" row.
+    // A connection that played has ended: one more in the short-lived run, or the run is over.
+    // The rule is whepEscalation.ts shortLivedVerdict; here only its side effects.
+    const movedAfterShortLived = (): boolean => {
+      if (connectedAt === null) return false;
+      const { run, action } = shortLivedVerdict({
+        prevRun: shortLivedRunRef.current,
+        connectedForMs: Date.now() - connectedAt,
+        hidden: document.visibilityState === "hidden",
+        chosenTransport: parseTransport(lsGet(TRANSPORT_KEY)) !== null,
+        alreadyMoved: autoCompatTriedRef.current,
+      });
+      connectedAt = null; // one judgement per connection
+      shortLivedRunRef.current = run;
+      shortLivedOfferRef.current = action === "offer";
+      if (action !== "move") return false;
+      failureDeclared = true;
+      reportPlayerEvent("auto-compat", `short-lived:${run}`);
+      switchToCompatByItself();
+      return true;
+    };
+
     const scheduleReconnect = (reason: string) => {
-      if (aborted || retryRef.current) return;
+      if (aborted || failureDeclared || retryRef.current) return;
+      if (movedAfterShortLived()) return;
       // Only a session that has never played stops here and hands the viewer
       // the choice; one that has played keeps trying for as long as it is
       // mounted (whepEscalation.ts, above MAX_RECONNECTS). Never a demotion —
@@ -437,7 +568,7 @@ export default function StreamplaceThinPlayer({
       clearEnd();
       retryCountRef.current += 1;
       setStatus("reconnecting");
-      setOfferEscapes(offerChoicesWhileReconnecting(retryCountRef.current));
+      setOfferEscapes(offerChoicesWhileReconnecting(retryCountRef.current) || shortLivedOfferRef.current);
       const delay = reconnectDelayMs(retryCountRef.current);
       retryRef.current = setTimeout(() => {
         retryRef.current = null;
@@ -541,8 +672,10 @@ export default function StreamplaceThinPlayer({
         clearStall();
         clearEnd(); // a connect means the tracks were not ending
         clearRetry();
+        failureDeclared = false; // a late connect is in charge again
         retryCountRef.current = 0; // clean connect — reset the failure count
         everConnectedRef.current = true;
+        if (connectedAt === null) connectedAt = Date.now();
         setStatus("playing");
         setOfferEscapes(false);
         revealControls(); // flash the controls once on connect, then auto-hide
@@ -603,6 +736,11 @@ export default function StreamplaceThinPlayer({
 
     return () => {
       aborted = true;
+      // A connection that held and is torn down (a quality pick) ends the short-lived run too.
+      if (connectedAt !== null && shortLivedRun(1, Date.now() - connectedAt) === 0) {
+        shortLivedRunRef.current = 0;
+        shortLivedOfferRef.current = false;
+      }
       clearWatchdog();
       clearGrace(); // a pending grace timer must not fire after teardown
       clearStall(); // likewise the stall re-check
@@ -612,7 +750,7 @@ export default function StreamplaceThinPlayer({
       pc.close();
       if (pcRef.current === pc) pcRef.current = null;
     };
-  }, [mode, rendition, nonce, tryPlay, revealControls, playbackHealthy, transportRestored]);
+  }, [mode, rendition, nonce, tryPlay, revealControls, playbackHealthy, transportRestored, switchToCompatByItself]);
 
   // HLS fallback (the embed's "regular"/compatibility mode). Runs only in hls
   // mode: plays stream.place's getLivePlaylist m3u8 over plain HTTPS, which works
@@ -660,6 +798,7 @@ export default function StreamplaceThinPlayer({
         status = res.status;
       } catch { /* stays null → "failed", the safe answer */ }
       if (cancelled) return;  // the effect may have torn down during the probe
+      failedWhileHiddenRef.current = hlsFailureKind(status) === "failed" && document.visibilityState === "hidden";
       setStatus(hlsFailureKind(status));
     };
     const giveUp = () => {
@@ -729,6 +868,7 @@ export default function StreamplaceThinPlayer({
       instance.loadSource(url);
       instance.attachMedia(v);
       hls = instance;
+      hlsRef.current = instance;
     };
     // hls.js cannot fail silently here: a rejected import (a stale tab across a
     // deploy — the chunk hash 404s) or a manifest that never yields `playing`
@@ -760,6 +900,7 @@ export default function StreamplaceThinPlayer({
       v.removeEventListener("error", onError);
       v.removeEventListener("ended", onEnded);
       if (hls) hls.destroy();
+      hlsRef.current = null;
       try { v.removeAttribute("src"); v.load(); } catch { /* ignore */ }
     };
   }, [mode, channel, nonce, tryPlay, playbackHealthy, transportRestored, smooth]);
@@ -818,6 +959,16 @@ export default function StreamplaceThinPlayer({
     const onVisibility = () => {
       hiddenEdgeAtRef.current = Date.now();
       if (document.visibilityState === "hidden") return;
+      // Given up while away (2026-12-06: `player failed: max-reconnects … page=hidden`, ten tries
+      // spent in a background tab): back on the page, it starts again by itself.
+      if (failedWhileHiddenRef.current) {
+        failedWhileHiddenRef.current = false;
+        retryCountRef.current = 0;
+        setOfferEscapes(false);
+        setStatus("connecting");
+        setNonce((n) => n + 1);
+        return;
+      }
       const v = videoRef.current;
       const resume = !!v && resumeOnReturn({
         paused: v.paused, pausedWhileHidden: pausedWhileHiddenRef.current, viewerPaused: viewerPausedRef.current,
@@ -880,6 +1031,21 @@ export default function StreamplaceThinPlayer({
     return () => { cancelled = true; clearInterval(id); };
   }, [status, showStats, mode]);
 
+  // How far behind live the picture is, every 10 s while it plays (app/lib/playerDelay.ts).
+  // MEASUREMENT ONLY: nothing here changes playback.
+  const measureDelay = useCallback(async (): Promise<{ seconds: number | null; method: DelayMethod }> => {
+    if (mode === "webrtc") {
+      const pc = pcRef.current;
+      return { seconds: pc ? delayFromStats(await pc.getStats(), Date.now()) : null, method: "ntp" };
+    }
+    if (hlsRef.current) return delayFromHls(hlsRef.current, Date.now());
+    // Safari's own HLS: the date of time 0 from the playlist's program date-time (NaN when undated).
+    const v = videoRef.current as (HTMLVideoElement & { getStartDate?: () => Date }) | null;
+    const start = v?.getStartDate?.().getTime() ?? NaN;
+    return { seconds: v ? delayFromNativeHls(start, v.currentTime, Date.now()) : null, method: "pdt" };
+  }, [mode]);
+  useDelaySampler("native", mode, status === "playing", measureDelay);
+
   // Cleanup the hide timer on unmount.
   useEffect(() => () => { if (hideRef.current) clearTimeout(hideRef.current); }, []);
 
@@ -906,7 +1072,7 @@ export default function StreamplaceThinPlayer({
     // otherwise the button appears to do nothing. Falls back to full, matching
     // the element default.
     let vol = volume;
-    if (!next) { vol = unmuteVolume(volume, lastVolRef.current); if (vol !== volume) { setVolume(vol); lsSet(OWN_VOLUME_KEY, String(vol)); } }
+    if (!next) { vol = unmuteVolume(volume, lastVolRef.current); if (vol !== volume) { setVolume(vol); lsSet(VOLUME_KEY, String(vol)); } }
     if (v) { v.muted = next; v.volume = vol; if (!next) v.play().catch(() => {}); }
     setNeedsTap(false);
   };
@@ -919,7 +1085,7 @@ export default function StreamplaceThinPlayer({
     const vol = clampVolume(next);
     setVolume(vol);
     if (vol > 0) lastVolRef.current = vol;
-    lsSet(OWN_VOLUME_KEY, String(vol));
+    lsSet(VOLUME_KEY, String(vol));
     const v = videoRef.current;
     if (!v) return;
     v.volume = vol;
@@ -968,6 +1134,7 @@ export default function StreamplaceThinPlayer({
     setStatus("connecting");
     setMode("webrtc");
     lsSet(TRANSPORT_KEY, "webrtc");
+    forgetAutoTransport(); // the viewer's choice replaces the player's own
     setNonce((n) => n + 1);
   };
 
@@ -984,6 +1151,7 @@ export default function StreamplaceThinPlayer({
     setStatus("connecting");
     setMode("hls");
     lsSet(TRANSPORT_KEY, "hls");
+    forgetAutoTransport();
     setNonce((n) => n + 1);
   };
 
@@ -1054,6 +1222,9 @@ export default function StreamplaceThinPlayer({
         }}
         className="absolute inset-0 w-full h-full object-contain bg-black"
       />
+
+      {/* Live subtitles, timed to this picture: the measured delay only while it plays. */}
+      {captions && <CaptionsOverlay player={{ source: "native", mode }} playing={status === "playing" && !paused} />}
 
       {/* Audio-only: no video track — show a station-style placeholder. */}
       {audioOnly && (
@@ -1319,8 +1490,8 @@ export default function StreamplaceThinPlayer({
           <ArrowClockwise size={15} weight="bold" />
         </button>
 
-        {/* Manual WebRTC ⇄ HLS toggle — the transport is always the viewer's
-            pick; there is no automatic fallback (NO AUTOMATIC DEMOTION above).
+        {/* Manual WebRTC ⇄ HLS toggle — the viewer's pick, and the way back
+            from the one automatic move (NO AUTOMATIC DEMOTION above).
             WebRTC = low latency; HLS = compatibility (WebRTC-hostile networks). */}
         <button
           type="button"
@@ -1351,7 +1522,11 @@ export default function StreamplaceThinPlayer({
           <div ref={menuWrapRef} className={`relative ${mode === "webrtc" ? "" : "@min-[30rem]/player:hidden"}`}>
             <button
               type="button"
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => {
+                // The menu opens upward: never taller than the room above the bar, so its top row stays on screen.
+                setMenuRoom(Math.max(160, (menuWrapRef.current?.getBoundingClientRect().top ?? 600) - 8));
+                setMenuOpen((v) => !v);
+              }}
               aria-expanded={menuOpen}
               title={mode === "webrtc" ? "Quality" : "Player options"}
               className="flex items-center justify-center gap-1 px-2 h-8 @max-[30rem]/player:w-11 @max-[30rem]/player:h-11 @max-[30rem]/player:px-0 rounded text-xs font-medium text-strong/90 hover:bg-surface-3 transition-colors"
@@ -1369,7 +1544,7 @@ export default function StreamplaceThinPlayer({
                 not portaled — Tab walks them naturally). aria-pressed carries
                 the selection that was otherwise only a background color. */}
             {menuOpen && (
-              <div aria-label="Player options menu" className="absolute bottom-full right-0 mb-1 min-w-[9rem] rounded-lg glass overflow-hidden z-10">
+              <div aria-label="Player options menu" className="absolute bottom-full right-0 mb-1 min-w-[9rem] max-h-[min(26rem,70dvh)] overflow-y-auto rounded-lg glass z-10" style={{ maxHeight: `min(26rem, 70dvh, ${menuRoom}px)` }}>
                 {mode === "webrtc" && RENDITIONS.map((r) => (
                   <button
                     key={r.name}
@@ -1394,6 +1569,8 @@ export default function StreamplaceThinPlayer({
                     <Pulse size={13} weight="bold" />
                     {mode === "webrtc" ? "Compatibility mode (HLS)" : "Low-latency"}
                   </button>
+                  {/* The CC control's rows: no room for its button on a narrow bar. */}
+                  {captions && <CaptionsMenuItems tall onDone={() => setMenuOpen(false)} />}
                   {mode === "webrtc" && (
                     <button
                       type="button"
@@ -1411,6 +1588,13 @@ export default function StreamplaceThinPlayer({
               </div>
             )}
           </div>
+
+          {/* Live subtitles: on a wide bar its own button; on a narrow one its rows are in the menu. */}
+          {captions && (
+            <div className="@max-[30rem]/player:hidden">
+              <CaptionsButton className="flex items-center justify-center w-8 h-8 rounded text-strong/90 hover:bg-surface-3 transition-colors" />
+            </div>
+          )}
 
           {/* No video surface in audio-only — PiP / fullscreen would pop out a
               black frame, so hide them for that rendition. */}

@@ -21,9 +21,9 @@ import {
 } from "@/app/lib/announce/announceText";
 import { postOutcome, SKIPPED_SWITCHED_OFF } from "@/app/lib/announce/postOutcome";
 import { AdminJump } from "./AdminJump";
-import { card, cardTitle } from "./StreamCharts";
+import { Card } from "@/app/components/chrome";
 
-const SETUP = "utility/announce";
+const SETUP = "announcements";
 const WAITING_POLL_MS = 15_000;
 const button = "inline-flex h-6 shrink-0 items-center rounded-md border border-edge bg-surface-2 px-2 text-xs text-body hover:bg-surface-3 disabled:opacity-50";
 const box = `${FIELD} h-auto w-full px-2 py-1 text-xs`;
@@ -72,15 +72,13 @@ export function StreamAnnounce({ active, infoTitle }: { active: boolean; infoTit
   };
 
   return (
-    <section className={card} data-section="announce">
-      <div className={cardTitle}>
-        <span>Announcement</span>
-        {view?.ready && <AdminJump place={SETUP} className="normal-case tracking-normal font-normal text-2xs text-muted underline hover:text-strong">Setup</AdminJump>}
-      </div>
+    <Card size="compact" title="Announcement"
+      action={view?.ready ? <AdminJump place={SETUP} className="text-2xs text-muted underline hover:text-strong">Setup</AdminJump> : undefined}
+      data-section="announce">
       {!view ? (
-        <p className="mt-1 text-xs text-muted">{failed ? "Couldn't read the announcements." : "Loading…"}</p>
+        <p className="text-xs text-muted">{failed ? "Couldn't read the announcements." : "Loading…"}</p>
       ) : !view.on || !view.ready ? (
-        <p className="mt-1 text-xs text-muted" data-announce-setup>
+        <p className="text-xs text-muted" data-announce-setup>
           {view.on ? `Not set up yet: ${view.check?.detail ?? "the site did not say why"}.` : "Off."}{" "}
           <AdminJump place={SETUP}>Set up</AdminJump>
         </p>
@@ -88,7 +86,7 @@ export function StreamAnnounce({ active, infoTitle }: { active: boolean; infoTit
         <Controls view={view} infoTitle={infoTitle} busy={busy} write={write} setMsg={setMsg} setBusy={setBusy} reload={load} />
       )}
       {msg && <p role="status" className="mt-2 text-2xs text-body-dim break-words" data-announce-note>{msg}</p>}
-    </section>
+    </Card>
   );
 }
 
@@ -105,7 +103,7 @@ function Controls({ view, infoTitle, busy, write, setMsg, setBusy, reload }: {
   const only = as?.only ?? null;
   const poster = as?.mode === "me" ? (as.me ? as.me.name ?? as.me.userId : null) : as?.account ?? null;
   return (
-    <div className="mt-1.5 flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2.5">
       {poster && <p className="text-2xs text-muted break-words" data-announce-poster>Posts as {poster}.</p>}
       <ul className="flex flex-col gap-1">
         <SwitchRow id="onGoLive" label="Announce when the stream goes live"

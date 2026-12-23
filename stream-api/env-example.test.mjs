@@ -18,11 +18,17 @@ const NOT_SETTINGS = {
   '*': {
     NODE_ENV: 'set by the runtime / the unit, not by an installer',
     CI: 'set by the CI runner',
+    PATH: 'the system\'s search path (the hearing looks for ffmpeg on it)',
   },
   web: {
     NEXT_RUNTIME: 'set by Next itself',
     INSTALL_VALUES: 'written by instrumentation.ts at boot from the install values (installValuesServer.ts) — never set by hand',
     DRY_RUN: 'a flag for the maintenance scripts, not the site',
+    BB_STATE: 'the throwaway tool\'s state folder, read by the look tool (scripts/look-signin.mjs), not the site',
+    LOOK_SITE: 'the site the timing instrument measures (scripts/look-timing.mjs), not the site',
+    LOOK_SOURCE: 'which recording the timing instrument plays (scripts/look-timing.mjs), not the site',
+    LOOK_PLAYWRIGHT: 'where the look tools find Playwright, not the site',
+    LOOK_CHROMIUM: 'a browser binary for the look tools, not the site',
     AUTH_URL: 'next-auth\'s own name for SITE_ORIGIN — set from it at boot (the example says so)',
     NEXTAUTH_URL: 'next-auth\'s legacy name for the same, never needed',
     TEST_NO_OWNER: 'a switch for the TSX test loader (app/lib/testTsx.ts): render as the public build would',

@@ -37,7 +37,7 @@ export type BarButtonProps = {
 };
 
 export function BarButton({ icon, label, onClick, onMouseDown, display, active, size, expanded, ref }: BarButtonProps): ReactElement {
-  const base = size === "touch" ? "chrome-bar-btn chrome-bar-btn--touch" : "chrome-bar-btn";
+  const base = size === "touch" ? "chrome-bar-btn chrome-bar-btn--touch press" : "chrome-bar-btn press";
   return (
     <button
       ref={ref}

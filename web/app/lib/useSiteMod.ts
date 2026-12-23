@@ -4,13 +4,13 @@
 // must not refetch per card: one in-flight promise per page load, shared.
 
 import { useEffect, useState } from "react";
+import { getJson } from "./http.ts";
 
 let cached: Promise<boolean> | null = null;
 
 function load(): Promise<boolean> {
-  cached ??= fetch("/api/me")
-    .then((r) => (r.ok ? r.json() : { isMod: false }))
-    .then((d: { isMod?: boolean }) => !!d.isMod)
+  cached ??= getJson<{ isMod?: boolean }>("/api/me")
+    .then((d) => !!d.isMod)
     .catch(() => false);
   return cached;
 }

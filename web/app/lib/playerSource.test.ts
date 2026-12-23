@@ -111,6 +111,12 @@ test("Casey going live takes over — even with a playlist keeping 'something is
     "a configured playlist must not hide the going-live edge");
 });
 
+test("a replay the viewer picked is never taken: no edge moves it", () => {
+  assert.equal(edgeTab({ live: false, primaryOn: false }, { live: true, primaryOn: true }, "radio", "replay"), null);
+  assert.equal(edgeTab({ live: true, primaryOn: true }, { live: false, primaryOn: false }, "radio", "replay"), null);
+  assert.equal(edgeTab({ live: false, primaryOn: false }, { live: true, primaryOn: true }, "radio", "community"), "live");
+});
+
 test("something else coming on with Casey offline lands on the community player", () => {
   assert.equal(edgeTab({ live: false, primaryOn: false }, { live: false, primaryOn: true }, "radio"), "community",
     "a featured stream or the playlist came up — 'live' would be an empty box");

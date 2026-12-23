@@ -120,3 +120,24 @@ test('ReDoS guard: hostile punctuation run resolves fast', () => {
   const ms = Date.now() - start;
   assert.ok(ms < 250, `expected <250ms, took ${ms}ms`);
 });
+
+test('a platform line with a blocked word is blocked however it is typed: plain, a zero-width space or a soft hyphen inside, full-width letters', () => {
+  const { classify, setOverrides } = require('./blacklist');
+  // A made-up term, graded by an override exactly as a mod's `/blacklist word` grades one.
+  setOverrides([{ term: 'gadgetword', severity: 4 }]);
+  try {
+    const fullWidth = [...'gadgetword'].map((c) => String.fromCodePoint(c.codePointAt(0) + 0xfee0)).join('');
+    for (const line of ['you gadgetword', 'you gad\u200Bgetword', 'you gad\u00ADgetword', `you ${fullWidth}`, 'you Ｇａｄ\u200Bｇｅｔ\u00ADｗｏｒｄ']) {
+      assert.equal(classify(line).action, 'block', JSON.stringify(line));
+    }
+    // What the filter reads is not what is shown: a line without the word still passes.
+    assert.equal(classify('a gad\u200Bget is fine').action, 'allow');
+    // A character that breaks a line or a page separates words: it is a space to the filter, never
+    // glue that joins the word to its neighbour.
+    for (const sep of ['\u2028', '\u2029', '\u000B', '\u000C', '\u0085']) {
+      assert.equal(classify(`hi${sep}gadgetword${sep}there`).action, 'block', `U+${sep.codePointAt(0).toString(16)}`);
+    }
+  } finally {
+    setOverrides([]);
+  }
+});

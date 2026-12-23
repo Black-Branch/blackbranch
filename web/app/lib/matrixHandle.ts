@@ -9,7 +9,11 @@ export type MxStatus = "idle" | "loading" | "ready" | "notoken" | "error";
 
 /** The client's readiness stages' key (registered by MatrixClientContext). */
 export const MATRIX_READINESS_KEY = "matrix";
-export type MxHandle = { client: MatrixClient | null; status: MxStatus; startClient: () => Promise<void> };
+export type MxHandle = {
+  client: MatrixClient | null; status: MxStatus; startClient: () => Promise<void>;
+  /** Another tab holds this account's encryption store; this one waits for it (matrixTabLock.ts). */
+  elsewhere?: boolean;
+};
 
 let handle: MxHandle = { client: null, status: "idle", startClient: async () => {} };
 const listeners = new Set<(h: MxHandle) => void>();

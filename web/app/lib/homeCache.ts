@@ -11,15 +11,16 @@ import pool from "@/lib/db";
 import { createTtlCache } from "@/app/lib/ttlCache";
 import { getStreamStatus, streamStatusFresh } from "@/app/lib/streamStatus";
 import { kickRefresh, listItems, listFeeds } from "@/app/lib/rssServer";
-import { getVods } from "@/app/lib/vods";
+import { pastStreams } from "@/app/lib/pastStreamsServer";
 import { getLastStream } from "@/app/lib/lastStream";
 import { buildHomePayload, statusFromStream, newsFromRss, homePlatforms, HOME_LIST_MAX, type HomePayload } from "@/app/lib/homePayload";
 import { getHomeHighlights } from "@/app/lib/homeHighlightsServer";
 import { chatPlatformsSetUp } from "@/app/lib/streamPlatformsServer";
 import { instanceString, instanceBool, instanceList } from "@/app/lib/instanceConfigServer";
 import { modulesOff, servingSnapshot } from "@/app/lib/moduleRunningServer";
-import { forumReader } from "@/app/lib/forumReader";
+import { forumReader, type ReaderPost } from "@/app/lib/forumReader";
 import { topThreads, type HomeThread } from "@/app/lib/forumModel";
+import { applyJoins } from "@/app/lib/forumJoins";
 import { getBoards } from "@/app/lib/boards";
 import { boardsWarm } from "@/app/lib/boardFaces";
 import { homeBodyCache } from "@/app/lib/homeBodyCache";
@@ -38,6 +39,11 @@ export async function homeSignInPlatforms(): Promise<string[]> {
     patreon: snap?.self?.["patreon.webhookSecret"]?.display != null,
   });
 }
+
+/** A reader post as Active threads reads it: no votes or pins (not shown there), its picture routed
+ *  through the media proxy as the Forums tab's is (forumJoins.ts applyJoins). */
+const NO_JOINS = { scores: new Map<string, number>(), myVotes: new Map<string, -1 | 1>(), pins: new Set<string>() };
+const homePost = (p: ReaderPost) => applyJoins(p, NO_JOINS);
 
 /** What Active threads and News can be narrowed to (task 102): this install's forums and feeds,
  *  each by its short id. Cached apart from the body (homeBodyCache.ts): a failed read is tried
@@ -59,7 +65,7 @@ const cache = homeBodyCache<HomePayload, NonNullable<HomePayload["choices"]>>({ 
     lastStream: () => getLastStream(pool),
     // Each list carries its widget's LARGEST size (HOME_LIST_MAX); the widget shows its own count.
     news: () => { kickRefresh(); return listItems({ limit: HOME_LIST_MAX.news }).then((items) => newsFromRss(items, HOME_LIST_MAX.news)); },
-    vods: () => getVods().then((v) => v.slice(0, HOME_LIST_MAX.vods)),
+    vods: () => pastStreams().then((v) => v.slice(0, HOME_LIST_MAX.vods)),
     // The Leaderboard: boards.ts keeps its own per-window caches,
     // so a slow all-time board never holds this body — settle() blanks the
     // widget alone if it fails.
@@ -71,7 +77,7 @@ const cache = homeBodyCache<HomePayload, NonNullable<HomePayload["choices"]>>({ 
     // 60s per-room cache) the Forums tab reads; votes are not shown here.
     threads: () => forumReader.rooms()
       .then((rooms) => Promise.all(rooms.map((r) => forumReader.posts(r.roomId))))
-      .then((lists) => topThreads(lists.flat().map((p) => ({ ...p, thumbnail: null, score: 0, myVote: null, pinned: false })), HOME_LIST_MAX.threads)),
+      .then((lists) => topThreads(lists.flat().map(homePost), HOME_LIST_MAX.threads)),
   });
   // Not remembered while the boards are still warming either (a deploy, an
   // expired hourly window): the next build a moment later has them.
@@ -97,7 +103,7 @@ function threadsFor(c: HomeChoices): Promise<HomeThread[]> {
     one = createTtlCache<HomeThread[]>({ ttlMs: 60_000, load: async () => {
       const rooms = (await forumReader.rooms()).filter((r) => c.forum === "all" || shortId(r.roomId) === c.forum);
       const lists = await Promise.all(rooms.map((r) => forumReader.posts(r.roomId)));
-      const data = topThreads(lists.flat().map((p) => ({ ...p, thumbnail: null, score: 0, myVote: null, pinned: false })), HOME_LIST_MAX.threads, c.sort);
+      const data = topThreads(lists.flat().map(homePost), HOME_LIST_MAX.threads, c.sort);
       return { data, cacheable: true };
     } });
     threadLists.set(key, one);

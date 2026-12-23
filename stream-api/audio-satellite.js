@@ -33,6 +33,12 @@ const MAX_BODY = 32 * 1024 * 1024; // TTS turns are ~100s of KB; this is a backs
 const MAX_PLAYERS = 8; // backstop against a runaway caller
 // If the caller's kill can never arrive (network gone), a clip must still end:
 const MAX_PLAY_MS = Number(process.env.SATELLITE_MAX_PLAY_MS || 10 * 60 * 1000);
+// The long-poll answer must not sit silent while a clip plays. Home network gear that
+// inspects plain HTTP (measured on a router + WiFi pod pair) mishandles an answer that
+// pauses for about 20 s: the closing bytes arrive 25 to 40 s late or not at all, and the
+// caller's queue waits on every clip. One space every few seconds keeps the answer
+// moving; the body stays valid JSON and the caller only waits for it to end.
+const HEARTBEAT_MS = Number(process.env.SATELLITE_HEARTBEAT_MS || 5000);
 
 const players = new Map(); // id → child process
 
@@ -77,15 +83,20 @@ function handlePlay(req, res, url) {
     const backstop = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
     }, MAX_PLAY_MS);
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(' ');
+    }, HEARTBEAT_MS);
     child.on('error', (e) => console.warn('[satellite] play error:', e.message));
     child.on('close', (code, signal) => {
       clearTimeout(backstop);
+      clearInterval(heartbeat);
       players.delete(id);
       try { fs.unlinkSync(file); } catch { /* already cleaned */ }
       // A caller that disconnected mid-play gets a dead socket here — harmless;
       // like the local spawn, playback itself is never cut by a lost parent.
+      // pw-play exits 0 only when the sink drained: a missing or failed player is not "done".
       if (!res.writableEnded) {
-        res.end(JSON.stringify({ done: true, killed: signal === 'SIGKILL', ms: Date.now() - started }));
+        res.end(JSON.stringify({ done: code === 0, killed: signal === 'SIGKILL', ms: Date.now() - started }));
       }
     });
   });

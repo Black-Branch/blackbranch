@@ -37,10 +37,12 @@ export type CatRow = {
 export type SlotRow = { matrix_id: string; base_slots: number; equipped: (number | null)[] | null };
 export type UnlockRow = { matrix_id: string; badge_id: number };
 export type IdRow = { matrix_id: string };
+/** An entitling record's viewer and its tier (a viewer may have a row per record). */
+export type SubRow = IdRow & { tier?: string | null };
 
 export type BadgeSnapshot = {
   cat: CatRow[]; slots: SlotRow[]; unlocks: UnlockRow[];
-  mods: IdRow[]; subs: IdRow[]; gifts: IdRow[];
+  mods: IdRow[]; subs: SubRow[]; gifts: IdRow[];
 };
 
 async function load(): Promise<{ data: BadgeSnapshot; complete: boolean }> {
@@ -61,7 +63,7 @@ async function load(): Promise<{ data: BadgeSnapshot; complete: boolean }> {
       `SELECT matrix_id FROM site.users WHERE is_mod OR is_admin`
     ).catch(() => fail<IdRow>()),
     // Viewers an entitling subscription record covers — the one fragment (subscriptions/entitlement.ts).
-    pool.query<IdRow>(ENTITLED_VIEWERS_SQL, [subscriptionSources()]).catch(() => fail<IdRow>()),
+    pool.query<SubRow>(ENTITLED_VIEWERS_SQL, [subscriptionSources()]).catch(() => fail<SubRow>()),
     pool.query<IdRow>(
       `SELECT recipient_matrix_id AS matrix_id FROM site.gift_subscriptions WHERE expires_at > now()`
     ).catch(() => fail<IdRow>()),

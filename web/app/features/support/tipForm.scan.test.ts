@@ -15,10 +15,6 @@ test("every tip surface renders the shared TipForm", () => {
   for (const path of SURFACES) {
     const src = read(path);
     assert.ok(/<TipForm\b/.test(src), `${path} must render <TipForm>, not its own copy`);
-    assert.ok(
-      !/donationTtsLine\(/.test(src),
-      `${path} still computes the reading-tier line itself — that belongs to TipForm now`,
-    );
   }
 });
 

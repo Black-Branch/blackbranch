@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { stripComments } from "./testSource.ts";
 import { mediaKindLabel } from "./mediaKind.ts";
+import { matrixGifContent } from "./matrixGif.ts";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -33,6 +34,15 @@ test("label table", () => {
   // A poll from another Matrix app: the reply quote, thread chip, pinned list and DM list say so.
   assert.equal(mediaKindLabel("org.matrix.msc3381.poll.start", undefined), "📊 Poll");
   assert.equal(mediaKindLabel("m.poll.start", undefined), "📊 Poll");
+});
+
+test("a GIF from the site's picker: a preview names it by its title, never its address; without content (the Forums tab's upload check) it is no media", () => {
+  const content = matrixGifContent({ id: "abc123", title: "Wave GIF by Made Up Studio", url: "https://media2.giphy.com/media/abc123/giphy.gif" })!;
+  assert.ok(content, "vacuity: the GIF passes the address rule");
+  assert.equal(mediaKindLabel("m.room.message", content.msgtype, content), "[Wave GIF by Made Up Studio]");
+  assert.equal(mediaKindLabel("m.room.message", content.msgtype), null);
+  // Its address pasted by hand, without the field: an ordinary line.
+  assert.equal(mediaKindLabel("m.room.message", "m.text", { msgtype: "m.text", body: content.body }), null);
 });
 
 test("every preview site uses the helper and carries no literal media label", () => {

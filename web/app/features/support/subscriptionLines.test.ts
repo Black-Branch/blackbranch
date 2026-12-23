@@ -24,6 +24,13 @@ test("Card lines use the card's own words", () => {
   assert.equal(line({ provider: "stripe", status: "past_due", accessUntil: null })?.text, "Payment due");
 });
 
+test("a platform's subscription is named, with only what the platform tells", () => {
+  assert.deepEqual(line({ provider: "twitch", periodEnd: null }), { service: "Twitch", text: "Active", ending: false });
+  assert.deepEqual(line({ provider: "kick", renews: false }), { service: "Kick", text: "Active · until 2026-11-10", ending: false });
+  assert.deepEqual(line({ provider: "youtube", renews: false }), { service: "YouTube", text: "Active · until 2026-11-10", ending: false });
+  assert.match(elsewhereWarning({ provider: "youtube", periodEnd: null }, fmt), /through YouTube\. /);
+});
+
 test("what is not live is not listed: ended, access run out, an abandoned PayPal popup", () => {
   assert.equal(line({ status: "ended" }), null);
   assert.equal(line({ accessUntil: "2026-10-19T00:00:00Z" }), null);

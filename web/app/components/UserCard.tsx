@@ -42,7 +42,8 @@ import { useBehaviorLists, hidePerson, unhidePerson } from "@/app/lib/behaviorSt
 import { useOwnPublicIds } from "@/app/lib/ownIdentity";
 import { useModLookup, askAgain } from "@/app/lib/modIdentity";
 import { scoreName } from "@/app/lib/currency";
-import { normalizePlatform } from "@/app/lib/nativePlatform";
+import { normalizePlatform, isNativePlatform } from "@/app/lib/nativePlatform";
+import { chatNameColor } from "@/app/lib/chatNameColor";
 import { useBillingAvailability } from "@/app/lib/useStripe";
 
 // The card's picture on its banner: the avatar scale's xl step.
@@ -86,13 +87,13 @@ function timeAgo(ms: number): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Vote score badge (community.scoreName): +n blue / −n red, hidden while loading. */
+/** Vote score badge (community.scoreName): +n in the accent / −n red, hidden while loading. Both are
+ * the surface's own tokens, so the number reads on a window, a light page and a picked Card colour. */
 export function CreditBadge({ credit, className = "" }: { credit: number | null; className?: string }) {
   if (credit === null) return null;
   return (
     <span
-      className={`tabular-nums font-semibold whitespace-nowrap ${className}`}
-      style={{ color: credit >= 0 ? "var(--accent)" : "#f87171" }}
+      className={`tabular-nums font-semibold whitespace-nowrap ${credit >= 0 ? "text-accent" : "text-red-400"} ${className}`}
       title={scoreName()}
     >
       {credit >= 0 ? `+${credit}` : credit}
@@ -548,7 +549,8 @@ export default function UserCard({
         <div className="flex items-center gap-1.5 flex-wrap">
           <StyledName
             name={nick ?? displayName}
-            color={msg.usernameColor ?? usernameColor(displayName)}
+            // A platform name's own color as far as the admin's choice allows (chatNameColor).
+            color={(isNativePlatform(msg.platform) ? msg.usernameColor : chatNameColor(msg)) ?? usernameColor(displayName)}
             style={msg.usernameStyle ?? null}
             badges={badgesForMatrixId(badges, siteId)}
             fit={1}

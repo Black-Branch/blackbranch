@@ -31,17 +31,20 @@ test.beforeEach(() => {
 });
 
 // ── the defect ────────────────────────────────────────────────────────────────
-test("the defect: Home's cards and the forum's posts are cards a setting can paint", () => {
-  const w = stripComments(read("app/features/home/widgets/Widget.tsx"));
-  // Task 98: the shell's frame is one constant (the own card, signed in and open, is the profile
-  // card's own frame — it never wore bb-card); the section wears it.
-  assert.match(w, /const frame = frameless \? "[^"]*" : "bb-card rounded-lg border border-edge bg-surface-2 /, "the Home card");
-  assert.match(w, /<section[\s\S]*?className=\{`\$\{frame\} /, "the Home card wears the frame");
+test("the defect: Home's cards and the forum's posts are cards a setting can paint", async () => {
+  // A Home card, rendered: its look is a Card (bb-card), the own card's open state included.
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createElement } = await import("react");
+  const { Widget } = await import("../features/home/widgets/Widget.tsx");
+  const places = ["1 / 1 / span 2 / span 1", "1 / 1 / span 2 / span 1", "1 / 1 / span 2 / span 1", "1 / 1 / span 2 / span 1"] as const;
+  for (const bare of [false, true]) {
+    const card = renderToStaticMarkup(createElement(Widget, { id: "news", title: "News", name: "News", places, bare } as Parameters<typeof Widget>[0], "body"));
+    assert.match(card, /^<section data-widget="news"[^>]*><section class="chrome-card bb-card"/, bare ? "the own card" : "the Home card");
+  }
   const post = stripComments(read("app/components/forum/PostCard.tsx"));
   assert.match(post, /className=\{`bb-card group\/post /, "the forum post in the list");
-  const thread = stripComments(read("app/components/forum/ThreadView.tsx"));
-  assert.match(thread, /<article className="bb-card rounded-xl border border-edge bg-surface-1 /, "the opened post");
-  for (const s of [w, post, thread]) assert.match(s, /\}\s*$/, "vacuity anchor");
+  // The opened post (ThreadView) is a Card: every Card wears bb-card (cards.render.test.ts).
+  assert.match(post, /\}\s*$/, "vacuity anchor");
 });
 
 // ── the registry ──────────────────────────────────────────────────────────────
@@ -89,7 +92,7 @@ test("the effect: a colour writes the fill, marks <html> and gives the card its 
 
 // ── the stylesheet: the ladder inside a painted card ─────────────────────────
 const fill = /html\.card-custom \.bb-card \{([^}]*)\}/.exec(css)?.[1] ?? "";
-const rule = /html\.ink-on\.card-custom \.bb-card \{([^}]*)\}/.exec(css)?.[1] ?? "";
+const rule = /html\.ink-on\.card-custom :is\(\.bb-card, \.bb-card \.bg-canvas\) \{([^}]*)\}/.exec(css)?.[1] ?? "";
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const lum = (c: number[]) => {
   const l = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); });

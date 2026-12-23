@@ -35,6 +35,33 @@ export function postJson(
   return fetch(url, init);
 }
 
+/** The wait before a report's one later try: this long, plus up to half again at random, so the
+ *  browsers an outage cut off do not all come back in the same second. */
+const REPORT_RETRY_MS = 30_000;
+
+/**
+ * Send a report, and once more, ONCE, if the first got no answer or a server error (5xx: the site
+ * or its edge was down). A refusal (4xx: a limit, a bad body) is an answer and is not repeated.
+ * Never rejects, never throws: the browser's reporters run where a failure is already being handled.
+ * `send` is called again for the retry, so a report that adds up as it goes can be built afresh.
+ * Returns a cancel for a retry still waiting (a reporter that stops).
+ * (2026-12-16: an outage on the 2026-12-12 stream left no browser rows for two and a half minutes.)
+ */
+export function sendWithOneRetry(send: () => Promise<Response>, retryMs: number = REPORT_RETRY_MS): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelled = false;
+  const attempt = (last: boolean) => {
+    let p: Promise<Response>;
+    try { p = send(); } catch { p = Promise.reject(new Error("send threw")); }
+    p.then((res) => res.status >= 500, () => true).then((failed) => {
+      if (!failed || last || cancelled) return;
+      timer = setTimeout(() => { timer = null; if (!cancelled) attempt(true); }, retryMs * (1 + Math.random() / 2));
+    }).catch(() => { /* never surfaces */ });
+  };
+  attempt(false);
+  return () => { cancelled = true; if (timer) clearTimeout(timer); };
+}
+
 /** Classify a `fetch` rejection — the cases where NO response arrived, so every
  * status-code branch a caller has is moot.
  *
@@ -141,9 +168,16 @@ async function httpError(res: Response): Promise<HttpError> {
 
 /** GET a JSON endpoint and parse it as T. Throws HttpError on non-2xx (use a
  * try/catch or `.catch()` for the optional path). Centralizes the untyped
- * `fetch().then(r => r.json())` reads scattered across the app. */
+ * `fetch().then(r => r.json())` reads scattered across the app.
+ *
+ * Asks with `cache: "no-store"` unless the caller passes a `cache` of its own
+ * (the caller's always wins). A browser may otherwise hand back an answer it
+ * kept for this address (Firefox on a restored tab) when the route sent no
+ * `Cache-Control`: an old balance, an old token, a 200 hiding the 401 that
+ * ends a session. A route that caches on purpose opts in at the call with
+ * `{ cache: "default" }`. */
 export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { cache: "no-store", ...init });
   if (!res.ok) throw await httpError(res);
   return res.json() as Promise<T>;
 }

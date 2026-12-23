@@ -4,6 +4,160 @@ What each release changed. Every release is signed and listed, with its checksum
 <https://blackbranch.app/releases>. Black Branch is in **preview**: every release so far is a preview
 on the beta channel.
 
+## 0.1.0-preview.10, 2026-12-22
+
+Past streams play in your site's own player with their chat and what was said, live subtitles come
+to the player with a transcriber you can run, you can sell more than one subscription tier, GIFs come
+to chat, and the Admin Panel is regrouped and opens on an overview. It is also a security release:
+Node 26.15.1 closes a critical flaw in how a server reads JSON, and a server on 0.1.0-preview.9
+applies it by itself at its quiet hour, never while you are live.
+
+Security and third-party updates:
+
+- **Node 26.15.1** runs the site, the chat service, the ingest service and the backup tool. It
+  closes CVE-2026-143945: malformed JSON sent to a server could crash it or run code on it. Every
+  Node 26 before it is affected, the one in 0.1.0-preview.9 included. It also
+  carries Node's security fixes of 2026-12-07, among them a crash in its HTTP/2 handling, two
+  certificate checks and a key-file read that could hold up a service, with a newer built-in
+  networking library and OpenSSL. The Discord bridge, which stays on Node 22, runs Node 22.24.0
+  with the same fixes for that line, and its semver package is 7.8.6 (CVE-2026-137201).
+- **restic:** the backup image now builds restic 0.20.0 itself with Go 1.27.5, which closes seven
+  advisories in the Go that upstream binary was built with.
+- **The homeserver:** Synapse 1.167.1 and the sign-in service 1.31.1, their security releases of
+  2026-12-17. Synapse's holes are reached from other Matrix servers, so they matter most where you
+  switched federation on; the sign-in service's are a script hidden in an app's return address and
+  a request another site could make in a signed-in person's name. The sign-in pages now name
+  themselves in the browser's tab.
+- **Underneath:** Next.js 16.5, React 19.3, the Matrix client library 45.2 and Express 5. Requests
+  to Stripe are sent as Stripe's API version `2026-11-18.endive`; it needs nothing from you. The
+  database image is pinned by digest to the one your server already runs.
+
+Your first update to this release:
+
+- It is run by 0.1.0-preview.9's own updater, so the "Updating" page and the kept payments are there
+  for it. The database changes run by themselves, the overlays in OBS need no refresh, and
+  `/opt/blackbranch/.env` gains two empty values, `CAPTIONS_INGEST_TOKEN` for live subtitles and
+  `ATPROTO_PRIVATE_JWK` for a stream.place key brought from another server.
+- **If you take card payments with a restricted Stripe key, change the key's permissions in Stripe:**
+  add **Charges and Refunds: Read** and **Payment Disputes: Read**, and set **Subscriptions** to
+  **Write**. Without the first two, refunds and disputes made in Stripe do not reach your site;
+  without the third, **Change tier** is refused. The key itself stays the same, so you can do this
+  before the update. **Check** on the key's card names a missing Read permission. Stripe tries a
+  failed event again for about three days; if a refund or dispute was made and the key stayed as it
+  was for longer than that, send its event again from the webhook's page in Stripe.
+
+Past streams:
+
+- **In the site's own player:** a past stream picked from the **VODs** tab or Home's **Latest VODs**
+  card plays with no new page. The bar under the video says what plays and unfolds to
+  **Chapters**, **Transcript** (search what was said) and **Source** (the same moment on another
+  platform). The chat panel gets a **Replay** tab with that stream's chat, following the video, and
+  the subtitles can show over the recording. A stream opens where that device left it, and a link
+  can carry the moment. You type a stream's chapters in **Admin Panel > Stream > Past streams**.
+- **PeerTube** is a new module, off until you set it up in **Admin Panel > Platforms > PeerTube**:
+  after each stream the site finds your channel's public and unlisted recordings on your own
+  PeerTube, places them on the stream's timeline and plays them from there
+  ([platforms/peertube](platforms/peertube.md)).
+
+Live subtitles:
+
+- **A new module,** off until you switch it on in **Admin Panel > Stream > Player**, card **Live
+  subtitles**: subtitles from a transcriber you run appear over the live player for viewers who
+  press its **CC** button, at each viewer's own delay behind live, in a window a viewer can move,
+  resize, restyle and pop out. You choose the language you speak and the ones they are translated
+  into, under a spending cap per stream. `transcriber/` holds a small transcriber that works with the
+  speech model you choose.
+- **After a stream,** what was said is kept, searchable and added to its PeerTube and YouTube
+  recordings as a subtitle track. With an AI model on **Subtitle reading text**, an English
+  transcript gets a cleaner copy and translations of it, under a cap of their own.
+
+Subscriptions:
+
+- **Tiers:** **Admin Panel > Payments > Tiers** lists the levels you sell, each with its own name,
+  Stripe price, badge and perks. A card subscriber moves between them with **Change tier**. An
+  install has one tier, **Supporter**, until you add another.
+- **Subscriptions from other platforms:** the **Counts as** table on the same page says what each
+  Patreon, Twitch, Kick and YouTube level costs, your share of it, and which of your tiers it gives
+  once the viewer links the account they pay with. It replaces the **Patreon perks** card, and
+  nothing is given until you choose. For Twitch, press **Reconnect Twitch** once.
+- **Channels by tier:** who can see a community channel, and who can post in it, can be set to one
+  tier and above.
+- **One Support button** under the player replaces the points, **Donate** and **Subscribe** buttons.
+
+Alerts and the bot:
+
+- **Voice for alerts:** one voice speaks everything; **Loud voice** and its switch are gone. You
+  choose the ElevenLabs models, and **Audio satellite address** plays sound on another computer. A
+  paid message that was not spoken, or a paid sound clip nothing could play, is refunded, and so is
+  one the audio satellite did not play.
+- **The bot on Twitch:** connect the bot's own Twitch account in **Admin Panel > Platforms >
+  Twitch**, and it answers in Twitch chat. There is no token to paste.
+
+GIFs:
+
+- **One picker** for emotes, emoji and GIFs: its **Gif** tab searches GIPHY or KLIPY once you paste
+  a key in **Admin Panel > Site > Chat**, card **GIF search**. GIFs from Twitch chat are drawn in
+  the live chat, and a GIF picked on the site is drawn in the live chat, community rooms and direct
+  messages. The **GIFs** card sets who may post them, the gap between two and the rating; each
+  viewer has **Show GIFs** and **GIF size** ([platforms/gifs](platforms/gifs.md)).
+
+The Admin Panel and the look:
+
+- **An Overview first:** what the Doctor says **Needs attention**, then every place with its state.
+  The places are grouped into **Site**, **Community**, **Moderation**, **Stream**, **Platforms**,
+  **Payments**, **Announcements**, **AI** and **System**, one level deep, and every old address
+  still opens the place that now holds its cards.
+- **Setup guides** show each step's title, links and values to paste, with one link to its guide
+  in the docs.
+- **One look for every box:** cards, tiles and notices share one fill and edge and sentence-case
+  titles, and a **Cards** color you pick reaches every card, its fields and accent text included.
+
+Chat and the player:
+
+- **Twitch copies:** a viewer's message copied to Twitch is sent from their own browser, so Twitch no
+  longer hides it; a moderator's or the streamer's still goes from the server.
+- **Alternating rows** is a strength from 0 to 12 %. Files dropped on a community room attach to
+  the message. A Discord reply to a post the bridge never copied no longer repeats that post's
+  link cards. A second tab of the community says "Open in another tab" instead of fighting the
+  first over its keys.
+- **The player** no longer falls into an error panel when a stream goes live or ends, the video is a
+  whole-pixel 16:9, folding it keeps it playing, and a page restored from earlier asks again
+  whether you are live.
+- **Streamplace links** need no key of your own: a person can link their stream.place account on
+  every site with a Streamplace handle set.
+- **Signed-out visitors** see your picture and the bot's, not initials.
+- **Two new settings:** **Streamer picture** (**Admin Panel > Site > Name and look**) and **Title
+  when no platform gives one** (**Admin Panel > Stream > Player**).
+
+Moderation, money and the rest:
+
+- **Mod Panel > Lockdown** is one card: its title row says what is locked and holds **Lock
+  everything** and **Lift lockdown**, and each lever is a switch. `/poll` opens the poll window.
+- **PayPal:** a payment PayPal holds until a bank payment clears says so to the viewer, and that it
+  need not be sent again.
+- **Stripe:** each event is read again from Stripe before it counts. A paid Stripe payment that
+  matches no account is kept and listed in **Admin Panel > Payments > Payment history** as **Paid,
+  no account**, with a **No account** filter; nothing is granted for it.
+- **Discord:** a Discord server you link from now on has the bridge's own link previews off, so a
+  link shows the site's card once.
+- **Sign-in:** people from another Matrix server whose sign-in pages live on another address than
+  the server itself can sign in, and a fault on that server shows a line on the sign-in form.
+- **Encryption:** **Start fresh** asks for approval on the account page before anything is
+  removed, so **Cancel** keeps the recovery key and the message backup; before, the first press
+  removed both. An account left without a recovery key is led to **Start fresh**.
+- **A forgotten password** is set on the server with `sudo blackbranch user reset-password`, and every
+  refused sign-in says why under the button.
+- **The word filter** sees through invisible characters, line breaks and full-width letters.
+- **Name colors:** **Admin Panel > Site > Chat** says for each platform whose own name color shows.
+- **Privacy:** deleting an account also removes the person's poll votes and their name on polls they
+  started.
+- **Doctor and alerts:** 74 checks, with new groups for what the site sends out (**Deliveries**) and
+  for the last stream (**Last stream**). A push to your quiet topic says when something the site
+  sends out starts failing, when a chat reader loses its connection while you are live, and when one
+  platform goes offline while the stream goes on elsewhere. From this release on, the server alerts
+  you when an update is refused before it changes anything, such as for lack of disk space, and the
+  Doctor's disk row turns red when a waiting update needs more room than is free.
+
 ## 0.1.0-preview.9, 2026-12-02
 
 Home becomes a grid you arrange yourself, payments and alerts come through an update, bans made on a
@@ -119,7 +273,7 @@ Three new modules:
   ([platforms/announce](platforms/announce.md)).
 - **Webhooks** (**Admin Panel > Utility > Webhooks**): money alerts, the stream's start and end and
   the timer's moments, sent as signed requests to your own addresses, with a test and a delivery
-  log ([platforms/webhooks](platforms/webhooks.md)). Follows, raids and chat commands have no event
+  log. Follows, raids and chat commands have no event
   yet.
 
 The Stream tab:

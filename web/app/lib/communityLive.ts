@@ -160,11 +160,11 @@ export function pickCommunity({ rows, checks, prevFeaturedKey, ownChannelId, now
 
 /** The status loader's offline answer: the community entries, or — nobody listed — the loop
  *  playlist, loaded only then (migrate-v77). */
-export async function communityAnswer(pick: CommunityPick, loadLoop: () => Promise<LoopVideo[]>): Promise<
-  { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos?: LoopVideo[] }
+export async function communityAnswer(pick: CommunityPick, loadLoop: () => Promise<{ loopVideos: LoopVideo[]; lastStream?: string }>): Promise<
+  { community: CommunityStatus | null; communities: CommunityStatus[]; loopVideos?: LoopVideo[]; lastStream?: string }
 > {
   if (pick.featured) return { community: pick.featured, communities: pick.live };
-  return { community: null, communities: [], loopVideos: await loadLoop() };
+  return { community: null, communities: [], ...(await loadLoop()) };
 }
 
 /** The channel's avatar from a live watch page's own data (`videoOwnerRenderer`'s thumbnail) —

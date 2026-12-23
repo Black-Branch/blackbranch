@@ -1,7 +1,7 @@
 // Run: node --test scripts/check-chrome.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findChromeViolations } from "./check-chrome.mjs";
+import { findChromeViolations, findCardShells, judgeCardShells } from "./check-chrome.mjs";
 
 const OK = {
   "app/components/chrome/Sections.tsx": `export function Sections() { return <div role="tablist"><button role="tab" /></div>; }`,
@@ -264,4 +264,146 @@ test("globals.css is in scope for rule 3 ONLY — its retired-class guard lives 
     "app/globals.css": `.mx-panel-header { color: red; }\n.collapse-row > * { min-height: 0; }\n.x { border-b-2: 0; }`,
   };
   assert.deepEqual(findChromeViolations(files), []);
+});
+
+// ── Rule 6: a hand-written box ──────────────────────────────────────────────
+const where = (hits) => hits.map((h) => `${h.path}:${h.line} ${h.how} ${h.shell}`);
+
+test("rule 6: a hand-written card, row, inset or notice is found, wherever it is written", () => {
+  const files = {
+    "app/features/x/Panel.tsx": [
+      `export function P() { return (<>`,
+      `  <section className="rounded-xl border border-edge bg-surface-1 p-4"><h2>Group</h2></section>`,
+      `  <li className="flex items-center gap-3 rounded-lg bg-surface-1 px-3 py-2">row</li>`,
+      `  <div className="rounded-md border border-edge p-2">fields</div>`,
+      `  <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">warn</p>`,
+      `</>); }`,
+    ].join("\n"),
+  };
+  assert.deepEqual(where(findCardShells(files)), [
+    "app/features/x/Panel.tsx:2 literal rounded-xl border border-edge bg-surface-1",
+    "app/features/x/Panel.tsx:3 literal rounded-lg bg-surface-1",
+    "app/features/x/Panel.tsx:4 literal rounded-md border border-edge",
+    "app/features/x/Panel.tsx:5 literal rounded-lg border border-amber-500/30 bg-amber-500/5",
+  ]);
+});
+
+test("rule 6: a shell split between a template and its branches is one shell", () => {
+  const files = { "app/x/Banner.tsx": "<div className={`rounded-lg px-4 py-3 ${ok ? \"bg-emerald-900/40 border border-emerald-700/40\" : \"bg-red-900/40 border\"}`} />" };
+  assert.deepEqual(where(findCardShells(files)), ["app/x/Banner.tsx:1 literal rounded-lg bg-emerald-900/40 border border-emerald-700/40 bg-red-900/40 border"]);
+});
+
+test("rule 6: controls are not boxes — a button that sizes its words, a field, a chip, a round or square control", () => {
+  const files = {
+    "app/x/Controls.tsx": [
+      `<button className="text-xs font-medium px-3 py-1.5 rounded-lg border border-edge bg-surface-1">Save</button>`,
+      `<input className="flex-1 rounded-lg border border-edge bg-surface-1 px-3 py-1.5" />`,
+      `<span className="rounded bg-surface-2 px-1">chip</span>`,
+      `<div className="rounded-full bg-surface-3 border border-edge" />`,
+      `<div className="h-6 w-6 rounded bg-surface-2" />`,
+      `<div className="rounded-md border border-edge focus-within:border-edge-strong">field</div>`,
+      `<div className="rounded-md p-2">no edge and no fill: not a box</div>`,
+      `<pre className="rounded-md bg-surface-2 p-2">code</pre>`,
+    ].join("\n"),
+  };
+  assert.deepEqual(findCardShells(files), []);
+});
+
+test("rule 6: a clickable box (a block link or button whose words are its content's) is a box", () => {
+  const files = {
+    "app/x/Click.tsx": [
+      `<a href="/x" className="mt-2 block rounded-lg border border-edge bg-surface-1 hover:bg-surface-2 p-3">preview</a>`,
+      `<button className="w-full rounded-lg border border-edge bg-surface-1 px-3 py-2 text-xs">Reply</button>`,
+    ].join("\n"),
+  };
+  assert.deepEqual(where(findCardShells(files)), ["app/x/Click.tsx:1 literal rounded-lg border border-edge bg-surface-1"]);
+});
+
+test("rule 6: a shell constant counts where it is used; a constant only buttons wear is a control's", () => {
+  const files = {
+    "app/x/parts.tsx": [
+      `export const card = "rounded-xl border border-edge bg-surface-1 p-4";`,
+      `export const btn = "px-3 py-1.5 rounded-lg border border-edge bg-surface-1";`,
+    ].join("\n"),
+    "app/x/A.tsx": [
+      `import { card, btn } from "./parts";`,
+      `<section className={\`\${card} space-y-2\`}>`,
+      `<button className={btn}>Go</button>`,
+      `<button className={card} onClick={open}>a clickable card</button>`,
+      `<Rig frame={{ card }} />`,
+    ].join("\n"),
+    "app/x/B.tsx": `<div className={frame.card} />`,
+    // Its own `card` is not parts.tsx's: it draws no shell, so it is no box.
+    "app/x/C.tsx": `const card = "grid gap-2";\n<div className={card} />`,
+  };
+  assert.deepEqual(where(findCardShells(files)), [
+    "app/x/A.tsx:2 use of card card",
+    "app/x/A.tsx:4 use of card card",
+    "app/x/B.tsx:1 use of card card",
+    "app/x/parts.tsx:1 literal rounded-xl border border-edge bg-surface-1",
+  ]);
+});
+
+test("rule 6: the chrome module, tests and comments are out of scope", () => {
+  const files = {
+    "app/components/chrome/Card.tsx": `<section className="chrome-card rounded-xl border border-edge bg-surface-1" />`,
+    "app/x/Card.test.ts": `const s = "rounded-xl border border-edge bg-surface-1 p-4";`,
+    "app/x/Prose.tsx": `// the old card was "rounded-xl border border-edge bg-surface-1 p-4"\nexport const P = 1;`,
+  };
+  assert.deepEqual(findCardShells(files), []);
+});
+
+const hit = (path, line, shell = "rounded-lg bg-surface-1") => ({ path, line, shell, how: "literal" });
+
+test("rule 6 ratchet: a NEW box fails in a file with no count, naming each line", () => {
+  const { findings } = judgeCardShells([hit("app/x/New.tsx", 4)], { baseline: {} });
+  assert.deepEqual(findings, ['app/x/New.tsx:4: a hand-written box (`rounded-lg bg-surface-1`) — draw it with Card / Tile / Inset / Notice from "@/app/components/chrome"']);
+});
+
+test("rule 6 ratchet: a file may hold its count, never more; one over lists its boxes", () => {
+  const two = [hit("app/x/A.tsx", 3), hit("app/x/A.tsx", 9)];
+  assert.deepEqual(judgeCardShells(two, { baseline: { "app/x/A.tsx": 2 } }).findings, []);
+  const three = [...two, hit("app/x/A.tsx", 12)];
+  const { findings } = judgeCardShells(three, { baseline: { "app/x/A.tsx": 2 } });
+  assert.equal(findings.length, 3);
+  assert.match(findings[2], /^app\/x\/A\.tsx:12: .*may hold 2 while the moves run, it holds 3/);
+});
+
+test("rule 6 ratchet: a lower count fails until --update locks it in; --update only ever lowers", () => {
+  const one = [hit("app/x/A.tsx", 3)];
+  const baseline = { "app/x/A.tsx": 2, "app/x/Done.tsx": 4 };
+  const plain = judgeCardShells(one, { baseline });
+  assert.deepEqual(plain.findings, [
+    "app/x/A.tsx: 1 hand-written box(es), the baseline still allows 2 — lock the lower count in: node scripts/check-chrome.mjs --update",
+    "app/x/Done.tsx: 0 hand-written box(es), the baseline still allows 4 — lock the lower count in: node scripts/check-chrome.mjs --update",
+  ]);
+  const updated = judgeCardShells(one, { baseline, update: true });
+  assert.deepEqual(updated.findings, []);
+  assert.deepEqual(updated.next, { "app/x/A.tsx": 1 }, "a moved-out file leaves the baseline");
+  // --update never raises: a new box in a listed file still fails, and its count stays.
+  const more = judgeCardShells([...one, hit("app/x/A.tsx", 5), hit("app/x/A.tsx", 7)], { baseline: { "app/x/A.tsx": 2 }, update: true });
+  assert.equal(more.findings.length, 3);
+  assert.deepEqual(more.next, { "app/x/A.tsx": 2 });
+});
+
+test("rule 6: once every place has moved the baseline is empty and the rule allows none", () => {
+  assert.equal(judgeCardShells([hit("app/x/A.tsx", 1)], { baseline: {} }).findings.length, 1);
+  assert.deepEqual(judgeCardShells([], { baseline: {} }), { findings: [], next: {} });
+});
+
+test("rule 6: the owner's folder is outside the rule, so a tree with it and one without it (the public cut) read the same", () => {
+  const box = `export function A() { return <section className="rounded-lg border border-edge bg-surface-1">x</section>; }`;
+  const product = { "app/x/A.tsx": box };
+  const withOwner = { ...product, "app/(owner)/_x/A.tsx": box, "app/(owner)/_x/tabs/B.tsx": box };
+  assert.deepEqual(findCardShells(withOwner), findCardShells(product));
+  assert.equal(findCardShells(product).length, 1, "vacuity: the product file's box is found");
+});
+
+test("rule 6 allow-list: an entry excuses its shell in its file only; an entry that matches nothing fails", () => {
+  const allow = { "app/x/Menu.tsx#rounded-lg bg-surface-1": "a popover" };
+  assert.deepEqual(judgeCardShells([hit("app/x/Menu.tsx", 2)], { allow, baseline: {} }).findings, []);
+  assert.equal(judgeCardShells([hit("app/x/Other.tsx", 2)], { allow, baseline: {} }).findings.length, 2, "another file's box, and the unused entry");
+  assert.deepEqual(judgeCardShells([], { allow, baseline: {} }).findings, [
+    'scripts/card-shells.json: the allow-list entry "app/x/Menu.tsx#rounded-lg bg-surface-1" matches nothing — remove it',
+  ]);
 });

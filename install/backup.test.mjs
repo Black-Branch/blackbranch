@@ -615,7 +615,7 @@ test("real run: backup, verify, a real restore brings the data and the signing k
     dc("down", "-v", "--remove-orphans");
     scope.clean();
     // Containers wrote as root into the scratch home; remove it with the same rights.
-    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "pgvector/pgvector:pg18", "-c", "rm -rf /h/backups /h/backup-ssh /h/state /h/cloudflared"]);
+    spawnSync("docker", ["run", "--rm", ...scope.labels, "-v", `${home}:/h`, "--entrypoint", "sh", "pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782", "-c", "rm -rf /h/backups /h/backup-ssh /h/state /h/cloudflared"]);
     rmSync(home, { recursive: true, force: true });
   }
 });

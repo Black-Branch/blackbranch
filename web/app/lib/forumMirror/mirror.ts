@@ -31,7 +31,8 @@
 //     relay gets today's shapes. Every rule above holds for each of them; reactions have their own
 //     limits and budget, claimed after every other job of a pass.
 import { discordComment, discordPost, sitePost, siteComment, siteEdit, filterText, webhookName, cleanTagMap, filterReadings, mediaOf, emotesOf, replyLine, cutTo, isUnicodeEmoji, type TagPair } from "./mirrorText.ts";
-import { showsSomething, wordFilterForm, sanitizeDisplayName } from "../sanitize.ts";
+import { showsSomething, sanitizeDisplayName } from "../sanitize.ts";
+import { filterForm } from "../blacklist.ts";
 import { CANONICAL_STANDING } from "../canonicalStanding.generated.mjs";
 import { ACCOUNT_CANONICALS_SQL, linkedMatrixIds, type LinkQuery } from "../canonicalIdentity.ts";
 import { accountDeletedForSignIn } from "../deletedAccounts.ts";
@@ -488,7 +489,7 @@ export function createForumMirror(d: MirrorDeps) {
     if (hit !== null && hit > janitorCapSeen) {
       if (janitorCapSeen > 0 || now() - hit < 3_600_000) {
         d.notify?.("forum.media-cap", "Forum mirror: the media janitor's cap was hit",
-          `More than ${st.janitor?.cap ?? "its cap of"} removals of copied files were asked within an hour; the rest wait. Admin Panel > Site > Discord, Forum.`);
+          `More than ${st.janitor?.cap ?? "its cap of"} removals of copied files were asked within an hour; the rest wait. Admin Panel > Community > Discord, Forum.`);
       }
       janitorCapSeen = hit;
     }
@@ -670,7 +671,7 @@ export function createForumMirror(d: MirrorDeps) {
     return Number(r?.n ?? 0) >= hour;
   }
   /** The word filter on the text as the person wrote it AND as the other side will show it: invisible
-   *  characters out first (sanitize.ts, as chat does), then Discord's escapes and link marks
+   *  characters out and look-alike letters folded first (blacklist.ts filterForm, what the filter reads), then Discord's escapes and link marks
    *  joined up (`bad\word`, `b[a](…)dword` read as one word there). */
   /** → false (it may go) · "words" (the filter stopped a word) · "long" (more than the filter
    *  reads: stopped, never read in part) · "deep" (brackets nested deeper than 16: fail closed).
@@ -678,7 +679,7 @@ export function createForumMirror(d: MirrorDeps) {
   const filtered = (text: string): false | "words" | "long" | "deep" => {
     // Longer than either side lets a post be (a title and 4,000 characters).
     if (text.length > FILTER_MAX) return "long";
-    const clean = wordFilterForm(text);
+    const clean = filterForm(text);
     // Every plausible reading of the markdown (mirrorText.ts filterReadings): one that trips the
     // filter stops the post — the filter does not try to be Discord's parser.
     const readings = filterReadings(clean);

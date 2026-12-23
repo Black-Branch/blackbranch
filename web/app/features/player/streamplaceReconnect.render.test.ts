@@ -46,7 +46,9 @@ class FakePC extends EventTarget {
   async createOffer() { return { type: "offer", sdp: "v=0 fake-offer" }; }
   async setLocalDescription() { /* nothing */ }
   async setRemoteDescription() { this.answered = true; }
-  async getStats() { return new Map(); }
+  /** What getStats answers: the candidate reports a real browser gathers, by default none. */
+  stats: Record<string, unknown>[] = [];
+  async getStats() { return new Map(this.stats.map((r, i) => [`r${i}`, r])); }
   receivers: { jitterBufferTarget: number | null }[] = [];
   getReceivers() { return this.receivers; }
   close() { this.closed = true; this.connectionState = "closed"; this.iceConnectionState = "closed"; }
@@ -79,12 +81,14 @@ media.pause = () => {};
 type Whep = "answer" | "hang" | "throw" | "busy" | "busy-bare";
 let whepPlan: Whep[] = [];
 const rows: string[] = [];
+// Each row's payload (the JSON the player puts in `stack`), parsed, in row order.
+const payloads: Record<string, unknown>[] = [];
 // What stream.place's HLS playlist answers (compatibility mode's end probe).
 let playlistStatus = 200;
 g.fetch = (url: string, init?: RequestInit) => {
   if (String(url).startsWith("/api/client-error")) {
-    const body = JSON.parse(String(init?.body ?? "{}")) as { source?: string; message?: string };
-    if (body.source === "player") rows.push(body.message ?? "");
+    const body = JSON.parse(String(init?.body ?? "{}")) as { source?: string; message?: string; stack?: string };
+    if (body.source === "player") { rows.push(body.message ?? ""); payloads.push(JSON.parse(body.stack ?? "{}")); }
     return Promise.resolve(new Response(null, { status: 204 }));
   }
   if (String(url).includes("place.stream.playback.getLivePlaylist")) {
@@ -114,12 +118,14 @@ async function flush() {
 }
 
 type Media = { streamTitle: string; streamerName: string; streamerAvatar: string | null };
-async function mount(t: { mock: typeof mock }, opts: { transport?: "hls"; smooth?: boolean; autoPip?: "0" | "1"; media?: Media } = {}) {
+async function mount(t: { mock: typeof mock }, opts: { transport?: "hls" | "webrtc"; smooth?: boolean; autoPip?: "0" | "1"; media?: Media } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   FakePC.all = [];
   rows.length = 0;
+  payloads.length = 0;
   _resetClientErrorThrottle();
   dom.window.localStorage.clear();
+  dom.window.sessionStorage.clear();
   if (opts.transport) dom.window.localStorage.setItem("player_transport", opts.transport);
   if (opts.smooth) dom.window.localStorage.setItem("chatStyle_playerSmooth", "1");
   if (opts.autoPip) dom.window.localStorage.setItem("chatStyle_playerAutoPip", opts.autoPip);
@@ -224,8 +230,8 @@ test("watchdog: an unanswered first offer waits for the relay's own deadline, th
   await p.unmount();
 });
 
-test("watchdog: answered but the media path never comes up on a first connect — the choice panel, as before", async (t) => {
-  const p = await mount(t);
+test("watchdog: answered but the media path never comes up on a first connect — a viewer who chose low latency gets the choice panel, as before", async (t) => {
+  const p = await mount(t, { transport: "webrtc" });
   assert.ok(p.pc().answered);
   await act(async () => { p.pc().setState("connecting"); });
   await p.tick(CONNECT_TIMEOUT_MS);
@@ -651,6 +657,10 @@ test("narrow bar: the options menu holds Compatibility mode and the stats, and b
     .find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
   await open("Quality");
   assert.ok(item("Source") && item("Audio only"), "the renditions, as before");
+  // With the subtitles' rows in it the menu is taller than a phone's screen above the bar: capped, it scrolls.
+  const menu = p.host.querySelector('[aria-label="Player options menu"]')!;
+  const cls = (menu.getAttribute("class") ?? "").split(/\s+/);
+  assert.ok(cls.some((c) => c.startsWith("max-h-")) && cls.includes("overflow-y-auto"), "the options menu has a height cap and scrolls");
   const stats = item("Connection stats");
   assert.ok(stats, "the stats toggle");
   await act(async () => { stats.click(); });
@@ -669,5 +679,404 @@ test("narrow bar: the options menu holds Compatibility mode and the stats, and b
   await act(async () => { back.click(); });
   await flush();
   assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
+  await p.unmount();
+});
+
+// ── a connection no longer in charge (site.client_errors 11-22, a Firefox Windows viewer) ──
+// The watchdog scheduled a reconnect; the OLD connection then went "failed", which painted
+// "Can't connect" and wrote a "player failed" row while the player was still trying.
+
+test("in charge: the old connection's late 'failed' with a retry pending shows no panel and writes no row", async (t) => {
+  t.after(restoreVisibility);
+  const p = await mount(t, { transport: "webrtc" });
+  const old = p.pc();
+  await act(async () => { old.setState("connecting"); });
+  await act(async () => { setHidden(true); });
+  await p.tick(CONNECT_TIMEOUT_MS); // a hidden attempt is retried: the reconnect is scheduled
+  assert.ok(rows.some((r) => r.startsWith("player reconnect: watchdog — ")), `rows: ${rows.join(" | ")}`);
+  await act(async () => { setHidden(false); });
+  await p.tick(1000);
+  await act(async () => { old.setState("failed"); });
+  await flush();
+  assert.doesNotMatch(p.text(), /Can't connect/, "the player is still trying");
+  assert.match(p.text(), /Reconnecting/);
+  assert.ok(!rows.some((r) => r.startsWith("player failed")), `no failed row: ${rows.join(" | ")}`);
+  await p.tick(reconnectDelayMs(1));
+  assert.equal(FakePC.all.length, 2, "the retry ran");
+  await p.unmount();
+});
+
+test("in charge: a declared failure's own late 'failed' writes no second row", async (t) => {
+  const p = await mount(t, { transport: "webrtc" });
+  await act(async () => { p.pc().setState("connecting"); });
+  await p.tick(CONNECT_TIMEOUT_MS);
+  assert.match(p.text(), /Can't connect to the low-latency stream/);
+  await p.tick(4000);
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  assert.equal(rows.filter((r) => r.startsWith("player failed")).length, 1, `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+test("in charge: a mount that never played and ran out of tries still ends on the failed panel", async (t) => {
+  whepPlan = Array.from({ length: MAX_RECONNECTS + 1 }, () => "throw" as const);
+  const p = await mount(t);
+  for (let n = 1; n <= MAX_RECONNECTS; n++) await p.tick(reconnectDelayMs(n));
+  assert.match(p.text(), /Can't connect to the low-latency stream/);
+  assert.ok(rows.some((r) => r.startsWith("player failed: max-reconnects — ")), `rows: ${rows.join(" | ")}`);
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), "our own site's silence is not a network that blocks WebRTC");
+  whepPlan = [];
+  await p.unmount();
+});
+
+// ── Compatibility mode by itself, once (2026-12-09) ──────────────────────────
+// A viewer whose network blocks the low-latency transport got no video unless they found the
+// panel's Compatibility mode button. A first connect that fails now switches by itself — never
+// for a viewer who chose low latency, never for a session that has played, never stored.
+
+function nativeHls(t: { after: (fn: () => void) => void }) {
+  const proto = dom.window.HTMLMediaElement.prototype as unknown as { canPlayType: (s: string) => string };
+  const canPlayType = proto.canPlayType;
+  proto.canPlayType = () => "maybe"; // the native (Safari) path: no MediaSource in this DOM
+  t.after(() => { proto.canPlayType = canPlayType; });
+}
+
+test("auto compatibility: a first connect that fails, with no stored choice, ends playing in Compatibility mode with no panel", async (t) => {
+  nativeHls(t);
+  const p = await mount(t);
+  await act(async () => { p.pc().setState("connecting"); });
+  await p.tick(CONNECT_TIMEOUT_MS);
+  await flush();
+  assert.doesNotMatch(p.text(), /Can't connect/);
+  const v = p.video();
+  assert.match(v.getAttribute("src") ?? "", /getLivePlaylist/, "compatibility mode attached the playlist");
+  await act(async () => { v.dispatchEvent(new dom.window.Event("playing")); });
+  await flush();
+  assert.match(p.text(), /LIVE/);
+  assert.ok(rows.some((r) => /^player auto-compat: watchdog — pc=connecting\/connecting phase=connect attempt=0 /.test(r)), `rows: ${rows.join(" | ")}`);
+  assert.ok(!rows.some((r) => r.startsWith("player failed")), "its own message, never counted as failed");
+  assert.equal(dom.window.localStorage.getItem("player_transport"), null, "nothing written to the viewer's settings");
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), "hls", "kept for this tab");
+  // The player's own control is the way back, and that is the viewer's choice.
+  const back = p.host.querySelector('button[title="Switch to low-latency (WebRTC)"]') as HTMLButtonElement | null;
+  assert.ok(back, "the mode label shows Compatibility mode is on");
+  const before = FakePC.all.length;
+  await act(async () => { back.click(); });
+  await flush();
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), null);
+  assert.equal(FakePC.all.length, before + 1, "low latency again");
+  await p.unmount();
+});
+
+test("auto compatibility: a stored low-latency choice gets the panel and nothing switches", async (t) => {
+  const p = await mount(t, { transport: "webrtc" });
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  assert.match(p.text(), /Can't connect to the low-latency stream/);
+  assert.ok(rows.some((r) => r.startsWith("player failed: state:failed — ")), `rows: ${rows.join(" | ")}`);
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), null);
+  assert.equal(p.video().getAttribute("src"), null, "no playlist attached");
+  await p.unmount();
+});
+
+test("auto compatibility: a session that has played is not switched — it retries low latency", async (t) => {
+  const p = await playing(t);
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  await p.tick(reconnectDelayMs(1));
+  assert.equal(FakePC.all.length, 2, "a low-latency retry");
+  assert.equal(p.video().getAttribute("src"), null, "no playlist attached");
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), null);
+  assert.equal(dom.window.localStorage.getItem("player_transport"), null);
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+// ── Connections that play and fail again and again (the 2026-12-12 stream) ───
+// One Windows Firefox viewer: twenty connections in twenty minutes, each ending `failed` 56 to 61 s
+// after it began, no packet lost. A session that has played kept retrying low latency for ever.
+
+/** The current connection plays for `ms`, then fails; the reconnect runs and connects again. */
+async function playsThenFails(p: Awaited<ReturnType<typeof mount>>, ms: number) {
+  await p.tick(ms);
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  await p.tick(reconnectDelayMs(1));
+}
+async function connectNow(p: Awaited<ReturnType<typeof mount>>) {
+  await act(async () => { p.pc().setState("connected"); });
+  await flush();
+}
+
+test("short-lived connections: three in a row, each failing within 90 s of connecting, move to Compatibility mode for this tab", async (t) => {
+  nativeHls(t);
+  const p = await playing(t);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 61_000);
+  assert.equal(p.video().getAttribute("src"), null, "two short ones: still low latency");
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), `rows: ${rows.join(" | ")}`);
+  await connectNow(p);
+  const made = FakePC.all.length;
+  await playsThenFails(p, 56_000);
+  assert.match(p.video().getAttribute("src") ?? "", /getLivePlaylist/, "the third moved it to Compatibility mode");
+  assert.equal(FakePC.all.length, made, "no fourth low-latency connection");
+  assert.ok(rows.some((r) => /^player auto-compat: short-lived:3 — pc=failed\/failed phase=media .* run=3 chosen=none$/.test(r)), `the row names the rule: ${rows.join(" | ")}`);
+  assert.ok(rows.some((r) => /^player reconnect: state:failed — .* run=2 chosen=none$/.test(r)), `the second ending's row: ${rows.join(" | ")}`);
+  assert.doesNotMatch(p.text(), /Compatibility mode often works/, "the move, not the offer");
+  assert.equal(dom.window.localStorage.getItem("player_transport"), null, "never stored as the viewer's choice");
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), "hls", "kept for this tab only");
+  await p.unmount();
+});
+
+test("short-lived connections: one that lasted past 90 s ends the run", async (t) => {
+  nativeHls(t);
+  const p = await playing(t);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 95_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  assert.equal(p.video().getAttribute("src"), null, "two, a long one, two: still low latency");
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+test("short-lived connections: one that held and ended on a hidden page still ends the run", async (t) => {
+  nativeHls(t);
+  t.after(restoreVisibility);
+  const p = await playing(t);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await p.tick(100_000);
+  setHidden(true);
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  await p.tick(reconnectDelayMs(1));
+  setHidden(false);
+  await flush();
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  assert.equal(p.video().getAttribute("src"), null, "two, a long one ended hidden, one: still low latency");
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+test("short-lived connections: a viewer who chose low latency keeps it", async (t) => {
+  nativeHls(t);
+  const p = await mount(t, { transport: "webrtc" });
+  await connectNow(p);
+  for (let i = 0; i < 4; i++) { await playsThenFails(p, 58_000); await connectNow(p); }
+  assert.equal(p.video().getAttribute("src"), null);
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
+  assert.ok(!rows.some((r) => r.startsWith("player auto-compat")), `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+test("short-lived connections: a viewer who chose low latency is offered the escapes at the third short ending, until one holds", async (t) => {
+  nativeHls(t);
+  const p = await mount(t, { transport: "webrtc" });
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  assert.match(p.text(), /Reconnecting/);
+  assert.doesNotMatch(p.text(), /Compatibility mode/, "two short endings: no escapes yet");
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  assert.match(p.text(), /Reconnecting/, "still trying");
+  assert.match(p.text(), /Compatibility mode/, "the third: the escapes are offered");
+  assert.equal(p.video().getAttribute("src"), null, "and nothing moved");
+  assert.ok(rows.some((r) => /^player reconnect: state:failed — .* run=3 chosen=webrtc$/.test(r)), `rows: ${rows.join(" | ")}`);
+  // A retry that fails before it plays keeps the offer up while the player keeps trying.
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  assert.match(p.text(), /Compatibility mode/, "kept while it keeps trying");
+  await p.tick(reconnectDelayMs(2));
+  await connectNow(p);
+  assert.doesNotMatch(p.text(), /Compatibility mode/, "connected: the screen is gone");
+  await playsThenFails(p, 95_000);
+  assert.doesNotMatch(p.text(), /Compatibility mode/, "a connection that held ends the run and the offer");
+  assert.ok(rows.some((r) => /^player reconnect: state:failed — .* run=0 chosen=webrtc$/.test(r)), `rows: ${rows.join(" | ")}`);
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
+  await p.unmount();
+});
+
+// The 2026-12-19 rows: thirteen `reconnect` endings about a minute apart, every one at phase=media, the
+// third to sixth with page=hidden-earlier (the page went away and came back during the connection, and
+// was visible when it ended). No stored choice. The hidden rule judges the page at the ending, so a
+// connection hidden only earlier counts like any other: the move is due at the third ending.
+test("short-lived connections: the 12-19 sequence (thirteen endings, the third to sixth hidden earlier) moves at the third", async (t) => {
+  nativeHls(t);
+  t.after(restoreVisibility);
+  const p = await playing(t);
+  let endings = 0;
+  for (let n = 1; n <= 13; n++) {
+    if (p.video().getAttribute("src")) break;
+    if (n >= 3 && n <= 6) {
+      await p.tick(20_000);
+      setHidden(true);
+      await p.tick(10_000);
+      setHidden(false);
+      await flush();
+      await playsThenFails(p, 28_000);
+    } else await playsThenFails(p, 58_000);
+    endings = n;
+    if (!p.video().getAttribute("src")) await connectNow(p);
+  }
+  assert.equal(endings, 3, `moved at ending ${endings}: ${rows.join(" | ")}`);
+  assert.match(p.video().getAttribute("src") ?? "", /getLivePlaylist/);
+  assert.ok(rows.some((r) => /^player auto-compat: short-lived:3 — pc=failed\/failed phase=media .* page=hidden-earlier$/.test(r)), `rows: ${rows.join(" | ")}`);
+  await p.unmount();
+});
+
+// The 2026-12-17 connections were declared `failed` while frames still arrived (3,526 in 60.6 s, none
+// lost), so the picture moving at the third failure must not hold the move back.
+test("short-lived connections: the move happens even while the picture still moves", async (t) => {
+  nativeHls(t);
+  const p = await playing(t);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  await playsThenFails(p, 58_000);
+  await connectNow(p);
+  const v = p.video();
+  Object.defineProperty(v, "paused", { value: false, configurable: true });
+  Object.defineProperty(v, "readyState", { value: 4, configurable: true });
+  await p.tick(58_000);
+  await act(async () => { v.dispatchEvent(new dom.window.Event("timeupdate")); });
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  assert.match(v.getAttribute("src") ?? "", /getLivePlaylist/, "frames advancing at the third failure: moved all the same");
+  assert.ok(rows.some((r) => r.startsWith("player auto-compat: short-lived:3")), `rows: ${rows.join(" | ")}`);
+  delete (v as unknown as Record<string, unknown>).paused;
+  delete (v as unknown as Record<string, unknown>).readyState;
+  await p.unmount();
+});
+
+// ── a player that gave up on a hidden page (the 2026-12-06 row, `max-reconnects … page=hidden`) ──
+test("hidden give-up: back on the page, the player starts again by itself", async (t) => {
+  t.after(restoreVisibility);
+  whepPlan = Array.from({ length: MAX_RECONNECTS + 1 }, () => "throw" as const);
+  const p = await mount(t);
+  await act(async () => { setHidden(true); });
+  for (let n = 1; n <= MAX_RECONNECTS; n++) await p.tick(reconnectDelayMs(n));
+  assert.ok(rows.some((r) => /^player failed: max-reconnects — .* page=hidden$/.test(r)), `rows: ${rows.join(" | ")}`);
+  whepPlan = [];
+  const made = FakePC.all.length;
+  await act(async () => { setHidden(false); });
+  await flush();
+  assert.equal(FakePC.all.length, made + 1, "a fresh negotiation on return");
+  assert.ok(p.pc().answered);
+  await connectNow(p);
+  assert.doesNotMatch(p.text(), /Can't connect/);
+  await p.unmount();
+});
+
+test("visible give-up: coming back to the page does not restart a panel the viewer has seen", async (t) => {
+  t.after(restoreVisibility);
+  whepPlan = Array.from({ length: MAX_RECONNECTS + 1 }, () => "throw" as const);
+  const p = await mount(t);
+  for (let n = 1; n <= MAX_RECONNECTS; n++) await p.tick(reconnectDelayMs(n));
+  assert.match(p.text(), /Can't connect to the low-latency stream/);
+  whepPlan = [];
+  const made = FakePC.all.length;
+  await act(async () => { setHidden(true); });
+  await act(async () => { setHidden(false); });
+  await flush();
+  assert.equal(FakePC.all.length, made, "the panel waits for the viewer");
+  await p.unmount();
+});
+
+// A browser with WebRTC switched off (Windows Firefox, `RTCPeerConnection is not defined` in
+// site.client_errors): the low-latency transport cannot even start.
+function noWebRtc(t: { after: (fn: () => void) => void }) {
+  const had = g.RTCPeerConnection;
+  delete g.RTCPeerConnection;
+  t.after(() => { g.RTCPeerConnection = had; });
+}
+
+test("no WebRTC in the browser, no stored choice: Compatibility mode by itself, nothing thrown", async (t) => {
+  nativeHls(t);
+  noWebRtc(t);
+  const p = await mount(t);
+  assert.equal(FakePC.all.length, 0);
+  assert.doesNotMatch(p.text(), /Can't connect/);
+  assert.match(p.video().getAttribute("src") ?? "", /getLivePlaylist/, "compatibility mode attached the playlist");
+  assert.equal(dom.window.localStorage.getItem("player_transport"), null, "nothing written to the viewer's settings");
+  assert.equal(dom.window.sessionStorage.getItem("player_transport_auto"), "hls", "kept for this tab");
+  await p.unmount();
+});
+
+test("no WebRTC in the browser, a stored low-latency choice: the panel, nothing thrown, the choice kept", async (t) => {
+  noWebRtc(t);
+  const p = await mount(t, { transport: "webrtc" });
+  assert.match(p.text(), /Can't connect to the low-latency stream/);
+  assert.equal(dom.window.localStorage.getItem("player_transport"), "webrtc");
+  assert.equal(p.video().getAttribute("src"), null, "no playlist attached");
+  await p.unmount();
+});
+
+// ── why a connect failed (the rows' own evidence) ───────────────────────────
+
+const GATHERED = [
+  { type: "local-candidate", candidateType: "host", protocol: "udp", address: "192.0.2.10", port: 50000 },
+  { type: "local-candidate", candidateType: "srflx", protocol: "udp", address: "198.51.100.7", port: 50001 },
+  { type: "remote-candidate", candidateType: "host", protocol: "udp", address: "203.0.113.5", port: 40000 },
+];
+
+test("report: a failed row carries the candidate counts and 'hidden earlier', never an address", async (t) => {
+  t.after(restoreVisibility);
+  const p = await mount(t, { transport: "webrtc" });
+  p.pc().stats = GATHERED;
+  await p.tick(100);
+  await act(async () => { setHidden(true); });
+  await p.tick(100);
+  await act(async () => { setHidden(false); });
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  const i = rows.findIndex((r) => r.startsWith("player failed: state:failed — "));
+  assert.ok(i >= 0, `rows: ${rows.join(" | ")}`);
+  assert.match(rows[i]!, / page=hidden-earlier$/);
+  const pl = payloads[i]!;
+  assert.deepEqual(pl.candidates, { local: { "host/udp": 1, "srflx/udp": 1 }, remote: { "host/udp": 1 } });
+  assert.equal(pl.hiddenNow, false);
+  assert.equal(pl.hiddenEarlier, true);
+  assert.doesNotMatch(JSON.stringify(pl), /192\.0|198\.51|203\.0/);
+  await p.unmount();
+});
+
+test("report: the switch's row carries the counts and 'hidden now'", async (t) => {
+  t.after(restoreVisibility);
+  nativeHls(t);
+  const p = await mount(t);
+  p.pc().stats = GATHERED;
+  await act(async () => { setHidden(true); });
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  const i = rows.findIndex((r) => r.startsWith("player auto-compat: state:failed — "));
+  assert.ok(i >= 0, `rows: ${rows.join(" | ")}`);
+  assert.match(rows[i]!, / page=hidden$/);
+  assert.deepEqual(payloads[i]!.candidates, { local: { "host/udp": 1, "srflx/udp": 1 }, remote: { "host/udp": 1 } });
+  assert.equal(payloads[i]!.hiddenNow, true);
+  assert.equal(payloads[i]!.hiddenEarlier, false);
+  await p.unmount();
+});
+
+test("report: an attempt older than 60 s (a frozen page) writes nothing", async (t) => {
+  const p = await mount(t, { transport: "webrtc" });
+  await act(async () => { p.pc().setState("connecting"); });
+  // The page was frozen: the clock moved two minutes and no timer ran.
+  t.mock.timers.setTime(Date.now() + 120_000);
+  await act(async () => { p.pc().setState("failed"); });
+  await flush();
+  assert.equal(rows.length, 0, `rows: ${rows.join(" | ")}`);
+  assert.match(p.text(), /Can't connect/, "the decision itself stands; only its row is withheld");
   await p.unmount();
 });

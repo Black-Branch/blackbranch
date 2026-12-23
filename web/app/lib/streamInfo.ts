@@ -33,10 +33,17 @@ export const OWNER_WRITE_SCOPES: Record<InfoPlatform, string> = {
   streamplace: "transition:generic",
 };
 
-/** YouTube Data API units (developers.google.com/youtube/v3/determine_quota_cost, read 2026-11-09).
- *  @test-only exported for streamInfo.test.ts; the plan and cost functions in this file read it (the
- *  Stream info card stopped printing the thumbnail's units in its label, task 101). */
-export const YT_UNITS = { read: 1, update: 1, insert: 1, streamList: 1, bind: 1, thumbnail: 50, chatCopy: 20, daily: 10_000 } as const;
+/** YouTube Data API units (developers.google.com/youtube/v3/determine_quota_cost, read 2026-11-09;
+ *  `videoUpdate`, videos.update, read 2026-12-06; the captions calls, read 2026-12-11). The plan and
+ *  cost functions in this file read it, and a recording's chapters and subtitles writes count their
+ *  units by it (streamInfoPlatforms.ts writeVideoChapters, writeVideoCaptions). */
+export const YT_UNITS = {
+  read: 1, update: 1, insert: 1, streamList: 1, bind: 1, thumbnail: 50, videoUpdate: 50, chatCopy: 20,
+  captionList: 50, captionInsert: 400, captionUpdate: 450, daily: 10_000,
+} as const;
+/** The scope YouTube's captions calls need (captions.list, insert, update); the link asks for it
+ *  beside `youtube` (platformOAuth.ts). A link made before it can do everything else. */
+export const YT_CAPTIONS_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
 /** How long after its start time a scheduled YouTube stream that has not gone live still counts as
  *  "the next scheduled stream": two hours. A stream set for 7:00 that is edited at 7:20 — or after a
  *  long delay — before going live is still the one; a stream whose time passed earlier in the day

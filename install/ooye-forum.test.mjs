@@ -195,7 +195,7 @@ function fakeDiscord() {
     }
     if ((m = /^\/webhooks\/\d+\/[^/]+\/messages\/(\d+)$/.exec(url.pathname))) return reply(req.method === "DELETE" ? 204 : 200, req.method === "DELETE" ? undefined : { id: m[1] });
     if ((m = /^\/channels\/(\d+)$/.exec(url.pathname)) && req.method === "GET") return state.threads[m[1]] ? reply(200, state.threads[m[1]]) : reply(404, { code: 10003 });
-    if ((m = /^\/channels\/(\d+)$/.exec(url.pathname)) && req.method === "DELETE") return reply(403, { code: 50013, message: "Missing Permissions" });
+    if (/^\/channels\/\d+$/.test(url.pathname) && req.method === "DELETE") return reply(403, { code: 50013, message: "Missing Permissions" });
     if (req.method === "GET" && url.pathname === `/guilds/${GUILD}/threads/active`) return reply(200, { threads: state.active ?? [] });
     // Discord's archived (gone quiet) posts of a forum: newest archived first, `before` an ISO time, `limit` ≤ 100.
     if (req.method === "GET" && url.pathname === `/channels/${FORUM}/threads/archived/public`) {

@@ -84,7 +84,7 @@ export function bestMatch(q: string, ws: readonly string[], typos = true): numbe
 
 /** Everyday words per address. A query matching one of these phrases ranks its target first. */
 export const EVERYDAY: Readonly<Record<string, readonly string[]>> = {
-  // Measured: "password" landed on the top of Site → Site with nothing marked; "password reset" is the mail card's job.
+  // Measured: "password" landed on the top of the old Site page with nothing marked; "password reset" is the mail card's job.
   mail: ["password", "password reset", "reset password", "forgot password", "forgotten password", "email", "mail", "smtp", "confirm address"],
   "mail.smtp.password": ["mail password", "smtp password"],
   // Measured: "logo" found nothing. The site's icons are the Icon folder; the community's picture is its banner.
@@ -106,8 +106,7 @@ export const EVERYDAY: Readonly<Record<string, readonly string[]>> = {
   discord: ["discord", "discord bot", "discord server", "bridge", "forum", "link discord", "import discord"],
   "discord-bridge-settings": ["discord bridge", "bridge address"],
   "signin.discord.enabled": ["discord login", "signin with discord"],
-  announcements: ["go live", "going live", "live announcement", "announce", "ping everyone", "everyone"],
-  notifications: ["go live", "push", "phone", "notifications", "devices", "ntfy"],
+  announcements: ["go live", "going live", "live announcement", "announce", "ping everyone", "everyone", "push", "phone", "notifications", "devices", "ntfy"],
   "phone-alerts": ["alerts", "phone", "ntfy", "notify me", "problems", "outage"],
   backups: ["backup", "backups", "restore", "s3", "bucket", "sftp", "snapshot"],
   running: ["time zone", "timezone", "clock", "quiet hour", "update time"],
@@ -118,14 +117,12 @@ export const EVERYDAY: Readonly<Record<string, readonly string[]>> = {
   moderators: ["mods", "moderators", "admins", "admin", "staff", "add a mod", "make admin"],
   "house-accounts": ["staff accounts", "house accounts"],
   timer: ["timer", "subathon", "countdown", "clock"],
-  "support-bar": ["support bar", "goal", "progress bar"],
-  effects: ["alerts", "sounds", "effects", "low timer"],
+  "support-bar": ["support bar", "goal", "progress bar", "alerts", "sounds", "effects", "low timer"],
   voice: ["tts", "voice", "read aloud", "text to speech", "elevenlabs"],
   obs: ["obs", "overlay", "overlays", "browser source", "stream layout"],
   webhooks: ["webhook", "lights", "home assistant", "integration"],
-  points: ["points", "currency", "coins", "store", "shop", "prices", "economy"],
+  points: ["points", "currency", "coins", "store", "shop", "prices", "economy", "leaderboard", "ranks", "top chatters"],
   "points-earning": ["earn points", "points per message", "watch points"],
-  leaderboard: ["leaderboard", "ranks", "top chatters"],
   badges: ["badges", "badge"],
   "support-tickets": ["tickets", "bug reports", "help requests", "support"],
   "auto-pin": ["pin", "pinned", "auto pin", "upvotes"],

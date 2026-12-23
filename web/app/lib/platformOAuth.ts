@@ -1,6 +1,7 @@
 import { instanceString } from "./instanceConfigServer.ts";
-import { OWNER_WRITE_SCOPES } from "./streamInfo.ts";
+import { OWNER_WRITE_SCOPES, YT_CAPTIONS_SCOPE } from "./streamInfo.ts";
 import { DISCORD_ENDPOINTS, DISCORD_SCOPES } from "./discordIdentity.ts";
+import { TWITCH_SUBS_SCOPE } from "./subscriptions/twitchSubs.ts";
 // Single source of truth for per-platform OAuth 2.0 configuration.
 // getPlatformConfig() returns null if env vars are absent — the UI hides
 // link buttons for unconfigured platforms; routes return 404.
@@ -56,7 +57,8 @@ function build(): Record<string, PlatformConfig | null> {
       "moderator:manage:chat_settings", // slow mode (mod suite)
       "moderator:manage:automod",       // automod-held queue (broadcaster link powers it)
     ],
-    ownerScopes: [OWNER_WRITE_SCOPES.twitch],
+    // …and who is subscribed there, for the tiers a Twitch sub counts as (subscriptions/twitchSubs.ts).
+    ownerScopes: [OWNER_WRITE_SCOPES.twitch, TWITCH_SUBS_SCOPE],
     userInfoHeaders: { "Client-Id": twitchId! },
     extractId: (u) => {
       const item = (u as { data: { id: string }[] }).data[0];
@@ -86,6 +88,11 @@ function build(): Record<string, PlatformConfig | null> {
     // (one "Manage your YouTube account" entry instead of three permission
     // blocks, and no access to name/gender/languages at all).
     scopes: ["https://www.googleapis.com/auth/youtube"],
+    // The streamer's own link also asks `youtube.force-ssl`, the one scope the
+    // captions calls take (a recording's subtitles, streamInfoPlatforms.ts
+    // writeVideoCaptions). A link made before it keeps everything it did; only
+    // the subtitles ask for linking again.
+    ownerScopes: [YT_CAPTIONS_SCOPE],
     // Posting to live chat needs the full youtube scope — a link where the user
     // unchecked "Manage your YouTube account" would silently 403 on every send.
     requiredScopes: ["https://www.googleapis.com/auth/youtube"],

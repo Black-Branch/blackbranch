@@ -8,7 +8,7 @@
 //
 // Two kinds of test here:
 //   • FROZEN: a long made-up night (payments, a mod's adjust, pauses, an outage given back, a
-//     restart from the saved row, a redelivered payment, an encore, a reprice, the night's end and
+//     restart from the saved row across a hand pause, a redelivered payment, an encore, a reprice, the night's end and
 //     the marathon after it) on a clock that stands still inside each step. Every number the clock
 //     holds, every frame and every saved row is compared, to the last digit, with what the code
 //     before this change produced (timer-clock.recorded.json, recorded from 8921c63a with
@@ -77,7 +77,7 @@ async function longNight(tt) {
   let seenSaves = 0;
   const boot = async () => {
     const timer = createTimer({ broadcast: (f) => frames.push(f), obs: null, pool, notify: () => {} });
-    await quiet(() => timer.init({ outputHoldMs: 600_000 }));
+    await quiet(() => timer.init());
     return timer;
   };
   const rec = async (label, value) => {
@@ -103,12 +103,14 @@ async function longNight(tt) {
   await step(60_000, 'play again', () => t.control('play'));
   await step(77_777, 'pay 0.99', () => t.addMoney(0.99));
   await step(1, 'snapshot', () => t.snapshot());
-  // A restart: the process stops (its last save), and a new one loads the row 9.5 s later.
+  // A restart across a hand pause: the process stops, and a new one loads the row 9.5 s later.
+  // (A running clock's restart is timer-restart.test.js's.)
+  await step(5_000, 'hand pause before the stop', () => t.control('pause'));
   await step(10_000, 'stop', () => t.stop());
   clock.move(9_500);
   t = await boot();
-  await rec('restarted', t.downtime());
-  await step(250, 'downtime settled (proof 4 s before the load)', () => t.settleDowntime(clock.peek() - 4_250));
+  await rec('restarted', null);
+  await step(250, 'play after the restart', () => t.control('play'));
   // A payment whose save fails is kept in memory, and the next save carries it (the retry).
   pool.failNextSave.n = 1;
   await step(3_333, 'pay 20 (save fails)', () => t.addMoney(20));
@@ -128,6 +130,10 @@ async function longNight(tt) {
   return trace;
 }
 
+// The one step the code before wrote and this code does not: stop() with the row already true (the
+// pause's save had landed) writes nothing. Every other save, frame and number is compared whole.
+const atStop = (s) => (s.label === 'stop' ? { ...s, saves: null } : s);
+
 test('FROZEN: a long night on a still clock is, to the last digit, what the code before this change produced (restart and a failed save included)', async (tt) => {
   const trace = await longNight(tt);
   if (process.env.RECORD === '1') {
@@ -137,21 +143,22 @@ test('FROZEN: a long night on a still clock is, to the last digit, what the code
   const recorded = JSON.parse(fs.readFileSync(RECORDING, 'utf8'));
   assert.ok(recorded.length >= 30, `vacuity: ${recorded.length} recorded steps`);
   assert.equal(trace.length, recorded.length);
-  for (let i = 0; i < trace.length; i++) assert.deepStrictEqual(trace[i], recorded[i], `step ${i}: ${recorded[i].label}`);
+  for (let i = 0; i < trace.length; i++) assert.deepStrictEqual(atStop(trace[i]), atStop(recorded[i]), `step ${i}: ${recorded[i].label}`);
   // The recording is not trivially empty: money moved, a restart loaded a row, an encore drained.
   const by = Object.fromEntries(recorded.map((s) => [s.label, s]));
-  assert.ok(by['pay 100'].value > 0 && by['restarted'].value !== null && by['encore 1h'].st.night.overflowCents < by['pay 400 (past gold)'].st.night.overflowCents);
+  assert.ok(by['pay 100'].value > 0 && by['restarted'].saves.length === 1 && by['encore 1h'].st.night.overflowCents < by['pay 400 (past gold)'].st.night.overflowCents);
 });
 
 test('RESTART: payments either side of a restart give the same totals as the code before (the frozen night\'s restart steps)', async (tt) => {
   const trace = await longNight(tt);
   const recorded = JSON.parse(fs.readFileSync(RECORDING, 'utf8'));
   const pick = (tr, label) => tr.find((s) => s.label === label);
-  for (const label of ['stop', 'restarted', 'downtime settled (proof 4 s before the load)', 'pay 1 (save lands)']) {
+  for (const label of ['stop', 'restarted', 'play after the restart', 'pay 1 (save lands)']) {
     const a = pick(trace, label), b = pick(recorded, label);
     assert.deepStrictEqual(a.st, b.st, label);
-    assert.deepStrictEqual(a.saves, b.saves, label);
+    assert.deepStrictEqual(atStop(a).saves, atStop(b).saves, label);
   }
+  assert.deepStrictEqual(pick(trace, 'stop').saves, [], 'stop() wrote although the row was already true');
 });
 
 test('RETRY: a payment whose save failed is carried by the next save, with the same totals as the code before', async (tt) => {
@@ -282,12 +289,12 @@ test('JUMPING: a night starts its stretch at its own anchor', (tt) => {
 // Not a proof against the old defect (the old code reached the same rounded frontier by luck of
 // rounding): it pins the save, whose ember, gap and anchor must come from one reading for a restart to
 // land where the save left it.
-test('JUMPING: a restart and its downtime given back land on the funded time the save stored (the save takes one reading)', async (tt) => {
+test('JUMPING: a restart and the outage given back across it land on the funded time the save stored (the save takes one reading)', async (tt) => {
   const clock = installClock(tt, { step: 1_000 });
   const pool = rowPool();
   const boot = async () => {
     const timer = createTimer({ broadcast: () => {}, obs: null, pool, notify: () => {} });
-    await quiet(() => timer.init({ outputHoldMs: 600_000 }));
+    await quiet(() => timer.init());
     return timer;
   };
   let t = await boot();
@@ -297,11 +304,10 @@ test('JUMPING: a restart and its downtime given back land on the funded time the
   const f = t.__test.st.night.elapsedSec + t.__test.st.remainingSec;
   clock.move(60_000);
   t = await boot();
-  const d = t.downtime();
-  assert.ok(d, 'premise: the restart counted downtime');
   const st = t.__test.st;
-  const proof = d.toMs - 20_000;
-  await quiet(() => t.settleDowntime(proof));
+  const before = t.snapshot().night.elapsedSec;
+  await quiet(() => t.pauseRetroactive(Date.now() - 20_000)); // the watchdog's ordinary path
+  assert.ok(st.night.elapsedSec < before, 'premise: time was given back');
   assert.equal(st.night.elapsedSec + st.remainingSec, Math.round(f), 'the frontier did not move across the restart');
 });
 
@@ -312,12 +318,12 @@ test('JUMPING: a settings change on a fully funded night keeps it exactly funded
   assert.equal(raw(), 28800);
 });
 
-test('JUMPING: a fully funded night given back its restart downtime stays exactly funded', async (tt) => {
+test('JUMPING: a fully funded night given back an outage across its restart stays exactly funded', async (tt) => {
   const clock = installClock(tt, { step: 1_000 });
   const pool = rowPool();
   const boot = async () => {
     const timer = createTimer({ broadcast: () => {}, obs: null, pool, notify: () => {} });
-    await quiet(() => timer.init({ outputHoldMs: 600_000 }));
+    await quiet(() => timer.init());
     return timer;
   };
   let t = await boot();
@@ -327,9 +333,7 @@ test('JUMPING: a fully funded night given back its restart downtime stays exactl
   await quiet(() => t.stop());
   clock.move(60_000);
   t = await boot();
-  const d = t.downtime();
-  assert.ok(d, 'premise: the restart counted downtime');
-  await quiet(() => t.settleDowntime(d.toMs - 20_000));
+  await quiet(() => t.pauseRetroactive(Date.now() - 20_000)); // the watchdog's ordinary path
   const st = t.__test.st;
   assert.equal(st.night.elapsedSec + st.remainingSec, 28800, 'the whole night, to the millisecond');
 });

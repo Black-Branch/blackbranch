@@ -1,3 +1,7 @@
+// Vendored from Social Stream Ninja (https://github.com/steveseguin/social_stream), commit
+// b2e6ba63ee805a6c90a90bc867cdeb2b7578e87c, with local extensions marked `Local extension` (VENDOR.md).
+// Copyright (C) the Social Stream Ninja authors. This file is free software under the GNU General
+// Public License, version 3 (the LICENSE file beside VENDOR.md); it comes with NO WARRANTY.
 const DEFAULT_RECONNECT = {
   minDelayMs: 1000,
   maxDelayMs: 30000,

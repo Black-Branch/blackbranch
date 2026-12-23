@@ -8,11 +8,12 @@
 
 import { useState } from "react";
 import { OVERLAY_SOURCES, sourceHref, type OverlaySource } from "@/app/lib/overlayDirectory";
-import { SettingRow, CardTitle } from "@/app/components/SettingRows";
-import { card, btn } from "./parts";
+import { SettingRow } from "@/app/components/SettingRows";
+import { Card } from "@/app/components/chrome";
+import { btn } from "./parts";
 
-/** Overlays listed on their own settings page, by place: the support bar's, the alerts' (Effects). */
-const OVERLAY_HOME: Readonly<Record<string, string>> = { "support-bar": "utility/bar", alert: "utility/effects" };
+/** Overlays listed on their own settings page, by place: the support bar's and the alerts' (Support bar and effects). */
+const OVERLAY_HOME: Readonly<Record<string, string>> = { "support-bar": "support-bar", alert: "support-bar" };
 /** The overlays the product lists: the directory's stream-api pages, in its order. */
 const API_OVERLAYS: readonly OverlaySource[] = OVERLAY_SOURCES.filter((s) => s.served === "stream-api");
 
@@ -36,17 +37,16 @@ export function OverlayAddresses({ ids, title = "In OBS" }: { ids: readonly stri
   const rows = API_OVERLAYS.filter((s) => ids.includes(s.id));
   if (!rows.length) return null;
   return (
-    <section className={card} aria-label="Overlay address">
-      <CardTitle title={title} />
+    <Card title={title} aria-label="Overlay address">
       <OverlayList rows={rows} />
-    </section>
+    </Card>
   );
 }
 
 /** Each overlay on one line (the row rules): its name, its address and Copy. */
 function OverlayList({ rows }: { rows: readonly OverlaySource[] }) {
   return (
-    <ul className="mt-2 divide-y divide-edge">
+    <ul className="divide-y divide-edge">
       {rows.map((s) => {
         const href = sourceHref(s, "");
         return (
@@ -67,13 +67,10 @@ function OverlayList({ rows }: { rows: readonly OverlaySource[] }) {
 /** Utility → OBS's overlays: one card listing every overlay without a page of its own. */
 export default function OverlaysPanel() {
   return (
-    <section className={card} aria-label="Overlay addresses">
-      {/* The chat overlay and the credit line have their own page, the overlay directory. */}
-      <div className="flex items-center justify-between gap-2">
-        <CardTitle title="Overlays" />
-        <a href="/overlay" className="text-2xs text-muted underline hover:text-strong" data-overlay-directory>Chat and credit overlays</a>
-      </div>
+    // The chat overlay and the credit line have their own page, the overlay directory.
+    <Card title="Overlays" aria-label="Overlay addresses"
+      action={<a href="/overlay" className="text-2xs text-muted underline hover:text-strong" data-overlay-directory>Chat and credit overlays</a>}>
       <OverlayList rows={API_OVERLAYS.filter((o) => !(o.id in OVERLAY_HOME))} />
-    </section>
+    </Card>
   );
 }

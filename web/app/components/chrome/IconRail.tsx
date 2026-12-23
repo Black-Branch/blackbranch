@@ -53,7 +53,7 @@ export function IconRail<K extends string>({ items, value, onChange, label, onMe
       {items.map((t, i) => {
         const on = i === active;
         return (
-          <div key={t.key} className="chrome-iconrail-item" data-active={on ? "" : undefined}>
+          <div key={t.key} className="chrome-iconrail-item press" data-active={on ? "" : undefined}>
             <button
               {...tabProps(i)}
               // aria-disabled, not `disabled`: an inert mode stays focusable and

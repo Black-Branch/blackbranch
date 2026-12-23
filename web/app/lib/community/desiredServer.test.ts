@@ -317,10 +317,12 @@ test("supporters: the list the entitlement query returned, read through columnEn
   assert.ok(read, "no supporters query was made");
   const sourcesParam = /\$(\d+)::text\[\]/.exec(read.sql);
   assert.ok(sourcesParam, "the supporters query has no sources parameter");
-  assert.ok(read.sql.includes(columnEntitledSql("u.matrix_id", `$${sourcesParam[1]}`)), "the supporters query does not read the one entitlement predicate");
+  const predicate = columnEntitledSql("u.matrix_id", `$${sourcesParam[1]}`, "$2");
+  assert.ok(read.sql.includes(predicate), "the supporters query does not read the one entitlement predicate");
   assert.deepEqual(read.params?.[Number(sourcesParam[1]) - 1], ["stripe"], "the sources that count are the parameter");
+  assert.deepEqual(read.params?.[1], ["supporter"], "only the tiers carrying the rooms perk admit (one tier, unset: Supporter)");
   // The fragment carries the one trial rule (a trial is not a payment); no clause of the query's own beside it.
-  assert.doesNotMatch(read.sql.replace(columnEntitledSql("u.matrix_id", `$${sourcesParam[1]}`), ""), /provider_status|period_end/,
+  assert.doesNotMatch(read.sql.replace(predicate, ""), /provider_status|period_end/,
     "a paid-through rule of the query's own has no place in 'entitled now'");
 });
 
@@ -346,7 +348,7 @@ test("the feed carries the desired state, the server name and the install settin
   assert.equal(feed.retentionCapDays, 30);
   assert.deepEqual(Object.keys(feed).sort(), [
     "adoptRooms", "banned", "bridgeBots", "bridgeUserPatterns", "discordBot", "discordSpaceLinked", "hiddenUserIds", "hubRoomId", "liftBans", "people", "putBack", "retentionCapDays", "roles", "rooms",
-    "serverName", "serviceUserId", "siteBanReason", "spaces", "supporters", "timedOut",
+    "serverName", "serviceUserId", "siteBanReason", "spaces", "supporters", "tierSupporters", "timedOut",
   ]);
 });
 

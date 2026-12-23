@@ -3,8 +3,8 @@
 // narration would be dead on every install. So:
 //   • tts.enabled (env ALERT_TTS_ENABLED only through the schema's env fallback) is read through
 //     the settings layer, restart-applied: what the FIRST successful load resolved, never later;
-//   • tts.voiceCasual / tts.voiceLoud are read per run;
-//   • GET /tts/status answers { enabled, keySet, voiceSet, sink } and never a value.
+//   • tts.voiceCasual (the one voice) and tts.botModel are read per turn;
+//   • GET /tts/status answers { enabled, keySet, voiceSet, sink, output } and never a value.
 //
 // This file drives the real process singleton (each test FILE is its own process under node --test),
 // with a fake pool standing in for site.instance_config.
@@ -14,11 +14,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-for (const k of ['ALERT_TTS_ENABLED', 'ELEVENLABS_VOICE_CASUAL', 'ELEVENLABS_VOICE_LOUD', 'ELEVENLABS_API_KEY', 'TTS_SINK', 'INSTANCE_MASTER_KEY']) delete process.env[k];
+for (const k of ['ALERT_TTS_ENABLED', 'ELEVENLABS_VOICE_CASUAL', 'ELEVENLABS_BOT_MODEL', 'ELEVENLABS_API_KEY', 'TTS_SINK', 'INSTANCE_MASTER_KEY', 'AUDIO_SATELLITE_URL']) delete process.env[k];
 
 const { instanceConfig } = require('./instance-config');
+// rig-sink.js looks for pw-play on PATH once, as tts.js loads it: none here, so no output (`null`).
+const realPath = process.env.PATH;
+process.env.PATH = '';
 const tts = require('./tts');
+process.env.PATH = realPath;
 const { createMoney } = require('./money');
+
+// The one settings pool this process's layer is started with (the second test), re-read later.
+let pool = null;
 
 /** site.instance_config as a fake pool: `rows` is what the next load reads. */
 function settingsPool(rows) {
@@ -49,11 +56,11 @@ function statusRoute() {
 test('a fresh install speaks nothing: tts.enabled is off before and after the settings load', async () => {
   assert.equal(tts.enabled(), false, 'speech is on with nothing set');
   const status = statusRoute();
-  assert.deepEqual(status(), { enabled: false, keySet: false, voiceSet: false, sink: null });
+  assert.deepEqual(status(), { enabled: false, keySet: false, voiceSet: false, sink: null, output: null });
 });
 
 test('tts.enabled saved in the Admin Panel turns speech on at the first load, and a later save waits for the restart', async () => {
-  const pool = settingsPool([['tts.enabled', true], ['tts.voiceCasual', 'voice-casual-id']]);
+  pool = settingsPool([['tts.enabled', true], ['tts.voiceCasual', 'voice-casual-id']]);
   const origWarn = console.warn; console.warn = () => {};
   try {
     instanceConfig.init({ pool, notify: () => {} });
@@ -69,15 +76,25 @@ test('tts.enabled saved in the Admin Panel turns speech on at the first load, an
   assert.equal(tts.enabled(), true, 'a saved change applied without a restart — the panel would say "pending" while it ran');
 });
 
-test('the voices come from tts.voiceCasual / tts.voiceLoud, read per run (no restart)', async () => {
-  // Stored: casual only (previous test). The loud run falls back to it.
-  assert.equal(tts.voiceFor(false), 'voice-casual-id');
-  assert.equal(tts.voiceFor(true), 'voice-casual-id', 'a loud run with no loud voice must use the main one');
-  process.env.ELEVENLABS_VOICE_LOUD = 'voice-loud-id';
+test('an install still holding the retired loud-voice rows loads, and the one voice and the bot model are read per turn', async () => {
+  // Production stored tts.dualVoice=true and a tts.voiceLoud before the loud voice left.
+  pool.state.rows = [['tts.enabled', true], ['tts.voiceCasual', 'voice-casual-id'],
+    ['tts.dualVoice', true], ['tts.voiceLoud', 'voice-loud-id'], ['tts.botModel', 'eleven_v3']];
+  const warned = [];
+  const origWarn = console.warn; console.warn = (...a) => warned.push(a.join(' '));
   try {
-    assert.equal(tts.voiceFor(true), 'voice-loud-id', 'the loud voice was not read at call time');
-    assert.equal(tts.voiceFor(false), 'voice-casual-id');
-  } finally { delete process.env.ELEVENLABS_VOICE_LOUD; }
+    assert.equal(await instanceConfig.load(), true, 'the layer did not load');
+  } finally { console.warn = origWarn; }
+  assert.equal(tts.config.voice, 'voice-casual-id');
+  assert.equal(tts.config.botModel, 'eleven_v3', 'the stored bot model was not read');
+  assert.ok(warned.some((l) => l.includes('ignoring stored key tts.dualVoice')), 'premise: the retired row was there and skipped');
+  // The voice is read at call time: a saved change applies to the next turn.
+  pool.state.rows = [['tts.enabled', true], ['tts.voiceCasual', 'voice-two-id']];
+  await instanceConfig.load();
+  assert.equal(tts.config.voice, 'voice-two-id');
+  assert.equal(tts.config.botModel, 'eleven_v4_turbo', 'unset = the default bot model');
+  pool.state.rows = [['tts.enabled', true], ['tts.voiceCasual', 'voice-casual-id']];
+  await instanceConfig.load();
 });
 
 test('GET /tts/status: enabled, keySet, voiceSet, sink — and never the key or a voice id', async () => {
@@ -85,7 +102,7 @@ test('GET /tts/status: enabled, keySet, voiceSet, sink — and never the key or 
   process.env.TTS_SINK = 'speech_sink';
   try {
     const body = statusRoute()();
-    assert.deepEqual(body, { enabled: true, keySet: true, voiceSet: true, sink: 'speech_sink' });
+    assert.deepEqual(body, { enabled: true, keySet: true, voiceSet: true, sink: 'speech_sink', output: null });
     const wire = JSON.stringify(body);
     assert.ok(!wire.includes('sk_live') && !wire.includes('voice-casual-id'), `a value reached the status: ${wire}`);
   } finally { delete process.env.ELEVENLABS_API_KEY; delete process.env.TTS_SINK; }
@@ -99,7 +116,7 @@ test('money.js speaks a paid read-aloud only through ttsEnabled, and /speak answ
   let on = false;
   const routes = {};
   const money = createMoney({
-    tts: { speak: (t) => { spoken.push(t); return Promise.resolve(true); } }, ttsEnabled: () => on,
+    tts: { speak: (t) => { spoken.push(t); return Promise.resolve(true); }, stopping: () => false }, ttsEnabled: () => on,
     cleanForTTS: (t) => t,
   });
   money.registerMoneyRoutes(

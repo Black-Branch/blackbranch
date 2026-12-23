@@ -15,6 +15,7 @@ import { Pool } from "pg";
 import { noOptOutSql } from "./linkConsent.ts";
 import { stripComments } from "./testSource.ts";
 import { IDENTITY_SPAN_SQL } from "./identitySpan.ts";
+import { transactionOn, unlinkPlatformAccount } from "./platformUnlink.ts";
 
 test("the predicate consults BOTH link tables, and any opted-out account hides the link", () => {
   const sql = noOptOutSql("x.c");
@@ -171,26 +172,13 @@ test("unlink: the platform identity's card, board rows and credit line stop carr
 
   assert.deepEqual(await consent(), { web: true, sponsors: true, card: true, board: [me] }, "an opted-in, linked person shows the link");
 
-  // DELETE /api/account-links { platform: 'twitch' } — the route's own statement (it also
-  // remembers the unlink, site.prelink_marks v180).
-  await pool.query(`WITH gone AS (DELETE FROM site.platform_links WHERE matrix_id = $1 AND platform = $2 RETURNING platform_id AS id)
-     INSERT INTO site.prelink_marks (matrix_id, platform, platform_id, kind)
-     SELECT DISTINCT $1::text, $2::text, id, 'unlinked' FROM gone
-     ON CONFLICT (matrix_id, platform, platform_id) DO UPDATE SET kind = 'unlinked', marked_at = now()`, [me, "twitch"]);
+  // The unlink itself, with stream-api's half answered "never chatted" (the merge stays, the worst
+  // case). That the route runs it and tells the sponsor pool: app/api/account-links/unlink.db.test.ts.
+  assert.deepEqual(await unlinkPlatformAccount(me, "twitch", {
+    query: (sql, params) => pool.query(sql, params), transaction: transactionOn(pool),
+    streamUnlink: async () => 404, revoke: async () => {}, decrypt: (v) => v,
+  }), { ok: true });
 
   assert.deepEqual(await consent(), { web: false, sponsors: false, card: false, board: [`c:${canon}|twitch`] },
     "an unlinked platform identity still carries the site identity");
-});
-
-test("the unlink route's statement is the one the test runs", () => {
-  const raw = readFileSync(join(process.cwd(), "app", "api", "account-links", "route.ts"), "utf8");
-  assert.match(raw, /return Response\.json\(\{ ok: true \}\);\n\}\n$/, "END of the route not read");
-  const del = stripComments(raw).slice(stripComments(raw).indexOf("export async function DELETE"));
-  // The rows go in the ordered unlink helper (platformUnlink.ts, after stream-api's identity split);
-  // the route then tells the sponsor pool.
-  const lib = stripComments(readFileSync(join(process.cwd(), "app", "lib", "platformUnlink.ts"), "utf8"));
-  assert.match(lib, /`WITH gone AS \(DELETE FROM site\.platform_links WHERE matrix_id = \$1 AND platform = \$2 RETURNING platform_id AS id\)\s*\$\{UNLINKED_MARK_SQL\}`,\s*\[matrixId, platform\],\s*\);\s*\}\)\.catch\(\(e: unknown\) => \{ if \(isLockTimeout\(e\)\) return "busy" as const; throw e; \}\);\s*if \(removed === "busy"\) return retry;\s*if \(removed && removed\.overtaken\) return \{ ok: false, status: 409, error: "Linked again meanwhile — nothing was unlinked\." \};\s*return \{ ok: true \};\n\}/,
-    "the unlink helper's statement is not the one this test runs");
-  assert.match(del, /const result = await unlinkPlatformAccount\(matrixId, platform, \{[\s\S]*?\}\);\s*if \(!result\.ok\) \{[\s\S]*?\}\s*await streamApiFetch\("\/sponsors\/links-changed"/,
-    "an unlink does not tell the sponsor pool to re-read");
 });

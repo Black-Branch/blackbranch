@@ -28,7 +28,11 @@ const HEARTBEAT_MAX_DELTA_S = 90;   // clamp per beat: multi-tab / replay collap
 
 export type CreditResult = { balance: number; replay: boolean };
 export type DebitResult =
-  | { ok: true; balance: number; replay: boolean }
+  // `spendRowId` (a fresh debit only): the spend's ledger row, which names this debit ATTEMPT. A
+  // refund voids the row, so one spendId can be debited again; stream-api keys a coin spend's
+  // outcome on it (/chat/event `spendAttempt`), so the new try is a new delivery.
+  | { ok: true; balance: number; replay: true }
+  | { ok: true; balance: number; replay: false; spendRowId: string }
   | { ok: false; error: "insufficient" };
 
 /** Current balance (0 for users with no wallet yet). Direct PK read, no cache. */
@@ -117,7 +121,7 @@ export async function debitCoins(args: {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const ins = await client.query(
+    const ins = await client.query<{ id: string }>(
       `INSERT INTO site.coin_ledger (matrix_id, delta, kind, sink, ref, meta)
        VALUES ($1, $2, 'spend', $3, $4, $5)
        ON CONFLICT (kind, ref) WHERE ref IS NOT NULL DO NOTHING
@@ -142,7 +146,7 @@ export async function debitCoins(args: {
       return { ok: false, error: "insufficient" };
     }
     await client.query("COMMIT");
-    return { ok: true, balance: Number(upd.rows[0]?.balance ?? 0), replay: false };
+    return { ok: true, balance: Number(upd.rows[0]?.balance ?? 0), replay: false, spendRowId: String(ins.rows[0]!.id) };
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     throw e;

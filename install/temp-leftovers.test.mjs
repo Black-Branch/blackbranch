@@ -40,15 +40,16 @@ test("makes two homes, then fails", () => {
 test("tools/release.mjs removes its work folder when it stops on an error inside its work", () => {
   const tmp = mkdtempSync(path.join(tmpdir(), "bb-temp-"));
   try {
-    // A signing key that is not the one install/release-key.pub names: cut stops after it has staged the tree.
+    // A digests table that names no image: cut stops after it has staged the tree (before it opens the key).
     const { privateKey } = generateKeyPairSync("ed25519");
     writeFileSync(path.join(tmp, "k.pem"), privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
+    writeFileSync(path.join(tmp, "d.json"), "{}");
     const scratch = path.join(tmp, "t"); spawnSync("mkdir", [scratch]);
     const r = spawnSync(process.execPath, [path.join(root, "tools/release.mjs"), "cut", "--version", "9.9.9", "--channel", "beta",
-      "--key", path.join(tmp, "k.pem"), "--out", path.join(tmp, "out"), "--tree", root],
+      "--key", path.join(tmp, "k.pem"), "--out", path.join(tmp, "out"), "--tree", root, "--digests", path.join(tmp, "d.json")],
     { encoding: "utf8", env: childEnv({ TMPDIR: scratch }), timeout: 120_000 });
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /the signing key is not the one this release trusts/, "vacuity: it stopped inside its work");
+    assert.match(r.stderr, /--digests has no sha256 for /, "vacuity: it stopped inside its work");
     assert.deepEqual(readdirSync(scratch), [], "its work folder is gone");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

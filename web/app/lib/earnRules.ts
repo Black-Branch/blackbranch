@@ -2,8 +2,7 @@
 //
 // Pure for the same reason storePricing.ts is: it decides what lands in
 // someone's wallet, so it is property-tested rather than eyeballed. No imports:
-// the client reads DEFAULT_EARN_RULES too (the sponsor clock's "2×"), so this file
-// must not pull the settings schema into a browser bundle.
+// it must stay safe to pull into a browser bundle without the settings schema.
 //
 // The bounds are not decoration — each one closes a faucet that was measured on
 // real chat data before it was chosen.
@@ -38,7 +37,8 @@ export type EarnRules = {
   clockMultiplier: number;
 };
 
-/** The product's own rules, each bound measured before it was chosen. They are the
+/** @test-only exported for the tests; the award functions in this file are its callers (their default rules).
+ *  The product's own rules, each bound measured before it was chosen. They are the
  *  `currency.earn.*` defaults in
  *  config/instance-schema.mjs; earnRules.test.ts pins the two together so they cannot drift.
  *  What the award functions use when a caller passes none (the tests). */

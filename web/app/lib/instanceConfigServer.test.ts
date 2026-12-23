@@ -42,6 +42,18 @@ test("env > DB > default; plain values from the DB, credentials from stream-api"
   assert.deepEqual(r.resolve("staff.extraMatrixIds"), { value: [], source: "default", envName: null, error: null });
 });
 
+test("a stored row for a key the schema no longer has (the retired loud voice) is passed over; the layer still loads", async () => {
+  const r = reader({
+    queryPlain: async () => [
+      { key: "tts.dualVoice", value: true },
+      { key: "tts.voiceLoud", value: "voiceloud000" },
+      { key: "bot.matrixId", value: "@bot:example.tv" },
+    ],
+  });
+  assert.equal(await r.load(), true);
+  assert.equal(r.resolve("bot.matrixId").value, "@bot:example.tv");
+});
+
 test("fail-safe: a legacyOn switch with no row reads ON on a chain-built database, loudly; OFF on a baseline one", async () => {
   const lines: string[] = [];
   const log = { warn() {}, log() {}, error: (m: string) => { lines.push(m); } };

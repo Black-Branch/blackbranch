@@ -63,7 +63,7 @@ import { AUTOMOD_HELD_RETENTION_DAYS } from "../legal/automodRetention.ts";
 import { AUTHOR_LOCK_SQL, ERASE_ITEMS_SQL, ERASE_JOBS_SQL, ERASE_REACTIONS_SQL, ERASE_REMOVALS_SQL, ERASE_UNSURE_SQL } from "./forumMirror/mirror.ts";
 
 /** The refusal for the site's only admin (the screen shows the same words before they try). */
-const LAST_ADMIN_DELETE = "You're this site's only admin. Make someone else an admin first (Admin Panel → Site → Moderators), then delete your account.";
+const LAST_ADMIN_DELETE = "You're this site's only admin. Make someone else an admin first (Admin Panel → Moderation → Moderators), then delete your account.";
 
 export const FRESH_MS = 15 * 60_000;
 
@@ -167,8 +167,8 @@ export async function eraseSiteData(client: { query: typeof pool.query }, matrix
     await run("messagesKeptForModerators", `UPDATE site.chat_messages SET encrypted_text = NULL, event_json = NULL,
       reply_to_text = NULL, reply_to_username = NULL, is_deleted = true WHERE matrix_id = $1`);
   } else {
-    // Tombstones: text, hidden text, emotes, cards and quotes gone; the row stays for the thread.
-    await run("messages", `UPDATE site.chat_messages SET message = '', encrypted_text = NULL, emotes = NULL, event_json = NULL,
+    // Tombstones: text, hidden text, emotes, GIFs, cards and quotes gone; the row stays for the thread.
+    await run("messages", `UPDATE site.chat_messages SET message = '', encrypted_text = NULL, emotes = NULL, gifs = NULL, event_json = NULL,
       reply_to_text = NULL, reply_to_username = NULL, is_deleted = true WHERE matrix_id = $1`);
   }
   // Pins are snapshots of a message: a pin of theirs is unpinned and its copy blanked (the read
@@ -185,8 +185,8 @@ export async function eraseSiteData(client: { query: typeof pool.query }, matrix
   // the money stays, so the credit still lands once, as an anonymous one.
   n.ledgerCredits = await eraseFromLedgerCredits(client, matrixId);
   n.pointsForfeited = await forfeitCoinsForDeletion(client, matrixId);
-  // Subscription records of services the site does NOT bill (Patreon, Ko-fi, Twitch, Kick): the
-  // service is the merchant and keeps its own record, and ours carry ids that lead back to the
+  // Subscription records of services the site does NOT bill (Patreon, Ko-fi, Twitch, Kick,
+  // YouTube): the service is the merchant and keeps its own record, and ours carry ids that lead back to the
   // person there — deleted, with their payments and events (bodies included). The site-billed
   // ones (Stripe, PayPal) are payment records and stay on the tombstone (DELETION_DECLARATION).
   const notBilled = `SELECT provider, external_id FROM site.subscription_records WHERE matrix_id = $1 AND provider <> ALL($2::text[])`;
@@ -244,10 +244,6 @@ export async function eraseSiteData(client: { query: typeof pool.query }, matrix
     ["badgeUnlocks", "DELETE FROM site.badge_unlocks WHERE matrix_id = $1"],
     ["styleUnlocks", "DELETE FROM site.user_style_unlocks WHERE matrix_id = $1"],
     ["emotes", "DELETE FROM site.user_emotes WHERE matrix_id = $1"],
-    ["radioLikes", "DELETE FROM site.radio_likes WHERE matrix_id = $1"],
-    ["terminalAccounts", "DELETE FROM site.term_accounts WHERE matrix_id = $1"],
-    ["terminalFiles", "DELETE FROM site.term_files WHERE matrix_id = $1"],
-    ["terminalSnapshots", "DELETE FROM site.term_snapshots WHERE matrix_id = $1"],
     ["messageVotes", "DELETE FROM site.message_votes WHERE voter_matrix_id = $1"],
     ["forumVotes", "DELETE FROM site.forum_votes WHERE voter_matrix_id = $1"],
     // The points-for-upvotes tally: the votes they gave, and who voted for them. What was paid
@@ -304,7 +300,6 @@ export const DELETION_DECLARATION = {
     "accounts.matrix_id", "push_subscriptions.matrix_id", "push_addresses.matrix_id", "push_person.matrix_id", "stream_title_sets.matrix_id", "forum_mirror_faces.matrix_id", "forum_mirror_reactions.sender_matrix_id", "user_sessions.matrix_id", "user_settings.matrix_id", "setting_presets.matrix_id",
     "user_behavior.matrix_id", "user_nudges.matrix_id", "signup_answers.matrix_id", "presence.matrix_id",
     "badge_slots.matrix_id", "badge_unlocks.matrix_id", "user_style_unlocks.matrix_id", "user_emotes.matrix_id",
-    "radio_likes.matrix_id", "term_accounts.matrix_id", "term_files.matrix_id", "term_snapshots.matrix_id",
     "message_votes.voter_matrix_id", "forum_votes.voter_matrix_id", "coin_earn_upvotes.voter", "coin_earn_upvotes.recipient",
     "support_tickets.matrix_id", "coin_earn_stream.matrix_id", "device_health.matrix_id", "federated_pending.matrix_id",
     "memory_opt_outs.matrix_id", "client_errors.matrix_id", "prelink_marks.matrix_id",

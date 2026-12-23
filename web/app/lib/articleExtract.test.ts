@@ -145,6 +145,30 @@ test("the abort signal reaches the fetch", async () => {
   assert.ok(seen?.aborted, "the fetch must be given a signal that the deadline aborts");
 });
 
+test("a real-shaped news page: scripts before and inside the article do not stop the parse — the last paragraph and the byline arrive", async () => {
+  // The shape a publisher serves: blocking head scripts and a stylesheet, a nav, an inline script and an ad
+  // slot between paragraphs, a related-links aside and a footer. jsdom 31 pauses parsing at a blocking
+  // script when scripts run; ours never run, so the whole tree must be there when the constructor returns.
+  const para = (n: number) => `<p>Paragraph ${n}: ${"Plain sentences about a council vote that a reader came here to read in full. ".repeat(3)}</p>`;
+  const news = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Council votes on the bridge | The Test Gazette</title>` +
+    `<meta name="author" content="Casey Writer"><link rel="stylesheet" href="https://cdn.news.test/site.css">` +
+    `<script src="https://cdn.news.test/analytics.js"></script><script>window.dataLayer=[];</script></head><body>` +
+    `<header><nav><a href="/">Home</a> <a href="/politics">Politics</a> <a href="/sport">Sport</a></nav></header>` +
+    `<main><article><h1>Council votes on the bridge</h1><p class="byline">By Casey Writer</p>` +
+    `${para(1)}${para(2)}<script src="https://ads.news.test/slot.js"></script><div class="ad">Advertisement</div>` +
+    `${para(3)}<script>document.write("<p>written by a script</p>")</script>${para(4)}${para(5)}<p>The final paragraph closes the report.</p></article>` +
+    `<aside><h2>Related</h2><ul><li><a href="/a">Another story</a></li><li><a href="/b">One more</a></li></ul></aside></main>` +
+    `<footer>© The Test Gazette</footer></body></html>`;
+  const x = make(async () => page(news));
+  const out = await x.extract("https://news.test/council-bridge");
+  assert.ok(out && out.ok, JSON.stringify(out));
+  assert.match(out.data.title ?? "", /Council votes on the bridge/);
+  assert.match(out.data.byline ?? "", /Casey Writer/);
+  assert.match(out.data.html, /Paragraph 5:/);
+  assert.match(out.data.html, /The final paragraph closes the report\./, "the paragraphs after the in-article scripts were parsed");
+  for (const absent of [/written by a script/, /Another story/, /<script/i]) assert.doesNotMatch(out.data.html, absent);
+});
+
 test("hostile markup in an article comes out inert (sanitize-html's iframe-fallback and noscript paths)", async () => {
   const hostile = `<!doctype html><html><head><title>T</title></head><body><article><h1>T</h1><p>${
     "A paragraph long enough for the reader view to keep this article as its main content. ".repeat(8)

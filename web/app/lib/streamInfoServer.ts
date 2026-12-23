@@ -15,6 +15,8 @@ import { youtubeQuota } from "@/app/lib/youtubeQuota";
 import { planAll, type InfoLinks, type LinkFact, type InfoPlatform, type InfoRead, type PlatformPlan, type SpRecord, type StreamInfoForm } from "@/app/lib/streamInfo";
 import { recordTitles, titlesSent } from "@/app/lib/streamTitleSets";
 import { readPlatforms, resolveCategories, sendPlans, type AtRepo, type InfoChannels, type InfoDeps, type SendResult } from "@/app/lib/streamInfoPlatforms";
+import type { ChaptersContext } from "@/app/lib/recordingChaptersRoute";
+import { recordDelivery } from "@/app/lib/deliveries";
 
 const READ_TTL_MS = 5 * 60_000;
 const LIVESTREAM = "place.stream.livestream";
@@ -108,6 +110,15 @@ export async function streamInfoView(refresh: boolean): Promise<InfoView> {
   return { ...cache, youtubeUnits: 0, streamerSet: true, youtubeSpentUntil: youtubeQuota.spentUntil() };
 }
 
+/** The card's own YouTube wiring for a recording's chapters write (recordingChaptersRoute.ts):
+ *  the streamer's links and tokens, the configured channel, the spent-day latch. */
+export async function youtubeChaptersContext(): Promise<ChaptersContext> {
+  const who = streamerId();
+  if (!who) return null;
+  const ch: InfoChannels = { twitchId: null, kickSlug: null, youtubeChannelId: instanceString("platform.youtube.channelId"), streamplaceDid: null };
+  return { d: deps(who, ch), channelId: ch.youtubeChannelId, links: await links(who), spentUntil: youtubeQuota.spentUntil() };
+}
+
 export type Thumbnail = { type: string; bytes: Uint8Array };
 
 /** The plans for this form, from the card's last read; with `picked`, the ticked ones are written,
@@ -134,6 +145,12 @@ export async function streamInfoPlan(form: StreamInfoForm, thumb: Thumbnail | nu
     return { plans, results: plans.filter((p) => picked.includes(p.key) && p.request && p.accountId).map((p) => ({ key: p.key, label: p.label, outcome: "failed" as const, words })), youtubeSpentUntil: youtubeQuota.spentUntil() };
   }
   const results = await sendPlans(d, ch, plans, picked, thumb);
+  // Each send's result on `stream-info/<platform>` (deliveries.ts): a refusal in the platform's words
+  // or a sign-in to renew is told on the card; a send that failed otherwise is unexplained.
+  for (const r of results) {
+    const outcome = r.outcome === "sent" || r.outcome === "partly" ? "ok" : r.outcome === "refused" || r.outcome === "reconnect" ? "refused" : "unexplained";
+    void recordDelivery(`stream-info/${r.key}`, outcome, outcome === "ok" ? {} : { code: r.outcome });
+  }
   cache = null; // the next open reads what the platforms now have
   // Outcomes only: never a title, a token or an account.
   console.info(`[stream-info] send ${results.map((r) => `${r.key}=${r.outcome}`).join(" ") || "nothing ticked"}`);

@@ -5,7 +5,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseDuration, createTimer } = require('./timer');
-const { createNightLiveness } = require('./night-liveness');
 
 test('parseDuration', () => {
   assert.equal(parseDuration('1h30m'), 5400);
@@ -390,12 +389,7 @@ test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TW
   Date.now = () => FROZEN_MS;
   tt.after(() => { Date.now = realNow; });
 
-  // Each restart is down one second, as a real one always is: a running night counts that second
-  // and holds its outputs (and the heartbeat with them) until the start-up check has settled it.
-  // index.js runs that check as soon as the load is done; here it is the real watchdog's, with the
-  // stream live up to the restart, so the second stands. Without the settle the heartbeat below
-  // would be held, and whether a load counted time used to depend on the millisecond clock
-  // ticking between the two passes.
+  // Each restart is down one second, as a real one always is: a running night counts that second.
   let gap = -300;
   let elapsed = 7200;
   for (const pass of [1, 2]) {
@@ -404,11 +398,6 @@ test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TW
     elapsed += 1;
     const t = createTimer({ broadcast: () => {}, obs: null, pool });
     await quiet(() => t.init());
-    assert.ok(t.downtime(), `pass ${pass}: premise: the load counted the second it was down`);
-    const watchdog = createNightLiveness({ timer: t, getLive: async () => ({ live: true, lastLiveMs: null }),
-      lastProofBefore: async () => Date.now() - 1500 });
-    await quiet(() => watchdog.settleDowntime());
-    assert.equal(t.downtime(), null, `pass ${pass}: the start-up check did not settle`);
 
     const s = t.snapshot();
     assert.equal(s.remainingSec, gap, `pass ${pass}: the deficit came back forgiven`);
@@ -421,7 +410,8 @@ test('restart mid-COLD: the deficit, the elapsed clock and the blocks survive TW
     assert.equal(t.__test.st.night.startedAt.toISOString(), '2026-08-24T02:00:00.000Z');
 
     t.__test.st.updatedAt -= 60_000; // another unpaid minute of stream
-    t.__test.heartbeatTick();
+    t.control('pause'); t.control('play'); // events (time alone writes nothing): the row is written now
+    await t.__test.saved();
     gap -= 60;
     elapsed += 60;
     assert.equal(pool.row().remaining_sec, gap, `pass ${pass}: the row floored the deficit`);
@@ -1399,4 +1389,20 @@ test('F-8a: a non-finite donation buys nothing and banks nothing — it cannot w
   assert.equal(t.addMoney(NaN), 0);
   assert.equal(t.snapshot().night.frontierSec, before, 'the frontier did not move');
   assert.equal(t.__test.st.night.overflowCents, 0, 'nothing banked');
+});
+
+test('a pause or play that changes the clock leaves one journal line saying who', (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+  const tm = createTimer({ broadcast: () => {}, obs: null, pool: null });
+  tm.set('2h');
+  tm.control('play', 'scene');
+  lines.length = 0;
+  tm.control('pause');                 // a press by hand
+  tm.control('pause');                 // already paused: no change, no line
+  tm.control('play', 'liveness');
+  assert.deepEqual(lines.filter((l) => l.startsWith('[timer]')), [
+    '[timer] pause by hand, 7200s remaining',
+    '[timer] play by liveness, 7200s remaining',
+  ]);
 });

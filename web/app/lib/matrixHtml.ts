@@ -407,6 +407,17 @@ export function treeHrefs(nodes: MxNode[]): string[] {
   return out;
 }
 
+/** The tree without a quote it OPENS with: what the author wrote themselves. A message that starts
+ *  with a <blockquote> starts with someone else's words (a reply's quote of the answered post, a
+ *  bridged unfurl), so those links get no card of their own; a quote later in the message (a
+ *  forward under its notice, a person quoting a link) is part of what they share. The plain-text
+ *  twin is stripReplyFallback (leading "> " lines). */
+export function treeWithoutLeadingQuote(nodes: MxNode[]): MxNode[] {
+  const i = nodes.findIndex((n) => !(n.t === "text" ? n.text.trim() === "" : n.tag === "br"));
+  const first = nodes[i];
+  return first && first.t === "el" && first.tag === "blockquote" ? [...nodes.slice(0, i), ...nodes.slice(i + 1)] : nodes;
+}
+
 /**
  * Plain-text projection of a sanitized tree (copy-to-clipboard, search).
  *
@@ -454,17 +465,4 @@ export function treeHasEmbed(nodes: MxNode[]): boolean {
     if (treeHasEmbed(n.children)) return true;
   }
   return false;
-}
-
-/**
- * True when a bridged event IS Discord's unfurl of a link: the bridge (OOYE, since 2026-11-07)
- * sends each embed as its own m.notice whose formatted body opens with one plain <blockquote>
- * (title link, description, fields, footer; no class). It is a preview, so no link inside it may
- * become a card of its own (task 100: "multiple previews because of links within the previews").
- * The caller checks the sender is a bridge ghost: a site account's notice keeps its cards.
- */
-export function isBridgedUnfurl(msgtype: unknown, nodes: MxNode[]): boolean {
-  if (msgtype !== "m.notice") return false;
-  const first = nodes.find((n) => n.t === "el" || n.text.trim() !== "");
-  return first?.t === "el" && first.tag === "blockquote";
 }

@@ -4,6 +4,7 @@
 //   node scripts/vendor-google-fonts.mjs              (from web/; needs the network, once)
 //   node scripts/vendor-google-fonts.mjs --licences   only the licence texts; the fonts stay as they are
 //   node scripts/vendor-google-fonts.mjs --fallbacks  only the fallback faces in fonts.css (no network)
+//   node scripts/vendor-google-fonts.mjs --add Fira_Sans  one family added (already in FONTS); the rest stay
 //
 // Writes app/fonts/google/files/*.woff2, app/fonts/google/fonts.css, and each family's licence text in
 // app/fonts/google/licenses/<family>.txt (plus app/fonts/licenses/ for the two fonts layout.tsx bundles
@@ -99,6 +100,8 @@ const FONTS = [
   { fn: "Newsreader", variable: "--font-newsreader", weight: ["400", "500", "700"] },
   { fn: "JetBrains_Mono", variable: "--font-jetbrains-mono", weight: ["400", "500", "700"] },
   { fn: "Fira_Code", variable: "--font-fira-code", weight: ["400", "500", "700"] },
+  // The live subtitles' own face (the stream overlay's), drawn only inside the caption window.
+  { fn: "Fira_Sans", variable: "--font-fira-sans", weight: ["400", "600", "700"] },
   { fn: "Recursive", variable: "--font-recursive", weight: ["400", "500", "700"] },
   { fn: "Pirata_One", variable: "--font-pirata", weight: "400" },
   { fn: "Press_Start_2P", variable: "--font-press-start", weight: "400" },
@@ -308,7 +311,40 @@ const familyOf = (entry) => validateGoogleFontFunctionCall(entry.fn, {
   ...(entry.weight !== undefined ? { weight: entry.weight } : {}), preload: !!entry.preload,
 }).fontFamily;
 
-if (process.argv.includes("--fallbacks")) {
+/** Vendor ONE family (`--add <fn>`) into the files on disk, leaving every other family as it is:
+ *  its faces and variable go where a full run puts them (FONTS order), its licence beside the others. */
+async function addOne(fn) {
+  const i = FONTS.findIndex((e) => e.fn === fn);
+  if (i < 0) throw new Error(`${fn} is not in FONTS: add it there first`);
+  const r = await vendor(FONTS[i]);
+  const chunk = render([r]);
+  const block = chunk.slice(chunk.indexOf(`/* ${r.family} — `), chunk.indexOf(":root {"));
+  const varLine = /\n(  --font-[^\n]+)\n\}/.exec(chunk)[1];
+  const file = path.join(outDir, "fonts.css");
+  let css = readFileSync(file, "utf8");
+  // A family already vendored (new weights for it) is replaced: its faces and its variable go first.
+  const own = css.indexOf(`/* ${r.family} — ${FONTS[i].variable} */`);
+  if (own >= 0) {
+    const next = FONTS.slice(i + 1).map((e) => css.indexOf(`/* ${familyOf(e)} — ${e.variable} */`)).find((n) => n > own);
+    css = css.slice(0, own) + css.slice(next ?? css.indexOf(":root {"));
+    css = css.replace(new RegExp(`\\n  ${FONTS[i].variable}: [^\\n]+`, "g"), "");
+  }
+  const after = FONTS[i + 1];
+  const at = after ? css.indexOf(`/* ${familyOf(after)} — ${after.variable} */`) : css.indexOf(":root {");
+  if (at < 0) throw new Error(`no place for ${r.family} in fonts.css`);
+  css = css.slice(0, at) + block + css.slice(at);
+  const prev = css.indexOf(`  ${FONTS[i - 1].variable}: `);
+  const eol = css.indexOf("\n", prev);
+  css = css.slice(0, eol + 1) + varLine + "\n" + css.slice(eol + 1);
+  writeFileSync(file, css);
+  const commit = (await fetchText(`https://api.github.com/repos/${FONTS_REPO}/commits/main`, { Accept: "application/vnd.github.sha" }))?.trim();
+  writeFileSync(path.join(outDir, "licenses", `${slug(r.family)}.txt`), await licenceOf(r.family, commit));
+  console.log(`${r.family}: ${r.faces.length} faces added`);
+}
+
+if (process.argv.includes("--add")) {
+  await addOne(process.argv[process.argv.indexOf("--add") + 1]);
+} else if (process.argv.includes("--fallbacks")) {
   rewriteFallbacks();
 } else if (process.argv.includes("--licences")) {
   await writeLicences(FONTS.map(familyOf));

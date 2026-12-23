@@ -6,6 +6,7 @@
 // desired — the DesiredFeed, as JSON:
 //   { serverName, hubRoomId, serviceUserId, hiddenUserIds, spaces: SpaceRow[], rooms: RoomRow[],
 //     roles: RoleRow[], people: [{userId, level}], supporters: [userId], banned: [userId],
+//     tierSupporters?: { [tierId]: [userId] } (who a room's seeTier / postTier admits, in place of supporters),
 //     timedOut: [{userId, until}], putBack, retentionCapDays, siteBanReason,
 //     bridgeBots: [userId] (the site's Bridge accounts setting), bridgeUserPatterns?: [regex source],
 //     discordBot?: userId (the Discord bridge's own bot while it is on: seated at 100 in the hub and in
@@ -159,6 +160,9 @@ function context(desired, actual) {
     gateRow: spaces.find((s) => s.kind === "gate") ?? null,
     people: new Map(),
     supporters: new Set(desired.supporters ?? []),
+    // Who a supporters rule admits: everyone in `supporters`, or — with a tier — that tier's list alone.
+    // A tier the feed does not list admits nobody (the ladder still does), never everyone.
+    entitled: (tier) => (tier ? new Set(Object.hasOwn(desired.tierSupporters ?? {}, tier) ? desired.tierSupporters[tier] : []) : c.supporters),
     banned: new Set(desired.banned ?? []),
     timedOut: new Set((desired.timedOut ?? []).map((t) => t.userId)),
     putBack: desired.putBack !== false,
@@ -247,7 +251,9 @@ function warn(code, roomId, label, message) {
 /** Who can join, from who can see (spec §4.3); `who` is the sentence describe() uses. */
 function joinRuleFor(c, row) {
   if (row.see === "everyone") return { content: { join_rule: "restricted", allow: [{ type: "m.room_membership", room_id: c.hubId }] }, who: "everyone in the community" };
-  if (row.see === "supporters" && c.gateRow) {
+  // A channel set to a tier has no gate of its own (the hidden space holds every supporter): it is
+  // invite-only, and planMembership invites and removes.
+  if (row.see === "supporters" && !row.seeTier && c.gateRow) {
     const gate = rowState(c, "spaces", c.gateRow);
     return { content: { join_rule: "restricted", allow: [{ type: "m.room_membership", room_id: gate.id }] }, who: "supporters and above" };
   }
@@ -365,7 +371,7 @@ function powerFor(c, table, row, entry) {
   const isRoom = table === "rooms";
   const users = new Map();
   for (const [u, level] of c.people) if (level > 0) users.set(u, level);
-  if (isRoom && row.post === "supporters") for (const u of c.supporters) if ((users.get(u) ?? 0) < SUPPORTER) users.set(u, SUPPORTER);
+  if (isRoom && row.post === "supporters") for (const u of c.entitled(row.postTier)) if ((users.get(u) ?? 0) < SUPPORTER) users.set(u, SUPPORTER);
   for (const u of c.timedOut) users.set(u, TIMED_OUT); // every room AND space of the community
   const had = entry?.powerLevels?.users ?? {};
   // A room where one of the site's bridge accounts is, is bridged. Kept there: the bot's grant, and a
@@ -684,7 +690,7 @@ export function planRooms(desired, actual) {
   const c = context(desired, actual);
   if (!c.hubId) return [];
   const ops = [];
-  if (!c.gateRow && (desired.rooms ?? []).some((r) => r.see === "supporters" && !r.archived)) {
+  if (!c.gateRow && (desired.rooms ?? []).some((r) => r.see === "supporters" && !r.seeTier && !r.archived)) {
     ops.push(warn("no_gate", null, "the community", "there is no supporters space, so supporter channels stay invite-only"));
   }
   for (const row of desired.rooms ?? []) {
@@ -708,7 +714,9 @@ export function planRooms(desired, actual) {
     const bridged = !!row.discordChannelId;
     ops.push(...profileOps(c, st.id, label, entry, row, { renameOp: "rename", bridged }));
     const join = joinRuleFor(c, row);
-    if (!bridged && !sameJoinRule(entry, join.content)) ops.push({ op: "setJoinRule", roomId: st.id, label, content: join.content, who: join.who, putBack: PUT_BACK });
+    // A tier channel's always applies: left open to the hidden supporters space, everyone removed for
+    // being in a lower tier could walk back in.
+    if (!bridged && !sameJoinRule(entry, join.content)) ops.push({ op: "setJoinRule", roomId: st.id, label, content: join.content, who: join.who, ...(row.see === "supporters" && row.seeTier ? {} : { putBack: PUT_BACK }) });
     // A linked room's history setting is the bridge's (OOYE's privacy level; "shared" at the panel's).
     if (!bridged && entry.history !== "shared") ops.push({ op: "setHistory", roomId: st.id, label, history: "shared", putBack: PUT_BACK });
     // actual.retention: a number = max_lifetime; null = an event with no limit ({}); absent = no
@@ -798,7 +806,8 @@ export function planPower(desired, actual) {
 
 /**
  * Who is in which room. Supporters (and everyone on the ladder at 10 or more) into the gate and every
- * supporter channel; out when they lapse (the feed's list already allows the billing grace). "Mods and
+ * supporter channel; out when they lapse (the feed's list already allows the billing grace). A channel
+ * set to a tier: that tier's list (`tierSupporters`) in place of the supporters. "Mods and
  * above" / "Staff and above": everyone at that level or more in `people` — bots too (they sit at 50
  * and the ladder cannot tell them from mods: controller ruling, 2026-10-23); out when they lose it.
  * Rungs are read from `people` only: a timed-out person must stay in `people` at their level (Task
@@ -844,8 +853,8 @@ export function planMembership(desired, actual) {
   const bySite = (entry, u) => marker !== null && asMap(entry?.banReasons).get(u) === marker;
   const patterns = c.bridgePatterns;
   const isBridge = (u) => isBridgeAccount(c, u);
-  const supporterSet = new Set([...c.supporters, ...[...c.people].filter(([, l]) => l >= SUPPORTER).map(([u]) => u)]);
   const rungSet = (level) => new Set([...c.people].filter(([, l]) => l >= level).map(([u]) => u));
+  const supporterSet = (tier) => new Set([...c.entitled(tier), ...rungSet(SUPPORTER)]);
   const sync = (st, label, entitled, reason, { linked = false } = {}) => {
     const members = membersOf(st.entry);
     for (const u of [...entitled].sort()) if (!c.banned.has(u) && !isIn(members.get(u))) ops.push({ op: "invite", roomId: st.id, label, userId: u });
@@ -891,7 +900,7 @@ export function planMembership(desired, actual) {
     if (row.kind === "hub") continue;
     const st = rowState(c, "spaces", row);
     if (!live(st)) continue;
-    if (row.kind === "gate") sync(st, spaceLabel(row), supporterSet, "supporter access ended");
+    if (row.kind === "gate") sync(st, spaceLabel(row), supporterSet(null), "supporter access ended");
     bans(st, spaceLabel(row));
   }
   for (const row of desired.rooms ?? []) {
@@ -904,7 +913,7 @@ export function planMembership(desired, actual) {
       ops.push({ op: "invite", roomId: st.id, label, userId: c.announcer.userId });
     }
     if (!row.archived) {
-      if (row.see === "supporters") sync(st, label, supporterSet, "supporter access ended", { linked });
+      if (row.see === "supporters") sync(st, label, supporterSet(row.seeTier), row.seeTier ? "not in this channel's tier" : "supporter access ended", { linked });
       else if (SEE_RUNG[row.see]) sync(st, label, rungSet(SEE_RUNG[row.see]), row.see === "mods" ? "no longer a mod" : "no longer staff", { linked });
     }
     bans(st, label, { linked });

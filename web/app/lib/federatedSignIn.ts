@@ -11,12 +11,13 @@
 //    HMAC-signed with an issued-at, and the callback checks the signature (constant time) and the
 //    age BEFORE it reads any field and before any outbound request — an unsigned cookie was a way
 //    to make this site POST to, and wait on, any server an attacker named, with no rate limit.
-//  - Every ENDPOINT is validated by parseAuthMetadata (https, on the issuer's own origin) whichever
-//    discovery document it came from — the older openid-configuration fallback included. An
-//    unvalidated `javascript:` authorize URL ran script on our origin when the sign-in page
-//    navigated to it.
-//  - The TOKEN ENDPOINT stored for refreshes must sit on the origin of the issuer re-discovered
-//    from the homeserver that vouched for the account — not just wherever the browser said.
+//  - Every ENDPOINT is validated by parseAuthMetadata (https, all on one origin — which need not be
+//    the issuer's) whichever discovery document it came from — the older openid-configuration
+//    fallback included. An unvalidated `javascript:` authorize URL ran script on our origin when
+//    the sign-in page navigated to it.
+//  - The TOKEN ENDPOINT stored for refreshes must sit on the origin of the token endpoint
+//    re-discovered from the homeserver that vouched for the account — not just wherever the
+//    browser said.
 //  - Every read is capped and every request has a deadline (ssrf.ts, boundedBody.ts).
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -113,7 +114,7 @@ export function verifyFedState(raw: string | undefined | null, secret: string, n
 /**
  * Why these endpoints must be refused, or null. They come from the browser (it read them from
  * matrix-discover), so they are re-checked here: each must be an https URL with no credentials,
- * and all three must share one origin — the issuer's, as parseAuthMetadata required at discovery.
+ * and all three must share one origin, as parseAuthMetadata required at discovery.
  * The authorize URL is where the browser is sent next; a `javascript:` one ran on our origin.
  */
 export function initiateEndpointsProblem(e: { authorizationEndpoint: unknown; tokenEndpoint: unknown; registrationEndpoint: unknown }): string | null {
@@ -189,7 +190,7 @@ export type IssuerDiscovery =
 /**
  * The sign-in endpoints of `homeserver`, VALIDATED: its own auth_metadata first; a server without
  * that route falls back to the issuer its `.well-known` names (`wellKnown`, already read) and that
- * issuer's openid-configuration — which goes through the SAME parser (https, on the issuer's
+ * issuer's openid-configuration — which goes through the SAME parser (https, endpoints on one
  * origin), and must name an issuer on the origin the well-known gave.
  */
 export async function discoverIssuer(homeserver: string, wellKnown: Record<string, unknown> | null, fetch: Fetcher): Promise<IssuerDiscovery> {
@@ -276,7 +277,7 @@ async function vouchedIssuer(serverName: string, st: FedState, fetch: Fetcher): 
     return { ok: false, error: "homeserver_mismatch", why: `${serverName} resolves to ${vouched?.homeserver ?? "(unresolvable)"}` };
   }
   const issuer = await discoverIssuer(vouched.homeserver, vouched.wellKnown, fetch);
-  if (!issuer.ok || !sameOrigin(st.tokenEndpoint, issuer.metadata.issuer)) {
+  if (!issuer.ok || !sameOrigin(st.tokenEndpoint, issuer.metadata.tokenEndpoint)) {
     return { ok: false, error: "issuer_mismatch", why: issuer.ok ? "different origin" : issuer.error };
   }
   return { ok: true, metadata: issuer.metadata };
@@ -294,7 +295,8 @@ export type CallbackOutcome =
       homeserver: string;
       tokenEndpoint: string;
       clientId: string;
-      /** The vouched issuer's revocation endpoint (validated on its origin), or null. */
+      /** The revocation endpoint the vouching server publishes now (on the same origin as its token
+       *  endpoint), or null. */
       revocationEndpoint: string | null;
       tokens: CallbackTokens;
     }
@@ -369,9 +371,9 @@ export async function completeFederatedCallback(
     // when that token endpoint (and the registration endpoint) are the issuer st.serverName
     // vouches for today: a server that is not the one named must never make us drop an entry.
     const issuer = await vouchedIssuer(st.serverName, st, deps.fetch);
-    if (!issuer.ok || !sameOrigin(st.registrationEndpoint, issuer.metadata.issuer)) {
+    if (!issuer.ok || !sameOrigin(st.registrationEndpoint, issuer.metadata.registrationEndpoint ?? "")) {
       deps.log.error("[matrix-callback] REJECTED invalid_client from %s — not the issuer %s vouches for (%s); nothing forgotten",
-        st.tokenEndpoint, st.serverName, issuer.ok ? "registration endpoint off the issuer" : issuer.why);
+        st.tokenEndpoint, st.serverName, issuer.ok ? "registration endpoint mismatch" : issuer.why);
       return { ok: false, error: issuer.ok ? "issuer_mismatch" : issuer.error };
     }
     return { ok: false, error: "token_exchange_failed", forgetClient: { registrationEndpoint: st.registrationEndpoint, clientId: st.clientId } };

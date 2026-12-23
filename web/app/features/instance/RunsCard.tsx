@@ -4,12 +4,16 @@
 // the run itself wrote (each entry's `said`), and the last check if it is newer (spec 2026-10-23
 // §4.1). A change made outside the panel and undone is "Put back:". The lines are a log, so they sit
 // behind one control that opens them (task 103, k: "who cares about growing a list here?"); where
-// the run stands stays in the open. When the runs are off, that is a state label on this card.
+// the run stands stays in the open, as labels on the title row: Done or Stopped, when, and how many
+// changes the homeserver refused. Each refused channel is marked on its own row in Channels and
+// categories (refusedRooms), so the reconciler's sentence naming them all is not repeated here.
+// When the runs are off, that is a state label on this card.
 
 import type { RunView } from "@/app/lib/community/communityAdmin";
 import { RUN_LIMIT_MS } from "@/app/lib/community/runLimit";
 import { StateLabel } from "@/app/components/SettingRows";
-import { ago, btn, card, Fold, h2, h3 } from "./parts";
+import { Card } from "@/app/components/chrome";
+import { ago, btn, Fold, h3 } from "./parts";
 
 type Entry = { op?: string; kind?: string; code?: string; said?: string; message?: string; label?: string; putBack?: boolean };
 
@@ -22,20 +26,35 @@ const SHOWN = 50;
 const cap1 = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/** Where an apply run stands. A run writes its row when it starts and fills it when it ends; a row
+/** An unfinished apply run. A run writes its row when it starts and fills it when it ends; a row
  *  still unfinished past the run limit is a run that crashed, not one still going. */
-function runStatus(run: RunView): string {
-  if (!run.finishedAt) {
-    return Date.now() - Date.parse(run.startedAt) < RUN_LIMIT_MS
-      ? `Running since ${clock(run.startedAt)}.`
-      : `Started at ${clock(run.startedAt)} and did not finish.`;
-  }
-  return `${ago(run.startedAt)}: ${run.ok === false ? `stopped. ${run.error ?? ""}` : "done."}`;
+function unfinishedStatus(run: RunView): string {
+  return Date.now() - Date.parse(run.startedAt) < RUN_LIMIT_MS
+    ? `Running since ${clock(run.startedAt)}.`
+    : `Started at ${clock(run.startedAt)} and did not finish.`;
 }
 
 /** The sentence an entry carries; an older run's entry without one falls back to its label. */
 function said(e: Entry): string {
   return e.said ?? e.message ?? `${e.op ?? e.kind ?? "change"} ${e.label ?? ""}`.trim();
+}
+
+/** The changes the homeserver refused in a finished apply run: the reconciler records each as an
+ *  `op_failed` warn among the run's drift, with the room it was for (`roomId`, the parent space's
+ *  for a link or an order) and the channel's label (`#name`). */
+const refusedOf = (run: RunView | null): (Entry & { roomId?: string | null })[] =>
+  run?.finishedAt ? (run.drift as (Entry & { roomId?: string | null })[]).filter((e) => e.code === "op_failed") : [];
+
+/** The channels the last apply run could not change, each with its line(s) of the run, by row id.
+ *  A refused change is matched to its row by the room id when it names one of the panel's channels,
+ *  otherwise by the channel's label. */
+export function refusedRooms(run: RunView | null, rooms: readonly { id: number; name: string; matrixRoomId: string | null }[]): Map<number, string> {
+  const out = new Map<number, string[]>();
+  for (const e of refusedOf(run)) {
+    const r = rooms.find((x) => !!e.roomId && x.matrixRoomId === e.roomId) ?? rooms.find((x) => e.label === `#${x.name}`);
+    if (r) out.set(r.id, [...(out.get(r.id) ?? []), cap1(said(e))]);
+  }
+  return new Map([...out].map(([id, lines]) => [id, lines.join("\n")]));
 }
 
 /** An apply run's lines: what it did (put back or not), then what it left. */
@@ -68,21 +87,35 @@ export default function RunsCard({ lastApply, lastReport, reconciler, canAsk, wa
   onRun: (mode: "report" | "apply") => void;
 }) {
   const reportNewer = lastReport && (!lastApply || lastReport.id > lastApply.id);
+  const finished = lastApply?.finishedAt ? lastApply : null;
+  const refused = refusedOf(lastApply).length;
   return (
-    <section className={card} aria-label="Last applied">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className={h2}>Last applied</h2>
+    <Card title="Last applied" aria-label="Last applied"
+      state={!reconciler || finished ? <>
         {!reconciler && <StateLabel tone="warn">Runs off</StateLabel>}
-        <span className="mr-auto" />
-        {canAsk && <button type="button" className={btn} disabled={!!waiting} onClick={() => onRun("report")}>Check now</button>}
-        {canAsk && reconciler && <button type="button" className={btn} disabled={!!waiting} onClick={() => onRun("apply")}>Apply now</button>}
-      </div>
+        {finished && (
+          <span data-run-status className="flex flex-wrap items-center gap-2">
+            <StateLabel tone={finished.ok === false ? "warn" : "plain"}>{finished.ok === false ? "Stopped" : "Done"}</StateLabel>
+            <span className="text-xs text-secondary">{ago(finished.startedAt)}</span>
+            {refused > 0 && <StateLabel tone="warn">{`${refused} refused`}</StateLabel>}
+          </span>
+        )}
+      </> : undefined}
+      action={canAsk ? <>
+        <button type="button" className={btn} disabled={!!waiting} onClick={() => onRun("report")}>Check now</button>
+        {reconciler && <button type="button" className={btn} disabled={!!waiting} onClick={() => onRun("apply")}>Apply now</button>}
+      </> : undefined}>
       {waiting && <p role="status" className="mt-1 text-xs text-secondary">{waiting === "report" ? "Checking…" : "Applying…"}</p>}
       {notice && <p role="status" className="mt-1 text-xs text-secondary">{notice}</p>}
       {!lastApply && <p className="mt-1 text-xs text-muted">Never</p>}
       {lastApply && (
         <>
-          <p data-run-status className="mt-1 text-xs text-secondary">{runStatus(lastApply)}</p>
+          {!lastApply.finishedAt && <p data-run-status className="mt-1 text-xs text-secondary">{unfinishedStatus(lastApply)}</p>}
+          {/* A run stopped for a reason of its own says it. One stopped only by refused changes does not repeat
+              the reconciler's sentence naming them ("12 changes the homeserver refused (…)"): its count is a label
+              and each channel is marked on its own row. */}
+          {lastApply.finishedAt && lastApply.ok === false && lastApply.error && !(refused && lastApply.error.startsWith(`${refused} change`))
+            && <p className="mt-1 text-xs text-secondary">{cap1(lastApply.error)}</p>}
           {applyLines(lastApply).length
             ? <Lines id="community.runs.apply" lines={applyLines(lastApply)} />
             : lastApply.finishedAt && <p className="mt-1 text-xs text-muted">{outsideOf(lastApply) ? "Everything else already matched." : "Everything already matched."}</p>}
@@ -98,6 +131,6 @@ export default function RunsCard({ lastApply, lastReport, reconciler, canAsk, wa
               : <p className="mt-1 text-xs text-muted">{outsideOf(lastReport) ? "Everything else matches." : "Everything matches."}</p>}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

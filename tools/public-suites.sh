@@ -3,7 +3,11 @@
 # test needs a production database: DATABASE_URL and DB_PASSWORD are removed from the environment
 # before anything starts.
 #
-#   tools/public-suites.sh [<tree>] [stream-api|stream-ingest|web|install]…   (default: all four)
+#   tools/public-suites.sh [<tree>] [stream-api|stream-ingest|web|install|install:<n>/<of>]…   (default: all four)
+#
+# install:<n>/<of> runs one shard of the install suite: the files tools/install-shards.mjs names for
+# shard n of of (CI runs the shards side by side). Plain `install` runs the whole folder, as at a desk.
+# A malformed, out-of-range or empty shard stops the run before any test starts.
 #
 # SUITES_DB_URL (optional): an EMPTY throwaway Postgres (pgvector) the database tests may use. It is
 # filled the way an install fills its own — install/migrate.sh: the baseline, then every newer
@@ -82,6 +86,12 @@ for s in "${suites[@]}"; do
       (cd "$tree/web" && { [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error; } && with_memory_cap npm test) || failed+=("$s") ;;
     install)
       (cd "$tree" && node tools/tmp-guard.mjs node --test install/) || failed+=("$s") ;;
+    install:*)
+      [[ "$s" =~ ^install:([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { echo "public-suites: a shard is install:<n>/<of>, not $s" >&2; exit 2; }
+      # The list first, on its own: an empty one would hand node no file, and node would run the whole tree.
+      files=$(cd "$tree" && node tools/install-shards.mjs "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}") || exit 2
+      mapfile -t list <<<"$files"
+      (cd "$tree" && node tools/tmp-guard.mjs node --test "${list[@]}") || failed+=("$s") ;;
     *) echo "public-suites: unknown suite $s" >&2; exit 2 ;;
   esac
 done

@@ -2,16 +2,14 @@
 // (10-18 → 11-10) Twitch posted all 27 such copies on the Allow, but none was recorded as the
 // line's copy and 3 showed on the site a second time. The resolve route now arms stream-api first
 // (heldCopyArm.ts); stream-api's side — the echo taken once and recorded — is
-// stream-api/held-copy.test.js. This file runs the arm for real and pins where the route calls it.
+// stream-api/held-copy.test.js. This file runs the arm for real; where the route calls it is run in
+// app/api/mod/automod/resolve/twitchGone.test.ts.
 //
 // Run: node --test app/lib/heldCopyArm.test.ts
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { armHeldCopy } from "./heldCopyArm.ts";
-import { stripComments } from "./testSource.ts";
+import { armHeldCopy, heldCopyFailed } from "./heldCopyArm.ts";
 
 const ROW = { site_msg_id: 212023, user_id: "55512345", text: "held words here" };
 
@@ -71,21 +69,9 @@ test("stream-api down or refusing never throws into the Allow", async () => {
   assert.equal(await armHeldCopy(ROW, false, async () => new Response(null, { status: 400 })), false);
 });
 
-test("the resolve route arms only an Allow of a linked row, BEFORE asking Twitch, and takes it back when Twitch refuses", () => {
-  const raw = readFileSync(join(import.meta.dirname, "../api/mod/automod/resolve/route.ts"), "utf8");
-  const src = stripComments(raw);
-  const arm = src.indexOf('action === "allow" && row.site_msg_id != null ? await armHeldCopy(row) : false');
-  const helix = src.indexOf('fetch("https://api.twitch.tv/helix/moderation/automod/message"');
-  const refusedDisarm = src.indexOf("if (status < 200 || status >= 300) await disarm();");
-  const notFound = src.indexOf("if (status === 404)");
-  assert.ok(arm !== -1, "the route never arms stream-api for an allowed copy");
-  assert.ok(helix !== -1 && arm < helix, "the arm must be in place before Twitch posts the copy");
-  assert.ok(refusedDisarm !== -1 && refusedDisarm > helix && refusedDisarm < notFound,
-    "an Allow Twitch refused (or an expired hold) must take the arm back before any answer is returned");
-  assert.match(src, /armHeldCopy\(row, true\)/, "the disarm is the same arm, cancelled");
-  // A Deny never arms: the only call that arms carries the allow condition above.
-  assert.equal(src.split("armHeldCopy(row)").length - 1, 1, "a second, unconditional arm crept in");
-  // vacuity anchor: the route was read to its end (senderOf / dropHeld follow the POST)
-  assert.match(src, /async function dropHeld\(/);
-  assert.match(raw.trimEnd(), /\}$/);
+test("a copy the browser reported failed: stream-api is told the line, and an unreachable one never throws", async () => {
+  const r = recorder(async () => new Response(null, { status: 202 }));
+  assert.equal(await heldCopyFailed(212023, r.fetcher), true);
+  assert.deepEqual(r.calls[0], { path: "/chat/echo-copies", body: { nativeMsgId: 212023, heldCopyFailed: true }, timeoutMs: 3_000 });
+  assert.equal(await heldCopyFailed(212023, async () => { throw new Error("down"); }), false);
 });

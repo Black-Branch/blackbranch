@@ -80,14 +80,14 @@ function mountPoints(over: Record<string, unknown> = {}) {
   return { host, unmount: () => { act(() => root.unmount()); host.remove(); } };
 }
 
-test("points: the card half reads 'Buy 500 points' in gold, and the ▾ matches it", () => {
+test("points: the card half reads 'Buy 500 points' in the primary fill, and the ▾ matches it", () => {
   harness();
   const m = mountPoints();
   const main = [...m.host.querySelectorAll("button")].find((b) => /^Buy /.test(b.textContent ?? ""))!;
   assert.equal(main.textContent, "Buy 500 points");
-  assert.ok(main.className.includes("bg-yellow-500"), main.className);
+  assert.ok(main.className.includes("bg-strong"), main.className);
   const toggle = m.host.querySelector('button[aria-label="Choose how to pay"]') as HTMLButtonElement;
-  assert.ok(toggle.className.includes("bg-yellow-500"), toggle.className);
+  assert.ok(toggle.className.includes("bg-strong"), toggle.className);
   m.unmount();
 });
 

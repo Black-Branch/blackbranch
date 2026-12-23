@@ -168,6 +168,9 @@ test("prompts: every chat task with a default prompt, its default, and this inst
     ["p.voice", "Code voice.", "Imported voice.", "plugin", "How it talks."],
     ["p.mood", "Code mood.", null, "plugin", null],
   ], "the bot (no prompt row) is not listed; a plugin's declared prompts are, default vs yours; one without a default is not");
+  // Each prompt names the task whose fold holds it: a product prompt its own task, a plugin's
+  // declared prompts the task that declared them (one task may declare several).
+  assert.deepEqual(v.prompts.map((p) => p.task), ["helpdesk.answer", "automod.classify", routes.slots[1]!.id, routes.slots[1]!.id]);
   assert.equal(v.facts?.body, "# FAQ");
   assert.deepEqual([v.botName.value, v.botName.stored], ["Ava", "Ava"]);
   assert.equal(v.contentReachable, true);

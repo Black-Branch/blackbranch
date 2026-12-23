@@ -12,6 +12,10 @@ import { federatedSignInRefusal, normalizeServerName, OWN_SERVER_SIGN_IN } from 
 // DNS-rebinding hardening in ssrf.ts is tracked separately.)
 const isRateLimited = createSlidingWindowLimiter(60_000, 20);
 
+// An outside server's fault is answered 422, never 5xx: Cloudflare replaces the body of a 502
+// from us with its own page, and the sign-in page then cannot say what went wrong.
+const OUTSIDE_FAULT = 422;
+
 export async function GET(req: NextRequest) {
   if (isRateLimited(ipKey(req))) {
     return Response.json({ error: "rate_limited" }, { status: 429 });
@@ -34,29 +38,28 @@ export async function GET(req: NextRequest) {
     const wk = await safeFetch(`https://${serverName}/.well-known/matrix/client`, {
       signal: AbortSignal.timeout(5000),
     });
-    if (!wk.ok) return Response.json({ error: "well_known_failed" }, { status: 502 });
+    if (!wk.ok) return Response.json({ error: "well_known_failed" }, { status: OUTSIDE_FAULT });
     const json = await readJsonCapped(wk, MATRIX_JSON_MAX_BYTES);
     if (json === null || typeof json !== "object") throw new Error("unreadable_document");
     wellKnown = json as Record<string, unknown>;
   } catch {
     // safeFetch throws on private/unresolvable targets (SSRF guard) too
-    return Response.json({ error: "well_known_unreachable" }, { status: 502 });
+    return Response.json({ error: "well_known_unreachable" }, { status: OUTSIDE_FAULT });
   }
 
   const hs = wellKnown["m.homeserver"] as { base_url?: string } | undefined;
-  if (!hs?.base_url) return Response.json({ error: "no_homeserver_url" }, { status: 502 });
+  if (!hs?.base_url) return Response.json({ error: "no_homeserver_url" }, { status: OUTSIDE_FAULT });
   const homeserver = hs.base_url.replace(/\/$/, "");
 
   // Steps 2–3: the homeserver's own auth_metadata (`/_matrix/client/v1/auth_metadata`), else the
   // older MSC2965 path — the issuer its .well-known names and that issuer's openid-configuration.
   // BOTH go through the same validator (federatedSignIn.ts discoverIssuer → parseAuthMetadata): no
-  // issuer pin (an outside server names its own), but every endpoint must be https on that issuer's
+  // issuer pin (an outside server names its own), but every endpoint must be https and all on one
   // origin. An unvalidated fallback would let a `javascript:` authorize endpoint become the URL the
   // sign-in page navigates to.
   const found = await discoverIssuer(homeserver, wellKnown, (url, init) => safeFetch(url, init));
   if (!found.ok) {
-    const status = found.error === "no_oidc" ? 422 : 502;
-    return Response.json({ error: found.error, ...(found.error === "no_oidc" ? { homeserver } : {}) }, { status });
+    return Response.json({ error: found.error, ...(found.error === "no_oidc" ? { homeserver } : {}) }, { status: OUTSIDE_FAULT });
   }
   const md = found.metadata;
   return Response.json({

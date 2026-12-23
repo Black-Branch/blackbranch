@@ -60,3 +60,20 @@ export function isPlatformCommand(text: string): boolean {
 export function escapeLeadingCommand(text: string): string {
   return /^[./]/.test(text) ? CMD_ESCAPE + text : text;
 }
+
+// The exact text a platform receives for a (possibly reply) send. Only used as
+// a FALLBACK when no native reply_parent_message_id is available for the
+// target platform (YouTube always; Twitch/Kick when the replied-to message has
+// no platform_msg_id on file) — a real native reply must NOT also get this
+// text prefix, since the platform's own reply UI already shows who it's to.
+// /api/chat/send arms stream-api's echo-dedup window on this same text so the
+// reply's platform copy is suppressed instead of double-posting.
+export function platformOutgoingText(message: string, replyToUsername?: string | null): string {
+  return replyToUsername ? `@${replyToUsername} ${message}` : message;
+}
+
+/** The text a platform copy carries, by whoever sends it (platformChat.ts sendToPlatform, twitchSend.ts):
+ *  a native reply thread carries the plain message; otherwise a reply is @-prefixed. */
+export function copyText(message: string, replyToUsername?: string | null, replyParentId?: string): string {
+  return replyParentId ? message : platformOutgoingText(message, replyToUsername);
+}

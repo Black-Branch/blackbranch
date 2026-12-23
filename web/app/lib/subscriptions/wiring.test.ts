@@ -53,7 +53,7 @@ test("1: the transition function is imported only by provider-verified paths (th
     && /["'][^"']*subscriptions\/state(\.ts)?["']|["']\.\/state(\.ts)?["']/.test(stripComments(read(f)))
     && (f.startsWith("app/lib/subscriptions/") || /subscriptions\/state/.test(stripComments(read(f)))));
   // S2 adds its drain and link callback here, each with the provider check that guards it.
-  assert.deepEqual(importers.sort(), ["app/lib/subscriptionSync.ts", "app/lib/subscriptions/patreon.ts", "app/lib/subscriptions/paypal.ts"]);
+  assert.deepEqual(importers.sort(), ["app/lib/subscriptionSync.ts", "app/lib/subscriptions/patreon.ts", "app/lib/subscriptions/paypal.ts", "app/lib/subscriptions/platformSubs.ts"]);
   // …and that importer runs only behind Stripe's signature check: the route verifies before it keeps
   // (the money hold, task 79) or applies the switch (stripeWebhookApply.ts — subStatusWiring.test.ts
   // pins its importers).
@@ -139,6 +139,21 @@ test("1 (task 71): the Patreon adapter writes only what Patreon says, read by th
   assert.ok(body.indexOf("exchangeCode(") < body.indexOf("a.link("));
 });
 
+test("1 (platform subs): who may reach the Twitch, Kick and YouTube adapter, and with what", () => {
+  // What it writes, and only for a linked person under their lock, is platformSubs.test.ts's; the
+  // signature check in front of Kick's events is the webhook route.test.ts's. Here: no other file
+  // reaches a write, and a viewer's own request reaches only the read of their own link or its removal.
+  const importsOf = (f: string) => [...stripComments(read(f)).matchAll(/import \{([^}]*)\} from "@\/app\/lib\/subscriptions\/platformSubs"/g)].flatMap((m) => m[1]!.split(",").map((x) => x.trim()).filter(Boolean));
+  const users = ALL.filter((f) => /["'][^"']*\/platformSubs(\.ts)?["']/.test(stripComments(read(f))));
+  assert.deepEqual(Object.fromEntries(users.sort().map((f) => [f, importsOf(f)])), {
+    "app/api/account-links/route.ts": ["afterPlatformUnlink", "releasePlatformRecords"],
+    "app/api/admin/tiers/route.ts": ["kickEventsMissing"],
+    "app/api/auth/link/[platform]/callback/route.ts": ["onPlatformLinked"],
+    "app/api/billing/kick/webhook/route.ts": ["onKickSubscription"],
+    "app/lib/signinPrelinkServer.ts": ["onPlatformLinked"],
+  });
+});
+
 test("2: nothing but the transition function writes site.subscription_records (deletion's DELETE excepted)", () => {
   const writers: Record<string, string[]> = {};
   for (const f of ALL) {
@@ -172,10 +187,14 @@ test("3: every SQL reader of the records uses the one fragment; the moved reader
   assert.deepEqual(readers, [
     "app/lib/accountDeletion.ts",              // the erase (writer test above)
     "app/lib/billingServer.ts",                // the badge re-point — through entitledRecordsSql
+    "app/lib/subscriptionSync.ts",            // an unmatched invoice's payment row names its unclaimed record by key — never entitlement
     "app/lib/subscriptions/entitlement.ts",    // the fragment's home, the viewer's own listing, still-bills
     "app/lib/subscriptions/patreon.ts",        // the Patreon adapter: records by key, the viewer's own; entitlement through the fragment
     "app/lib/subscriptions/paypal.ts",         // the PayPal adapter: records by key, same-service, re-check pick — never entitlement
+    "app/lib/subscriptions/platformSubs.ts",   // the Twitch, Kick and YouTube adapter: records by key and by provider — never entitlement
     "app/lib/subscriptions/state.ts",          // the writer
+    "app/lib/tierGuard.ts",                    // who holds a tier at all (a tier held cannot be deleted) — never entitlement
+    "app/lib/unmatchedPayments.ts",           // the owner's list of payments on unclaimed records — never entitlement
   ]);
   // "Already subscribed elsewhere" is about HOLDING a subscription (a card trial counts), so it reads
   // the fragment's base, and the fragment is that base plus the trial rule — one definition of "live".
@@ -196,8 +215,8 @@ test("3: every SQL reader of the records uses the one fragment; the moved reader
   // Each moved reader imports the fragment's module and reads entitlement from it.
   const moved: [string, RegExp][] = [
     ["app/lib/entitlements.ts", /ARRAY\(\$\{VIEWER_TIERS_SQL\}\)/],
-    ["app/lib/badgeCache.ts", /pool\.query<IdRow>\(ENTITLED_VIEWERS_SQL, \[subscriptionSources\(\)\]\)/],
-    ["app/lib/billingServer.ts", /\[newBadgeId, subscriptionSources\(\)\]/],
+    ["app/lib/badgeCache.ts", /pool\.query<SubRow>\(ENTITLED_VIEWERS_SQL, \[subscriptionSources\(\)\]\)/],
+    ["app/lib/billingServer.ts", /\[newBadgeId, subscriptionSources\(\), tiersWithPerk\("badge"\)/],
     ["app/api/badges/equip/route.ts", /\$\{viewerEntitledSql\("\$1", "\$3"\)\}[\s\S]*\[matrixId, badgeId \?\? 0, subscriptionSources\(\)\]/],
     ["app/api/me/route.ts", /listViewerSubscriptions\(pool, session\.user\.id\)/],
     ["app/lib/accountDeletion.ts", /stillBills\(pool, matrixId\)/],
@@ -211,7 +230,7 @@ test("3: every SQL reader of the records uses the one fragment; the moved reader
   }
   // Negative: the entitlement readers no longer read the legacy row (anchored on each file's end).
   for (const [f, tail] of [
-    ["app/lib/entitlements.ts", /return tier \? CHAT_RATE_SUB : CHAT_RATE_BASE;\s*\}\s*$/],
+    ["app/lib/entitlements.ts", /return fasterChat \? CHAT_RATE_SUB : CHAT_RATE_BASE;\s*\}\s*$/],
     ["app/lib/badgeCache.ts", /cache\.invalidate\(\);\s*\}\s*$/],
     ["app/api/badges/equip/route.ts", /return Response\.json\(\{ ok: true \}\);\s*\}\s*$/],
     ["app/lib/giftServer.ts", /setInterval\(\(\) => void run\(\), 60 \* 60 \* 1000\); \/\/ hourly\s*\}\s*$/],

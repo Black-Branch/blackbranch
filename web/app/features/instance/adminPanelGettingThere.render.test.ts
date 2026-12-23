@@ -69,7 +69,7 @@ beforeEach(() => { resetStorage(); me = "@casey:site.test"; });
 
 test("a search result opens its place and marks the setting: brought into view, focused, said", async () => {
   const { el, unmount } = await mount();
-  assert.equal(place(el), "site-settings", "nothing named: the panel's home");
+  assert.equal(place(el), "overview", "nothing named: the panel's home");
   await search(el, "password reset");
   const hit = el.querySelector('[data-hit="mail"]');
   assert.ok(hit, "the Mail card is a result for an everyday word");
@@ -118,7 +118,7 @@ test("restart: the panel reopens where this person left it, and a link wins over
   const a = await mount();
   await search(a.el, "backup");
   await click(a.el.querySelector('[data-hit="backups"]'));
-  assert.equal(place(a.el), "site-settings");
+  assert.equal(place(a.el), "server");
   await search(a.el, "streamplace");
   await click(a.el.querySelector('[data-hit="streamplace"]'));
   assert.equal(place(a.el), "streamplace");
@@ -132,27 +132,49 @@ test("restart: the panel reopens where this person left it, and a link wins over
   await b.unmount();
   // A link names a place: it wins.
   const c = await mount({ at: "backups" });
-  assert.equal(place(c.el), "site-settings");
+  assert.equal(place(c.el), "server");
   assert.ok(c.el.querySelector('[data-card="backups"]')!.hasAttribute("data-marked"));
   await c.unmount();
   // The old address form names a place too.
   const d = await mount({ section: "site", initialSub: "general" });
-  assert.equal(place(d.el), "site-settings");
+  assert.equal(place(d.el), "name-and-look");
   await d.unmount();
+});
+
+test("the Overview is a place the record keeps: left on it, the panel reopens on it, not on the place before", async () => {
+  const a = await mount();
+  await search(a.el, "streamplace");
+  await click(a.el.querySelector('[data-hit="streamplace"]'));
+  assert.equal(place(a.el), "streamplace");
+  await search(a.el, "overview");
+  await click(a.el.querySelector('[data-hit="overview"]'));
+  assert.equal(place(a.el), "overview");
+  assert.equal(JSON.parse(dom.window.localStorage.getItem(LEFT_AT_KEY)!).at, "overview");
+  await a.unmount();
+  const b = await mount();
+  assert.equal(place(b.el), "overview");
+  await b.unmount();
 });
 
 test("another person's record on the same device is never used", async () => {
   dom.window.localStorage.setItem(LEFT_AT_KEY, JSON.stringify({ who: await whoTag("@someone:site.test"), at: "streamplace" }));
   const { el, unmount } = await mount();
-  assert.equal(place(el), "site-settings");
+  assert.equal(place(el), "overview");
   await unmount();
 });
 
 test("a link naming nothing on this install opens the home and says so", async () => {
   const { el, unmount } = await mount({ at: "no-such-card" });
-  assert.equal(place(el), "site-settings");
+  assert.equal(place(el), "overview");
   assert.match(el.textContent ?? "", /That link names nothing on this install/);
   await unmount();
+});
+
+test("Alerts and TTS control draws the overlay cards, which link /overlay", async () => {
+  const obs = await mount({ at: "obs" });
+  assert.equal(place(obs.el), "obs");
+  assert.equal(obs.el.querySelector("[data-overlay-directory]")?.getAttribute("href"), "/overlay");
+  await obs.unmount();
 });
 
 test("no result is a dead end in the panel either", async () => {
@@ -177,7 +199,7 @@ test("sign-out forgets the place this person left, and only that: the one sign-o
   assert.equal(dom.window.localStorage.getItem("mx_device_id_kept_for_this_test"), "x", "nothing else is touched");
   // Signing in again (a fresh mount): the panel's home, not the last person's place.
   const b = await mount();
-  assert.equal(place(b.el), "site-settings");
+  assert.equal(place(b.el), "overview");
   await b.unmount();
 });
 

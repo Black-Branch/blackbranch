@@ -8,6 +8,7 @@
 // hands the fresh number to setCoinBalance().
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { getJson } from "./http.ts";
 
 let balance: number | null = null; // null = unknown / signed out
 // The EARNED part of that balance — earned points plus legacy winnings, never
@@ -51,9 +52,8 @@ export function refreshCoinBalance(): void {
   if (fetching) return;
   fetching = true;
   const startedAt = writeEpoch;
-  fetch("/api/points/balance")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d: { balance?: number; earned?: number } | null) => {
+  getJson<{ balance?: number; earned?: number } | null>("/api/points/balance")
+    .then((d) => {
       if (!d || typeof d.balance !== "number") return;
       // A spend/earn response landed while this was in flight — that number is
       // fresher than what this request read. Drop ours; useEarnedBalance

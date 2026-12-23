@@ -24,8 +24,12 @@ import { openSkips, skipPages } from "./doctorSkipped";
 import { webhookDoctorFacts } from "../webhooks/webhooksAdmin";
 import { announceFacts } from "../announce/announceServer";
 import { pushFacts } from "../push/pushServer";
+import { deliveryFacts, type DeliveryFact } from "../deliveries";
+import { twitchBot, type TwitchBotStatus } from "../twitchBot";
+import { lastStreamFacts, type LastStreamFacts } from "./lastStreamFacts";
 import { bridgeNames, type BridgeNames } from "../bridgeNamespace";
 import { forumJanitorFact, type ForumJanitorFact } from "../forumMirror/janitorFact";
+import { heardFacts, recordingFacts, type HeardFacts, type RecordingFacts } from "./recordingFacts";
 
 type Snapshot = {
   features?: string[];
@@ -65,6 +69,9 @@ export type SiteFacts = {
   payments: { stripe: ProviderFact; paypal: ProviderFact; giftRefunds: { partial: number } | null };
   /** `tested: false` = the channel is set and there is nothing to test (no app keys): not checked. */
   platforms: { id: string; label: string; set: boolean; tested: boolean; ok: boolean | null; detail: string }[];
+  /** The bot's own Twitch account (twitchBot.ts): connected or not, or refused by Twitch, and its name;
+   *  null when the database could not be read. */
+  twitchBot: TwitchBotStatus | null;
   /** The Admin Panel's service strip as facts, and chat coming in per platform. `connected` is
    *  null while the ingest service does not report its readers' connections. */
   services: {
@@ -73,7 +80,7 @@ export type SiteFacts = {
     platforms: { id: string; label: string; set: boolean; connected: boolean | null; lastMessageMinutes: number | null }[];
   };
   /** How many operator alert topics the chat service holds (0, 1 or 2); null when it did not answer. */
-  alerts: { topics: number } | null;
+  alerts: { topics: number; off: boolean } | null;
   /** The webhook output: whether its module runs and, per endpoint, its NAME (never its address), its
    *  switch and how many minutes it has been failing (null = not failing); null when the chat service
    *  did not answer. */
@@ -92,6 +99,24 @@ export type SiteFacts = {
   /** Deleted accounts whose Matrix account the site has not deactivated yet, and the distinct fixed
    *  codes of the last answers (null count: the table could not be read). Never an account id. */
   deletions: { matrixPending: number | null; codes: string[] };
+  /** Past-stream recordings the stream clock marked unsure: those that also missed the encoder's stop,
+   *  with their streams' dates, and how many more could not be checked against it (recordingFacts.ts);
+   *  null when the database could not be read. */
+  recordings: RecordingFacts | null;
+  /** Recordings placed by their sound: whether stream-api found ffmpeg (null: not asked — the captions
+   *  module is off — or no answer), and the newest printed streams' PeerTube recordings placed by sound
+   *  (recordingFacts.ts heardFacts; null when the database could not be read). */
+  heard: { ffmpeg: boolean | null; recordings: HeardFacts | null };
+  /** The transcriber (captionsFact): its token set, minutes since its current run of posts began and
+   *  since its last post, and since stream-api started listening; null while the captions module is
+   *  off or stream-api did not answer. */
+  captions: { token: boolean; heardFromMinutes: number | null; heardMinutes: number | null; upMinutes: number } | null;
+  /** Every outward path's last 24 hours (deliveries.ts deliveryFacts): counts, alarmed minutes and the
+   *  last code; null when the database could not be read. */
+  deliveries: DeliveryFact[] | null;
+  /** The newest stream's after-stream checks (lastStreamFacts.ts): minutes since it started, ended and
+   *  was last checked, and each check's count; null when the database could not be read. */
+  lastStream: LastStreamFacts | null;
 };
 type ProviderFact = { on: boolean; test: { ok: boolean | null; code: string; detail: string } | null };
 
@@ -312,11 +337,13 @@ async function serviceFacts(snap: Snapshot | null, rows = platformsSetUp(), now 
   };
 }
 
-/** How many alert topics stream-api holds — it reports each one as set (`…abcd`) or not, never the address. */
-function alertFacts(snap: Snapshot | null): SiteFacts["alerts"] {
+/** How many alert topics stream-api holds — it reports each one as set (`…abcd`) or not, never the address —
+ *  and whether alerts are switched off there (ops.notifyEnabled, off only when exactly false).
+ *  @test-only exported for doctorChecks.test.ts; gatherSiteFacts is its caller here. */
+export function alertFacts(snap: Snapshot | null): SiteFacts["alerts"] {
   if (!snap?.self) return null;
   const set = (k: string) => { const d = snap.self?.[k]?.display; return d !== null && d !== undefined && d !== ""; };
-  return { topics: (set("ntfy.wakeUrl") ? 1 : 0) + (set("ntfy.quietUrl") ? 1 : 0) };
+  return { topics: (set("ntfy.wakeUrl") ? 1 : 0) + (set("ntfy.quietUrl") ? 1 : 0), off: snap.self["ops.notifyEnabled"]?.display === false };
 }
 
 async function moduleFacts(snap: Snapshot | null): Promise<SiteFacts["modules"]> {
@@ -376,6 +403,32 @@ async function deletionFacts(): Promise<SiteFacts["deletions"]> {
   }
 }
 
+/** Whether stream-api found ffmpeg (recording-hearing.js). Its route exists only while the captions
+ *  module runs, so it is asked only then; null when not asked or no answer. */
+async function ffmpegFact(modules: SiteFacts["modules"]): Promise<boolean | null> {
+  if (!modules.some((m) => m.id === "captions" && m.on)) return null;
+  try {
+    const res = await streamApiFetch("/recordings/hearing", { cache: "no-store" });
+    const body = res.ok ? ((await res.json()) as { ffmpeg?: unknown }) : null;
+    return typeof body?.ffmpeg === "boolean" ? body.ffmpeg : null;
+  } catch { return null; }
+}
+
+/** The transcriber (captions.js, on its card's route): whether its token is set, minutes since it was
+ *  first and last heard in its current run of posts (null: never, in this process) and since
+ *  stream-api started listening. Asked only while
+ *  the captions module runs; null when not asked or no answer. */
+async function captionsFact(modules: SiteFacts["modules"]): Promise<SiteFacts["captions"]> {
+  if (!modules.some((m) => m.id === "captions" && m.on)) return null;
+  try {
+    const res = await streamApiFetch("/captions/translate", { cache: "no-store" });
+    const body = res.ok ? ((await res.json()) as { token?: unknown; heardFrom?: unknown; heardAt?: unknown; upSince?: unknown }) : null;
+    if (typeof body?.token !== "boolean" || typeof body.upSince !== "number") return null;
+    const ago = (ms: unknown) => (typeof ms === "number" ? Math.max(0, Math.floor((Date.now() - ms) / 60_000)) : null);
+    return { token: body.token, heardFromMinutes: ago(body.heardFrom), heardMinutes: ago(body.heardAt), upMinutes: ago(body.upSince)! };
+  } catch { return null; }
+}
+
 /** `doorKey`: the front door's key the host handed over (GET /api/doctor/facts, X-Blackbranch-Door). */
 export async function gatherSiteFacts({ doorKey = null }: { doorKey?: string | null } = {}): Promise<SiteFacts> {
   const passDoor = doorFor(doorKey, [installValue("site.origin"), installValue("site.apiOrigin"), matrixBaseUrl(), matrixOAuthIssuer()].map((v) => (typeof v === "string" ? v : "")));
@@ -383,6 +436,11 @@ export async function gatherSiteFacts({ doorKey = null }: { doorKey?: string | n
   const setUp = platformsSetUp();
   const [db, matrix, token, modules, payments, platforms, platform, door, names, services, community, deletions, webhooks, announce, push] = await Promise.all([dbFacts(), matrixFacts(passDoor), tokenFact(), moduleFacts(snap), paymentFacts(), platformFacts(setUp), platformKeyFacts(), doorFacts(passDoor), bridgeNames().catch((): BridgeNames => "unknown"), serviceFacts(snap, setUp), communityFacts(), deletionFacts(), webhookDoctorFacts().catch(() => null), announceFacts().catch(() => null), pushFacts().catch(() => null)]);
   const forumJanitor = await forumJanitorFact().catch((): ForumJanitorFact => ({ enabled: false, janitor: { state: "none" } }));
+  const recordings = await recordingFacts((sql, params) => pool.query(sql, params)).catch(() => null);
+  const heard = { ffmpeg: await ffmpegFact(modules), recordings: await heardFacts((sql, params) => pool.query(sql, params)).catch(() => null) };
+  const captions = await captionsFact(modules);
+  const deliveries = await deliveryFacts((sql) => pool.query(sql)).catch(() => null);
+  const lastStream = await lastStreamFacts((sql, params) => pool.query(sql, params)).catch(() => null);
   const secrets = snap?.secrets ? Object.values(snap.secrets) : null;
   const state = instanceResolve("setup.state").value as { skipped?: unknown } | null;
   return {
@@ -403,6 +461,7 @@ export async function gatherSiteFacts({ doorKey = null }: { doorKey?: string | n
     heldOn: instanceHeldOn(),
     payments,
     platforms,
+    twitchBot: await twitchBot().then((b) => b.status()).catch(() => null),
     platform,
     services,
     alerts: alertFacts(snap),
@@ -411,6 +470,11 @@ export async function gatherSiteFacts({ doorKey = null }: { doorKey?: string | n
     push,
     community,
     deletions,
+    recordings,
+    heard,
+    captions,
+    deliveries,
+    lastStream,
     // Judged as read: a step set since in the Admin Panel, or one with nothing to set, is not open.
     skipped: openSkips(
       Array.isArray(state?.skipped) ? state.skipped.filter((x): x is string => typeof x === "string" && /^[a-z0-9:-]{1,64}$/.test(x)) : [],

@@ -15,6 +15,7 @@ import { processMessage } from '../lib/pipeline.js';
 import { instanceConfig } from '../lib/instanceConfig.js';
 import { payloadShape } from '../lib/logShape.js';
 import { noteHint } from '../lib/liveHints.js';
+import { createReaderGap } from '../lib/readerGap.js';
 
 const CHAT_MSG = 'place.stream.chat.defs#messageView';
 
@@ -81,6 +82,8 @@ export async function startStreamplace(opts = {}) {
   let backoff = 1000;
   let connectedAt = 0;
   const seen = new Set(); // message uris — intra-session dedup across reconnects
+  // Each stretch without the socket is a recorded fact (lib/readerGap.js).
+  const gap = createReaderGap('streamplace');
 
   // Latest viewer count off the socket's livestream frames, read by the viewer
   // poller via the handle's getViewers(). Staleness-capped so a dead/quiet WS
@@ -127,6 +130,7 @@ export async function startStreamplace(opts = {}) {
       liveUri = '';
       lastActiveAt = Date.now();
       console.log(`[streamplace] connected (${did})`);
+      gap.up();
       backoff = 1000;
       stopWatchdog();
       watchdog = setInterval(() => {
@@ -224,6 +228,7 @@ export async function startStreamplace(opts = {}) {
       connected = false;
       stopWatchdog(); // no socket to watch until the next 'open'
       if (stopped) return;
+      gap.down('socket closed');
       console.warn(`[streamplace] disconnected; reconnecting in ${backoff}ms`);
       setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 30000);
@@ -238,6 +243,7 @@ export async function startStreamplace(opts = {}) {
     stop: () => {
       stopped = true;
       stopWatchdog();
+      gap.stop();
       if (ws) ws.close();
     },
     // Latest viewer count, or null if none seen within the staleness window.

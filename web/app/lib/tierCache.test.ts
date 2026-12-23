@@ -100,5 +100,5 @@ test("getActiveTier goes through the cache and lets a query error reach it", () 
   assert.doesNotMatch(src, /tierCache\.set\(|new Map</, "the one cache is tierCache.ts");
   assert.match(src, /return tiers\.get\(matrixId\);/);
   // END anchor: the scan read the whole file.
-  assert.match(src.trimEnd(), /return tier \? CHAT_RATE_SUB : CHAT_RATE_BASE;\n\}$/);
+  assert.match(src.trimEnd(), /return fasterChat \? CHAT_RATE_SUB : CHAT_RATE_BASE;\n\}$/);
 });

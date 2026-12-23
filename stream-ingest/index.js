@@ -19,6 +19,7 @@ import { startHelpdesk, helpdeskWanted } from './lib/helpdesk/index.js';
 import { startBotFeed } from './lib/bot/index.js';
 import { choosePlatforms } from './lib/platformsEnv.js';
 import { createPlatformStarter, startPlatformsWhenLoaded } from './lib/platformStarter.js';
+import { botAccountKey, checkBotAccount } from './lib/twitchToken.js';
 import { registerScorer } from './lib/scoring.js';
 import { registerChannelEmotes } from './lib/emotes.js';
 import { startHealthServer, healthBody } from './lib/health.js';
@@ -91,7 +92,8 @@ async function main() {
   // so it is listening before the socket opens; whether it ANSWERS is the supervisor's below.
   const platforms = createPlatformStarter({
     starters: STARTERS,
-    choose: () => choosePlatforms(process.env.PLATFORMS, Object.keys(STARTERS), (k) => instanceConfig.get(k)),
+    before: checkBotAccount,
+    choose: () => choosePlatforms(process.env.PLATFORMS, Object.keys(STARTERS), (k) => instanceConfig.get(k), { twitch: botAccountKey() }),
   });
   const botFeed = startBotFeed({ twitch: () => platforms.handle('twitch') });
   running.push(botFeed);

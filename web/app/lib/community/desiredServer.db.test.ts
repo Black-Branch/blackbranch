@@ -74,6 +74,43 @@ test("the feed over real tables: levels, entitlement (record, trial, gift, lapse
     ]);
     assert.deepEqual(feed.supporters.filter(mine), [id("bot"), id("fan"), id("gifted"), id("streamer")],
       "a Stripe trial does not entitle (a trial is not a payment); a lapsed record does not; a gift does");
+    // Tier rooms are a tier's perk: with only Gold carrying it, Supporter's record and the gift
+    // (gifts give Supporter) no longer admit; Gold's does; staff keep it.
+    await db.query(`INSERT INTO site.users (matrix_id) VALUES ($1)`, [id("goldfan")]);
+    await db.query(`INSERT INTO site.subscription_records (provider, external_id, matrix_id, tier, status, provider_status, source_event_at)
+                    VALUES ('stripe', 'cmtyfeed-goldfan', $1, 't_gold', 'active', 'active', now())`, [id("goldfan")]);
+    const gold = await buildDesiredFeed(db, { ...ENV, roomTiers: ["t_gold"] });
+    assert.deepEqual(gold.supporters.filter(mine), [id("bot"), id("goldfan"), id("streamer")]);
+    const both = await buildDesiredFeed(db, { ...ENV, roomTiers: ["supporter", "t_gold"] });
+    assert.deepEqual(both.supporters.filter(mine), [id("bot"), id("fan"), id("gifted"), id("goldfan"), id("streamer")]);
+    // Channels set to a tier: that tier and those ranked above it, each only through the perk. The
+    // archived one's tier and the one behind another rule are not asked for.
+    assert.deepEqual(feed.tierSupporters, {}, "no channel names a tier");
+    await db.query(`INSERT INTO site.users (matrix_id) VALUES ($1), ($2)`, [id("platfan"), id("bannedplat")]);
+    await db.query(`INSERT INTO site.subscription_records (provider, external_id, matrix_id, tier, status, provider_status, source_event_at)
+                    VALUES ('stripe', 'cmtyfeed-platfan', $1, 't_plat', 'active', 'active', now()), ('stripe', 'cmtyfeed-bannedplat', $2, 't_plat', 'active', 'active', now())`,
+      [id("platfan"), id("bannedplat")]);
+    await db.query(`INSERT INTO site.bans (matrix_id, banned_by, expires_at) VALUES ($1, $2, NULL)`, [id("bannedplat"), id("admin")]);
+    const hub = (await db.query<{ id: number }>(`SELECT id FROM site.community_spaces WHERE kind = 'hub'`)).rows[0]?.id
+      ?? (await db.query<{ id: number }>(`INSERT INTO site.community_spaces (kind, name, order_key) VALUES ('hub', 'cmtyfeed hub', 'a0') RETURNING id`)).rows[0]!.id;
+    await db.query(`INSERT INTO site.community_rooms (space_id, kind, name, order_key, see_rule, post_rule, see_tier, post_tier, archived, published)
+                    VALUES ($1, 'text', 'cmtyfeed gold', 'a0', 'supporters', 'supporters', 't_gold', 't_plat', false, false),
+                           ($1, 'text', 'cmtyfeed low', 'a1', 'supporters', 'mods', 'supporter', 't_mods', false, false),
+                           ($1, 'text', 'cmtyfeed none', 'a2', 'supporters', 'mods', 't_deleted', NULL, false, false),
+                           ($1, 'text', 'cmtyfeed old', 'a3', 'supporters', 'mods', 't_archived', NULL, true, false)`, [hub]);
+    const order = { tierOrder: ["supporter", "t_gold", "t_plat"], roomTiers: ["supporter", "t_gold", "t_plat"] };
+    const lists = async (env: Partial<FeedEnv>) => Object.fromEntries(Object.entries((await buildDesiredFeed(db, { ...ENV, ...order, ...env })).tierSupporters)
+      .map(([k, v]) => [k, v.filter(mine)]));
+    const staff = [id("bot"), id("streamer")];
+    assert.deepEqual(await lists({}), {
+      supporter: [id("bot"), id("fan"), id("gifted"), id("goldfan"), id("platfan"), id("streamer")],
+      t_deleted: staff,
+      t_gold: [id("bot"), id("goldfan"), id("platfan"), id("streamer")],
+      t_plat: [id("bot"), id("platfan"), id("streamer")],
+    }, "a gift counts as Supporter; a banned holder is left out; a tier that is gone admits staff only");
+    assert.deepEqual((await lists({ roomTiers: ["supporter", "t_plat"] })).t_gold, [id("bot"), id("platfan"), id("streamer")], "Gold without Tier rooms admits no Gold holder");
+    const row = (await buildDesiredFeed(db, { ...ENV, ...order })).rooms.find((r) => r.name === "cmtyfeed low")!;
+    assert.deepEqual([row.seeTier, row.postTier], ["supporter", null], "a tier kept behind another rule is not handed on");
     assert.deepEqual(feed.banned.filter(mine), [id("gone")]);
     assert.deepEqual(feed.timedOut.filter((x) => mine(x.userId)).map((x) => x.userId), [id("quiet")]);
     assert.ok(Date.parse(feed.timedOut.find((x) => x.userId === id("quiet"))!.until) > Date.now());

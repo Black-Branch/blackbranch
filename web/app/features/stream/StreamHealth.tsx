@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson } from "@/app/lib/http";
 import { healthSummary, type DoctorRow } from "@/app/lib/streamStats";
-import { card, cardTitle } from "./StreamCharts";
+import { Card } from "@/app/components/chrome";
 import { AdminJump } from "./AdminJump";
 
 const ORDER = [
@@ -27,19 +27,17 @@ export function StreamHealth({ active }: { active: boolean }) {
   useEffect(() => { if (active) load(); }, [active, load]);
   const s = rows ? healthSummary(rows) : null;
   return (
-    <section className={card} data-section="health">
-      <div className={cardTitle}>
-        <span>Health</span>
-        <span className="flex items-center gap-3 normal-case tracking-normal font-normal">
-          <button type="button" onClick={load} className="text-2xs text-muted underline hover:text-strong">Refresh</button>
-          <AdminJump place="doctor" className="text-2xs text-muted underline hover:text-strong">Open Doctor</AdminJump>
-        </span>
-      </div>
+    <Card size="compact" title="Health" action={
+      <span className="flex items-center gap-3">
+        <button type="button" onClick={load} className="text-2xs text-muted underline hover:text-strong">Refresh</button>
+        <AdminJump place="doctor" className="text-2xs text-muted underline hover:text-strong">Open Doctor</AdminJump>
+      </span>
+    } data-section="health">
       {!s ? (
-        <p className="mt-2 text-xs text-muted">{failed ? "Couldn't ask the doctor." : "Checking…"}</p>
+        <p className="text-xs text-muted">{failed ? "Couldn't ask the doctor." : "Checking…"}</p>
       ) : (
         <>
-          <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums" data-health>
+          <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums" data-health>
             {ORDER.filter((o) => s.counts[o.status] > 0).map((o) => (
               <span key={o.status} className={o.tone}>{s.counts[o.status]} {o.label}</span>
             ))}
@@ -47,6 +45,6 @@ export function StreamHealth({ active }: { active: boolean }) {
           {s.worst && <p className="mt-1 text-2xs text-muted">First to look at: {s.worst.title}</p>}
         </>
       )}
-    </section>
+    </Card>
   );
 }

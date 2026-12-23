@@ -28,7 +28,7 @@ stream.place            ─┘     POST /chat  (stream-api, emotes + reply inlin
 | `lib/api.js` | stream-api client (Bearer auth) |
 | `lib/session.js` | resolves the active `streamId` |
 | `lib/poller.js` | live-state + viewer poll; posts `/stream/start` and `/stream/end`. See *Stream lifecycle* below |
-| `lib/twitchToken.js` | app-token refresh (rotations persisted under `config/`, written at run time) |
+| `lib/twitchToken.js` | the bot's Twitch sign-in: the account connected in the Admin Panel (asked of the site), else the `.env` pair (rotations persisted under `config/`, written at run time) |
 | `lib/workQueue.js` | bounded background work |
 | `lib/ytWatchdog.js` | YouTube poll health |
 | `lib/alerts.js` | platform monetization → `stream-api` `/alert` |

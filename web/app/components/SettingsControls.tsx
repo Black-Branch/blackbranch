@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { normalizeHex } from "../lib/colors";
 
 // Controls + text standard (the written standard is docs/DESIGN-STANDARD.md).
@@ -15,34 +15,31 @@ const LABEL = "w-28 shrink-0 truncate text-xs text-body-dim";
 const READOUT = "w-16 h-6 shrink-0 flex items-center justify-end gap-0.5 px-1.5 rounded-md bg-surface-2 border border-edge text-xs tabular-nums";
 
 export function ColorInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  const editing = useRef(false);
-  // Sync from the live value only while not actively editing, so 3→6 hex
-  // expansion never clobbers what the user is mid-typing (typing #1a2b3c would
-  // otherwise get rewritten to #11aa22 the moment #1a2 is a valid shorthand).
-  useEffect(() => { if (!editing.current) setText(value); }, [value]);
-  const normalized = normalizeHex(text);
+  // The only state is the entry being typed (null when not editing); the field shows it, else the
+  // value. Nothing copies the value into state: a drag would leave React work for later on every
+  // step, and the 51st such step throws React #185 (settingsControlsLoop.render.test.ts). A draft
+  // is never rewritten mid-entry, so typing #1a2b3c is not turned into #11aa22 at #1a2.
+  const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
-    editing.current = false;
-    const n = normalizeHex(text);
-    if (n) { setText(n); onChange(n); }
-    else setText(value);
+    if (draft === null) return;
+    const n = normalizeHex(draft);
+    if (n) onChange(n);
+    setDraft(null);
   };
   return (
     <div className="flex items-center gap-1.5">
       <input
         type="color"
-        value={normalized ?? value}
-        onChange={e => { setText(e.target.value); onChange(e.target.value); }}
+        value={(draft !== null ? normalizeHex(draft) : null) ?? value}
+        onChange={e => onChange(e.target.value)}
         className="ui-color w-6 h-6 shrink-0 cursor-pointer p-0 bg-transparent rounded-md border border-edge"
       />
       <input
         type="text"
-        value={text}
-        onFocus={() => { editing.current = true; }}
+        value={draft ?? value}
         onChange={e => {
           const v = e.target.value;
-          setText(v);
+          setDraft(v);
           // Live-preview only when the raw entry is already a full 6-digit hex.
           // 3-digit shorthand is left as typed and expanded on Enter/blur, so
           // typing a longer value (#1a2b3c) isn't interrupted at #1a2.
@@ -64,25 +61,22 @@ export function ColorInput({ value, onChange }: { value: string; onChange: (v: s
 function EditableNum({ value, unit, label, onCommit }: {
   value: number; unit?: string; label: string; onCommit: (n: number) => void;
 }) {
-  const [text, setText] = useState(String(value));
-  const editing = useRef(false);
-  // Track the live value while not actively editing.
-  useEffect(() => { if (!editing.current) setText(String(value)); }, [value]);
+  // Only the entry being typed is state (null when not editing); see ColorInput.
+  const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
-    editing.current = false;
-    const n = parseFloat(text);
+    if (draft === null) return;
+    const n = parseFloat(draft);
     if (Number.isFinite(n)) onCommit(n);
-    else setText(String(value));
+    setDraft(null);
   };
   // The unit sits INSIDE the box (decision 4): one fixed width for every
   // slider, so every track ends at the same x.
   return (
     <label className={READOUT + " text-body focus-within:ring-1 focus-within:ring-edge-bright"}>
       <input
-        type="text" inputMode="decimal" value={text}
+        type="text" inputMode="decimal" value={draft ?? String(value)}
         aria-label={`${label} value`}
-        onFocus={() => { editing.current = true; }}
-        onChange={e => setText(e.target.value)}
+        onChange={e => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
         className="w-full min-w-0 bg-transparent text-right outline-none"
@@ -151,7 +145,7 @@ export function Slider({ label, min, max, step = 1, value, onChange, display, ti
 // span is invisible to screen readers. role="switch" + aria-checked announce
 // it as an on/off control and read its current state; the visible <Row> label
 // stays as-is since the switch names itself.
-export function Toggle({ on, onToggle, label, disabled }: { on: boolean; onToggle: () => void; label?: string; disabled?: boolean }) {
+export function Toggle({ on, onToggle, label, disabled, className = "" }: { on: boolean; onToggle: () => void; label?: string; disabled?: boolean; /** Extra classes, e.g. `tap-hit-44` for a fingertip's tap area. */ className?: string }) {
   // On = light track + dark knob, off = dark track + light knob (decision 1):
   // the two states differ in brightness, not just in knob position. The OFF knob sits on the
   // fixed control fill, so it takes that fill's own ink (on-control), never the page's: on a
@@ -164,7 +158,7 @@ export function Toggle({ on, onToggle, label, disabled }: { on: boolean; onToggl
       aria-label={label}
       onClick={onToggle}
       disabled={disabled}
-      className={`relative w-9 h-5 rounded-full transition-colors shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-edge-bright disabled:opacity-50 ${on ? "bg-strong" : "bg-control"}`}
+      className={`relative w-9 h-5 rounded-full transition-colors shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-edge-bright disabled:opacity-50 ${on ? "bg-strong" : "bg-control"} ${className}`}
     >
       <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${on ? "translate-x-4 bg-on-accent" : "bg-on-control"}`} />
     </button>

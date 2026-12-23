@@ -167,9 +167,11 @@ test('a save hung on the row is ended by the statement timeout; a payment made m
     await failed; // the statement timeout, not the test, ends the hang (the test's own timeout bounds this wait)
     await released;
     await f.drain();
+    timer.__test.heartbeatTick(); // the retry: the state as it is now, the payment's seconds with it
+    await f.drain();
   });
   assert.ok(errors.some((e) => /save FAILED/.test(e) && /statement timeout/.test(e)), `the hang ended loudly: ${errors.join(' | ')}`);
-  assert.deepEqual(alerts, ['timer.save-failed'], 'one failure, one alert: the save behind it landed');
+  assert.deepEqual(alerts, ['timer.save-failed'], 'one failure, one alert: the retry landed');
   const s = timer.snapshot();
   assert.equal(s.remainingSec, 10800 + 60 + 1800, 'premise: memory has the "+1m" and the payment');
   assert.equal(Number((await f.row()).remaining_sec), s.remainingSec, 'the payment\'s seconds are in the row');

@@ -6,12 +6,14 @@ import { setCoinBalance } from "./useCoinBalance";
 import { pokeCoinHeartbeat } from "./useCoinHeartbeat";
 import { refreshStorePrices } from "./useStorePrices";
 import { currencyName, scoreName } from "./currency";
+import { notSpokenCopy, refundedSpend } from "./spendFailureCopy";
 import { REDACT_MIN_CREDIT } from "./redactedMessage";
 import { featureOn } from "./siteFeatures";
-import type { ChatMsg } from "./chatMsg";
+import type { ChatGif, ChatMsg } from "./chatMsg";
 import { emitChatNotice } from "./chatNotice";
 import { announceHeld, HELD_PENDING_TEXT } from "./heldMessages";
-import { pollVoteNotice, deliveredPlatforms, type DeliveryReport } from "./sendDelivery";
+import { pollVoteNotice, deliveredPlatforms, failureOf, type DeliveryReport, type TwitchAnswer } from "./sendDelivery";
+import { sendTwitchCopy, reportTwitchCopy, copyDeadline } from "./twitchCopy";
 import { markUndelivered } from "./undeliveredLines";
 import { recordFailures, recordDelivered, skippedPlatforms } from "./platformRefusals";
 
@@ -105,6 +107,8 @@ export function useSendChatMessage(
     encrypted?: boolean,
     /** The composer's id for this line, kept across its retries; minted here when the caller has none. */
     clientMsgId: string = crypto.randomUUID(),
+    /** A GIF line from the composer's picker (gifLine.ts): the one GIF under the line's whole text. */
+    gifs?: Record<string, ChatGif>,
   ): Promise<string | null> {
     // A platform that cannot take a line right now (YouTube with no live broadcast) is the ROUTE's
     // call, from the channel it will use (platformLineRule.ts) — not sent from here.
@@ -112,9 +116,12 @@ export function useSendChatMessage(
     // Send to = exactly one platform. A reply goes where the replied-to person is
     // (the route ignores the toggle), and All is several — neither is "alone".
     const alone = !replyTo && forcedDest && isRoutablePlatform(forcedDest) ? forcedDest : null;
+    const askedAt = Date.now();
     const res = await sendOrExplain({
       message: text,
       client_msg_id: clientMsgId,
+      // This tab sends a Twitch copy itself when the route hands it one (twitchCopy.ts).
+      twitch_from_browser: true,
       ...(replyTo ? {
         // A persisted card (migrate-v61) has a numeric site.chat_messages id, so
         // replies thread to it. An unpersisted (ephemeral) card has a string id
@@ -135,6 +142,7 @@ export function useSendChatMessage(
       ...(skip.length > 0 && !encrypted ? { skip_platforms: skip } : {}),
       ...(spend ? { spend } : {}),
       ...(encrypted ? { encrypted: true } : {}),
+      ...(gifs ? { gifs } : {}),
     }, !spend);
 
     // Held for a moderator (word filter / link gate): 202, so it must be caught before
@@ -180,12 +188,13 @@ export function useSendChatMessage(
       throw new Error("That item isn't available to buy right now — nothing was charged.");
     }
     if (spend && res.status === 502) {
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      const d = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
+      // The route refunded these two: the composer's next try is a new spend (spendRefunded).
       if (d.error === "spend_failed") {
-        throw new Error(`Couldn't post the message — your ${currencyName()} were refunded.`);
+        throw refundedSpend(`Couldn't post the message — your ${currencyName()} were refunded.`);
       }
       if (d.error === "not_spoken") {
-        throw new Error(`Nothing to read aloud — a link or emotes alone don't have words. Your ${currencyName()} were refunded.`);
+        throw refundedSpend(notSpokenCopy(d.reason, `Your ${currencyName()} were refunded.`));
       }
       // unconfirmed ≠ failed: the card may have landed and was NOT refunded.
       if (d.error === "spend_unconfirmed") {
@@ -226,6 +235,10 @@ export function useSendChatMessage(
       if (d.error === "encrypted_native_only") {
         throw new Error(`Redacted messages stay on ${siteName()} — they can't be sent to a platform.`);
       }
+      // A GIF line the room does not take (/api/chat/send, the GIF gate).
+      if (d.error === "gif_off") throw new Error("GIFs are off here");
+      if (d.error === "gif_subscribers") throw new Error("GIFs are for subscribers");
+      if (d.error === "bad_gif") throw new Error("That GIF can't be sent");
     }
     if (res.status === 403) {
       const d = await res.json().catch(() => ({}));
@@ -248,6 +261,7 @@ export function useSendChatMessage(
         }));
         throw new Error(`Slow mode — wait ${d.retryAfterSeconds ?? "a few"}s before sending again.`);
       }
+      if (d.error === "gif_wait") throw new Error(`Next GIF in ${d.retryAfterSeconds ?? 1}s`);
       throw new Error(typeof d.error === "string" ? d.error : "You're sending messages too fast.");
     }
     if (res.status === 503) {
@@ -292,11 +306,27 @@ export function useSendChatMessage(
     // so nothing in `d` can report it. Nudge the heartbeat, which is the
     // channel that can. Coalesced and delayed; see pokeCoinHeartbeat.
     pokeCoinHeartbeat();
-    // The platforms its copy landed on: a refusal there before is over (platformRefusals.ts).
-    recordDelivered(deliveredPlatforms(d));
-    // Accepted, but a platform it was aimed at did not take it (a partial fan-out,
-    // or a reply that only reached the site).
-    if (d && typeof d === "object" && Array.isArray(d.failed) && d.failed.length > 0) recordUndelivered(d, alone);
+    const delivered = deliveredPlatforms(d);
+    const failed = d && typeof d === "object" && Array.isArray(d.failed) ? [...d.failed] : [];
+    const settle = () => {
+      // The platforms its copy landed on: a refusal there before is over (platformRefusals.ts).
+      recordDelivered(delivered);
+      // Accepted, but a platform it was aimed at did not take it (a partial fan-out,
+      // or a reply that only reached the site).
+      if (failed.length > 0) recordUndelivered({ ...d, failed }, alone);
+    };
+    // The line's Twitch copy, handed to this browser to send (twitchCopy.ts). The line is on the
+    // site, so the message box does not wait for it; its answer joins what the route reported, and
+    // the line is told about exactly as if the route had sent it.
+    if (d && typeof d === "object" && d.twitchSend) {
+      // The site records every copy's result (deliveries.ts); this one never passed the server.
+      const report = async (r: TwitchAnswer) => { if (typeof d.id === "number") await reportTwitchCopy(d.id, r); };
+      void sendTwitchCopy(clientMsgId, d.twitchSend, copyDeadline(askedAt, d.replayed === true), report).then((r) => {
+        if (r?.ok) delivered.push("twitch");
+        else if (r) failed.push(failureOf("twitch", r));
+        settle();
+      });
+    } else settle();
     return (d.sentTo as string) ?? null;
   }
 

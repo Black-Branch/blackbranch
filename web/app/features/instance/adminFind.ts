@@ -15,7 +15,7 @@ export type AdminHit = {
   address: string;
   kind: "setting" | "card" | "place";
   label: string;
-  /** Where it is, in the rail's words: "Site · Site". */
+  /** Where it is, in the rail's words: "System · Server settings". */
   where: string;
   /** The rail item it opens on. */
   item: string;
@@ -39,7 +39,7 @@ const ELSEWHERE_KEYS = Object.entries(UNPLACED).filter(([, why]) => /^(edited in
 
 function entries(rail: readonly AdminRailItem[], extra: (item: AdminRailItem) => string): Entry[] {
   const out: Entry[] = [];
-  for (const it of rail) out.push({ address: it.address, kind: "place", label: it.label, text: `${it.label} ${it.group}`, detail: extra(it) });
+  for (const it of rail) out.push({ address: it.id, kind: "place", label: it.label, text: `${it.label} ${it.group}`, detail: extra(it) });
   for (const g of KEY_GROUPS) {
     out.push({ address: g.id, kind: "card", label: g.title, text: g.title, detail: g.blurb ?? "" });
     for (const k of g.keys) {

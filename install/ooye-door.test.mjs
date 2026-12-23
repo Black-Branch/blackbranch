@@ -163,20 +163,32 @@ test("door_call: a link call reaches the bridge's own API with a session naming 
     assert.equal(ooyeCalls[0].session.data.mxid, SVC);
     assert.deepEqual(ooyeCalls[0].session.data.managedGuilds, [GUILD]);
     // Each action is the host's call of the same name.
-    for (const [action, args, p] of [["link-space", [GUILD, "!hub:example.test"], "/api/link-space"], ["privacy", [GUILD], "/api/privacy-level"],
+    for (const [action, args, p] of [["privacy", [GUILD], "/api/privacy-level"],
       ["unlink", [GUILD, CHANNEL], "/api/unlink"], ["unlink-space", [GUILD], "/api/unlink-space"]]) {
       assert.equal((await ask(base, "/v1/call", { method: "POST", body: { action, mxid: SVC, args } })).json.ok, true, action);
       assert.equal(ooyeCalls.at(-1).path, p);
     }
+    // Linking the space also switches off the bridge's own Discord link previews for that server.
+    const n = ooyeCalls.length;
+    const linked = await ask(base, "/v1/call", { method: "POST", body: { action: "link-space", mxid: SVC, args: [GUILD, "!hub:example.test"] } });
+    assert.deepEqual(linked.json, { ok: true, status: 204, data: "", previews: "off" });
+    assert.deepEqual(ooyeCalls.slice(n).map((c) => [c.path, c.body]),
+      [["/api/link-space", { guild_id: GUILD, space_id: "!hub:example.test" }], ["/api/url-preview", { guild_id: GUILD }]]);
   });
 });
 
 test("door_call_refusal: the bridge's refusal comes back as its answer, not as a door failure", async () => {
-  await withDoor(async ({ base, ooye }) => {
+  await withDoor(async ({ base, ooye, ooyeCalls }) => {
     ooye.state.answer = { status: 400, body: JSON.stringify({ message: "OOYE needs power level 100 (admin) in the target Matrix room" }) };
     const r = await ask(base, "/v1/call", { method: "POST", body: { action: "link", mxid: SVC, args: [GUILD, "!room:example.test", CHANNEL] } });
     assert.equal(r.status, 200);
     assert.deepEqual(r.json, { ok: false, status: 400, data: "OOYE needs power level 100 (admin) in the target Matrix room" });
+    // A refused space link makes no second call.
+    const before = ooyeCalls.length;
+    const s = await ask(base, "/v1/call", { method: "POST", body: { action: "link-space", mxid: SVC, args: [GUILD, "!hub:example.test"] } });
+    assert.equal(s.json.ok, false);
+    assert.equal(s.json.previews, undefined);
+    assert.deepEqual(ooyeCalls.slice(before).map((c) => c.path), ["/api/link-space"]);
   });
 });
 

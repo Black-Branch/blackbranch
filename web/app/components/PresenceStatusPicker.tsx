@@ -106,7 +106,7 @@ export default function PresenceStatusPicker({ twoByTwo = false }: { twoByTwo?: 
         onChange={(e) => setText(e.target.value)}
         onBlur={() => { if (text !== saved.text) void save(status, text); }}
         onKeyDown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
-        className="mt-2 mx-3 w-[calc(100%-1.5rem)] rounded-lg border border-control bg-canvas px-3 py-1.5 text-xs text-heading outline-none focus:border-accent" />
+        className="mt-2 mx-3 w-[calc(100%-1.5rem)] rounded-lg border border-edge-strong form-field px-3 py-1.5 text-xs text-heading outline-none focus:border-accent" />
       {error && !twoByTwo && <p role="alert" className="mt-1 mx-3 text-xs text-red-400">{error}</p>}
     </div>
   );

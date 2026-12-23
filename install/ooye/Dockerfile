@@ -14,23 +14,40 @@
 #
 # Both base images are pinned by digest here, not at the release cut: the release's pin check reads
 # compose.yaml and install/Dockerfile only, and `node:22-alpine` moves.
-FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM node:22.24.0-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS build
+# git for the clone; the compiler only for a native module with no prebuilt binary for musl. Before the
+# ARGs, so a build with another source or version keeps this step from the cache.
+RUN apk add --no-cache git python3 make g++
 ARG OOYE_REPO=https://gitdab.com/cadence/out-of-your-element.git
+# The author's GitHub copy, asked only when the first gives no clone within a minute (gitdab.com answered
+# 503 for hours on 2026-12-22). OOYE_COMMIT is what makes it safe: it holds for whichever answered.
+ARG OOYE_REPO_FALLBACK=https://github.com/cloudrac3r/out-of-your-element.git
 # Upstream tags are the version with a v (package.json says 3.8.3; the tag is v3.8.3; a .0 is left off: v3.8).
 ARG OOYE_REF=v3.8.3
 # The tag's commit: a tag moved upstream fails the build instead of changing what is built.
 ARG OOYE_COMMIT=b2b2c84a58d9a2ad3bb670c12ed2c08c797b0ef6
-# git for the clone; the compiler only for a native module with no prebuilt binary for musl.
-RUN apk add --no-cache git python3 make g++
-RUN git clone --depth 1 --branch "$OOYE_REF" "$OOYE_REPO" /opt/ooye \
+RUN from="$OOYE_REPO"; \
+    if ! timeout 60 git clone --depth 1 --branch "$OOYE_REF" "$from" /opt/ooye; then \
+      from="$OOYE_REPO_FALLBACK"; rm -rf /opt/ooye; \
+      if ! timeout 300 git clone --depth 1 --branch "$OOYE_REF" "$from" /opt/ooye; then \
+        echo "OOYE $OOYE_REF: no clone from $OOYE_REPO or $from: nothing to build" >&2; exit 1; \
+      fi; \
+    fi; \
+    echo "OOYE $OOYE_REF: cloned from $from" \
  && actual="$(git -C /opt/ooye rev-parse HEAD)" \
  && if [ "$actual" != "$OOYE_COMMIT" ]; then echo "OOYE $OOYE_REF is commit $actual, not $OOYE_COMMIT: refusing to build" >&2; exit 1; fi \
  && rm -rf /opt/ooye/.git
 WORKDIR /opt/ooye
 # Production dependencies only. test/ stays: src/stdin.js requires test/data at start.
-RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error && npm cache clean --force
+# OOYE_SEMVER: sharp's semver, moved past what OOYE's lockfile names (7.8.5: CVE-2026-137201). Drop it
+# when an OOYE release's own lockfile holds 7.8.6 or later.
+ARG OOYE_SEMVER=7.8.6
+RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error \
+ && npm install --no-save --omit=dev --no-audit --no-fund --loglevel=error "semver@$OOYE_SEMVER" \
+ && test "$(node -p 'require("semver/package.json").version')" = "$OOYE_SEMVER" \
+ && node -e 'require("sharp")' && npm cache clean --force
 
-FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:22.24.0-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75
 # The image runs node and nothing else of Node's tooling: npm, npx, corepack and yarn stay in the build
 # stage (the bridge and the janitor start with node; the host command's `compose exec` calls node, cat
 # or sh). npm's own dependencies are what scanners would report against the image. apk, Alpine's own

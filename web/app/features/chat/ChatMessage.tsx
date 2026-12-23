@@ -6,6 +6,7 @@ import { CHAT_FONT, chatFontVar } from "@/app/lib/chatFont";
 import { avatarSize } from "@/app/lib/avatarSize";
 import { memo, useState, useCallback, useMemo, useRef } from "react";
 import { renderText } from "@/app/lib/renderText";
+import { renderWithGifs } from "@/app/lib/chatGifs";
 import { RedactedText, RedactedQuote, redactedQuoteLabel } from "@/app/components/RedactedText";
 import { emoteCrossOrigin, stepDownEmoteUrl, stickerStillUrl } from "@/app/lib/emoteRes";
 import { BadgeImg } from "./BadgeImg";
@@ -41,7 +42,6 @@ import { TimeAdded } from "@/app/components/TimeAdded";
 import { MessageContextMenu } from "@/app/components/MessageContextMenu";
 import { openReportDialog } from "@/app/components/ReportDialog";
 import { emitChatNotice } from "@/app/lib/chatNotice";
-import { SponsorClockBadge } from "@/app/components/SponsorClockBadge";
 import { MarkedBadge } from "@/app/components/MarkedBadge";
 import { useAdminNicknamesOn, useAdminNickname, nicknameTitle, NickNameIn } from "@/app/lib/adminNicknames";
 import { StickerBoostPopover } from "./StickerBoostPopover";
@@ -85,6 +85,9 @@ export default memo(function ChatMessage({
   replyTargetHighlight = false,
   spotlight = false,
   onSpotlight,
+  showGifs = false,
+  readOnly = false,
+  time,
 }: {
   msg: ChatMsg;
   emotes: EmoteMap;
@@ -140,6 +143,15 @@ export default memo(function ChatMessage({
   /** Owner-only: a click on the row picks (or, on the picked row, clears)
    *  the highlight. Absent for everyone else — the row is then not clickable. */
   onSpotlight?: (msg: ChatMsg) => void;
+  /** Draw the line's GIFs (chatGifs.tsx) in place of their placeholders: the live chat's lists only,
+   *  when the room's GIF mode is not off and the person's Show GIFs is on. Absent: the text. */
+  showGifs?: boolean;
+  /** A line read back, not answered (a past stream's chat): no Report. The other actions are
+   *  the handlers above, which such a host leaves out. */
+  readOnly?: boolean;
+  /** The line's time as the host tells it (a replay's time into the stream), drawn in place of the
+   *  clock time whether or not the viewer shows timestamps. */
+  time?: string;
 }) {
   // `tick` is a pass-through: its only job is to change once a minute (while a
   // "rel" format is in play) so this memoized row re-renders and recomputes
@@ -196,7 +208,7 @@ export default memo(function ChatMessage({
   const badges = useMemo(() => badgesForMsg(badgeState, msg), [badgeState, msg]);
   // Anyone signed in can report a real line that is not their own — a site account or a
   // platform-only chatter alike (the server finds the author from the message).
-  const canReport = !!badgeState.myMatrixId && msg.id != null && /^\d+$/.test(String(msg.id)) && !msg.system && msg.matrixId !== badgeState.myMatrixId;
+  const canReport = !readOnly && !!badgeState.myMatrixId && msg.id != null && /^\d+$/.test(String(msg.id)) && !msg.system && msg.matrixId !== badgeState.myMatrixId;
 
   // Color bar / dot / icon track the DESTINATION when a site message was routed to
   // a single platform (destPlatform), so it reads as "sent to Twitch" while still
@@ -220,11 +232,30 @@ export default memo(function ChatMessage({
   const cycling = cycleList !== null && cycleList.length >= 2;
   const indicatorColor = cycling ? platformColorVar(cycleList[0]!) : platformColor;
   const cycleClass = cycling ? ` chat-pi-cycle-${cycleList.length}` : "";
+  // --pi-c1..N feed the avatar ring's keyframes (globals.css chat-ring-cycle-N).
   const cycleVars = cycling
     ? (Object.fromEntries(
         cycleList.map((p, i) => [`--pi-c${i + 1}`, platformColorVar(p)])
       ) as React.CSSProperties)
     : undefined;
+  // The bar and the dot keep the first colour as their own background and cycle
+  // by OPACITY on stacked layers (a compositor property; animating
+  // background-color repainted every frame). Layer k is painted in colour k+1
+  // (the last one in the site's colour again) and fades in over leg k, so the
+  // stack shows the same A→B blend a colour animation would. globals.css
+  // chat-pi-fade-N-k; the off-switches and the fence reach .chat-pi-layer.
+  const piLayers = cycling
+    ? cycleList.map((_, i) => (
+        <span
+          key={i}
+          className="chat-pi-layer"
+          style={{
+            background: platformColorVar(cycleList[(i + 1) % cycleList.length]!),
+            ["--pi-fade" as string]: `chat-pi-fade-${cycleList.length}-${i + 1}`,
+          }}
+        />
+      ))
+    : null;
   // The two per-row INFINITE animations (indicator cycle, animated username
   // style) pause while the row is off-screen — see animFence.ts. Hoisted here
   // (not inline in the JSX) so the fence and the span share one derivation.
@@ -341,10 +372,12 @@ export default memo(function ChatMessage({
           stillEmotes={stillEmotes}
           mask={maskSwears}
         />
+      ) : showGifs && msg.gifs ? (
+        renderWithGifs(msg.message, msg.gifs, (t) => renderText(t, emotes, msg.emotes, directory, { still: stillEmotes, mask: maskSwears }))
       ) : (
         renderText(msg.message, emotes, msg.emotes, directory, { still: stillEmotes, mask: maskSwears })
       ),
-    [msg, emotes, indicatorColor, stickerScale, stickerRatio, onStickerLoad, stickerImgRef, directory, stillEmotes, maskSwears]
+    [msg, emotes, indicatorColor, stickerScale, stickerRatio, onStickerLoad, stickerImgRef, directory, stillEmotes, maskSwears, showGifs]
   );
 
 
@@ -584,7 +617,7 @@ export default memo(function ChatMessage({
   if (isPoll && msg.poll) {
     return (
       <div ref={rowRef} className="group relative chat-msg-row" onMouseDown={keepFocusCoarse} {...longPress}>
-        <PollCard poll={msg.poll} canModerate={!!onModDelete} signedIn={!!badgeState.myMatrixId} />
+        <PollCard poll={msg.poll} canModerate={!!onModDelete} signedIn={!!badgeState.myMatrixId} readOnly={readOnly} />
         {toolbar}
         {menu}
       </div>
@@ -643,9 +676,10 @@ export default memo(function ChatMessage({
           top: "var(--chat-pi-bar-inset, 4px)",
           bottom: "var(--chat-pi-bar-inset, 4px)",
           background: indicatorColor,
-          ...cycleVars,
         }}
-      />
+      >
+        {piLayers}
+      </div>
 
       {msg.reply_to_username && (() => {
         const line = (
@@ -696,16 +730,18 @@ export default memo(function ChatMessage({
       })()}
 
       <div className="chat-msg-body break-words pr-3" style={{ fontSize: CHAT_FONT, lineHeight: "var(--chat-line-height, 1.4)", fontFamily: "var(--chat-font-family, inherit)", fontWeight: "var(--chat-font-weight, 400)" as React.CSSProperties["fontWeight"], paddingLeft: "var(--chat-wrap-padding, 0px)", textIndent: "calc(-1 * var(--chat-wrap-padding, 0px))" }}>
-        {showTimestamps && msg.ts && (
+        {(time !== undefined || (showTimestamps && msg.ts)) && (
           <span className="mr-1 shrink-0 tabular-nums" style={{ fontSize: chatFontVar("--chat-ts-size"), fontFamily: "var(--chat-ts-font, inherit)", color: "var(--chat-ts-color, #71717a)", display: "inline-block", minWidth: "var(--chat-ts-w, auto)", textIndent: 0 }}>
-            {formatChatTime(new Date(Number(msg.ts)), tsFormat, "live")}
+            {time ?? formatChatTime(new Date(Number(msg.ts)), tsFormat, "live")}
           </span>
         )}
         <span className="chat-msg-header">
         <span
           className={`chat-pi-dot-el${cycleClass}`}
-          style={{ width: "calc(8px * var(--chat-dot-scale, 1))", height: "calc(8px * var(--chat-dot-scale, 1))", borderRadius: "50%", background: indicatorColor, verticalAlign: "middle", marginLeft: "3px", marginRight: "var(--chat-pi-gap, 11px)", flexShrink: 0, display: "inline-block", ...cycleVars }}
-        />
+          style={{ width: "calc(8px * var(--chat-dot-scale, 1))", height: "calc(8px * var(--chat-dot-scale, 1))", borderRadius: "50%", background: indicatorColor, verticalAlign: "middle", marginLeft: "3px", marginRight: "var(--chat-pi-gap, 11px)", flexShrink: 0, display: "inline-block", position: "relative" }}
+        >
+          {piLayers}
+        </span>
         <span
           className="chat-pi-icon-el"
           style={{ verticalAlign: "middle", marginLeft: "3px", marginRight: "var(--chat-pi-gap, 11px)", alignItems: "center", fontSize: CHAT_FONT }}
@@ -810,13 +846,9 @@ export default memo(function ChatMessage({
               {shownName}
             </span>
             {/* Pronouns: a small raised ♂ ♀ ⚲ in the name's upper-right corner,
-                sized and lifted like the Fund-the-Night clock beside it.
+                sized and lifted by the one corner rule (nameCornerMark.ts).
                 Inside the name button, so a tap opens the card. */}
             <PronounMark pronouns={msg.pronouns} />
-            {/* Fund the Night: a small raised clock between the name and its
-                colon (a leaf component — see SponsorClockBadge.tsx for why it
-                doesn't re-render this row). */}
-            <SponsorClockBadge username={msg.username} />
             {onModDelete &&<MarkedBadge matrixId={msg.matrixId} canonicalId={modIds.canonicalId} />}
           </span>
           {/* The colon lives inside the username button so it can never wrap to

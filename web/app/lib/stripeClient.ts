@@ -12,7 +12,7 @@ import { memoizeSuccess } from "./memoizeSuccess";
 // runtime.
 //
 // Import from `@stripe/stripe-js/pure`, NOT the package root. The root entry
-// injects the remote js.stripe.com/dahlia/stripe.js (~244KB gzip) as a
+// injects the remote js.stripe.com/endive/stripe.js (~244KB gzip) as a
 // module-eval side effect — and because StreamView imports the boolean
 // `stripePublishableConfigured` below, that would pull the script onto EVERY
 // page load (home/offline/radio), for signed-out viewers who never open a

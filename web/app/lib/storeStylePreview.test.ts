@@ -145,7 +145,7 @@ test("the preview row zooms rather than transform-scales", () => {
   // report no overflow and a long name would spill out of it — the very bug
   // the row was added to fix, moved one element up the page.
   const src = readTs(STORE);
-  const row = /min-h-14[\s\S]{0,600}?<\/div>/.exec(src);
+  const row = /<Inset fill>[\s\S]{0,600}?<\/Inset>/.exec(src);
   assert.ok(row, "the full-width preview row is gone");
   // The zoom is FITTED by StyledName (`fit`, up to 1.35×) — still zoom, never
   // transform (profileCardParts.tsx sets el.style.zoom).

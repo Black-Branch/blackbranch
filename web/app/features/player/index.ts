@@ -18,4 +18,8 @@
 // it is the page's composition root (player + chat + meta), not part of the
 // player. Moving it here would seal that coupling inside the feature.
 
-export { StreamPlayerArea } from "./StreamPlayerArea";
+export { StreamPlayerArea, type OpenReplay, type PlaylistVideo } from "./StreamPlayerArea";
+// Live subtitles' feed: StreamView calls it once, in the first commit (Captions.tsx).
+export { useCaptionsFeed, CaptionsBarControl } from "./Captions";
+// The subtitles' Window popped out to a browser window (/popout/subtitles).
+export { CaptionsPopout } from "./Captions";

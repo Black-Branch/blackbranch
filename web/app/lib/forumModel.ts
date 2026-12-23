@@ -94,7 +94,10 @@ export type ForumAction =
   | { kind: "delete"; roomId: string; eventId: string; attachmentIds: string[] };
 
 /** One row of Home's Active-threads widget. */
-export type HomeThread = { roomId: string; roomName: string; eventId: string; title: string; replyCount: number; lastTs: number };
+export type HomeThread = { roomId: string; roomName: string; eventId: string; title: string; replyCount: number; lastTs: number;
+  /** The opening post's picture through the media proxy (the post's `thumbnail`: the same address the
+   *  Forums tab shows, which the proxy answers or refuses for each viewer), or none. */
+  picture?: string | null };
 
 /** new: newest post first · top: score, ties by activity · active: newest activity first. */
 export function sortPostViews(posts: readonly ForumPostView[], sort: PostSort): ForumPostView[] {
@@ -136,5 +139,6 @@ export function topThreads(posts: readonly ForumPostView[], limit: number, sort:
     : sortPostViews(posts, sort === "n" ? "new" : "active");
   return sorted.slice(0, limit).map((p) => ({
     roomId: p.roomId, roomName: p.roomName, eventId: p.id, title: p.title, replyCount: p.replyCount, lastTs: p.lastTs,
+    picture: p.removed ? null : p.thumbnail,
   }));
 }

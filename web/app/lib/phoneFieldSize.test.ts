@@ -111,7 +111,6 @@ test("each control carries its tap area, with the side facing each neighbour nam
   assert.match(src("app/components/UserMenu.tsx"), /className="composer-hit relative shrink-0 mr-1"\s*data-hit-r="gap-mr1"/, "the avatar: the bar's edge on its left, Send to beyond its mr-1 on its right");
   assert.match(src("app/components/SendToButton.tsx"), /className=\{`composer-hit relative \$\{ctlClass\(!!forcedDest\)\} mx-0 chat-sendto-btn`\}\s*data-hit-l="gap-mr1" data-hit-r="gap"/);
   assert.match(src("app/components/ComposerToolsPopover.tsx"), /className=\{`composer-hit relative composer-collapsible chat-tools-btn \$\{ctlClass\(showTools \|\| spendMode !== null\)\}`\}\s*data-hit-l="gap" data-hit-r="gap"/);
-  assert.match(src("app/features/chat/ChatInput.tsx"), /className="composer-hit relative tap-press chat-send-btn [^"]*"\s*data-hit-l="gap"/, "Send: a neighbour on its left, the bar's edge on its right");
 });
 
 test("the reply banner's ✕ borrows a 44 × 44 hit area on a touch screen", () => {

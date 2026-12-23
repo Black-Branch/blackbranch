@@ -12,9 +12,20 @@ process.env.TWITCH_OAUTH_CLIENT_ID = "id";
 process.env.TWITCH_OAUTH_CLIENT_SECRET = "secret";
 process.env.KICK_CLIENT_ID = "id";
 process.env.KICK_CLIENT_SECRET = "secret";
+process.env.YOUTUBE_OAUTH_CLIENT_ID = "id";
+process.env.YOUTUBE_OAUTH_CLIENT_SECRET = "secret";
 process.env.STREAMER_MATRIX_ID = "@streamer:site.test";
 const { scopesFor, missingScopes, isStreamerAccount } = await import("./platformOAuth.ts");
-const { OWNER_WRITE_SCOPES } = await import("./streamInfo.ts");
+const { OWNER_WRITE_SCOPES, YT_CAPTIONS_SCOPE } = await import("./streamInfo.ts");
+
+test("YouTube: the streamer's link also asks for the subtitles' scope; a viewer's asks only what it did", () => {
+  assert.deepEqual(scopesFor("youtube", false), [OWNER_WRITE_SCOPES.youtube]);
+  assert.deepEqual(scopesFor("youtube", true), [OWNER_WRITE_SCOPES.youtube]);
+  assert.deepEqual(scopesFor("youtube", false, true), [OWNER_WRITE_SCOPES.youtube, YT_CAPTIONS_SCOPE]);
+  // The streamer's link made before: Linked accounts offers the update; a viewer's is complete.
+  assert.deepEqual(missingScopes("youtube", OWNER_WRITE_SCOPES.youtube, false, true), [YT_CAPTIONS_SCOPE]);
+  assert.deepEqual(missingScopes("youtube", OWNER_WRITE_SCOPES.youtube, false, false), []);
+});
 
 test("only the streamer's account is asked for the stream-info scopes", () => {
   for (const p of ["twitch", "kick"] as const) {
@@ -30,7 +41,8 @@ test("only the streamer's account is asked for the stream-info scopes", () => {
 test("the streamer's old link lacks the new scope: Linked accounts offers the update", () => {
   const granted = scopesFor("twitch", true).join(" ");
   assert.deepEqual(missingScopes("twitch", granted, true), []);
-  assert.deepEqual(missingScopes("twitch", granted, true, true), [OWNER_WRITE_SCOPES.twitch]);
+  assert.deepEqual(missingScopes("twitch", granted, true, true), [OWNER_WRITE_SCOPES.twitch, "channel:read:subscriptions"]);
+  assert.ok(!scopesFor("twitch", true).includes("channel:read:subscriptions"), "who is subscribed is the streamer's to allow");
 });
 
 test("both callers pass whether the account is the streamer's", () => {

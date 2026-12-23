@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmbeddedCheckoutProvider, EmbeddedCheckout } from "@stripe/react-stripe-js";
 import { useStripe, useBillingAvailability } from "@/app/lib/useStripe";
 import StripeUnavailable from "@/app/components/StripeUnavailable";
-import { Sections } from "@/app/components/chrome";
+import { Card, Notice, Sections } from "@/app/components/chrome";
 import PointsIcon from "@/app/components/PointsIcon";
 import {
   formatCoinsShort, earnedParenthetical,
@@ -14,9 +14,10 @@ import { useCoinBalance, useEarnedBalance, refreshCoinBalance } from "@/app/lib/
 import StoreSpend from "./StoreSpend";
 import { LoadingState } from "@/app/components/Spinner";
 import { usePaymentResult } from "@/app/lib/usePaymentResult";
-import { TipForm, checkoutRequestFor, type TipDraft } from "@/app/features/support";
+import { TipForm, checkoutRequestFor, type TipDraft, heldSentence, type PaypalHeld } from "@/app/features/support";
 import { currencyName } from "@/app/lib/currency";
 import { useStorePrices } from "@/app/lib/useStorePrices";
+import { getJson } from "@/app/lib/http";
 
 // The coin store: top-up (card via embedded Stripe checkout, or PayPal/Venmo
 // via the shared TipForm's split button) + the user's own ledger. Money is
@@ -83,7 +84,7 @@ export default function StoreContent({
   // ProfileEditor's two style links, TradeTicket) works without knowing
   // the Store's tabs — the event contract is the compatibility surface,
   // not the internal shape.
-  const topupRef = useRef<HTMLElement | null>(null);
+  const topupRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (initialTab !== "topup") return;
     topupRef.current?.scrollIntoView({ block: "nearest" });
@@ -99,15 +100,16 @@ export default function StoreContent({
   // /donate and the Support panel keep it) and across a "← Back" from
   // checkout, so TipForm remounts with exactly what was there before.
   const [draft, setDraft] = useState<TipDraft | null>(null);
+  // PayPal accepted the purchase but holds the money (task 124): the done view says so instead of thanks.
+  const [held, setHeld] = useState<PaypalHeld | null>(null);
 
   // History rows, fetched lazily when the tab first opens.
   const [rows, setRows] = useState<LedgerRowWire[] | null>(null);
   const [histErr, setHistErr] = useState(false);
   useEffect(() => {
     if (tab !== "history" || rows !== null) return;
-    fetch("/api/points/history")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: { rows: LedgerRowWire[] }) => setRows(d.rows))
+    getJson<{ rows: LedgerRowWire[] }>("/api/points/history")
+      .then((d) => setRows(d.rows))
       .catch(() => setHistErr(true));
   }, [tab, rows]);
 
@@ -164,6 +166,7 @@ export default function StoreContent({
     () => ({
       clientSecret: clientSecret ?? undefined,
       onComplete: () => {
+        setHeld(null);
         setView("done");
         startBalancePoll();
       },
@@ -181,10 +184,10 @@ export default function StoreContent({
           ← Back
         </button>
         {declined && (
-          <div className="flex flex-col gap-1 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <Notice tone="warn">
             <p className="text-sm text-body">{declined.title}</p>
-            <p className="text-xs text-secondary">{declined.body}</p>
-          </div>
+            <p className="mt-1 text-xs text-secondary">{declined.body}</p>
+          </Notice>
         )}
         {stripeStatus === "failed" || stripeStatus === "retrying" ? (
           <StripeUnavailable onRetry={retryStripe} retrying={stripeStatus === "retrying"} />
@@ -206,9 +209,11 @@ export default function StoreContent({
       <div className="flex flex-col items-center gap-3 py-6 text-center">
         <PointsIcon size={30} />
         <p className="text-sm text-body">
-          {draft?.announce
-            ? `Thank you for the tip! Your ${currencyName()} will appear in your wallet in a few seconds.`
-            : `Thank you! Your ${currencyName()} will appear in your wallet in a few seconds.`}
+          {held
+            ? heldSentence(held)
+            : draft?.announce
+              ? `Thank you for the tip! Your ${currencyName()} will appear in your wallet in a few seconds.`
+              : `Thank you! Your ${currencyName()} will appear in your wallet in a few seconds.`}
         </p>
         <button
           // No onClose (standalone Store, not a modal): a completed tip is
@@ -238,7 +243,8 @@ export default function StoreContent({
     <div className="flex flex-col gap-3">
       {/* Wallet header. The parenthetical is how much of the total was EARNED
           rather than bought — always shown, see earnedParenthetical. */}
-      <div className="flex items-baseline justify-between rounded-xl border border-raised bg-panel/60 px-4 py-3">
+      <Card size="compact">
+      <div className="flex items-baseline justify-between">
         <span className="text-sm text-secondary">Your wallet</span>
         <span className="inline-flex items-baseline gap-1.5 text-base font-semibold" style={{ color: GOLD }}>
           <PointsIcon size="1em" className="self-center" />
@@ -250,6 +256,7 @@ export default function StoreContent({
           )}
         </span>
       </div>
+      </Card>
 
       {/* Tabs. Top up and Spend are one page: buying and spending are one
           errand, and making them exclusive would mean checking your balance in
@@ -260,7 +267,8 @@ export default function StoreContent({
       {/* No top-up box when buying is switched off (`currency.purchasable`) or no
           provider can take the money — the Store is then spending and history only. */}
       {tab === "store" && canBuy && (
-        <section ref={topupRef} className="rounded-xl border border-raised bg-panel/60 p-4">
+        <div ref={topupRef}>
+        <Card>
           <TipForm
             busy={busy}
             // StoreContent only mounts inside AccountCard, which only mounts
@@ -273,9 +281,10 @@ export default function StoreContent({
             onSubmit={startCheckout}
             paypalClientId={paypalClientId}
             cardAvailable={stripeOn}
-            onPaypalCaptured={(d) => { setDraft(d); setView("done"); startBalancePoll(); }}
+            onPaypalCaptured={(d, h) => { setDraft(d); setHeld(h); setView("done"); startBalancePoll(); }}
           />
-        </section>
+        </Card>
+        </div>
       )}
 
       {/* Buying is above spending on the same page, in that order: what you can
@@ -283,7 +292,8 @@ export default function StoreContent({
       {tab === "store" && <StoreSpend />}
 
       {tab === "history" && (
-        <section className="rounded-xl border border-raised bg-panel/60 p-2 max-h-72 overflow-y-auto">
+        <Card size="flush">
+        <div className="p-2 max-h-72 overflow-y-auto">
           {histErr ? (
             <p className="p-2 text-xs text-red-400">Couldn’t load history.</p>
           ) : rows === null ? (
@@ -311,7 +321,8 @@ export default function StoreContent({
               </tbody>
             </table>
           )}
-        </section>
+        </div>
+        </Card>
       )}
     </div>
   );

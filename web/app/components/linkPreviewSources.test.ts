@@ -35,7 +35,7 @@ function cardsFor(content: Record<string, unknown>, sender: string, fromDiscord:
     evType: "m.room.message", content, dc: content, senderId: sender, senderLabel: "someone", shownLabel: "someone",
     fromDiscord, stripReply: false, htmlTree, emotes: {},
   });
-  return rowPreviewCards(previewUrls, { fromDiscord, msgtype: content.msgtype, htmlTree });
+  return rowPreviewCards(previewUrls, { fromDiscord, htmlTree });
 }
 
 const text = (body: string) => ({ msgtype: "m.text", body });
@@ -76,12 +76,78 @@ test("the cap holds: three cards per message", () => {
   assert.deepEqual(cardsFor(text(many), NATIVE, false), ["https://a.example/1", "https://a.example/2", "https://a.example/3"]);
 });
 
-test("only the bridge can say 'this is an unfurl': a site account's notice of the same shape keeps its cards", () => {
-  assert.deepEqual(cardsFor(unfurls[0]!, NATIVE, false), ["https://example.com/page"]);
-  // A Discord person's quote in a normal message is their words, not an unfurl.
+// A Discord person's reply to a post the bridge never copied (the FixTweet bot is kept out of the
+// bridge): OOYE 3.8.3 (message-to-event.js, the repliedToUnknownEvent branch) puts the answered
+// post in a <blockquote> ahead of the person's own words, with NO reply relation, and the same
+// lines as "> " in the body. The owner saw the answered post's cards repeated under the reply.
+const fixTweetQuote =
+  `<blockquote>In reply to 2 minutes ago from Tweetbot:<br>`
+  + `<a href="https://fxtwitter.com/someone/status/1111">Tweet ▸ @someone</a> `
+  + `<a href="https://x.com/someone/status/1111">https://x.com/someone/status/1111</a> `
+  + `https://fixupx.com/someone/status/1111 <a href="https://example.com/story">story</a></blockquote>`;
+const fixTweetQuoteBody =
+  "> In reply to 2 minutes ago:\n> Tweetbot: [Tweet ▸ @someone](https://fxtwitter.com/someone/status/1111) "
+  + "https://x.com/someone/status/1111 https://fixupx.com/someone/status/1111 [story](https://example.com/story)\n\n";
+const replyToUnbridged = (ownBody: string, ownHtml: string) => html("m.text", fixTweetQuoteBody + ownBody, fixTweetQuote + ownHtml);
+
+test("a reply to an unbridged post: no card from the quote, one card per link the person wrote", () => {
+  assert.ok(sanitizeMatrixHtml(fixTweetQuote).nodes.some((n) => n.t === "el" && n.tag === "blockquote"), "vacuity: parsed as markup");
+  assert.deepEqual(cardsFor(replyToUnbridged("so true", "so true"), GHOST, true), []);
   assert.deepEqual(
-    cardsFor(html("m.text", "> https://example.com/page", `<blockquote><a href="https://example.com/page">https://example.com/page</a></blockquote>`), GHOST, true),
+    cardsFor(replyToUnbridged(
+      "this one https://x.com/other/status/2222 https://fxtwitter.com/other/status/2222",
+      `this one <a href="https://x.com/other/status/2222">https://x.com/other/status/2222</a> https://fxtwitter.com/other/status/2222`,
+    ), GHOST, true),
+    ["https://x.com/other/status/2222"], "the person's own tweet, written as two addresses: one card");
+  // The same shape without formatted_body: the body's leading "> " lines are the quote.
+  assert.deepEqual(cardsFor(text(fixTweetQuoteBody + "so true"), GHOST, true), []);
+  assert.deepEqual(cardsFor(text(fixTweetQuoteBody + "see https://example.com/mine"), GHOST, true), ["https://example.com/mine"]);
+});
+
+test("a quote the message opens with is not the author's link, whoever sends it", () => {
+  assert.deepEqual(
+    cardsFor(html("m.text", "> https://example.com/page", `<blockquote><a href="https://example.com/page">https://example.com/page</a></blockquote>`), NATIVE, false),
+    []);
+  assert.deepEqual(
+    cardsFor(html("m.text", "> https://example.com/page\n\nmine https://example.com/own", `<blockquote>https://example.com/page</blockquote>mine https://example.com/own`), NATIVE, false),
+    ["https://example.com/own"]);
+});
+
+// OOYE 3.8.3 writes a Discord forward as its notice, then the forwarded message in a <blockquote>
+// ("» " lines in the body): the forwarded link is what the person shares, so it keeps its card.
+test("a quote later in the message keeps its cards: a bridged forward, a person quoting a link", () => {
+  const forward = html("m.text", "[↷ Forwarded message]\n» https://example.com/shared",
+    `↷ <em>Forwarded message</em><br><blockquote><a href="https://example.com/shared">https://example.com/shared</a></blockquote>`);
+  assert.deepEqual(cardsFor(forward, GHOST, true), ["https://example.com/shared"]);
+  assert.deepEqual(
+    cardsFor(html("m.text", "look:\n> https://example.com/page", `look:<blockquote>https://example.com/page</blockquote>`), NATIVE, false),
     ["https://example.com/page"]);
+});
+
+test("a bare link in a message a mention pill forced into html still gets its card", async () => {
+  const { buildMatrixMessage } = await import("../lib/buildMatrixMessage.ts");
+  const c = buildMatrixMessage("@Casey look https://example.com/page", {}, undefined, [{ label: "Casey", userId: GHOST }]);
+  assert.equal(c.format, "org.matrix.custom.html", "vacuity: the pill made it html");
+  assert.deepEqual(cardsFor(c, NATIVE, false), ["https://example.com/page"], "the pill itself is no card");
+});
+
+test("one tweet is one card whatever its address; two tweets are two", () => {
+  assert.deepEqual(
+    cardsFor(text("https://x.com/someone/status/1111 https://fxtwitter.com/someone/status/1111 https://vxtwitter.com/i/status/1111"), NATIVE, false),
+    ["https://x.com/someone/status/1111"]);
+  assert.deepEqual(
+    cardsFor(text("https://twitter.com/someone/status/1111 https://x.com/other/status/2222"), NATIVE, false),
+    ["https://twitter.com/someone/status/1111", "https://x.com/other/status/2222"]);
+  // Three addresses of one tweet do not use up the three-card limit: the link after them is a card.
+  assert.deepEqual(
+    cardsFor(text("https://x.com/someone/status/1111 https://twitter.com/someone/status/1111 https://fixupx.com/someone/status/1111 https://example.com/page"), NATIVE, false),
+    ["https://x.com/someone/status/1111", "https://example.com/page"]);
+});
+
+test("at most three cards", () => {
+  assert.deepEqual(
+    cardsFor(text("https://a.example/1 https://a.example/2 https://a.example/3 https://a.example/4"), NATIVE, false),
+    ["https://a.example/1", "https://a.example/2", "https://a.example/3"]);
 });
 
 test("mautrix's class-marked embed inside a message still switches the cards off", () => {
@@ -93,7 +159,7 @@ test("mautrix's class-marked embed inside a message still switches the cards off
 test("both message rows draw cards only through rowPreviewCards", () => {
   for (const file of ["app/components/MatrixMessageRow.tsx", "app/components/forum/ForumMessage.tsx"]) {
     const src = stripComments(readFileSync(file, "utf8"));
-    assert.match(src, /const cards = rowPreviewCards\(previewUrls, \{ fromDiscord, msgtype: [a-z]+\.msgtype, htmlTree \}\);/, file);
+    assert.match(src, /const cards = rowPreviewCards\(previewUrls, \{ fromDiscord, htmlTree \}\);/, file);
     assert.doesNotMatch(src, /previewCandidates\(/, `${file}: no second rule`);
     assert.equal((src.match(/<LinkPreview /g) ?? []).length, 1, file);
   }

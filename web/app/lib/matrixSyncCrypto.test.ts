@@ -1,6 +1,6 @@
-// The sync door (matrixSyncCrypto.ts): behaviour on a fake crypto backend, then the SDK and engine
-// facts it rests on, pinned against node_modules — an upgrade that changes any of them fails here
-// before it ships.
+// matrixSyncCrypto.ts: a refused one-time-key batch, the idle-sync door and the device-list refresh — behaviour, then
+// the SDK and engine facts they rest on, pinned against node_modules — an upgrade that changes any
+// of them fails here before it ships.
 //
 // Run: systemd-run --user --scope -p MemoryMax=8G node --test app/lib/matrixSyncCrypto.test.ts
 
@@ -9,200 +9,102 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "./testSource.ts";
-import { installSyncCryptoDoor, markTrackedDevicesStale, refusedKeyUploadFetch, REFRESH_MS, type SyncChanges } from "./matrixSyncCrypto.ts";
+import * as Engine from "@matrix-org/matrix-sdk-crypto-wasm";
+import {
+  holdIdleSyncs, markTrackedDevicesStale, refusedKeyUploadFetch, ENGINE_KEEPS_OTKS, IDLE_PASS_MS, type SyncChanges,
+} from "./matrixSyncCrypto.ts";
 
-const counts = (n: number) => new Map([["signed_curve25519", n]]);
+// ── A sync that carries nothing for the engine (holdIdleSyncs) ─────────────────────────────
 
-/** A fake RustCrypto whose `receiveSyncChanges` records what reached the engine. */
-function backend() {
+/** A crypto backend whose processSyncChanges counts its calls, behind the door, on a clock of our own. */
+function backend(answer: unknown[] = ["from the engine"]) {
+  const clock = { t: 1_000_000 };
   const seen: SyncChanges[] = [];
-  const crypto = {
-    tag: "backend",
-    async receiveSyncChanges(this: { tag: string }, c: SyncChanges) { assert.equal(this.tag, "backend"); seen.push(c); return ["processed"]; },
-  };
-  let t = 0;
-  const clock = { now: () => t, advance: (ms: number) => { t += ms; } };
-  assert.equal(installSyncCryptoDoor(crypto, clock.now), true);
-  return { crypto, seen, clock };
+  const b = { processSyncChanges: async (c: SyncChanges) => { seen.push(c); return answer; } };
+  assert.equal(holdIdleSyncs(b, () => clock.t), true);
+  return { b, seen, clock };
 }
+const idle = (n = 50, extra: Partial<SyncChanges> = {}): SyncChanges =>
+  ({ toDeviceEvents: [], deviceLists: { changed: [], left: [] }, oneTimeKeysCounts: { signed_curve25519: n }, unusedFallbackKeys: ["signed_curve25519"], ...extra });
 
-test("a to-device-only call reaches the engine WITH the last counts the server reported (no 'zero keys' → no new batch)", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(500) });
-  const out = await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
-  assert.deepEqual(out, ["processed"], "the to-device result must come back to the SDK");
-  assert.equal(seen.length, 2);
-  assert.deepEqual([...seen[1]!.oneTimeKeysCounts!], [["signed_curve25519", 500]]);
-  assert.deepEqual(seen[1]!.events, [{ type: "m.room_key" }]);
-});
-
-test("before any count is known, a stood-in count asks for nothing; the real count later in the sync still decides", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
-  assert.ok((seen[0]!.oneTimeKeysCounts!.get("signed_curve25519") ?? 0) >= 50, "a stood-in count below the engine's target of 50 would generate keys");
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(3) });
-  assert.equal(seen.length, 2, "the real count must reach the engine even though a call came before it");
-  assert.equal(seen[1]!.oneTimeKeysCounts!.get("signed_curve25519"), 3);
-});
-
-test("a device-list-only call also carries the last counts", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(120) });
-  await crypto.receiveSyncChanges({ devices: { changed: ["@casey:site.test"] } });
-  assert.equal(seen[1]!.oneTimeKeysCounts!.get("signed_curve25519"), 120);
-  assert.deepEqual(seen[1]!.devices, { changed: ["@casey:site.test"] });
-});
-
-test("identical key counts on the next sync do not reach the engine (no store commit per idle sync)", async () => {
-  const { crypto, seen } = backend();
-  const fb = new Set(["signed_curve25519"]);
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(500), unusedFallbackKeys: fb });
-  for (let i = 0; i < 20; i++) await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(500), unusedFallbackKeys: new Set(fb) });
+test("an idle sync reaches the engine once; the next idle ones are answered 'nothing received' without it", async () => {
+  const { b, seen } = backend();
+  assert.deepEqual(await b.processSyncChanges(idle()), ["from the engine"], "the first call of the client's life passes, its answer handed back");
+  for (let i = 0; i < 20; i++) assert.deepEqual(await b.processSyncChanges(idle()), []);
   assert.equal(seen.length, 1);
 });
 
-test("a changed count, a changed fallback list, or the refresh interval each go through", async () => {
-  const { crypto, seen, clock } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(500), unusedFallbackKeys: new Set(["signed_curve25519"]) });
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(499), unusedFallbackKeys: new Set(["signed_curve25519"]) });
-  assert.equal(seen.length, 2, "a claimed key changes the count");
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(499), unusedFallbackKeys: new Set() });
-  assert.equal(seen.length, 3, "a used fallback key must reach the engine (it makes a new one)");
-  clock.advance(REFRESH_MS - 1);
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(499), unusedFallbackKeys: new Set() });
-  assert.equal(seen.length, 3);
-  clock.advance(1);
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(499), unusedFallbackKeys: new Set() });
-  assert.equal(seen.length, 4, "time-based upkeep (fallback-key expiry) needs a call at least every REFRESH_MS");
+test("a sync with something for the engine always passes: to-device, device lists, a new or low or missing key count, fallback keys", async () => {
+  const cases: Array<[string, SyncChanges]> = [
+    ["a to-device message", idle(50, { toDeviceEvents: [{ type: "m.room_key_request" }] })],
+    ["a person's devices changed", idle(50, { deviceLists: { changed: ["@casey:site.test"] } })],
+    ["a person left", idle(50, { deviceLists: { left: ["@casey:site.test"] } })],
+    ["keys claimed", idle(49)],
+    ["more keys than before", idle(60)],
+    ["no count (sync v2: none on the server)", idle(50, { oneTimeKeysCounts: {} })],
+    ["the fallback key used", idle(50, { unusedFallbackKeys: [] })],
+    ["no fallback key types", idle(50, { unusedFallbackKeys: undefined })],
+  ];
+  for (const [what, changes] of cases) {
+    const { b, seen } = backend();
+    await b.processSyncChanges(idle());
+    await b.processSyncChanges(changes);
+    assert.equal(seen.length, 2, what);
+    assert.ok(seen[1] === changes, `${what}: handed over as it came`);
+  }
 });
 
-test("a to-device or device-list call is never skipped, even with unchanged counts", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(500) });
-  await crypto.receiveSyncChanges({ events: [{ type: "m.key.verification.request" }], oneTimeKeysCounts: counts(500) });
-  await crypto.receiveSyncChanges({ devices: {}, oneTimeKeysCounts: counts(500) });
-  assert.equal(seen.length, 3);
+test("a count below what the engine keeps passes every time, even unchanged: its top-up may have been claimed again", async () => {
+  const { b, seen } = backend();
+  for (let i = 0; i < 3; i++) await b.processSyncChanges(idle(ENGINE_KEEPS_OTKS - 10));
+  await b.processSyncChanges(idle(0));
+  await b.processSyncChanges(idle(0));
+  assert.equal(seen.length, 5);
 });
 
-test("an empty to-device list with counts is a key-count call (the SDK's own '[]' case)", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(7) });
-  await crypto.receiveSyncChanges({ events: [], oneTimeKeysCounts: counts(7) });
+test("an idle client hands the engine a sync once the interval has passed, and a refused call is not counted as taken", async () => {
+  const { b, seen, clock } = backend();
+  await b.processSyncChanges(idle());
+  clock.t += IDLE_PASS_MS - 1;
+  await b.processSyncChanges(idle());
   assert.equal(seen.length, 1);
+  clock.t += 1;
+  await b.processSyncChanges(idle());
+  assert.equal(seen.length, 2, "the engine's clock work (fallback rotation, verification expiry) runs");
+  await b.processSyncChanges(idle());
+  assert.equal(seen.length, 2, "the interval starts again at the passed call");
+
+  let fail = true;
+  const seen2: SyncChanges[] = [];
+  const t = { processSyncChanges: async (c: SyncChanges) => { seen2.push(c); if (fail) throw new Error("store busy"); return []; } };
+  holdIdleSyncs(t);
+  await assert.rejects(t.processSyncChanges(idle()));
+  fail = false;
+  await t.processSyncChanges(idle());
+  assert.equal(seen2.length, 2, "after a throw the same sync goes to the engine again");
+  assert.equal(holdIdleSyncs({}), false);
+  assert.equal(holdIdleSyncs(null), false);
 });
 
-test("a backend without the method is left alone", () => {
-  assert.equal(installSyncCryptoDoor({}), false);
-  assert.equal(installSyncCryptoDoor(null), false);
-  assert.equal(installSyncCryptoDoor(undefined), false);
-});
-
-test("a to-device call after the server reported fewer keys than the target still asks for none (the engine's own upload answer is newer)", async () => {
-  const { crypto, seen } = backend();
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(0) });
-  // …the engine uploads 50 and its upload's answer says 50; the door never sees that answer.
-  await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
-  assert.ok(seen[1]!.oneTimeKeysCounts!.get("signed_curve25519")! >= 50, "replaying the stale 0 makes the engine upload a second batch");
-  await crypto.receiveSyncChanges({ devices: { changed: ["@casey:site.test"] } });
-  assert.ok(seen[2]!.oneTimeKeysCounts!.get("signed_curve25519")! >= 50, "a device-list call likewise");
-  // The real count later in the sync still reaches the engine and still decides.
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: counts(3) });
-  assert.equal(seen.length, 4);
-  assert.equal(seen[3]!.oneTimeKeysCounts!.get("signed_curve25519"), 3);
-});
-
-test("a stand-in keeps a higher reported count, and other algorithms' counts, as they were", async () => {
-  const { crypto, seen } = backend();
-  const both = () => new Map([["signed_curve25519", 400], ["curve25519", 2]]);
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: both() });
-  await crypto.receiveSyncChanges({ events: [{ type: "m.room_key" }] });
-  assert.deepEqual([...seen[1]!.oneTimeKeysCounts!].sort(), [["curve25519", 2], ["signed_curve25519", 400]]);
-  // An unchanged real count after it is skipped as before (the engine was just given 400).
-  await crypto.receiveSyncChanges({ oneTimeKeysCounts: both() });
-  assert.equal(seen.length, 2);
-});
-
-// ── The same, on the REAL engine (node_modules' crypto-wasm OlmMachine, in memory) ───────────
-
-/** A real engine, called as RustCrypto.receiveSyncChanges calls it (behind the door unless
- *  `door: false`), and a server that answers each key upload with the count it then holds. */
-async function engine(opts: { door?: boolean } = {}) {
-  const W = await import("@matrix-org/matrix-sdk-crypto-wasm");
-  await W.initAsync();
-  const m = await W.OlmMachine.initialize(new W.UserId("@rx:site.test"), new W.DeviceId(`RX${Math.random().toString(36).slice(2, 8)}`));
-  const rc = {
-    async receiveSyncChanges(c: SyncChanges) {
-      const devices = (c.devices as InstanceType<typeof W.DeviceLists> | undefined) ?? new W.DeviceLists();
-      return m.receiveSyncChanges(c.events ? JSON.stringify(c.events) : "[]", devices, c.oneTimeKeysCounts ?? new Map(), c.unusedFallbackKeys);
-    },
-  };
-  if (opts.door !== false) assert.equal(installSyncCryptoDoor(rc), true);
-  const server = { held: 0 };
-  /** Send the engine's key uploads; the sizes of the one-time-key batches it sent. */
-  const flush = async () => {
-    const out: number[] = [];
-    for (const r of await m.outgoingRequests()) {
-      if (!(r instanceof W.KeysUploadRequest)) continue;
-      const n = Object.keys((JSON.parse(r.body) as { one_time_keys?: object }).one_time_keys ?? {}).length;
-      if (n) out.push(n);
-      server.held += n;
-      await m.markRequestAsSent(r.id, r.type, JSON.stringify({ one_time_key_counts: { signed_curve25519: server.held } }));
-    }
-    return out;
-  };
-  const toDevice = () => rc.receiveSyncChanges({ events: [{ type: "m.dummy", sender: "@tx:site.test", content: {} }] });
-  /** One /sync as the SDK processes it: to-device first, then the key count the server put in the
-   *  response (what it held when it answered: a first sync's answer predates the first upload),
-   *  then the uploads the engine queued, sent after. The batch sizes uploaded. */
-  const sync = async (withToDevice: boolean) => {
-    const reported = server.held;
-    if (withToDevice) await toDevice();
-    await rc.receiveSyncChanges({ oneTimeKeysCounts: new Map([["signed_curve25519", reported]]), unusedFallbackKeys: new Set(["signed_curve25519"]) });
-    return flush();
-  };
-  return { rc, server, flush, sync, toDevice, close: () => m.close() };
-}
-
-test("real engine: a new device's first batch, then a sync with a to-device message, uploads nothing more", async () => {
-  const e = await engine();
+test("engine: it keeps ENGINE_KEEPS_OTKS keys on the server, makes more below that and none at it", async () => {
+  await Engine.initAsync();
+  const m = await Engine.OlmMachine.initialize(new Engine.UserId("@casey:site.test"), new Engine.DeviceId("DOORTEST"));
+  const otkUploads = async () => (await m.outgoingRequests())
+    .filter((r): r is Engine.KeysUploadRequest => r instanceof Engine.KeysUploadRequest)
+    .map((r) => Object.keys((JSON.parse(r.body) as { one_time_keys?: object }).one_time_keys ?? {}).length)
+    .filter((n) => n > 0);
+  const sync = (n: number) => m.receiveSyncChanges("[]", new Engine.DeviceLists(), new Map([["signed_curve25519", n]]), new Set(["signed_curve25519"]));
   try {
-    assert.deepEqual(await e.sync(false), [50], "vacuity: the first sync (the server holds none) makes the first batch");
-    assert.deepEqual(await e.sync(true), [], "a to-device message must not make the engine believe the server holds no keys");
-    assert.equal(e.server.held, 50);
-  } finally { e.close(); }
-});
-
-test("real engine, retry: twenty to-device syncs in a row upload nothing; a real claim is still topped up", async () => {
-  const e = await engine();
-  try {
-    await e.sync(false);
-    for (let i = 0; i < 20; i++) assert.deepEqual(await e.sync(true), [], `to-device sync ${i + 1}`);
-    e.server.held -= 3; // another device claimed three of its keys
-    assert.deepEqual(await e.sync(true), [3], "the real count still decides: the three claimed keys are replaced");
-    assert.equal(e.server.held, 50);
-  } finally { e.close(); }
-});
-
-test("real engine, restart: a new door (a page load) on a device that already published, first hearing a to-device message, uploads nothing", async () => {
-  const e = await engine({ door: false });
-  try {
-    await e.sync(false);
-    assert.equal(e.server.held, 50);
-    // The page loads again: the engine keeps what it knew, the door starts with nothing known.
-    assert.equal(installSyncCryptoDoor(e.rc), true);
-    await e.toDevice();
-    assert.deepEqual(await e.flush(), []);
-    assert.deepEqual(await e.sync(true), []);
-    assert.equal(e.server.held, 50);
-  } finally { e.close(); }
-});
-
-test("real engine, vacuity: WITHOUT the door the same to-device sync uploads a second batch", async () => {
-  const e = await engine({ door: false });
-  try {
-    await e.sync(false);
-    assert.deepEqual(await e.sync(true), [50]);
-  } finally { e.close(); }
+    const first = (await m.outgoingRequests()).find((r) => r instanceof Engine.KeysUploadRequest)!;
+    assert.equal(Object.keys((JSON.parse(first.body) as { one_time_keys: object }).one_time_keys).length, ENGINE_KEEPS_OTKS, "a new device's first batch");
+    await m.markRequestAsSent(first.id, first.type, JSON.stringify({ one_time_key_counts: { signed_curve25519: ENGINE_KEEPS_OTKS } }));
+    await sync(ENGINE_KEEPS_OTKS);
+    assert.deepEqual(await otkUploads(), [], "at the count it keeps, the engine makes nothing");
+    await sync(ENGINE_KEEPS_OTKS - 1);
+    assert.deepEqual(await otkUploads(), [1], "one claimed, one made");
+  } finally {
+    m.close();
+  }
 });
 
 // ── A one-time-key batch the server refuses (refusedKeyUploadFetch) ─────────────────────────
@@ -229,19 +131,37 @@ test("a refused one-time-key-only batch is answered with the server's own counts
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { one_time_key_counts: { signed_curve25519: 500 } });
   assert.equal(s.calls.length, 2);
-  assert.equal(s.calls[1]!.body, "{}", "the counts come from an EMPTY upload — nothing is stored");
+  assert.deepEqual(JSON.parse(String(s.calls[1]!.body)), { fallback_keys: {} }, "the counts come from the body without its one-time keys — nothing is stored");
   assert.equal(s.calls[1]!.auth, "Bearer t", "same request, same token");
 });
 
-test("anything else passes through untouched: device keys, a fallback key, another error, another route, a success", async () => {
-  for (const extra of [{ device_keys: { user_id: "@casey:site.test" } }, { fallback_keys: { "signed_curve25519:BBBB": { key: "f" } } }]) {
-    const s = server({ status: 400, json: TOO_LARGE });
+test("a forked store's batch refused with 'already exists' (400, not M_TOO_LARGE) is answered with the counts too", async () => {
+  const s = server({ status: 400, json: { errcode: "M_UNKNOWN", error: "One time key signed_curve25519:AAAA already exists. Old key: {} new key: {}" } });
+  const res = await s.fetch(UPLOAD, post(otkBody));
+  assert.equal(res.status, 200, "the engine re-sends this identical batch after every sync until it is marked done");
+  assert.deepEqual(await res.json(), { one_time_key_counts: { signed_curve25519: 500 } });
+  assert.deepEqual(JSON.parse(String(s.calls[1]!.body)), { fallback_keys: {} });
+});
+
+test("a refused batch's fallback key and device keys are sent again without the one-time keys, and that answer is the engine's", async () => {
+  const fallback = { "signed_curve25519:BBBB": { key: "f", fallback: true } };
+  const device = { user_id: "@casey:site.test", device_id: "D" };
+  for (const extra of [{ fallback_keys: fallback }, { device_keys: device, fallback_keys: fallback }]) {
+    const s = server({ status: 400, json: { errcode: "M_UNKNOWN", error: "One time key signed_curve25519:AAAA already exists." } });
     const res = await s.fetch(UPLOAD, post(JSON.stringify({ ...JSON.parse(otkBody), ...extra })));
-    assert.equal(res.status, 400, `a batch with ${Object.keys(extra)[0]} must fail as before`);
-    assert.equal(s.calls.length, 1);
+    assert.equal(res.status, 200);
+    assert.deepEqual(JSON.parse(String(s.calls[1]!.body)), extra, "the same keys, without the refused one-time keys");
   }
-  const other = server({ status: 400, json: { errcode: "M_BAD_JSON" } });
-  assert.equal((await other.fetch(UPLOAD, post(otkBody))).status, 400);
+  const again = server({ status: 400, json: TOO_LARGE }, { status: 400, json: { errcode: "M_BAD_JSON" } });
+  assert.equal((await again.fetch(UPLOAD, post(JSON.stringify({ ...JSON.parse(otkBody), device_keys: device })))).status, 400, "refused again: the original refusal stands");
+});
+
+test("anything else passes through untouched: no one-time keys, another status, another route, a success", async () => {
+  const none = server({ status: 400, json: { errcode: "M_BAD_JSON" } });
+  assert.equal((await none.fetch(UPLOAD, post(JSON.stringify({ device_keys: { user_id: "@casey:site.test" }, fallback_keys: {} })))).status, 400);
+  assert.equal(none.calls.length, 1);
+  const other = server({ status: 429, json: { errcode: "M_LIMIT_EXCEEDED" } });
+  assert.equal((await other.fetch(UPLOAD, post(otkBody))).status, 429);
   const route = server({ status: 400, json: TOO_LARGE });
   assert.equal((await route.fetch("https://hs.site.test/_matrix/client/v3/keys/claim", post(otkBody))).status, 400);
   const ok = server({ status: 200, json: { one_time_key_counts: { signed_curve25519: 100 } } });
@@ -254,7 +174,7 @@ test("if the counts cannot be read, the original refusal stands", async () => {
   assert.equal((await s.fetch(UPLOAD, post(otkBody))).status, 400);
 });
 
-// ── The SDK and engine facts the door rests on (node_modules) ───────────────────────────────
+// ── The SDK and engine facts these rest on (node_modules) ───────────────────────────────────
 
 const sdk = (file: string) => stripComments(readFileSync(join(process.cwd(), "node_modules/matrix-js-sdk/lib", file), "utf8"));
 const method = (src: string, head: string) => {
@@ -263,40 +183,6 @@ const method = (src: string, head: string) => {
   return src.slice(start, src.indexOf("\n  }\n", start));
 };
 
-test("SDK: RustCrypto's sync callers all go through this.receiveSyncChanges, each with ONE part of the sync", () => {
-  const rc = sdk("rust-crypto/rust-crypto.js");
-  assert.match(method(rc, "async preprocessToDeviceMessages("), /this\.receiveSyncChanges\(\{\s*events\s*\}\)/);
-  assert.match(method(rc, "async processKeyCounts("), /this\.receiveSyncChanges\(\{\s*oneTimeKeysCounts: mapOneTimeKeysCount,\s*unusedFallbackKeys: setUnusedFallbackKeys\s*\}\)/);
-  assert.match(method(rc, "async processDeviceLists("), /this\.receiveSyncChanges\(\{\s*devices\s*\}\)/);
-  // The door replaces the method on the instance; a direct olmMachine call elsewhere would bypass it.
-  assert.equal((rc.match(/this\.olmMachine\.receiveSyncChanges\(/g) ?? []).length, 1, "only receiveSyncChanges itself may call the engine's receiveSyncChanges");
-});
-
-test("SDK: a missing count still defaults to an EMPTY map — what the engine reads as 'zero keys'", () => {
-  const rc = sdk("rust-crypto/rust-crypto.js");
-  const fn = method(rc, "async receiveSyncChanges(");
-  assert.match(fn, /oneTimeKeysCounts = new Map\(\)/);
-  assert.match(fn, /this\.olmMachine\.receiveSyncChanges\(events \? JSON\.stringify\(events\) : "\[\]", devices, oneTimeKeysCounts, unusedFallbackKeys\)/);
-});
-
-test("SDK: the sync loop processes to-device first and key counts LAST, on every sync", () => {
-  const sync = sdk("sync.js");
-  const toDevice = sync.indexOf("cryptoCallbacks.preprocessToDeviceMessages(");
-  const deviceLists = sync.indexOf("cryptoCallbacks.processDeviceLists(");
-  const keyCounts = sync.indexOf("await this.syncOpts.cryptoCallbacks?.processKeyCounts(data.device_one_time_keys_count");
-  assert.ok(toDevice > 0 && deviceLists > toDevice && keyCounts > deviceLists, "the stood-in count relies on the real one arriving later in the same sync");
-  // Unconditional: not inside an `if (data.device_one_time_keys_count)` guard.
-  const before = sync.slice(sync.lastIndexOf("\n", keyCounts - 60), keyCounts);
-  assert.doesNotMatch(before, /\bif\s*\(/);
-});
-
-test("engine: still 18.5.x — the version whose missing-count-means-zero this door corrects", () => {
-  const pkg = JSON.parse(readFileSync(join(process.cwd(), "node_modules/@matrix-org/matrix-sdk-crypto-wasm/package.json"), "utf8")) as { version: string };
-  // 18.7.0 added receiveSyncChangesMsc4186 ("missing means unchanged"). On an upgrade, re-measure
-  // and prefer that method for count-less calls.
-  assert.match(pkg.version, /^18\.5\./, `engine is ${pkg.version}: re-check matrixSyncCrypto.ts against it`);
-});
-
 test("SDK: the engine's key upload is a POST to /v3/keys/upload whose raw response goes to markRequestAsSent", () => {
   const proc = sdk("rust-crypto/OutgoingRequestProcessor.js");
   assert.match(proc, /msg instanceof KeysUploadRequest\) \{\s*resp = await this\.requestWithRetry\(Method\.Post, "\/_matrix\/client\/v3\/keys\/upload", \{\}, msg\.body\)/);
@@ -304,19 +190,18 @@ test("SDK: the engine's key upload is a POST to /v3/keys/upload whose raw respon
   assert.match(method(sdk("http-api/fetch.js"), "fetch(resource, options) {"), /if \(this\.opts\.fetchFn\) \{\s*return this\.opts\.fetchFn\(resource, options\);/);
 });
 
-test("wiring: createClient sends through refusedKeyUploadFetch", () => {
-  const ctx = stripComments(readFileSync(join(process.cwd(), "app/lib/MatrixClientContext.tsx"), "utf8"));
-  const create = ctx.indexOf("createClient({");
-  assert.ok(create > 0);
-  assert.match(ctx.slice(create, ctx.indexOf("});", create)), /fetchFn: refusedKeyUploadFetch\(\)/);
-});
-
-test("wiring: setupCrypto installs the door right after initRustCrypto, before the first sync", () => {
-  const ctx = stripComments(readFileSync(join(process.cwd(), "app/lib/MatrixClientContext.tsx"), "utf8"));
-  const init = ctx.indexOf("await mxClient.initRustCrypto(");
-  const door = ctx.indexOf("installSyncCryptoDoor(mxClient.getCrypto())");
-  const start = ctx.indexOf("await mxClient.startClient(");
-  assert.ok(init > 0 && door > init && start > door, "the door must be in place before startClient's first sync");
+test("SDK: the sync loop hands each sync to the backend instance's processSyncChanges, whose answer is the to-device list", () => {
+  const rc = method(sdk("rust-crypto/rust-crypto.js"), "async processSyncChanges({");
+  assert.match(rc, /^async processSyncChanges\(\{\s*toDeviceEvents,\s*deviceLists,\s*oneTimeKeysCounts,\s*unusedFallbackKeys,\s*useMsc4186 = false\s*\}\)/);
+  assert.match(rc, /await this\.olmMachine\.receiveSyncChanges\(events, devices, counts, fallbackKeys\)/);
+  assert.match(rc, /return received;\s*$/);
+  const sync = sdk("sync.js");
+  assert.match(sync, /oneTimeKeysCounts: data\.device_one_time_keys_count \?\? \{\}/);
+  const fn = sync.slice(sync.indexOf("export async function processSyncCryptoChanges("));
+  assert.match(fn.slice(0, fn.indexOf("\n}\n")), /receivedToDeviceMessages = await cryptoCallbacks\.processSyncChanges\([\s\S]*processToDeviceMessages\(receivedToDeviceMessages, client\);$/);
+  const client = sdk("client.js");
+  assert.match(client, /cryptoCallbacks: this\.cryptoBackend,/, "the sync loop calls the very object getCrypto() returns");
+  assert.match(method(client, "getCrypto() {"), /return this\.cryptoBackend;/);
 });
 
 // ── The device-list door (markTrackedDevicesStale, audit finding C) ─────────────────────────

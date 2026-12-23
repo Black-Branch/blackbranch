@@ -342,15 +342,53 @@ test("the in-app ErrorBoundary reports what it catches", () => {
     "…and keep the console line — it is what remains when the sink itself is down");
 });
 
-test("the report is sent keepalive, so ErrorBoundary's reload cannot cut it off", () => {
-  // ErrorBoundary calls window.location.reload() right after reportClientError
-  // when the caught error is a stranded chunk. A plain fetch loses that race;
-  // keepalive is the browser's mechanism for a request that must survive the
-  // navigation that follows it.
-  const call = lib.slice(lib.indexOf("void postJson("), lib.indexOf("}).catch("));
-  assert.ok(call.length > 0, "the postJson call in reportClientError moved — update this scan");
-  assert.match(call, /keepalive:\s*true/,
-    "reportClientError's postJson call dropped keepalive: true — a reload can now cut the report off");
+// The report is sent keepalive (ErrorBoundary calls window.location.reload() right after
+// reportClientError when the caught error is a stranded chunk; a plain fetch loses that race), and a
+// send an outage cut off is tried ONCE more a little later (2026-12-16: the 2026-12-12 stream had
+// no browser rows for two and a half minutes). Run, on mocked timers; this replaced a scan of the
+// postJson call's text.
+test("the report is sent keepalive; one an outage cut off is tried once more, a refusal never", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sends: { message: string; keepalive: boolean }[] = [];
+  let answers: (number | "down")[] = [];
+  (globalThis as unknown as { window: unknown }).window = { location: { href: "https://test.invalid/" } };
+  const realFetch = globalThis.fetch;
+  (globalThis as unknown as { fetch: unknown }).fetch = async (_url: string, init?: RequestInit) => {
+    sends.push({ message: String(JSON.parse(String(init?.body ?? "{}")).message), keepalive: init?.keepalive === true });
+    const a = answers.shift() ?? 204;
+    if (a === "down") throw new TypeError("NetworkError when attempting to fetch resource.");
+    return new Response(null, { status: a });
+  };
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+  try {
+    _resetClientErrorThrottle();
+    answers = ["down", "down"];
+    reportClientError("boundary", new Error("cut off"));
+    await settle();
+    assert.deepEqual(sends, [{ message: "cut off", keepalive: true }]);
+    t.mock.timers.tick(29_000); await settle();
+    assert.equal(sends.length, 1, "not at once");
+    t.mock.timers.tick(16_000); await settle();
+    assert.equal(sends.length, 2, "tried once more within 45 s");
+    assert.deepEqual(sends[1], { message: "cut off", keepalive: true }, "the same report");
+    t.mock.timers.tick(120_000); await settle();
+    assert.equal(sends.length, 2, "and no more than once");
+
+    answers = [502, 204];
+    reportClientError("boundary", new Error("edge down"));
+    await settle();
+    t.mock.timers.tick(45_000); await settle();
+    assert.equal(sends.filter((s) => s.message === "edge down").length, 2, "a 5xx is the site down: tried once more");
+
+    answers = [429];
+    reportClientError("boundary", new Error("limited"));
+    await settle();
+    t.mock.timers.tick(120_000); await settle();
+    assert.equal(sends.filter((s) => s.message === "limited").length, 1, "a refusal is an answer: never repeated");
+  } finally {
+    delete (globalThis as unknown as { window?: unknown }).window;
+    globalThis.fetch = realFetch;
+  }
 });
 
 // A cross-origin script's throw reaches window.onerror as the bare string
